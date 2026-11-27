@@ -1,0 +1,18 @@
+schema: change
+
+context: |
+  OpenSpec of ai-most-sessions, a Claude Code plugin for long agent sessions that survive compaction.
+  specs/<area>/spec.md is the canon of behaviour: requirements with scenarios and the tests that hold them.
+  Write in English. Keep technical names, commands, config keys and OpenSpec markers as they are.
+  A behaviour change is a change in changes/<name> (proposal.md, design.md with the reasoning, spec delta, tasks.md);
+  code follows after the maintainer's approval; after implementation `openspec archive` moves the delta into specs.
+
+  Test references:
+    "Test:"   — test in this repository (tests/...).
+    "Oracle:" — upstream shell test the port must match; replaced by a "Test:" line when the module is ported.
+    "NEW"     — behaviour not present upstream; needs a new test.
+
+rules:
+  tasks:
+    - 'One tasks.md group = one unit of work; each group names a check command that fails on unfinished work.'
+    - 'Every guard (a refusal, a "do not type", a "do not touch") gets a mutation check: break it, a test must fail.'
