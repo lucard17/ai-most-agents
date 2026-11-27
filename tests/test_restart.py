@@ -1,0 +1,350 @@
+"""restart spec. Oracle: agents-restart.test.sh (ls, ask, run background, run interactive, exit dialog)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shlex
+from contextlib import redirect_stderr, redirect_stdout
+
+from helpers import FAKE_ZELLIJ, SCREEN_BUSY, SCREEN_EMPTY, Isolated
+
+from aisess import config, restart
+
+OLD = "aaaaaaaa-0000-0000-0000-000000000001"
+NEW = "bbbbbbbb-0000-0000-0000-000000000002"
+BG = "cccccccc-0000-0000-0000-000000000003"
+TIERS = [["probe", 20, 35, 50]]
+DIALOG_SCREEN = ("  Background work is running\n  The following will stop when you exit:\n"
+                 "  scheduled task · alarm 07:13\n  ❯ 1. Exit and stop tasks\n")
+
+# On Enter: "/exit" ends the claude process (or opens the exit dialog when world["withtasks"]); Enter in the dialog
+# ends it; the return command brings the session back idle under a new id (unless world["no_comeback"]).
+ZELLIJ_HOOK = '''\
+if "write" in args and "write-chars" not in args:
+    import shutil
+    s = args[args.index("-s") + 1]; p = args[args.index("-p") + 1].replace("terminal_", "")
+    typed = z[s].setdefault("typed", {}).setdefault(p, [])
+    pending = ""
+    for t in typed:
+        pending = "" if t == "<ENTER>" else pending + t
+    typed.append("<ENTER>")
+    r = world.get("restart", {})
+    def gone():
+        shutil.rmtree(os.path.join(os.environ["AISESS_PROC"], str(r["pid"])), ignore_errors=True)
+        world["agents"] = [a for a in world["agents"] if a.get("pid") != r["pid"]]
+    if pending == "/exit" and not r.get("no_exit"):
+        if world.get("withtasks"):
+            z[s]["screens"][p] = r["dialog_screen"]
+        else:
+            gone()
+    elif pending == "" and z[s]["screens"].get(p) == r.get("dialog_screen"):
+        z[s]["screens"][p] = r["empty_screen"]
+        gone()
+    elif pending.startswith("cd ") and " --resume " in pending and not r.get("no_comeback"):
+        world["agents"].append(r["comeback"])
+    save(); sys.exit(0)
+'''
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = restart.main(list(argv))
+    return rc, out.getvalue(), err.getvalue()
+
+
+class Restart(Isolated):
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp, "fake_zellij.py"), "w") as f:
+            head, rest = FAKE_ZELLIJ.split("\n", 1)  # the hook needs `z`
+            f.write(head + "\n" + ZELLIJ_HOOK + rest)
+        self.config({"restart": {"up_timeout": 1}, "context": {"tiers": TIERS}})
+        self.wd = os.path.join(self.tmp, "work dir")
+        os.makedirs(self.wd)
+        zenv = {"ZELLIJ": "0", "ZELLIJ_PANE_ID": "5", "ZELLIJ_SESSION_NAME": "zs1"}
+        self.proc(1, 0, ["/bin/bash"])
+        self.proc(100, 1, ["/usr/bin/claude", "--dangerously-skip-permissions", "--agent", "probe-role", "-n", "probe",
+                           "--settings", "/old/tiers.json", "--resume", "probe", "first prompt"], zenv, start="500")
+        self.proc(101, 1, ["/usr/bin/claude", "-n", "probe"], zenv, start="600")
+        self.proc(200, 1, ["/usr/bin/claude", "--bg", "--agent", "worker", "-n", "worker-1", "/inbox"])
+        self.proc(201, 200, ["node", "playwright-mcp"])
+        self.write(os.path.join(self.project, ".claude", "sessions", "pins", OLD), "work/probe-home\n")
+        self.write(os.path.join(self.project, ".claude", "sessions", "pins", BG), "work/bg-home\n")
+        self.world = {
+            "agents": [
+                {"kind": "interactive", "name": "probe", "status": "idle", "pid": 100, "sessionId": OLD, "cwd": self.wd},
+                {"kind": "background", "id": "cccccccc", "name": "worker-1", "status": "idle", "state": "done",
+                 "pid": 200, "sessionId": BG, "cwd": self.wd},
+                {"kind": "interactive", "name": "worker-2", "status": "busy", "pid": 300, "sessionId": "S-3",
+                 "cwd": self.wd},
+            ],
+            "zellij": {"zs1": {"panes": [{"id": 5, "title": "probe", "tab_name": "probe"}],
+                               "screens": {"5": SCREEN_EMPTY}}},
+            "restart": {"pid": 100, "dialog_screen": DIALOG_SCREEN, "empty_screen": SCREEN_EMPTY,
+                        "comeback": {"kind": "interactive", "name": "probe", "status": "idle", "pid": 101,
+                                     "sessionId": NEW, "cwd": self.wd}},
+        }
+        self.save_world()
+
+    def edit(self, fn):
+        self.load_world()
+        fn(self.world)
+        self.save_world()
+
+    def status(self, name, st):
+        def f(w):
+            for a in w["agents"]:
+                if a["name"] == name:
+                    a["status"] = st
+        self.edit(f)
+
+    def typed(self):
+        return self.load_world()["zellij"]["zs1"].get("typed", {}).get("5", [])
+
+    def lines(self):
+        out, cur = [], ""
+        for t in self.typed():
+            if t == "<ENTER>":
+                out.append(cur)
+                cur = ""
+            else:
+                cur += t
+        return out
+
+    def expected_back(self):
+        cfg = config.load()
+        st = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AISESS_CONTEXT_TIERS": "20 35 50"}},
+                        separators=(",", ":"))
+        self.assertEqual(cfg["context"]["tiers"], TIERS)
+        return "cd %s && claude --dangerously-skip-permissions --agent probe-role -n probe --settings %s --resume %s" % (
+            shlex.quote(self.wd), shlex.quote(st), OLD)
+
+    def pin(self, sid):
+        p = os.path.join(self.project, ".claude", "sessions", "pins", sid)
+        return self.read(p).strip() if os.path.exists(p) else None
+
+    def answer(self, sid, *argv):
+        self.named(sid, "probe")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = sid
+        try:
+            return run("answer", *argv)
+        finally:
+            os.environ.pop("CLAUDE_CODE_SESSION_ID")
+
+    # ls
+    def test_ls_watch_pattern(self):  # oracle ls
+        self.config({"restart": {"watch": ["playwright"]}})
+        rc, out, _ = run("ls")
+        self.assertEqual(rc, 0)
+        rows = {l.split()[0]: l.split() for l in out.splitlines()[1:] if not l.startswith("with ")}
+        self.assertEqual(rows["worker-1"][:3], ["worker-1", "background", "idle"])
+        self.assertEqual(rows["worker-1"][-1], "playwright")
+        self.assertEqual(rows["probe"][-1], "—")
+        self.assertIn("with playwright: 1 of 3", out)
+
+    def test_ls_without_watch_has_no_summary(self):
+        rc, out, _ = run("ls")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("with ", out)
+
+    # ask / answer
+    def test_ask_idle_types_the_question(self):  # oracle ask
+        rc, out, err = run("ask", "probe")
+        self.assertEqual(rc, 0, err)
+        q = self.lines()
+        self.assertEqual(len(q), 1)
+        self.assertIn("/self-compact", q[0])
+        self.assertIn('aisess restart answer yes|no "<why>"', q[0])
+        _, out, _ = run("ls")
+        self.assertIn("asked", [l for l in out.splitlines() if l.startswith("probe")][0])
+
+    def test_ask_busy_refused(self):  # oracle ask busy
+        rc, _, err = run("ask", "worker-2")
+        self.assertEqual(rc, 1)
+        self.assertIn("busy", err)
+        self.assertEqual(self.typed(), [])
+        self.assertEqual(self.calls("claude")[1:], [])  # only `agents --json`
+
+    def test_ask_waiting_refused(self):
+        self.status("probe", "waiting")
+        rc, _, err = run("ask", "probe")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.typed(), [])
+
+    def test_ask_unknown_and_duplicate(self):
+        self.assertEqual(run("ask", "nobody")[0], 1)
+        self.edit(lambda w: w["agents"].append(dict(w["agents"][0], pid=102)))
+        rc, _, err = run("ask", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("several", err)
+        self.assertEqual(self.typed(), [])
+
+    def test_session_declines(self):  # spec: session declines
+        rc, _, err = self.answer(OLD, "no", "mid-migration")
+        self.assertEqual(rc, 0, err)
+        _, out, _ = run("ls")
+        self.assertIn("no: mid-migration", [l for l in out.splitlines() if l.startswith("probe")][0])
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("mid-migration", err)
+        self.assertEqual(self.typed(), [])
+
+    def test_force_overrides_no(self):
+        self.answer(OLD, "no", "mid-migration")
+        rc, _, err = run("run", "probe", "--force")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines()[0], "/exit")
+
+    def test_yes_allows_run(self):
+        self.answer(OLD, "yes", "go")
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+
+    def test_answer_usage(self):
+        self.assertEqual(run("answer", "yes", "x")[0], 2)  # no CLAUDE_CODE_SESSION_ID
+        self.assertEqual(self.answer(OLD, "maybe")[0], 2)
+        self.assertEqual(run("bogus")[0], 2)
+        self.assertEqual(run("run")[0], 2)
+
+    # run — refusals
+    def test_run_busy_refused(self):  # oracle run busy
+        rc, _, _ = run("run", "worker-2")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.typed(), [])
+
+    def test_became_busy_after_ask(self):  # spec: started working in between; oracle
+        self.assertEqual(run("ask", "probe")[0], 0)
+        n = len(self.typed())
+        self.status("probe", "busy")
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("busy", err)
+        self.assertEqual(len(self.typed()), n)
+
+    def test_background_busy_not_stopped(self):
+        self.edit(lambda w: w["agents"][1].update(state="working"))
+        self.assertEqual(run("run", "worker-1")[0], 1)
+        self.assertFalse([c for c in self.calls("claude") if c[1] == "stop"])
+
+    def test_background_waiting_refused_at_once(self):
+        self.edit(lambda w: w["agents"][1].update(status="waiting", state="waiting"))
+        rc, _, err = run("run", "worker-1")
+        self.assertEqual(rc, 1)
+        self.assertIn("would cut its turn", err)
+        self.assertFalse([c for c in self.calls("claude") if c[1] == "stop"])
+
+    def test_waiting_without_dialog_refused(self):
+        self.status("probe", "waiting")
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("waiting for a human", err)
+        self.assertEqual(self.typed(), [])
+
+    def test_input_busy_refused(self):
+        self.edit(lambda w: w["zellij"]["zs1"]["screens"].update({"5": SCREEN_BUSY}))
+        self.assertEqual(run("run", "probe")[0], 1)
+        self.assertEqual(self.typed(), [])
+
+    def test_pane_closing_with_session_refused(self):  # oracle: bash -ic without exec bash
+        self.proc(1, 0, ["bash", "-ic", "claude -n probe"])
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("closes with the session", err)
+        self.assertEqual(self.typed(), [])
+
+    def test_exec_bash_parent_is_fine(self):
+        self.proc(1, 0, ["bash", "-ic", "claude -n probe; exec bash"])
+        self.assertEqual(run("run", "probe")[0], 0)
+
+    def test_not_in_a_pane_refused(self):
+        self.proc(100, 1, ["/usr/bin/claude", "-n", "probe"], {}, start="500")
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("claude --resume " + OLD, err)
+        self.assertEqual(self.typed(), [])
+
+    # run — background
+    def test_background_stop_and_resume(self):  # spec: background; oracle
+        rc, out, err = run("run", "worker-1")
+        self.assertEqual(rc, 0, err)
+        calls = [c for c in self.calls("claude") if c[1] != "agents"]
+        self.assertEqual(calls[0], ["claude", "stop", "cccccccc"])
+        self.assertEqual(calls[1][1], "--bg")
+        self.assertEqual(calls[1][-3:], ["--resume", BG, "/wake-up"])
+        self.assertIn("worker-1", calls[1])
+        new = [a for a in self.load_world()["agents"] if a["name"] == "worker-1"][0]["sessionId"]
+        self.assertEqual(self.pin(new), "work/bg-home")
+        self.assertIsNone(self.pin(BG))
+        self.assertIn("id %s → %s, pin: " % (BG, new), self.log("restart"))
+
+    # run — interactive
+    def test_interactive_exit_and_return(self):  # spec: return command; oracle run interactive
+        rc, out, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["/exit", self.expected_back()])
+        self.assertIn("id %s → %s" % (OLD, NEW), out)
+
+    def test_pin_follows_new_id(self):  # oracle: pin moved, log line
+        run("run", "probe")
+        self.assertEqual(self.pin(NEW), "work/probe-home")
+        self.assertIsNone(self.pin(OLD))
+        self.assertIn("id %s → %s, pin: %s" % (OLD, NEW, os.path.join(self.project, "work/probe-home")),
+                      self.log("restart"))
+
+    def test_does_not_exit_in_time(self):
+        self.edit(lambda w: w["restart"].update(no_exit=True))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("did not exit", err)
+        self.assertEqual(self.lines(), ["/exit"])
+
+    def test_does_not_come_back(self):
+        self.edit(lambda w: w["restart"].update(no_comeback=True))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("not idle", err)
+        self.assertEqual(self.pin(OLD), "work/probe-home")
+
+    def test_exit_dialog_confirmed_and_alarms_reminded(self):  # oracle: exit dialog with alarms
+        self.edit(lambda w: w.update(withtasks=True))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        lines = self.lines()
+        self.assertEqual(lines[:3], ["/exit", "", self.expected_back()])
+        self.assertEqual(len(lines), 4)
+        self.assertIn("alarm 07:13", lines[3])
+        self.assertIn("set up again", lines[3])
+        self.assertIn("Exit and stop tasks", self.log("restart"))
+
+    def test_waiting_on_dialog_from_earlier_exit(self):
+        self.status("probe", "waiting")
+        self.edit(lambda w: w["zellij"]["zs1"]["screens"].update({"5": DIALOG_SCREEN}))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines()[:2], ["", self.expected_back()])
+
+
+class ReturnCommand(Isolated):
+    def cmd(self, argv, tiers=None):
+        self.proc(100, 1, argv)
+        self.config({"context": {"tiers": tiers or []}})
+        return restart.return_command(config.load(), 100, "S-ID", "probe")
+
+    def test_spec_scenario(self):  # spec: return command
+        got = self.cmd(["/opt/bin/claude", "-n", "probe", "--model", "x", "--settings", '{"env":{}}', "hello"], TIERS)
+        cur = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AISESS_CONTEXT_TIERS": "20 35 50"}},
+                         separators=(",", ":"))
+        self.assertEqual(got, ["claude", "-n", "probe", "--model", "x", "--settings", cur, "--resume", "S-ID"])
+
+    def test_drops_resume_continue_session_id(self):
+        got = self.cmd(["claude", "-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X", "--verbose",
+                        "--add-dir", "/a b", "--settings=/s.json", "prompt"])
+        self.assertEqual(got, ["claude", "--verbose", "--add-dir", "/a b", "--resume", "S-ID"])
+
+    def test_value_of_flag_is_not_a_prompt(self):
+        got = self.cmd(["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan"])
+        self.assertEqual(got, ["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan",
+                               "--resume", "S-ID"])

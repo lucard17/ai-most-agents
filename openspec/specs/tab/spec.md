@@ -23,7 +23,8 @@ Oracle: `agent-tab.test.sh` (3, 7)
 
 ### Requirement: Resume by full id, default — the last session of this name
 `--resume` SHALL accept only a full session uuid (a short id is not found by `claude --resume`), else code 2. Without
-`--resume` and without `--new`, `open` resumes the most recent transcript whose session name equals the name; none — new.
+`--resume` and without `--new`, `open` resumes the most recent transcript whose session name equals the name, looked
+up in the transcript folder of the session's working directory only (`claude --resume` finds nothing elsewhere); none — new.
 `bg --resume` without a prompt sends `/wake-up`; the pin moves to the new id (see `home`).
 
 #### Scenario: short id

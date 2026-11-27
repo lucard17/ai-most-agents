@@ -51,8 +51,8 @@ def thresholds(cfg: dict) -> tuple:
 
 def budget(data: dict) -> None:
     sid = data.get("session_id") or ""
-    path = data.get("transcript_path") or (claude.transcript(sid) if sid else None)
-    if not sid or not path:
+    path = data.get("transcript_path") or (claude.transcript(sid) if isinstance(sid, str) and sid else None)
+    if not isinstance(sid, str) or not isinstance(path, str) or not sid or not path:  # an int path would be an fd
         return
     cfg = config.load(data.get("cwd") or None)
     t = thresholds(cfg)

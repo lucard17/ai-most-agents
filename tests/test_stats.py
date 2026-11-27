@@ -1,0 +1,275 @@
+"""context spec — stats. Oracle: context-stats.test.sh (1.1-1.5)."""
+
+from __future__ import annotations
+
+import datetime
+import io
+import json
+import os
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+from helpers import Isolated
+
+from aisess import stats
+
+SINCE = "2026-11-27"
+S0 = datetime.datetime(2026, 11, 27).timestamp()
+SETTINGS50 = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50"}}'
+
+
+def iso(t: float) -> str:
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def ans(t, model, tokens):
+    return {"type": "assistant", "timestamp": iso(t), "message": {"model": model, "usage": {
+        "input_tokens": 2, "cache_read_input_tokens": tokens - 12, "cache_creation_input_tokens": 10}}}
+
+
+def cb(t, trigger):
+    return {"type": "system", "subtype": "compact_boundary", "timestamp": iso(t),
+            "compactMetadata": {"trigger": trigger, "preTokens": 500000}}
+
+
+FAKE_AIMOST = '''#!/usr/bin/env python3
+import sys
+a = sys.argv[1:]
+if a[:2] == ["inbox", "mode"]:
+    print("chat (own bot)" if a[2] == "high" else "cli (default)")
+'''
+
+
+class Base(Isolated):
+    def setUp(self):
+        super().setUp()
+        self._path, self._aimost = os.environ.get("PATH", ""), os.environ.get("AISESS_AIMOST")
+        os.environ.pop("AISESS_AIMOST", None)
+        # a real `aimost` on PATH must not leak into "bridge absent" cases
+        os.environ["PATH"] = os.pathsep.join(
+            d for d in self._path.split(os.pathsep) if not os.path.exists(os.path.join(d, "aimost")))
+        os.environ["AISESS_NOW"] = str(S0 + 20 * 3600)
+
+    def tearDown(self):
+        os.environ["PATH"] = self._path
+        if self._aimost is None:
+            os.environ.pop("AISESS_AIMOST", None)
+        else:
+            os.environ["AISESS_AIMOST"] = self._aimost
+        super().tearDown()
+
+    def bridge(self):
+        path = os.path.join(self.tmp, "aimost")
+        self.write(path, FAKE_AIMOST)
+        os.chmod(path, 0o755)
+        os.environ["AISESS_AIMOST"] = path
+
+    def agents(self, rows):
+        self.world["agents"] = rows
+        self.save_world()
+
+    def run_stats(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = stats.main(["--since", SINCE] + list(args))
+        self.assertEqual(rc, 0, err.getvalue())
+        return out.getvalue()
+
+    def rows(self, *args):
+        return {r["name"]: r for r in json.loads(self.run_stats("--json", *args))}
+
+
+class Oracle(Base):
+    """The upstream world, case by case."""
+
+    def setUp(self):
+        super().setUp()
+        self.bridge()
+        son, opus = "claude-sonnet-5", "claude-opus-5"
+        t = self.transcript
+        # s1: no compactions, 30 % of 200k
+        t("s1", [ans(S0 + 3600, son, 60000)])
+        self.proc(101, 1, ["claude", "-n", "plain"], {"HOME": "/h"})
+        # s2: auto at 10:00 and 15:00 today, manual yesterday
+        t("s2", [ans(S0 - 6 * 3600, son, 150000), cb(S0 - 5 * 3600, "manual"),
+                 ans(S0 + 9 * 3600, son, 150000), cb(S0 + 10 * 3600, "auto"),
+                 ans(S0 + 14 * 3600, son, 150000), cb(S0 + 15 * 3600, "auto"),
+                 ans(S0 + 16 * 3600, son, 20000)])
+        self.proc(102, 1, ["claude", "-n", "twice"])
+        # s3: opus 620k of 1M, threshold 50 via --settings, another turn above it -> warn
+        t("s3", [ans(S0 + 3600, opus, 620000), ans(S0 + 3700, opus, 625000)])
+        self.proc(103, 1, ["claude", "--settings",
+                           '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","AISESS_CONTEXT_TIERS":"20 35 50"}}',
+                           "-n", "high"])
+        # s10: idle at 53 % after one answer above the threshold (no next request) -> no warn
+        t("s10", [ans(S0 + 3600, opus, 400000), ans(S0 + 3700, opus, 530000)])
+        self.proc(110, 1, ["claude", "--settings", SETTINGS50, "-n", "idle53"])
+        # s11: crossed, compacted on the next turn, small after -> no warn
+        t("s11", [ans(S0 + 3600, opus, 500000), cb(S0 + 3650, "auto"), ans(S0 + 3700, opus, 30000)])
+        self.proc(111, 1, ["claude", "--settings", SETTINGS50, "-n", "compacted"])
+        # s4: threshold only in environ; s6: no threshold at 90 %
+        t("s4", [ans(S0 + 3600, son, 60000)])
+        self.proc(104, 1, ["claude", "-n", "envonly"], {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40", "X": "1"})
+        t("s6", [ans(S0 + 3600, son, 180000), ans(S0 + 3700, son, 180000)])
+        self.proc(106, 1, ["claude", "-n", "nolimit"])
+        # s8: background, threshold seen at a child shell; s9: background without children -> tiers table
+        t("s8", [ans(S0 + 3600, son, 120000)])
+        self.proc(108, 1, ["claude", "bg-spare"])
+        self.proc(1081, 108, ["bash"], {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AISESS_CONTEXT_TIERS": "20 35 50"})
+        t("s9", [ans(S0 + 3600, son, 120000)])
+        self.proc(109, 1, ["claude", "bg-spare"])
+        # s5: no process, fresh transcript -> only with --all; s7: no process, old transcript -> never
+        t("s5", [ans(S0 + 3600, son, 50000)])
+        p7 = t("s7", [ans(S0 - 9 * 86400, son, 50000)])
+        os.utime(p7, (S0 - 9 * 86400, S0 - 9 * 86400))
+        self.config({"context": {"tiers": [["bg*", 20, 35, 50]]}})
+        self.agents([
+            {"name": "plain", "sessionId": "s1", "pid": 101, "kind": "interactive"},
+            {"name": "twice", "sessionId": "s2", "pid": 102}, {"name": "high", "sessionId": "s3", "pid": 103},
+            {"name": "idle53", "sessionId": "s10", "pid": 110}, {"name": "compacted", "sessionId": "s11", "pid": 111},
+            {"name": "envonly", "sessionId": "s4", "pid": 104}, {"name": "nolimit", "sessionId": "s6", "pid": 106},
+            {"name": "bgchild", "sessionId": "s8", "pid": 108, "kind": "background"},
+            {"name": "bglist", "sessionId": "s9", "pid": 109, "kind": "background"},
+            {"name": "dead", "sessionId": "s5", "state": "blocked"},
+            {"name": "old", "sessionId": "s7", "state": "blocked"}])
+        os.utime(os.path.join(self.tmp, "projects", "p", "s5.jsonl"), (S0 + 3600, S0 + 3600))
+        self.r = self.rows()
+
+    def test_1_1_no_compactions(self):
+        x = self.r["plain"]
+        self.assertEqual((x["compacts_today"], x["compacts_total"], x["pct"], x["warn"]),
+                         ({"auto": 0, "manual": 0}, {"auto": 0, "manual": 0}, 30, False))
+
+    def test_1_2_today_and_total(self):
+        x = self.r["twice"]
+        self.assertEqual((x["compacts_today"], x["compacts_total"]),
+                         ({"auto": 2, "manual": 0}, {"auto": 2, "manual": 1}))
+        self.assertEqual(x["last_compact"], iso(S0 + 15 * 3600))
+
+    def test_1_3_high_and_not_compacting(self):
+        x = self.r["high"]
+        self.assertEqual((x["autocompact_pct"], x["tiers"], x["window"], x["pct"], x["warn"], x["mode"]),
+                         (50, "20 35", 1000000, 62, True, "chat"))
+
+    def test_1_3_threshold_is_the_claude_code_formula(self):
+        self.assertEqual(self.r["high"]["threshold_tokens"], 490000)  # (1M - 20k) * 50 %
+
+    def test_idle_above_threshold_after_one_answer_no_warn(self):
+        self.assertEqual((self.r["idle53"]["pct"], self.r["idle53"]["warn"]), (53, False))
+
+    def test_crossed_and_compacted_no_warn(self):
+        self.assertFalse(self.r["compacted"]["warn"])
+
+    def test_1_4_threshold_from_environ(self):
+        self.assertEqual((self.r["envonly"]["autocompact_pct"], self.r["envonly"]["warn"]), (40, False))
+
+    def test_1_4_no_threshold_no_warn(self):
+        x = self.r["nolimit"]
+        self.assertEqual((x["autocompact_pct"], x["warn"], x["thresholds_from"]), (None, False, "process"))
+
+    def test_background_threshold_at_child(self):
+        self.assertEqual((self.r["bgchild"]["autocompact_pct"], self.r["bgchild"]["thresholds_from"]), (50, "process"))
+
+    def test_background_without_children_from_table(self):
+        self.assertEqual((self.r["bglist"]["autocompact_pct"], self.r["bglist"]["thresholds_from"]), (50, "table"))
+
+    def test_1_5_dead_only_with_all(self):
+        self.assertNotIn("dead", self.r)
+        self.assertEqual(sorted(self.rows("--all")),
+                         ["bgchild", "bglist", "compacted", "dead", "envonly", "high", "idle53", "nolimit", "plain",
+                          "twice"])
+
+    def test_table(self):
+        tx = self.run_stats().splitlines()
+        high = [l for l in tx if l.startswith("high ")]
+        self.assertTrue(high and "⚠" in high[0], tx)
+        bglist = [l for l in tx if l.startswith("bglist ")][0]
+        self.assertRegex(bglist, r"^bglist +cli +50~ ")
+        self.assertEqual(tx[-1], "sessions 9 · with ⚠ 1 · compactions today: auto 3, manual 0")
+        self.assertIn("mode", tx[0])
+
+    def test_read_only(self):
+        before = sorted(os.listdir(os.path.join(self.tmp, "state")))
+        self.run_stats()
+        self.run_stats("--json", "--all")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tmp, "state"))), before)
+
+
+class Thresholds(Base):
+    def one(self, argv, env=None, kind=None, records=None, tiers=None):
+        self.transcript("a1", records or [ans(S0 + 3600, "claude-opus-5", 620000), ans(S0 + 3700, "claude-opus-5", 625000)])
+        self.proc(201, 1, argv, env)
+        row = {"name": "worker-1", "sessionId": "a1", "pid": 201}
+        if kind:
+            row["kind"] = kind
+        self.agents([row])
+        if tiers:
+            self.config({"context": {"tiers": tiers}})
+        return self.rows()["worker-1"]
+
+    def test_cmdline_before_environ(self):
+        x = self.one(["claude", "--settings", SETTINGS50], {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "90"})
+        self.assertEqual((x["autocompact_pct"], x["warn"]), (50, True))
+
+    def test_settings_equals_form(self):
+        x = self.one(["claude", "--settings=" + SETTINGS50])
+        self.assertEqual(x["autocompact_pct"], 50)
+
+    def test_settings_file(self):
+        path = os.path.join(self.tmp, "s.json")
+        self.write(path, SETTINGS50)
+        self.assertEqual(self.one(["claude", "--settings", path])["autocompact_pct"], 50)
+
+    def test_interactive_never_from_table(self):
+        x = self.one(["claude"], tiers=[["worker-*", 20, 35, 50]])
+        self.assertEqual((x["autocompact_pct"], x["thresholds_from"], x["warn"]), (None, "process", False))
+
+    def test_background_without_pid_from_table(self):
+        self.transcript("b1", [ans(S0 + 3600, "claude-sonnet-5", 120000)])
+        self.agents([{"name": "worker-2", "sessionId": "b1", "kind": "background"}])
+        self.config({"context": {"tiers": [["worker-*", 20, 35, 50]]}})
+        x = self.rows("--all")["worker-2"]
+        self.assertEqual((x["autocompact_pct"], x["tiers"], x["thresholds_from"]), (50, "20 35", "table"))
+        tx = self.run_stats("--all")
+        self.assertRegex(tx, r"worker-2 +50~ .*\(ended\)")
+
+    def test_window_200k_for_sonnet_under_200k(self):
+        x = self.one(["claude", "--settings", SETTINGS50],
+                     records=[ans(S0, "claude-sonnet-5", 150000), ans(S0 + 60, "claude-sonnet-5", 160000)])
+        # 200k window: E = 180000, threshold = min(90000, 167000) = 90000
+        self.assertEqual((x["window"], x["pct"], x["threshold_tokens"], x["warn"]), (200000, 80, 90000, True))
+
+    def test_threshold_capped_by_e_minus_13000(self):
+        x = self.one(["claude", "--settings", '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"99"}}'])
+        self.assertEqual(x["threshold_tokens"], 980000 - 13000)
+
+    def test_under_threshold_no_warn(self):
+        x = self.one(["claude", "--settings", SETTINGS50],
+                     records=[ans(S0, "claude-opus-5", 480000), ans(S0 + 60, "claude-opus-5", 489999),
+                              ans(S0 + 90, "claude-opus-5", 495000)])
+        self.assertFalse(x["warn"])
+
+    def test_no_bridge_no_mode_column(self):
+        x = self.one(["claude"])
+        self.assertNotIn("mode", x)
+        self.assertNotIn("mode", self.run_stats().splitlines()[0])
+
+    def test_bad_args(self):
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            self.assertEqual(stats.main(["--bogus"]), 2)
+            self.assertEqual(stats.main(["--since", "27.11.2026"]), 2)
+
+    def test_default_since_is_local_midnight_of_now(self):
+        self.transcript("a1", [cb(S0 - 3600, "auto"), cb(S0 + 3600, "manual"), ans(S0 + 7200, "claude-opus-5", 1000)])
+        self.proc(201, 1, ["claude"])
+        self.agents([{"name": "w", "sessionId": "a1", "pid": 201}])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            stats.main(["--json"])
+        x = json.loads(out.getvalue())[0]
+        self.assertEqual((x["compacts_today"], x["compacts_total"]), ({"auto": 0, "manual": 1}, {"auto": 1, "manual": 1}))
+
+
+if __name__ == "__main__":
+    unittest.main()

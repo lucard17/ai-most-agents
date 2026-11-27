@@ -1,0 +1,11 @@
+# Example user timer: runs aisess-idle.service every 5 minutes. Not installed by anything.
+[Unit]
+Description=aisess idle every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

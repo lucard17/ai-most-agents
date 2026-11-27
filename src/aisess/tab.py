@@ -1,0 +1,409 @@
+"""Named sessions in a multiplexer tab or in the background (tab spec): `aisess tab open|bg|attach|ls`.
+
+  aisess tab open <role> [--new | --resume <uuid>] [--name <name>] [--session <s>] [--no-verify] [-- <claude args>…]
+  aisess tab open <name> --cwd <dir> …        a session without a role: `claude -n <name>` in that directory
+  aisess tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]
+                                              background (`claude --bg`); with --resume the prompt defaults to /wake-up
+                                              and the home pin moves to the new session id
+  aisess tab attach <name> [--session <s>]    a background session in a new tab named after it (`claude attach <name>`)
+  aisess tab ls                               tabs of the configured multiplexer sessions: live, pid, status
+
+The tab command runs through `bash -ic`, so the user's shell wrappers around `claude` apply. Without --resume and
+--new, `open` resumes the most recent transcript named <name> in the project of the session's directory.
+Codes: 0 started; 1 refused (already live, did not appear, multiplexer failure); 2 usage.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import glob
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from typing import List, Optional
+
+from . import claude, config, home, state, terminal, tiers
+
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+MODEL = re.compile(r"^[a-z0-9][a-z0-9.\[\]-]*$")
+
+
+class Fail(Exception):
+    def __init__(self, msg: str, code: int = 1):
+        super().__init__(msg)
+        self.code = code
+
+
+def _log(msg: str) -> None:
+    state.log("tab", msg)
+
+
+# roles ---------------------------------------------------------------------------------------------------------------
+
+def role_file(cfg: dict, role: str) -> Optional[str]:
+    if not role or "/" in role:
+        return None
+    for d in cfg["tab"].get("agent_dirs") or []:
+        path = os.path.join(config.expand(d, cfg["_root"]), role + ".md")
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def role_workdir(cfg: dict, role: str) -> str:
+    """`workdir:` of the role's frontmatter (`~`, `{project}`, relative to the project root); default the project root."""
+    path = role_file(cfg, role)
+    wd = ""
+    if path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            lines = []
+        if lines and lines[0].strip() == "---":
+            for line in lines[1:]:
+                if line.strip() == "---":
+                    break
+                m = re.match(r"^workdir:\s*(.*?)\s*$", line)
+                if m:
+                    wd = m.group(1).strip("\"'")
+                    break
+    return config.expand(wd, cfg["_root"]) if wd else cfg["_root"]
+
+
+# sessions and transcripts --------------------------------------------------------------------------------------------
+
+def project_dir(wd: str) -> str:
+    """Claude Code keeps the transcripts of a directory in projects/<path with / and . as ->."""
+    return os.path.join(claude.projects_dir(), re.sub(r"[/.]", "-", os.path.abspath(wd)))
+
+
+def _title(path: str) -> str:
+    title = ""
+    for rec in claude._lines(path):
+        if rec.get("type") == "custom-title" and rec.get("customTitle"):
+            title = rec["customTitle"]
+    return title
+
+
+def last_session(name: str, wd: str) -> str:
+    """Full id of the most recent transcript in the project of `wd` whose session name is `name` ("" — none).
+    `claude --resume <id>` only finds sessions of the current directory's project."""
+    files = glob.glob(os.path.join(project_dir(wd), "*.jsonl"))
+    files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    for path in files:
+        sid = os.path.basename(path)[:-len(".jsonl")]
+        if claude.UUID.match(sid) and _title(path) == name:
+            return sid
+    return ""
+
+
+def mux_session(cfg: dict, name: str, role: str = "", explicit: str = "") -> str:
+    """--session, else the first `tab.sessions` rule matching the name, then the role, else `tab.default_session`."""
+    if explicit:
+        return explicit
+    rules = [r for r in cfg["tab"].get("sessions") or [] if isinstance(r, (list, tuple)) and len(r) >= 2]
+    for n in (name, role):
+        if not n:
+            continue
+        for pat, sess in ((str(r[0]), str(r[1])) for r in rules):
+            if sess and fnmatch.fnmatchcase(n, pat):
+                return sess
+    return cfg["tab"].get("default_session") or "agents"
+
+
+def pick_adapter(cfg: dict):
+    name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""))
+    if not name:
+        for cand in ("zellij", "tmux"):
+            if shutil.which(terminal.get(cand, cfg).bin):
+                name = cand
+                break
+    if not name:
+        raise Fail("no terminal multiplexer (zellij or tmux) — run the session in the background: aisess tab bg …", 2)
+    return terminal.get(name, cfg)
+
+
+def _live(name: str) -> Optional[dict]:
+    rows = claude.by_name(name)
+    return rows[0] if rows else None
+
+
+def refuse_live(name: str) -> None:
+    row = _live(name)
+    if row:
+        raise Fail("%s is already live (pid %s) — a second copy under one name would answer twice; stop the first one "
+                   "or switch to its tab" % (name, row.get("pid") or row.get("id") or "?"))
+
+
+def verify(cfg: dict, name: str) -> dict:
+    timeout = float(cfg["tab"].get("verify_timeout") or 40)
+    end = time.time() + timeout
+    while True:
+        row = _live(name)
+        if row:
+            print("ok: %s — pid %s" % (name, row.get("pid") or "?"))
+            return row
+        if time.time() >= end:
+            raise Fail("%s did not appear in claude agents within %d s — look at the tab (folder trust prompt? launch "
+                       "error?)" % (name, timeout))
+        time.sleep(min(1.0, timeout))
+
+
+def _check_name(name: str) -> None:
+    if not NAME.match(name or ""):
+        raise Fail("name %r: lowercase latin letters, digits and dashes, starting with a letter or digit" % name, 2)
+
+
+def _check_uuid(sid: str) -> None:
+    if not claude.UUID.match(sid or ""):
+        raise Fail("--resume takes a full session id (uuid) only — a short id is not found by claude --resume", 2)
+
+
+def _need(argv: List[str], i: int, flag: str) -> str:
+    if i + 1 >= len(argv) or not argv[i + 1]:
+        raise Fail("%s needs a value" % flag, 2)
+    return argv[i + 1]
+
+
+# open ----------------------------------------------------------------------------------------------------------------
+
+def launch_args(cfg: dict, role: str, name: str) -> List[str]:
+    return [str(a).replace("{role}", role).replace("{name}", name) for a in cfg["tab"].get("launch") or []]
+
+
+def cmd_open(argv: List[str]) -> int:
+    cfg = config.load()
+    first = name = sid = sess = cwd = ""
+    mode, verify_on, extra = "auto", True, []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--new":
+            mode = "new"
+        elif a == "--resume":
+            mode, sid = "resume", _need(argv, i, a)
+            i += 1
+        elif a == "--name":
+            name = _need(argv, i, a)
+            i += 1
+        elif a == "--session":
+            sess = _need(argv, i, a)
+            i += 1
+        elif a == "--cwd":
+            cwd = _need(argv, i, a)
+            i += 1
+        elif a == "--no-verify":
+            verify_on = False
+        elif a == "--":
+            extra = argv[i + 1:]
+            break
+        elif a.startswith("-"):
+            raise Fail("unknown flag %s" % a, 2)
+        elif not first:
+            first = a
+        else:
+            raise Fail("extra argument %s" % a, 2)
+        i += 1
+    if not first:
+        raise Fail("usage: aisess tab open <role> [--new | --resume <uuid>] [--name <name>] [-- <claude args>]", 2)
+    if cwd:
+        if name:
+            raise Fail("--name is for a copy of a role; a session without a role is named by the first argument", 2)
+        wd = os.path.abspath(os.path.expanduser(cwd))
+        if not os.path.isdir(wd):
+            raise Fail("no directory %s" % cwd, 2)
+        role, name = "", first
+    else:
+        role = first
+        if not role_file(cfg, role):
+            raise Fail("no role %r (%s); a session without a role: --cwd <dir>" % (
+                role, ", ".join(cfg["tab"].get("agent_dirs") or [])), 2)
+        wd = role_workdir(cfg, role)
+        name = name or role
+    _check_name(name)
+    if mode == "resume":
+        _check_uuid(sid)
+    adapter = pick_adapter(cfg)
+    target = mux_session(cfg, name, role, sess)
+    refuse_live(name)
+    if mode == "auto":
+        sid = last_session(name, wd)
+    args = launch_args(cfg, role, name) if role else ["claude", "-n", name]
+    args += tiers.settings_args(cfg, name) + (["--resume", sid] if sid else []) + list(extra)
+    # the tab stays after the session ends: what it ended with is visible
+    command = "cd %s && %s; exec bash" % (shlex.quote(wd), " ".join(shlex.quote(a) for a in args))
+    err = adapter.open_tab(target, name, wd, command)
+    if err:
+        raise Fail(err)
+    _log("open %s in %s:%s, %s" % (name, adapter.NAME, target, "--resume " + sid if sid else "--new"))
+    print("tab %s (%s:%s), %s" % (name, adapter.NAME, target, "--resume " + sid if sid else "--new"))
+    if verify_on:
+        verify(cfg, name)
+    return 0
+
+
+# attach --------------------------------------------------------------------------------------------------------------
+
+def cmd_attach(argv: List[str]) -> int:
+    cfg = config.load()
+    name = sess = ""
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--session":
+            sess = _need(argv, i, a)
+            i += 1
+        elif a.startswith("-"):
+            raise Fail("unknown flag %s" % a, 2)
+        elif not name:
+            name = a
+        else:
+            raise Fail("extra argument %s" % a, 2)
+        i += 1
+    if not name:
+        raise Fail("usage: aisess tab attach <name of a background session>", 2)
+    row = _live(name)
+    if not row:
+        raise Fail("no live session %r — start it: aisess tab bg <role> --name %s [--resume <uuid>]" % (name, name))
+    if row.get("kind") != "background":
+        raise Fail("%r is not a background session (it has its own tab) — attach is not needed" % name)
+    adapter = pick_adapter(cfg)
+    target = mux_session(cfg, name, "", sess)
+    err = adapter.ensure(target)
+    if err:
+        raise Fail(err)
+    if any(terminal.tab_names(t, name) for t in adapter.tabs(target)):
+        raise Fail("tab %r already exists in %s:%s — switch to it; close it and repeat if it holds another session"
+                   % (name, adapter.NAME, target))
+    wd = row.get("cwd") or ""
+    if not os.path.isdir(wd):
+        wd = cfg["_root"]
+    err = adapter.open_tab(target, name, wd, "claude attach %s; exec bash" % shlex.quote(name))
+    if err:
+        raise Fail(err)
+    print("tab %s (%s:%s): claude attach %s" % (name, adapter.NAME, target, name))
+    return 0
+
+
+# bg ------------------------------------------------------------------------------------------------------------------
+
+def _root_of(wd: str) -> str:
+    """Project root of a directory (its git top level), ignoring $CLAUDE_PROJECT_DIR of the caller."""
+    try:
+        top = subprocess.run(["git", "-C", wd, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                             timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        top = ""
+    return top or wd
+
+
+def cmd_bg(argv: List[str]) -> int:
+    cfg = config.load()
+    role = name = prompt = resume = model = ""
+    verify_on = True
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--name", "--resume", "--model"):
+            v = _need(argv, i, a)
+            if a == "--name":
+                name = v
+            elif a == "--resume":
+                resume = v
+            else:
+                model = v
+            i += 1
+        elif a == "--no-verify":
+            verify_on = False
+        elif a.startswith("-"):
+            raise Fail("unknown flag %s" % a, 2)
+        elif not role:
+            role = a
+        elif not prompt:
+            prompt = a
+        else:
+            raise Fail("extra argument %s" % a, 2)
+        i += 1
+    if resume and not prompt:
+        prompt = "/wake-up"
+    # --resume with only a name (a restore knows name and id): the role is the name, or the name without "-<N>"
+    if resume and not role and name:
+        role = name if role_file(cfg, name) else re.sub(r"-[0-9]+$", "", name)
+    if not role or not prompt:
+        raise Fail('usage: aisess tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] "<prompt>"', 2)
+    if resume:
+        _check_uuid(resume)
+    if not role_file(cfg, role):
+        raise Fail("no role %r" % role, 2)
+    name = name or role
+    _check_name(name)
+    if model and not MODEL.match(model):
+        raise Fail("model %r: lowercase latin letters, digits, dots and dashes" % model, 2)
+    refuse_live(name)
+    wd = role_workdir(cfg, role)
+    args = ["--bg"] + list(cfg["tab"].get("bg_args") or []) + ["--agent", role, "-n", name] + \
+        tiers.settings_args(cfg, name) + (["--resume", resume] if resume else []) + \
+        (["--model", model] if model else []) + [prompt]
+    try:
+        p = claude.run(args, timeout=60, cwd=wd)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Fail("claude --bg failed: %s" % e)
+    if p.returncode != 0:
+        raise Fail("claude --bg failed (code %d): %s" % (p.returncode, (p.stderr or p.stdout or "").strip()[:300]))
+    _log("bg %s (role %s)%s" % (name, role, " --resume " + resume if resume else ""))
+    print("background %s (role %s)%s" % (name, role, ", --resume " + resume if resume else ""))
+    if resume:
+        # a resumed background session gets a NEW id (a copy of the history) — the home pin follows it
+        new = home.wait_sid_by_name(name, int(os.environ.get("AISESS_SPAWN_TRIES") or 20),
+                                    float(cfg["compact"].get("poll") or 3))
+        if not new:
+            _log("bg %s: no session with this name after --resume %s" % (name, resume))
+            raise Fail("after --resume there is no session %r — the home pin was not moved" % name)
+        moved = home.rebind(config.load(_root_of(wd)), resume, new)
+        _log("bg %s: id %s → %s%s" % (name, resume, new, ", pin: " + moved if moved else ""))
+        print("%s: id %s → %s%s" % (name, resume, new, ", pin: " + moved if moved else ""))
+        return 0
+    if verify_on:
+        verify(cfg, name)
+    return 0
+
+
+# ls ------------------------------------------------------------------------------------------------------------------
+
+def cmd_ls(argv: List[str]) -> int:
+    cfg = config.load()
+    adapter = pick_adapter(cfg)
+    rows = claude.agents()
+    sessions = [cfg["tab"].get("default_session") or "agents"]
+    for r in cfg["tab"].get("sessions") or []:
+        if isinstance(r, (list, tuple)) and len(r) >= 2 and str(r[1]) not in sessions:
+            sessions.append(str(r[1]))
+    live_mux = adapter.live_sessions()
+    print("%-26s %-16s %-5s %-8s %s" % ("tab", "session", "live", "pid", "status"))
+    for sess in sessions:
+        if sess not in live_mux:
+            continue
+        for t in adapter.tabs(sess):
+            n = t.split(" ", 1)[-1]
+            hit = claude.by_name(n, rows) or claude.by_name(t, rows)
+            r = hit[0] if hit else {}
+            print("%-26s %-16s %-5s %-8s %s" % (t, "%s:%s" % (adapter.NAME, sess), "yes" if hit else "no",
+                                                r.get("pid") or "-", r.get("status") or "-"))
+    return 0
+
+
+def main(argv: list) -> int:
+    cmds = {"open": cmd_open, "bg": cmd_bg, "attach": cmd_attach, "ls": cmd_ls}
+    if not argv or argv[0] not in cmds:
+        print(__doc__.strip(), file=sys.stderr if argv else sys.stdout)
+        return 2
+    try:
+        return cmds[argv[0]](argv[1:])
+    except Fail as e:
+        print("aisess tab: %s" % e, file=sys.stderr)
+        return e.code

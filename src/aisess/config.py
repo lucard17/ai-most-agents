@@ -52,6 +52,7 @@ DEFAULTS = {
     },
     "restart": {
         "exit_timeout": 30,
+        "up_timeout": 90,
         "watch": [],
     },
     "context": {

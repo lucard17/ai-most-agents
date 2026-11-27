@@ -38,7 +38,7 @@ a one-line hint how to pin one. The hook MUST finish silently (exit 0) on any er
 
 #### Scenario: resumed session with a pin
 - **WHEN** a session with a pinned home starts (new, resumed or after compaction)
-- **THEN** its context gets "Work home: <path> (context.md updated N min ago)"
+- **THEN** its context gets "Work home: <path> (context.md: updated N min ago)"
 NEW
 
 ### Requirement: A new session id keeps the home

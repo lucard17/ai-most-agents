@@ -1,0 +1,321 @@
+"""Restart sessions one by one, gently (restart spec): the SAME session with its conversation (`--resume`), only while
+idle, and only after it was asked.
+
+  aisess restart ls                     live sessions: name, kind, status, last answer, watched child processes
+  aisess restart ask <name>             ask an idle session whether it may be restarted now (busy / waiting — code 1)
+  aisess restart answer yes|no "<why>"  the asked session answers (its name from CLAUDE_CODE_SESSION_ID)
+  aisess restart run <name> [--force]   restart: idle checked again; a stored "no" refuses unless --force
+    background  — stopped and resumed with /wake-up; the pin follows the new id;
+    interactive — /exit typed into the empty input of its pane, the process exit awaited (restart.exit_timeout), then
+                  the return command typed: `cd <cwd> && claude <launch args> [--settings <tiers>] --resume <id>`.
+Exit codes: 0 done; 1 refused (busy, no pane, did not exit / come back); 2 usage.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import sys
+import time
+from typing import Optional, Tuple
+
+from . import claude, compact, config, deliver, home, procs, state, terminal, tiers
+
+C = "restart"
+DIALOG = "Exit and stop tasks"
+# flags of `claude` that take a value: the value is kept with the flag (it is not the trailing prompt)
+TAKES = {"-n", "--name", "--agent", "--model", "--permission-mode", "--add-dir", "--mcp-config",
+         "--append-system-prompt", "--system-prompt", "--fallback-model", "--allowedTools", "--disallowedTools",
+         "--setting-sources"}
+# dropped with their value: a new id is given by --resume below, thresholds are fresh from tiers
+DROP_VALUE = {"--resume", "-r", "--session-id", "--settings"}
+DROP_FLAG = {"--continue", "-c"}
+SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh"}
+
+
+def _log(msg: str) -> None:
+    state.log(C, msg)
+
+
+def _fail(msg: str, code: int = 1) -> int:
+    print("aisess restart: " + msg, file=sys.stderr)
+    return code
+
+
+# answers: {name: {"answer": "yes"|"no", "why": str, "at": ts} | {"asked": ts}}
+def _answers_path() -> str:
+    return os.path.join(state.state_dir(C), "answers.json")
+
+
+def _answers() -> dict:
+    try:
+        with open(_answers_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _store(name: str, rec: dict) -> None:
+    data = _answers()
+    data[name] = rec
+    path = _answers_path()
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(path + ".tmp", path)
+
+
+def _answer_text(rec: Optional[dict]) -> str:
+    if not rec:
+        return "—"
+    if rec.get("answer"):
+        return "%s: %s (%s)" % (rec["answer"], rec.get("why") or "", time.strftime("%m-%d %H:%M",
+                                                                                   time.localtime(rec.get("at") or 0)))
+    if rec.get("asked"):
+        return "asked %s" % time.strftime("%m-%d %H:%M", time.localtime(rec["asked"]))
+    return "—"
+
+
+def _row(name: str) -> Tuple[Optional[dict], str]:
+    rows = claude.by_name(name)
+    if not rows:
+        return None, "no live session %r" % name
+    if len(rows) > 1:
+        return None, "several live sessions are named %r — close the duplicate first" % name
+    return rows[0], ""
+
+
+def _watched(pid, patterns: list, kids: dict) -> list:
+    if not pid or not patterns:
+        return []
+    cmds = [" ".join(procs.cmdline(c)) for c in procs.descendants(int(pid), kids)]
+    return [p for p in patterns if any(p in c for c in cmds)]
+
+
+def ls() -> int:
+    cfg = config.load()
+    patterns = [str(p) for p in cfg[C].get("watch") or []]
+    rows = claude.live()
+    answers = _answers()
+    kids = procs.children_map() if patterns else {}
+    table = [("NAME", "KIND", "STATUS", "ANSWER", "WATCH")]
+    hits = {p: 0 for p in patterns}
+    for r in rows:
+        w = _watched(r.get("pid"), patterns, kids)
+        for p in w:
+            hits[p] += 1
+        table.append((r.get("name") or "?", r.get("kind") or "?", str(r.get("status")),
+                      _answer_text(answers.get(r.get("name") or "")), ",".join(w) or "—"))
+    widths = [max(len(t[i]) for t in table) for i in range(5)]
+    for t in table:
+        print("  ".join(c.ljust(widths[i]) for i, c in enumerate(t)).rstrip())
+    for p in patterns:
+        print("with %s: %d of %d" % (p, hits[p], len(rows)))
+    return 0
+
+
+QUESTION = ("aisess restart → %s: planned restart (to pick up new hooks, settings and plugins; the conversation stays). "
+            "May I restart you now? Do you need /self-compact first? Answer with "
+            "`aisess restart answer yes|no \"<why>\"`.")
+
+
+def ask(name: str) -> int:
+    cfg = config.load()
+    row, err = _row(name)
+    if not row:
+        return _fail(err)
+    if not claude.is_idle(row):
+        return _fail("%r is %s now — ask while it is idle" % (name, row.get("status")))
+    how = deliver.deliver(cfg, row, QUESTION % name, lambda m: _log("ask %s: %s" % (name, m)), sender="aisess-restart")
+    if not how:
+        return _fail("the question did not reach %r" % name)
+    _store(name, {"asked": state.now()})
+    _log("ask %s: delivered (%s)" % (name, how))
+    print("aisess restart: the question is with %r (%s); its answer: aisess restart ls" % (name, how))
+    return 0
+
+
+def answer(argv: list) -> int:
+    if not argv or argv[0] not in ("yes", "no"):
+        return _fail('usage: answer yes|no "<why>"', 2)
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        return _fail("no CLAUDE_CODE_SESSION_ID — answer from the asked session itself", 2)
+    name = claude.session_title(sid) or ((claude.by_sid(sid) or {}).get("name") or "")
+    if not name:
+        return _fail("this session has no name — nothing to answer for")
+    why = " ".join(" ".join(argv[1:]).split())
+    _store(name, {"answer": argv[0], "why": why, "at": state.now(), "sid": sid})
+    _log("answer %s: %s: %s" % (name, argv[0], why))
+    print("aisess restart: answer stored for %r: %s%s" % (name, argv[0], ": " + why if why else ""))
+    return 0
+
+
+def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
+    """The launch of `pid` again: `claude` (not the binary path — the shell's own wrapper applies) + its arguments
+    without resume/continue/session-id/settings and the prompt, + fresh tiers, + `--resume <sid>`."""
+    args = procs.cmdline(pid)[1:]
+    out = ["claude"]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a in DROP_VALUE:
+            i += 1
+            continue
+        if a in DROP_FLAG or any(a.startswith(d + "=") for d in DROP_VALUE):
+            continue
+        if a in TAKES:
+            out.append(a)
+            if i < len(args):
+                out.append(args[i])
+                i += 1
+            continue
+        if a.startswith("-"):
+            out.append(a)
+        # a positional is the launch prompt: not repeated
+    return out + tiers.settings_args(cfg, name) + ["--resume", sid]
+
+
+def _shell_stays(pid: int) -> bool:
+    """After /exit the pane must keep a shell to type the return command into."""
+    pp = procs.parent(pid)
+    argv = procs.cmdline(pp) if pp else []
+    if not argv:
+        return False
+    if len(argv) == 1 and os.path.basename(argv[0]).lstrip("-") in SHELLS:
+        return True
+    joined = " ".join(argv)
+    return any("exec " + s in joined for s in SHELLS)
+
+
+def _wait_idle(name: str, seconds: float, poll: float) -> str:
+    end = time.time() + seconds
+    while True:
+        rows = claude.by_name(name)
+        if len(rows) == 1 and claude.is_idle(rows[0]) and rows[0].get("sessionId"):
+            return rows[0]["sessionId"]
+        if time.time() >= end:
+            return ""
+        time.sleep(poll)
+
+
+def _stopped_tasks(screen: str) -> str:
+    lines, on = [], False
+    for l in screen.splitlines():
+        if "will stop when you exit" in l:
+            on = True
+            continue
+        if DIALOG in l:
+            break
+        if on and l.strip():
+            lines.append(l.strip())
+    return "; ".join(lines[:5]) or "the session's tasks"
+
+
+ALARMS = ("aisess restart → %s: restart done, the conversation is the same. On exit these session tasks were stopped: "
+          "%s — check your scheduled tasks: durable ones survive a restart, set up again only the missing ones.")
+
+
+def run(name: str, force: bool) -> int:
+    cfg = config.load()
+    row, err = _row(name)
+    if not row:
+        return _fail(err)
+    st = row.get("status")
+    kind = row.get("kind")
+    # "waiting" only on the exit dialog of an earlier /exit (checked on screen below)
+    if not claude.is_idle(row) and not (kind != "background" and st == "waiting"):
+        return _fail("%r is %s now — a restart would cut its turn; later" % (name, st))
+    rec = _answers().get(name) or {}
+    if rec.get("answer") == "no" and not force:
+        return _fail("%r declined: %s — run with --force to restart anyway" % (name, rec.get("why") or "no reason"))
+    sid = row.get("sessionId") or ""
+    if not sid:
+        return _fail("%r has no sessionId — nothing to resume" % name)
+    log = lambda m: _log("run %s: %s" % (name, m))
+    if kind == "background":
+        new = compact.relaunch_bg(cfg, sid, row.get("cwd") or cfg["_root"], name, "/wake-up", log)
+        if not new:
+            return _fail("background %r was not resumed — see the log" % name)
+        log("background, stop → resume %s" % sid)
+        print("aisess restart: %r restarted (background, id %s → %s)" % (name, sid, new))
+        return 0
+    pid = row.get("pid")
+    if not pid:
+        return _fail("interactive %r has no pid" % name)
+    pid = int(pid)
+    addr = deliver.locate(cfg, row)
+    if not addr:
+        return _fail("the pane of %r is not found — close it and start it yourself: claude --resume %s" % (name, sid))
+    adapter = terminal.get(addr["adapter"], cfg)
+    screen = lambda: adapter.screen(addr["session"], addr["pane"]) or ""
+    dialog = False
+    if st == "waiting":
+        if DIALOG not in screen():
+            return _fail("%r is waiting for a human — not touching it" % name)
+        dialog = True
+    if not _shell_stays(pid):
+        return _fail("the pane of %r closes with the session (no shell stays after /exit) — restart it yourself: "
+                     "claude --resume %s" % (name, sid))
+    cwd = row.get("cwd") or ""
+    if not cwd:
+        try:
+            cwd = os.readlink(os.path.join(procs.root(), str(pid), "cwd"))
+        except OSError:
+            return _fail("the working directory of %r is unknown" % name)
+    back = "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in return_command(cfg, pid, sid, name)))
+    cc = cfg["compact"]
+    if not dialog:
+        if not terminal.input_free(adapter, addr, cc["busy_tries"], cc["busy_pause"], log):
+            return _fail("there is text in the input of %r — not typing" % name)
+        if not terminal.type_line(adapter, addr, "/exit"):
+            return _fail("%s did not type /exit" % addr["adapter"])
+    timeout = float(cfg[C].get("exit_timeout") or 30)
+    start = procs.start(pid)
+    end = time.time() + timeout
+    stopped = ""
+    while procs.alive(pid) and procs.start(pid) == start:
+        if not stopped:
+            sc = screen()
+            if DIALOG in sc:
+                stopped = _stopped_tasks(sc)
+                if not adapter.enter(addr["session"], addr["pane"]):
+                    return _fail("%s did not press Enter in the exit dialog" % addr["adapter"])
+                log("exit dialog — %r: %s" % (DIALOG, stopped))
+        if time.time() >= end:
+            return _fail("%r did not exit in %d s after /exit — the return command is not typed" % (name, timeout))
+        time.sleep(cc["poll"])
+    if not terminal.type_line(adapter, addr, back):
+        return _fail("%s did not type the return command: %s" % (addr["adapter"], back))
+    new = _wait_idle(name, float(cfg[C].get("up_timeout") or 90), cc["poll"])
+    if not new:
+        return _fail("after the return command %r is not idle — check pane %s in %s" % (name, addr["pane"],
+                                                                                       addr["session"]))
+    moved = home.rebind(cfg, sid, new)
+    log("interactive, /exit → %s; id %s → %s%s" % (back, sid, new, ", pin: " + moved if moved else ""))
+    if stopped:
+        nrow, _ = _row(name)
+        if not nrow or not deliver.deliver(cfg, nrow, ALARMS % (name, stopped), log, sender="aisess-restart"):
+            log("the reminder about stopped tasks did not reach the session")
+    print("aisess restart: %r restarted in pane %s (%s): id %s → %s%s" % (name, addr["pane"], addr["session"], sid, new,
+                                                                         ", pin: " + moved if moved else ""))
+    return 0
+
+
+def main(argv: list) -> int:
+    cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd == "ls":
+        return ls()
+    if cmd == "ask" and len(rest) == 1:
+        return ask(rest[0])
+    if cmd == "answer":
+        return answer(rest)
+    if cmd == "run" and rest:
+        force = "--force" in rest
+        names = [a for a in rest if a != "--force"]
+        if len(names) == 1:
+            return run(names[0], force)
+    print(__doc__)
+    return 2

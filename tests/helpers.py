@@ -157,7 +157,7 @@ class Isolated(unittest.TestCase):
                 "AISESS_ZELLIJ", "AISESS_TMUX", "AISESS_TEST_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
                 "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "AISESS_SYNC",
                 "AISESS_FORCE_BG", "AISESS_NOW", "AISESS_CONTEXT_TIERS", "AISESS_SPAWN_TRIES", "AISESS_CONTEXT_WINDOW",
-                "AISESS_TMUX_SOCKET", "XDG_RUNTIME_DIR")
+                "AISESS_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AISESS_AIMOST")
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="aisess-test-")
@@ -177,6 +177,7 @@ class Isolated(unittest.TestCase):
             "CLAUDE_PROJECT_DIR": self.project,
             "AISESS_SYNC": "1",
             "AISESS_SPAWN_TRIES": "1",
+            "AISESS_AIMOST": "-",  # no real bridge in tests; a test that needs one points this at a fake
         })
         for tool, body in (("claude", FAKE_CLAUDE), ("zellij", FAKE_ZELLIJ), ("tmux", FAKE_TMUX)):
             path = os.path.join(self.tmp, tool)

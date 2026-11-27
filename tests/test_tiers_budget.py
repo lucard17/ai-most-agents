@@ -1,0 +1,187 @@
+"""context spec — tiers and the budget hook; home spec — the session-start hook. Oracle: context-tiers.test.sh (1, 2, 4)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import time
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+from helpers import SID, Isolated
+
+from aisess import cli_tiers, hooks
+
+
+def run(fn, *a):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = fn(*a)
+    return rc, out.getvalue(), err.getvalue()
+
+
+def hook(name, stdin):
+    old = sys.stdin
+    sys.stdin = io.StringIO(stdin if isinstance(stdin, str) else json.dumps(stdin))
+    try:
+        return run(hooks.main, [name])
+    finally:
+        sys.stdin = old
+
+
+def context_of(out: str) -> str:
+    if not out.strip():
+        return ""
+    return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+
+
+class Tiers(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.config({"context": {"tiers": [["review-*", 20, 35, 50], ["review-desk", 10, 15, 30], ["exact", 5, 6, 7]]}})
+
+    def test_settings_listed(self):  # oracle 1
+        rc, out, _ = run(cli_tiers.main, ["settings", "review-42"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out), {"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50",
+                                                   "AISESS_CONTEXT_TIERS": "20 35 50"}})
+
+    def test_settings_not_listed_is_empty(self):  # oracle 1
+        self.assertEqual(run(cli_tiers.main, ["settings", "scout"]), (0, "", ""))
+        self.assertEqual(run(cli_tiers.main, ["get", "scout"]), (0, "", ""))
+        self.assertEqual(run(cli_tiers.main, ["settings", ""]), (0, "", ""))
+
+    def test_first_match_wins(self):
+        self.assertEqual(run(cli_tiers.main, ["get", "review-desk"])[1], "20 35 50\n")
+
+    def test_glob_and_exact(self):
+        self.assertEqual(run(cli_tiers.main, ["get", "exact"])[1], "5 6 7\n")
+        self.assertEqual(run(cli_tiers.main, ["get", "exactly"])[1], "")
+        self.assertEqual(run(cli_tiers.main, ["get", "my-review-1"])[1], "")
+
+    def test_ls(self):
+        self.assertEqual(run(cli_tiers.main, ["ls"])[1],
+                         "review-*\t20\t35\t50\nreview-desk\t10\t15\t30\nexact\t5\t6\t7\n")
+
+    def test_usage(self):
+        self.assertEqual(run(cli_tiers.main, ["bogus"])[0], 2)
+
+
+class Budget(Isolated):
+    def setUp(self):
+        super().setUp()
+        os.environ["AISESS_CONTEXT_TIERS"] = "20 35 50"
+
+    def answer(self, tokens, model="claude-opus-5"):
+        self.transcript(SID, [{"type": "assistant", "timestamp": "2026-11-27T10:00:00.000Z", "message": {
+            "model": model, "usage": {"input_tokens": 1, "cache_read_input_tokens": tokens - 1,
+                                      "cache_creation_input_tokens": 0}}}])
+
+    def fire(self, data=None):
+        rc, out, err = hook("budget", data or {"session_id": SID, "hook_event_name": "PostToolUse"})
+        self.assertEqual(rc, 0)
+        return context_of(out)
+
+    def test_require_crossing_once(self):  # spec scenario: 380k of 1M -> 38 %
+        self.answer(380000)
+        msg = self.fire()
+        self.assertIn("38 %", msg)
+        self.assertIn("run /self-compact now", msg)
+        self.answer(390000)
+        self.assertEqual(self.fire(), "")
+
+    def test_advice_once_then_require(self):
+        self.answer(250000)
+        msg = self.fire()
+        self.assertIn("25 %", msg)
+        self.assertIn("plan a /self-compact at the next step boundary", msg)
+        self.answer(260000)
+        self.assertEqual(self.fire(), "")
+        self.answer(360000)
+        self.assertIn("run /self-compact now", self.fire())
+        self.assertEqual(self.fire(), "")
+
+    def test_below_advice_is_silent_and_resets(self):
+        self.answer(100000)
+        self.assertEqual(self.fire(), "")
+        self.answer(250000)
+        self.assertIn("plan a /self-compact", self.fire())
+        self.answer(30000)  # after a compaction
+        self.assertEqual(self.fire(), "")
+        self.answer(250000)
+        self.assertIn("plan a /self-compact", self.fire())
+
+    def test_falling_from_require_to_advice_does_not_advise(self):
+        self.answer(380000)
+        self.fire()
+        self.answer(250000)
+        self.assertEqual(self.fire(), "")
+
+    def test_silent_without_thresholds(self):
+        os.environ.pop("AISESS_CONTEXT_TIERS")
+        self.answer(900000)
+        self.assertEqual(self.fire(), "")
+
+    def test_default_tiers_from_config(self):
+        os.environ.pop("AISESS_CONTEXT_TIERS")
+        self.config({"context": {"default_tiers": [10, 30]}})
+        self.answer(150000)
+        self.assertIn("plan a /self-compact", self.fire())
+
+    def test_window_1m_for_opus_200k_otherwise(self):
+        self.answer(60000, model="claude-opus-5")  # 6 % of 1M
+        self.assertEqual(self.fire(), "")
+        self.answer(60000, model="claude-sonnet-5")  # 30 % of 200k
+        self.assertIn("30 %", self.fire())
+
+    def test_transcript_path_from_hook_data(self):
+        path = os.path.join(self.tmp, "elsewhere.jsonl")
+        self.write(path, json.dumps({"type": "assistant", "timestamp": "2026-11-27T10:00:00.000Z", "message": {
+            "model": "claude-opus-5", "usage": {"input_tokens": 400000}}}) + "\n")
+        self.assertIn("40 %", self.fire({"session_id": SID, "transcript_path": path}))
+
+    def test_never_fails(self):
+        for stdin in ("", "not json", "[1, 2]", json.dumps({"session_id": SID, "transcript_path": "/nonexistent"}),
+                      json.dumps({"session_id": 5, "transcript_path": 7})):
+            rc, out, err = hook("budget", stdin)
+            self.assertEqual((rc, out, err), (0, "", ""), stdin)
+        os.environ["AISESS_CONTEXT_TIERS"] = "garbage"
+        self.config({"context": {"default_tiers": ["x", "y"]}})
+        self.answer(900000)
+        self.assertEqual(hook("budget", {"session_id": SID}), (0, "", ""))
+        self.transcript(SID, ["garbage line"])
+        self.write(os.path.join(self.tmp, "projects", "p", SID + ".jsonl"), "{{{\n")
+        self.assertEqual(hook("budget", {"session_id": SID}), (0, "", ""))
+
+
+class SessionStart(Isolated):
+    def test_pinned_home(self):
+        home = os.path.join(self.project, "work", "billing")
+        os.makedirs(home)
+        self.write(os.path.join(home, "context.md"), "x")
+        old = time.time() - 600
+        os.utime(os.path.join(home, "context.md"), (old, old))
+        self.write(os.path.join(self.project, ".claude", "sessions", "pins", SID), "work/billing\n")
+        rc, out, _ = hook("session-start", {"session_id": SID, "hook_event_name": "SessionStart"})
+        self.assertEqual(rc, 0)
+        msg = context_of(out)
+        self.assertIn("Work home: " + home, msg)
+        self.assertIn("updated 10 min ago", msg)
+
+    def test_pinned_home_without_context(self):
+        self.write(os.path.join(self.project, ".claude", "sessions", "pins", SID), "work/x\n")
+        self.assertIn("context.md: missing", context_of(hook("session-start", {"session_id": SID})[1]))
+
+    def test_no_pin_hint(self):
+        msg = context_of(hook("session-start", {"session_id": SID})[1])
+        self.assertIn("No work home pinned", msg)
+        self.assertIn("aisess home set", msg)
+
+    def test_no_session_id_silent(self):
+        self.assertEqual(hook("session-start", "garbage"), (0, "", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

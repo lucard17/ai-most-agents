@@ -15,7 +15,11 @@ from . import compact, procs, terminal
 
 
 def aimost() -> str:
-    return os.environ.get("AISESS_AIMOST") or shutil.which("aimost") or ""
+    """Path of the ai-most CLI, or "" — `AISESS_AIMOST=-` means "no bridge" (tests, or to opt out)."""
+    v = os.environ.get("AISESS_AIMOST")
+    if v == "-":
+        return ""
+    return v or shutil.which("aimost") or ""
 
 
 def locate(cfg: dict, row: dict) -> Optional[dict]:

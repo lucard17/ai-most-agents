@@ -1,0 +1,409 @@
+"""idle spec. Oracle: agents-compact.test.sh (fake claude, inbox, zellij, /proc and transcripts)."""
+
+from __future__ import annotations
+
+import datetime
+import io
+import json
+import os
+import sys
+import textwrap
+import time
+from contextlib import redirect_stderr, redirect_stdout
+
+from helpers import SCREEN_BUSY, SCREEN_EMPTY, Isolated
+
+from aisess import idle
+
+NOW = 2000000000
+FAKE_AIMOST = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, os, sys
+    T = os.environ["AISESS_TEST_DIR"]
+    with open(os.path.join(T, "calls"), "a") as f:
+        f.write(json.dumps(["aimost"] + sys.argv[1:]) + "\\n")
+    w = os.path.join(T, "world.json")
+    sys.exit(json.load(open(w)).get("aimost_rc", 0) if os.path.exists(w) else 0)
+''')
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = idle.main(list(argv))
+    return rc, out.getvalue(), err.getvalue()
+
+
+def sid(n: int) -> str:
+    return "%08x-0000-0000-0000-%012x" % (0xa0000000 + n, n)
+
+
+class Base(Isolated):
+    def setUp(self):
+        super().setUp()
+        # hermetic: no real `aimost` from the user's PATH
+        self._path = os.environ.get("PATH")
+        os.environ["PATH"] = os.pathsep.join([os.path.dirname(sys.executable), "/usr/bin", "/bin"])
+        os.environ.pop("AISESS_AIMOST", None)
+        os.environ["AISESS_NOW"] = str(NOW)
+        self.roles = os.path.join(self.tmp, "roles")
+        os.makedirs(self.roles)
+        self.config({"tab": {"agent_dirs": [self.roles]}}, user=True)
+        self.world["zellij"] = {"zs1": {"panes": [{"id": 5, "title": "fz", "tab_name": "fz"}],
+                                        "screens": {"5": SCREEN_EMPTY}}}
+        self.save_world()
+
+    def tearDown(self):
+        if self._path is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = self._path
+        os.environ.pop("AISESS_AIMOST", None)
+        super().tearDown()
+
+    # fixtures
+    def tr(self, s: str, tokens: int, ago: int, kind: str = "1h", model: str = "claude-sonnet-5"):
+        at = datetime.datetime.fromtimestamp(NOW - ago, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        key = "ephemeral_5m_input_tokens" if kind == "5m" else "ephemeral_1h_input_tokens"
+        path = os.path.join(self.tmp, "projects", "p", s + ".jsonl")
+        with open(path, "w") as f:
+            f.write(json.dumps({"timestamp": at, "message": {"model": model, "usage": {
+                "input_tokens": 2, "cache_read_input_tokens": tokens - 12, "cache_creation_input_tokens": 10,
+                "cache_creation": {key: 10}}}}) + "\n")
+
+    def agents(self, *rows):
+        self.load_world()
+        self.world["agents"] = list(rows)
+        self.save_world()
+
+    @staticmethod
+    def i(name, status, s, pid=None):
+        r = {"kind": "interactive", "name": name, "status": status, "sessionId": s}
+        if pid:
+            r["pid"] = pid
+        return r
+
+    @staticmethod
+    def bg(name, status, st, s):
+        return {"kind": "background", "name": name, "status": status, "state": st, "sessionId": s, "id": s[:8]}
+
+    def with_aimost(self):
+        path = os.path.join(self.tmp, "aimost")
+        with open(path, "w") as f:
+            f.write(FAKE_AIMOST)
+        os.chmod(path, 0o755)
+        os.environ["AISESS_AIMOST"] = path
+
+    def pane_proc(self, pid=100, role="ops", name="fz"):
+        self.proc(pid, 1, ["claude", "--agent", role, "-n", name],
+                  {"ZELLIJ": "0", "ZELLIJ_PANE_ID": "5", "ZELLIJ_SESSION_NAME": "zs1"})
+
+    def role(self, name, mode):
+        self.write(os.path.join(self.roles, name + ".md"), "---\nname: %s\nidle-compact: %s\n---\nbody\n" % (name, mode))
+
+    def reset_calls(self):
+        p = os.path.join(self.tmp, "calls")
+        if os.path.exists(p):
+            os.unlink(p)
+
+    def acted(self) -> list:
+        """Calls that reach a session: inbox, typing, resume."""
+        out = []
+        for c in self.calls():
+            if c[0] == "aimost" or (c[0] == "zellij" and ("write-chars" in c or "write" in c)) or (
+                    c[0] == "claude" and "--resume" in c):
+                out.append(c)
+        return out
+
+    def typed(self, sess="zs1", pane="5"):
+        return self.load_world()["zellij"][sess].get("typed", {}).get(pane, [])
+
+    def done(self) -> dict:
+        p = os.path.join(self.tmp, "state", "idle", "done.json")
+        return json.loads(self.read(p)) if os.path.exists(p) else {}
+
+
+class Remind(Base):
+    def setUp(self):
+        super().setUp()
+        self.with_aimost()
+
+    def test_remind_by_default_then_once_per_answer(self):  # oracle 1
+        self.tr(sid(1), 150000, 3300)
+        self.agents(self.i("a1", "idle", sid(1)))
+        rc, out, _ = run("once")
+        self.assertEqual(rc, 0)
+        self.assertIn("a1: remind", out)
+        calls = self.acted()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][:4], ["aimost", "inbox", "put", "a1"])
+        text = calls[0][4]
+        exp = time.strftime("%H:%M", time.localtime(NOW + 300))
+        for part in ("context 75 %", "expires at " + exp, "/self-compact", "step boundary", "aisess idle set a1 off"):
+            self.assertIn(part, text)
+        self.assertIn("remind a1 via aimost", self.log("idle"))
+        # same answer again — silence
+        self.reset_calls()
+        run("once")
+        self.assertEqual(self.acted(), [])
+        # a new answer, again in the window — reminded again
+        self.tr(sid(1), 150000, 3290)
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+
+    def test_early_small_five_minute_expired_untouched(self):  # oracle 2; spec "early, small, expired"
+        cases = [(150000, 1800, "1h", "early"), (120000, 3300, "1h", "small"), (150000, 100, "5m", "5-minute cache"),
+                 (150000, 3700, "1h", "expired")]
+        for n, (tokens, ago, kind, why) in enumerate(cases, 2):
+            self.tr(sid(n), tokens, ago, kind)
+            self.agents(self.i("x%d" % n, "idle", sid(n)))
+            self.reset_calls()
+            run("once")
+            self.assertEqual(self.acted(), [], why)
+        self.assertEqual(self.log("idle"), "", "sessions outside the window are not logged")
+        self.assertEqual(self.done(), {})
+
+    def test_lead_boundary(self):
+        self.tr(sid(2), 150000, 3000)  # expires in exactly 600 s
+        self.agents(self.i("edge", "idle", sid(2)))
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+        self.tr(sid(3), 150000, 2999)  # 601 s
+        self.agents(self.i("early", "idle", sid(3)))
+        self.reset_calls()
+        run("once")
+        self.assertEqual(self.acted(), [])
+
+    def test_pct_boundary(self):
+        self.tr(sid(2), 140000, 3300)  # exactly 70 %
+        self.agents(self.i("p70", "idle", sid(2)))
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+        self.tr(sid(3), 139999, 3300)
+        self.agents(self.i("p69", "idle", sid(3)))
+        self.reset_calls()
+        run("once")
+        self.assertEqual(self.acted(), [])
+
+    def test_opus_window_is_1m(self):  # oracle 3
+        self.tr(sid(6), 300000, 3300, model="claude-opus-5")
+        self.agents(self.i("x6", "idle", sid(6)))
+        run("once")
+        self.assertEqual(self.acted(), [])
+        self.tr(sid(7), 750000, 3300, model="claude-opus-5")
+        self.agents(self.i("x7", "idle", sid(7)))
+        _, out, _ = run("once")
+        self.assertIn("x7: remind", out)
+
+    def test_over_200k_means_1m_window_and_override(self):
+        self.tr(sid(6), 300000, 3300)  # sonnet over 200k → 1M window → 30 %
+        self.agents(self.i("x6", "idle", sid(6)))
+        run("once")
+        self.assertEqual(self.acted(), [])
+        self.config({"idle": {"window": 400000}})
+        run("once")  # 75 % of 400k
+        self.assertEqual(len(self.acted()), 1)
+
+    def test_busy_logged_waiting_untouched(self):  # oracle 4
+        self.tr(sid(7), 150000, 3300)
+        self.agents(self.i("b7", "busy", sid(7)))
+        run("once")
+        self.assertEqual(self.acted(), [])
+        self.assertIn("skip b7: busy (busy)", self.log("idle"))
+        self.assertEqual(self.done(), {}, "busy is retried on the next pass")
+        self.agents(self.i("w7", "waiting", sid(7)))
+        run("once")
+        self.assertEqual(self.acted(), [])
+        self.agents(self.i("b7", "idle", sid(7)))
+        run("once")
+        self.assertEqual(len(self.acted()), 1, "busy earlier — reminded once idle")
+
+    def test_mark_off_and_role_default(self):  # oracle 5
+        self.tr(sid(8), 150000, 3300)
+        self.agents(self.i("o8", "idle", sid(8)))
+        self.assertEqual(run("set", "o8", "off")[0], 0)
+        run("once")
+        self.assertEqual(self.acted(), [])
+        self.role("quiet-role", "off")
+        self.proc(200, 1, ["claude", "--agent", "quiet-role", "-n", "rd"])
+        self.tr(sid(9), 150000, 3300)
+        self.agents(self.i("rd", "idle", sid(9), pid=200))
+        run("once")
+        self.assertEqual(self.acted(), [], "role idle-compact: off")
+        _, out, _ = run("ls")
+        self.assertRegex(out, r"(?m)^rd +off +\(role quiet-role\) +75 %")
+
+    def test_mark_beats_role(self):  # spec "mark beats role"; oracle 5
+        self.role("worker", "off")
+        self.tr(sid(9), 150000, 3300)
+        self.agents(self.i("worker", "idle", sid(9)))
+        run("once")
+        self.assertEqual(self.acted(), [])
+        run("set", "worker", "remind")
+        _, out, _ = run("ls")
+        self.assertRegex(out, r"(?m)^worker +remind +\(mark\)")
+        run("once")
+        self.assertEqual(self.acted()[0][:4], ["aimost", "inbox", "put", "worker"])
+        run("unset", "worker")
+        _, out, _ = run("ls")
+        self.assertRegex(out, r"(?m)^worker +off +\(role worker\)")
+
+    def test_role_by_session_name_and_copy_suffix(self):
+        self.role("reviewer", "off")
+        self.tr(sid(9), 150000, 3300)
+        self.agents(self.i("reviewer-2", "idle", sid(9)))
+        _, out, _ = run("ls")
+        self.assertRegex(out, r"(?m)^reviewer-2 +off +\(role reviewer\)")
+        run("once")
+        self.assertEqual(self.acted(), [])
+
+    def test_frontmatter_only(self):
+        self.write(os.path.join(self.roles, "worker.md"), "---\nname: worker\n---\nidle-compact: off\n")
+        self.tr(sid(9), 150000, 3300)
+        self.agents(self.i("worker", "idle", sid(9)))
+        _, out, _ = run("ls")
+        self.assertRegex(out, r"(?m)^worker +remind +\(default\)")
+
+    def test_marks_survive_runtime_dir_and_live_in_persistent_state(self):
+        rt = os.path.join(self.tmp, "runtime")
+        os.makedirs(rt)
+        os.environ.pop("AISESS_STATE_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = rt
+        old = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp, "xdgstate")
+        try:
+            run("set", "w", "force")
+            self.assertTrue(os.path.isfile(os.path.join(self.tmp, "xdgstate", "ai-most-sessions", "idle",
+                                                        "marks.json")))
+            self.assertFalse(os.path.exists(os.path.join(rt, "ai-most-sessions", "idle")))
+        finally:
+            if old is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = old
+
+    def test_background_force_is_remind(self):  # spec "force for a background session"; oracle 7
+        self.pane_proc(name="bg")  # even with a pane-like environment nothing is typed
+        self.world["zellij"]["zs1"]["panes"][0]["title"] = "bg"
+        self.save_world()
+        self.tr(sid(11), 150000, 3300)
+        self.agents(dict(self.bg("bg", "idle", "done", sid(11)), pid=100))
+        run("set", "bg", "force")
+        _, out, _ = run("once")
+        self.assertIn("bg: remind", out)
+        self.assertEqual(self.acted()[0][:4], ["aimost", "inbox", "put", "bg"])
+        self.assertEqual(self.typed(), [])
+
+    def test_background_working_untouched(self):  # oracle 7
+        self.tr(sid(12), 150000, 3300)
+        self.agents(self.bg("bw", "busy", "working", sid(12)))
+        run("once")
+        self.assertEqual(self.acted(), [])
+        self.assertIn("skip bw: background not done", self.log("idle"))
+
+    def test_usage(self):  # oracle 8
+        self.assertEqual(run("set", "x", "bad")[0], 2)
+        self.assertEqual(run("set", "x")[0], 2)
+        self.assertEqual(run("unset")[0], 2)
+        self.assertEqual(run("bogus")[0], 2)
+
+    def test_dry_run_writes_nothing(self):  # spec "dry run"; oracle 8
+        self.tr(sid(1), 150000, 3300)
+        self.tr(sid(7), 150000, 3300)
+        self.agents(self.i("a1", "idle", sid(1)), self.i("b7", "busy", sid(7)))
+        rc, out, _ = run("once", "--dry-run")
+        self.assertEqual(rc, 0)
+        self.assertIn("a1: remind (context 75 %", out)
+        self.assertEqual(self.acted(), [])
+        self.assertEqual(self.done(), {})
+        self.assertEqual(self.log("idle"), "")
+
+
+class NoBridge(Base):
+    def test_remind_typed_into_pane(self):  # spec "no bridge, zellij"
+        self.pane_proc()
+        self.tr(sid(10), 150000, 3300)
+        self.agents(self.i("fz", "idle", sid(10), pid=100))
+        _, out, _ = run("once")
+        self.assertIn("fz: remind", out)
+        t = self.typed()
+        self.assertEqual(t[-1], "<ENTER>")
+        text = "".join(x for x in t if x != "<ENTER>")
+        self.assertIn("/self-compact", text)
+        self.assertEqual(t.count("<ENTER>"), 1)
+        self.assertIn("remind fz via pane", self.log("idle"))
+
+    def test_bridge_failure_falls_back_to_pane(self):
+        self.with_aimost()
+        self.world["aimost_rc"] = 1
+        self.save_world()
+        self.pane_proc()
+        self.tr(sid(10), 150000, 3300)
+        self.agents(self.i("fz", "idle", sid(10), pid=100))
+        run("once")
+        self.assertIn("remind fz via pane", self.log("idle"))
+
+    def test_nowhere_logged_not_retried(self):
+        self.tr(sid(1), 150000, 3300)
+        self.agents(self.i("a1", "idle", sid(1)))  # no pid → no pane, no bridge
+        run("once")
+        self.assertIn("remind a1: nowhere to deliver", self.log("idle"))
+        n = len(self.log("idle").splitlines())
+        run("once")
+        self.assertEqual(len(self.log("idle").splitlines()), n, "not retried for this answer")
+
+    def test_background_remind_via_resume(self):
+        self.tr(sid(11), 150000, 3300)
+        self.agents(self.bg("bg", "idle", "done", sid(11)))
+        run("once")
+        res = [c for c in self.calls("claude") if "--resume" in c]
+        self.assertEqual(len(res), 1, self.calls("claude"))
+        self.assertEqual(res[0][res[0].index("--resume") + 1], sid(11))
+        self.assertIn("/self-compact", res[0][-1])
+        self.assertIn("remind bg via resume", self.log("idle"))
+
+    def test_force_types_compact_then_wake_up(self):  # oracle 6
+        self.pane_proc()
+        self.tr(sid(10), 150000, 3300)
+        self.agents(self.i("fz", "idle", sid(10), pid=100))
+        run("set", "fz", "force")
+        _, out, _ = run("once")
+        self.assertIn("fz: force", out)
+        t = self.typed()
+        lines = "".join(t).split("<ENTER>")
+        self.assertTrue(lines[0].startswith("/compact Idle compaction"), lines)
+        self.assertEqual(lines[1], "/wake-up")
+        self.assertIn("force fz: /compact typed", self.log("idle"))
+
+    def test_force_busy_input_falls_back_to_remind(self):
+        self.with_aimost()
+        self.world["zellij"]["zs1"]["screens"]["5"] = SCREEN_BUSY
+        self.save_world()
+        self.pane_proc()
+        self.tr(sid(10), 150000, 3300)
+        self.agents(self.i("fz", "idle", sid(10), pid=100))
+        run("set", "fz", "force")
+        _, out, _ = run("once")
+        self.assertIn("fz: remind", out)
+        self.assertEqual(self.typed(), [])
+        self.assertEqual(self.acted()[0][:4], ["aimost", "inbox", "put", "fz"])
+        self.assertIn("force fz: no pane or busy input — remind", self.log("idle"))
+
+    def test_force_without_pane_is_remind(self):
+        self.with_aimost()
+        self.tr(sid(10), 150000, 3300)
+        self.agents(self.i("fz", "idle", sid(10)))
+        run("set", "fz", "force")
+        _, out, _ = run("once")
+        self.assertIn("fz: remind", out)
+        self.assertEqual(self.acted()[0][:2], ["aimost", "inbox"])
+
+    def test_dry_run_force_types_nothing(self):
+        self.pane_proc()
+        self.tr(sid(10), 150000, 3300)
+        self.agents(self.i("fz", "idle", sid(10), pid=100))
+        run("set", "fz", "force")
+        _, out, _ = run("once", "--dry-run")
+        self.assertIn("fz: force (context 75 %", out)
+        self.assertEqual(self.typed(), [])
+        self.assertEqual(self.done(), {})
