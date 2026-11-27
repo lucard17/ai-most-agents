@@ -1,0 +1,92 @@
+# ai-most-sessions
+
+Long Claude Code sessions that survive compaction. A Claude Code plugin, MIT.
+
+Compaction squashes the conversation, not files. Everything a session knows only from the conversation — "I already
+checked X", "this server is busy with my test", "after Y do not forget Z" — disappears without a trace. This plugin makes
+a session put that knowledge into files first, compact itself, and come back by reading those files and checking them
+against the world.
+
+| | |
+| --- | --- |
+| **work home** | one folder per task with `context.md`, pinned to the session id — found again after compaction, restart or hand-over |
+| `/pre-compact` | checklist: uncommitted work, state outside git, memory, docs, promises to other sessions, background tasks → files |
+| `/self-compact` | the session compacts itself: after its turn `/compact <pointers-only focus>` is typed into its own pane, then `/wake-up` |
+| `/wake-up` | read `context.md` first, trust it over the summary, check each line against the world, continue |
+| `/home` | pin or show the work home |
+| `aisess tab` | start a named session or a role (`claude --agent`) in a zellij/tmux tab or in the background, one copy per name |
+| `aisess idle` | compact idle sessions a few minutes before their prompt cache expires (cheap while warm) |
+| `aisess restart` | restart sessions one by one with `--resume` — only idle, only after the session agreed |
+| `aisess stats`, `aisess tiers` | context size and compactions per session; per-session context thresholds and a hook that tells the session when to compact |
+
+No chat server needed. If the [ai-most](https://github.com/lucard17/ai-most) bridge is installed, `/wake-up` also
+reads the session's inbox and reminders go through it.
+
+## Install
+
+Requires Python ≥ 3.8 (standard library only) and Claude Code.
+
+```bash
+git clone https://github.com/lucard17/ai-most-sessions
+claude --plugin-dir ./ai-most-sessions          # try it in one session
+```
+
+Or add it to a plugin marketplace you use and install it with `/plugin install`. While the plugin is enabled its `bin/`
+is on the session's `PATH`, so the skills and you can call `aisess` directly.
+
+## Where `/compact` can be typed automatically
+
+Claude Code cannot run `/compact` on its own; something has to type it into the session's input.
+
+| Where the session runs | `/self-compact` |
+| --- | --- |
+| zellij | automatic |
+| tmux | automatic |
+| background session (`claude --bg`) | automatic: stopped after its turn, resumed with `/compact <focus>`, then with `/wake-up` |
+| plain terminal | the session prints a ready `/compact …` line; paste it yourself (no process may inject input into another terminal) |
+
+Typing is careful: only into an empty input line (never glued onto what you are typing), only into the same Claude
+process that filed the request, in short chunks (a long single write is taken as a paste), once per request, and not at
+all if the request is older than 15 minutes. The session must have a name (`/rename` or `claude -n`) so its pane can be
+told from others.
+
+## Configuration
+
+`.claude/ai-most-sessions.json` in the project, `~/.config/ai-most-sessions/config.json` for the user; the project wins.
+All keys are optional; defaults in [`src/aisess/config.py`](src/aisess/config.py).
+
+```json
+{
+  "home": {"pin": ".claude/sessions/pins/{session_id}"},
+  "extra_steps": {"pre-compact": ".claude/sessions/pre-compact.md", "wake-up": ".claude/sessions/wake-up.md"},
+  "tab": {"launch": ["claude", "--agent", "{role}", "-n", "{name}"], "sessions": [["ops-*", "infra"]]},
+  "idle": {"pct": 70, "lead": 600},
+  "context": {"tiers": [["review-*", 20, 35, 50]]}
+}
+```
+
+## Fitting into a project's own harness
+
+The plugin does the common part; a project adds to it, nothing is replaced:
+
+- **Extra steps.** `/pre-compact` and `/wake-up` end with `aisess steps <skill>`, which prints the project's file of
+  additional steps (open merge requests, a task tracker, test stands — whatever your project needs).
+- **Its own home pin.** If the project already pins work homes, point `home.pin` at its path template; there is never a
+  second home.
+- **Its own launcher.** `tab.launch` runs roles the project's way (a wrapper script, a different binary).
+- **Short names.** Skills run by their bare name (`/self-compact`) unless a project or user command already has that
+  name; then the plugin's one is `/ai-most-sessions:<name>`. To give the bare name to the plugin, turn your own command
+  into the extra-steps file.
+
+## Development
+
+```bash
+python3 -m unittest discover -s tests -t tests            # fakes for claude, zellij, tmux and /proc — no real sessions
+python3 tools/mutate.py tools/mutations-compact.json       # each guard broken on purpose must fail a test
+```
+
+Behaviour is specified in [`openspec/specs`](openspec/specs); decisions in [`docs/decisions.md`](docs/decisions.md).
+
+## License
+
+MIT.
