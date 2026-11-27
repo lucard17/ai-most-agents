@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-most-sessions"
+version = "0.1.0"
+description = "Long Claude Code sessions that survive compaction: a work home with context.md, self-compaction into the session's own terminal pane, wake-up, role tabs, idle compaction, gentle restarts, context thresholds."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+dependencies = []
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+aisess = "aisess.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

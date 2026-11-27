@@ -1,0 +1,283 @@
+"""Test isolation and fakes: every test gets its own state, config, transcripts and /proc, and fake `claude`, `zellij`
+and `tmux` binaries driven by a JSON world file. Fakes append every call to <tmp>/calls (one JSON array per line)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import textwrap
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "src")
+if SRC not in sys.path:
+    sys.path.insert(0, SRC)
+
+FAKE = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    """Fake %(tool)s: answers from the world file, records calls."""
+    import json, os, sys
+    T = os.environ["AISESS_TEST_DIR"]
+    args = sys.argv[1:]
+    with open(os.path.join(T, "calls"), "a") as f:
+        f.write(json.dumps(["%(tool)s"] + args) + "\\n")
+    world_path = os.path.join(T, "world.json")
+    world = json.load(open(world_path)) if os.path.exists(world_path) else {}
+    def save():
+        json.dump(world, open(world_path, "w"))
+    exec(open(os.path.join(T, "fake_%(tool)s.py")).read())
+''')
+
+FAKE_CLAUDE = textwrap.dedent('''\
+    rows = world.setdefault("agents", [])
+    if args[:2] == ["agents", "--json"]:
+        print(json.dumps(rows)); sys.exit(0)
+    if args[:1] == ["stop"]:
+        world["agents"] = [r for r in rows if r.get("id") != args[1] and r.get("sessionId") != args[1]]
+        save(); sys.exit(0)
+    if "--bg" in args and "--resume" in args:
+        if world.get("resume_fail"):
+            sys.exit(1)
+        old = args[args.index("--resume") + 1]
+        name = args[args.index("-n") + 1] if "-n" in args else ""
+        n = world.get("next_id", 0) + 1; world["next_id"] = n
+        new = "%08x-0000-0000-0000-%012x" % (n, n)
+        rows.append({"id": new[:8], "sessionId": new, "name": name, "kind": "background",
+                     "status": "idle", "state": "done", "cwd": os.getcwd()})
+        if args[-1].startswith("/compact") and world.get("compact_writes_boundary", True):
+            pdir = os.path.join(T, "projects", "p"); os.makedirs(pdir, exist_ok=True)
+            src = os.path.join(pdir, old + ".jsonl"); dst = os.path.join(pdir, new + ".jsonl")
+            data = open(src).read() if os.path.exists(src) else ""
+            open(dst, "w").write(data + json.dumps({"type": "system", "subtype": "compact_boundary"}) + "\\n")
+        save(); sys.exit(0)
+    sys.exit(0)
+''')
+
+FAKE_ZELLIJ = textwrap.dedent('''\
+    z = world.setdefault("zellij", {})
+    def sess():
+        return args[args.index("-s") + 1] if "-s" in args else None
+    def pane_arg():
+        p = args[args.index("-p") + 1]
+        return p.replace("terminal_", "")
+    if args[:2] == ["list-sessions", "-n"]:
+        for name, s in z.items():
+            print(name + (" (EXITED - attach to resurrect)" if s.get("exited") else " [Created 1h ago]"))
+        sys.exit(0)
+    s = sess()
+    if s is not None and (s not in z or z[s].get("exited")):
+        print("no session", file=sys.stderr); sys.exit(1)
+    if "list-panes" in args:
+        print(json.dumps([dict(p, is_plugin=False) for p in z[s].get("panes", [])])); sys.exit(0)
+    if "dump-screen" in args:
+        print(z[s].get("screens", {}).get(pane_arg(), "")); sys.exit(0)
+    if "write-chars" in args:
+        txt = args[-1]
+        z[s].setdefault("typed", {}).setdefault(pane_arg(), []).append(txt); save(); sys.exit(0)
+    if "write" in args:
+        z[s].setdefault("typed", {}).setdefault(pane_arg(), []).append("<ENTER>"); save(); sys.exit(0)
+    if "list-clients" in args:
+        print("CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND")
+        for c in z[s].get("clients", []): print(c)
+        sys.exit(0)
+    if "query-tab-names" in args:
+        for t in z[s].get("tabs", []): print(t)
+        sys.exit(0)
+    if "new-tab" in args:
+        if z[s].get("clients"):
+            name = args[args.index("--name") + 1]
+            lay = open(args[args.index("--layout") + 1]).read()
+            z[s].setdefault("tabs", []).append(name); z[s].setdefault("layouts", {})[name] = lay
+            save()
+        sys.exit(0)
+    if args[:2] == ["attach", "--create-background"]:
+        z.setdefault(args[2], {"panes": []}); save(); sys.exit(0)
+    sys.exit(0)
+''')
+
+FAKE_TMUX = textwrap.dedent('''\
+    t = world.setdefault("tmux", {})
+    if args[:2] == ["-L", args[1] if len(args) > 1 else ""]:
+        args = args[2:]
+    def target():
+        return args[args.index("-t") + 1]
+    def find_pane(pid):
+        for sn, s in t.items():
+            for p in s.get("panes", []):
+                if p["id"] == pid:
+                    return sn, s, p
+        return None, None, None
+    if args[:1] == ["list-sessions"]:
+        for n in t: print(n)
+        sys.exit(0)
+    if args[:1] == ["list-panes"]:
+        sn = target().lstrip("=")
+        if sn not in t: sys.exit(1)
+        for p in t[sn].get("panes", []):
+            print("\\t".join([p["id"], p.get("window", ""), p.get("title", "")]))
+        sys.exit(0)
+    if args[:1] == ["capture-pane"]:
+        sn, s, p = find_pane(target())
+        if not p: sys.exit(1)
+        print(p.get("screen", "")); sys.exit(0)
+    if args[:1] == ["send-keys"]:
+        sn, s, p = find_pane(target())
+        if not p: sys.exit(1)
+        key = "<ENTER>" if args[-1] == "Enter" and "-l" not in args else args[-1]
+        p.setdefault("typed", []).append(key); save(); sys.exit(0)
+    if args[:1] == ["display-message"]:
+        sn, s, p = find_pane(target())
+        print(sn or ""); sys.exit(0 if sn else 1)
+    if args[:1] == ["list-windows"]:
+        sn = target().lstrip("=")
+        for w in t.get(sn, {}).get("windows", []): print(w)
+        sys.exit(0)
+    if args[:1] == ["new-session"]:
+        t.setdefault(args[args.index("-s") + 1], {"panes": [], "windows": []}); save(); sys.exit(0)
+    if args[:1] == ["new-window"]:
+        sn = target().lstrip("=").rstrip(":")
+        t[sn].setdefault("windows", []).append(args[args.index("-n") + 1])
+        t[sn].setdefault("commands", []).append(args[args.index("-c") + 2:])
+        save(); sys.exit(0)
+    sys.exit(0)
+''')
+
+SCREEN_EMPTY = "some output\n" + "─" * 40 + "\n❯ \n" + "─" * 40 + "\n  ? for shortcuts"
+SCREEN_BUSY = "some output\n" + "─" * 40 + "\n❯ please also che\n" + "─" * 40 + "\n"
+SCREEN_NOFRAME = "just a shell prompt $ "
+
+
+class Isolated(unittest.TestCase):
+    """Temp dir with state, config, projects and /proc; fakes on the env; world helpers."""
+
+    ENV_KEYS = ("AISESS_STATE_DIR", "AISESS_CONFIG_HOME", "AISESS_PROJECTS", "AISESS_PROC", "AISESS_CLAUDE",
+                "AISESS_ZELLIJ", "AISESS_TMUX", "AISESS_TEST_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
+                "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "AISESS_SYNC",
+                "AISESS_FORCE_BG", "AISESS_NOW", "AISESS_CONTEXT_TIERS", "AISESS_SPAWN_TRIES", "AISESS_CONTEXT_WINDOW",
+                "AISESS_TMUX_SOCKET", "XDG_RUNTIME_DIR")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aisess-test-")
+        self._env = {k: os.environ.get(k) for k in self.ENV_KEYS}
+        for k in self.ENV_KEYS:
+            os.environ.pop(k, None)
+        self.project = os.path.join(self.tmp, "project")
+        os.makedirs(self.project)
+        for d in ("state", "config", "projects/p", "proc"):
+            os.makedirs(os.path.join(self.tmp, d), exist_ok=True)
+        os.environ.update({
+            "AISESS_TEST_DIR": self.tmp,
+            "AISESS_STATE_DIR": os.path.join(self.tmp, "state"),
+            "AISESS_CONFIG_HOME": os.path.join(self.tmp, "config"),
+            "AISESS_PROJECTS": os.path.join(self.tmp, "projects"),
+            "AISESS_PROC": os.path.join(self.tmp, "proc"),
+            "CLAUDE_PROJECT_DIR": self.project,
+            "AISESS_SYNC": "1",
+            "AISESS_SPAWN_TRIES": "1",
+        })
+        for tool, body in (("claude", FAKE_CLAUDE), ("zellij", FAKE_ZELLIJ), ("tmux", FAKE_TMUX)):
+            path = os.path.join(self.tmp, tool)
+            with open(path, "w") as f:
+                f.write(FAKE % {"tool": tool})
+            os.chmod(path, 0o755)
+            with open(os.path.join(self.tmp, "fake_%s.py" % tool), "w") as f:
+                f.write(body)
+            os.environ["AISESS_" + tool.upper()] = path
+        self.world = {}
+        self.save_world()
+        # fast timings for every test
+        self.config({"compact": {"busy_tries": 2, "busy_pause": 0, "wake_delay": 0, "poll": 0, "delay": 0,
+                                 "bg_idle_timeout": 0, "bg_compact_timeout": 0},
+                     "terminal": {"chunk_pause": 0}, "tab": {"verify_timeout": 1}, "restart": {"exit_timeout": 1}},
+                    user=True)
+
+    def tearDown(self):
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # world
+    def save_world(self):
+        with open(os.path.join(self.tmp, "world.json"), "w") as f:
+            json.dump(self.world, f)
+
+    def load_world(self) -> dict:
+        with open(os.path.join(self.tmp, "world.json")) as f:
+            self.world = json.load(f)
+        return self.world
+
+    def calls(self, tool: str = "") -> list:
+        try:
+            with open(os.path.join(self.tmp, "calls")) as f:
+                rows = [json.loads(l) for l in f if l.strip()]
+        except OSError:
+            return []
+        return [r for r in rows if not tool or r[0] == tool]
+
+    def config(self, data: dict, user: bool = False):
+        path = os.path.join(self.tmp, "config", "config.json") if user else os.path.join(
+            self.project, ".claude", "ai-most-sessions.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        old = {}
+        if os.path.exists(path):
+            with open(path) as f:
+                old = json.load(f)
+        old = _deep(old, data)
+        with open(path, "w") as f:
+            json.dump(old, f)
+
+    @staticmethod
+    def read(path: str) -> str:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    @staticmethod
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def log(self, component: str = "compact") -> str:
+        path = os.path.join(self.tmp, "state", component + ".log")
+        return self.read(path) if os.path.exists(path) else ""
+
+    # transcripts
+    def transcript(self, sid: str, records: list) -> str:
+        path = os.path.join(self.tmp, "projects", "p", sid + ".jsonl")
+        with open(path, "a") as f:
+            for r in records:
+                f.write(json.dumps(r) + "\n")
+        return path
+
+    def named(self, sid: str, name: str) -> str:
+        return self.transcript(sid, [{"type": "custom-title", "customTitle": name}])
+
+    # /proc
+    def proc(self, pid: int, ppid: int, argv: list, env: dict = None, start: str = "1000"):
+        d = os.path.join(self.tmp, "proc", str(pid))
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "status"), "w") as f:
+            f.write("Name:\t%s\nPPid:\t%d\n" % (os.path.basename(argv[0]), ppid))
+        fields = ["S", str(ppid)] + ["0"] * 17 + [start]
+        with open(os.path.join(d, "stat"), "w") as f:
+            f.write("%d (%s) %s\n" % (pid, os.path.basename(argv[0]), " ".join(fields)))
+        with open(os.path.join(d, "cmdline"), "wb") as f:
+            f.write(b"".join(a.encode() + b"\0" for a in argv))
+        with open(os.path.join(d, "environ"), "wb") as f:
+            f.write(b"".join(("%s=%s" % kv).encode() + b"\0" for kv in (env or {}).items()))
+
+
+def _deep(a: dict, b: dict) -> dict:
+    out = dict(a)
+    for k, v in b.items():
+        out[k] = _deep(out.get(k) or {}, v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+SID = "11111111-2222-3333-4444-555555555555"

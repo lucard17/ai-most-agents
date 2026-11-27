@@ -1,0 +1,95 @@
+"""Claude Code hooks: `aisess hook stop|session-start|budget` with the hook JSON on stdin.
+
+stop          — compact spec: execute this session's self-compaction request, if any.
+session-start — home spec: tell the session its pinned home.
+budget        — context spec: real context size; advice / require /self-compact at the session's thresholds.
+Every hook exits 0; output only as hook JSON on stdout.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from . import claude, compact, config, home, state, tiers
+
+
+def _emit(event: str, text: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+
+
+def stop(data: dict) -> None:
+    compact.fire(data.get("session_id") or "")
+
+
+def session_start(data: dict) -> None:
+    sid = data.get("session_id") or ""
+    if not sid:
+        return
+    cfg = config.load(data.get("cwd") or None)
+    h = home.home_of(cfg, sid)
+    if h:
+        _emit("SessionStart", "Work home: " + home.describe(h) + ". Read its context.md before acting on a summary.")
+    else:
+        _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
+                              "`aisess home set <dir>` (or /home <dir>); keep its context.md current.")
+
+
+def thresholds(cfg: dict) -> tuple:
+    raw = os.environ.get(tiers.ENV, "")
+    try:
+        a, r, c = (int(x) for x in raw.split())
+        return a, r, c
+    except ValueError:
+        pass
+    d = cfg.get("context", {}).get("default_tiers")
+    if isinstance(d, (list, tuple)) and len(d) >= 2:
+        return int(d[0]), int(d[1]), int(d[2]) if len(d) > 2 else 0
+    return ()
+
+
+def budget(data: dict) -> None:
+    sid = data.get("session_id") or ""
+    path = data.get("transcript_path") or (claude.transcript(sid) if sid else None)
+    if not sid or not path:
+        return
+    cfg = config.load(data.get("cwd") or None)
+    t = thresholds(cfg)
+    if not t:
+        return
+    u = claude.last_usage(path, 512 * 1024)
+    if not u["tokens"]:
+        return
+    pct = 100 * u["tokens"] // claude.window(u["tokens"], u["model"], int(os.environ.get("AISESS_CONTEXT_WINDOW") or 0))
+    level = 2 if pct >= t[1] else 1 if pct >= t[0] else 0
+    mark = os.path.join(state.state_dir("budget"), sid)
+    try:
+        with open(mark, encoding="utf-8") as f:
+            prev = int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        prev = 0
+    if level != prev:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(str(level))
+    if level <= prev:  # each threshold once per crossing; going below resets
+        return
+    if level == 2:
+        msg = "Context %d %% (threshold %d %%): run /self-compact now, at this step boundary." % (pct, t[1])
+    else:
+        msg = "Context %d %% (threshold %d %%): plan a /self-compact at the next step boundary." % (pct, t[0])
+    _emit(data.get("hook_event_name") or "PostToolUse", msg)
+
+
+def main(argv: list) -> int:
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        data = {}
+    fn = {"stop": stop, "session-start": session_start, "budget": budget}.get(argv[0] if argv else "")
+    if fn:
+        try:
+            fn(data if isinstance(data, dict) else {})
+        except Exception as e:  # a hook never fails the session
+            state.log("hooks", "%s: %r" % (argv[0], e))
+    return 0

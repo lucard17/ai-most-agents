@@ -1,0 +1,18 @@
+[
+ {"file": "src/aisess/compact.py", "old": "if age > cc[\"context_max_age\"]:", "new": "if False:", "why": "stale context.md accepted"},
+ {"file": "src/aisess/compact.py", "old": "        if age is None:\n            print(\"aisess compact: no %s", "new": "        if False:\n            print(\"aisess compact: no %s", "why": "missing context.md accepted"},
+ {"file": "src/aisess/compact.py", "old": "    if age > ttl:", "new": "    if False:", "why": "stale request executed"},
+ {"file": "src/aisess/compact.py", "old": "        os.replace(req, req + \".fired\")", "new": "        import shutil; shutil.copy(req, req + \".fired\")", "why": "request runs twice"},
+ {"file": "src/aisess/compact.py", "old": "    if not terminal.still_same(", "new": "    if False and not terminal.still_same(", "why": "pane identity not rechecked"},
+ {"file": "src/aisess/compact.py", "old": "    if not terminal.input_free(adapter, req, cc[\"busy_tries\"], cc[\"busy_pause\"], lg):", "new": "    if False:", "why": "typed over busy input"},
+ {"file": "src/aisess/terminal/__init__.py", "old": "        if txt == \"\":", "new": "        if not txt:", "why": "no frame treated as empty input"},
+ {"file": "src/aisess/terminal/__init__.py", "old": "    if len(hits) == 1:\n        return {\"adapter\": adapter.NAME, \"session\": hits[0], \"pane\": pane, \"seen\": name}\n    if hits:", "new": "    if len(hits) >= 1:\n        return {\"adapter\": adapter.NAME, \"session\": hits[0], \"pane\": pane, \"seen\": name}\n    if hits:", "why": "ambiguous pane accepted"},
+ {"file": "src/aisess/terminal/__init__.py", "old": "        if PANE_N.match(t):\n            return {", "new": "        if True:\n            return {", "why": "fallback into a foreign titled pane"},
+ {"file": "src/aisess/terminal/__init__.py", "old": "    if m and m.group(1) == name:\n        return True\n    for pat", "new": "    if m and m.group(1).startswith(name):\n        return True\n    for pat", "why": "longer neighbour name matches"},
+ {"file": "src/aisess/terminal/base.py", "old": "piece, text = text[:self.chunk], text[self.chunk:]", "new": "piece, text = text, \"\"", "why": "no chunking"},
+ {"file": "src/aisess/terminal/zellij.py", "old": "\"write-chars\", \"-p\", \"terminal_%s\" % pane, \"--\", text]", "new": "\"write-chars\", \"-p\", \"terminal_%s\" % pane, text]", "why": "zellij chunk without --"},
+ {"file": "src/aisess/terminal/tmux.py", "old": "[\"send-keys\", \"-t\", pane, \"-l\", \"--\", text]", "new": "[\"send-keys\", \"-t\", pane, \"-l\", text]", "why": "tmux chunk without --"},
+ {"file": "src/aisess/compact.py", "old": "    while claude.boundaries(cur) <= n0:", "new": "    while False:", "why": "wake-up without compaction boundary"},
+ {"file": "src/aisess/home.py", "old": "    os.replace(src, dst)", "new": "    pass", "why": "pin does not follow new id"},
+ {"file": "src/aisess/compact.py", "old": "[\"-n\", name] + tiers.settings_args(cfg, name) + [", "new": "[\"-n\", name] + [", "why": "bg resume loses tiers"}
+]

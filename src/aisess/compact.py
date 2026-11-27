@@ -1,0 +1,285 @@
+"""Self-compaction (compact spec): `aisess compact request|fire|type`.
+
+request — from the session (Bash): check the home's context.md, find the session's own pane, write the request.
+fire    — from the Stop hook: the request of this session, once, not stale → a detached child runs `type` after a delay.
+type    — check the pane again, wait for an empty input, type `/compact <focus>`⏎ and `/wake-up`⏎; a background session
+          is stopped and resumed with `/compact <focus>`, then with `/wake-up`.
+Exit codes of request: 0 accepted; 2 usage; 3 nothing can type — the `/compact …` line is printed; 4 stale context.md.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+from . import claude, config, home, procs, state, terminal, tiers
+
+C = "compact"
+
+
+def _dir() -> str:
+    return state.state_dir("compact")
+
+
+def _log(msg: str) -> None:
+    state.log(C, msg)
+
+
+def _manual(why: str, focus: str) -> int:
+    print("aisess compact: %s — run it yourself:" % why)
+    print("/compact " + focus)
+    return 3
+
+
+def _write(sid: str, req: dict) -> None:
+    path = os.path.join(_dir(), sid + ".json")
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(req, f)
+    os.replace(path + ".tmp", path)
+
+
+def request(argv: list) -> int:
+    wake = True
+    if argv and argv[0] == "--no-wake":
+        wake, argv = False, argv[1:]
+    focus = " ".join(" ".join(argv).split())
+    if not focus:
+        print("aisess compact: empty focus", file=sys.stderr)
+        return 2
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus)
+    cfg = config.load()
+    cc = cfg["compact"]
+    bg = os.environ.get("AISESS_FORCE_BG") == "1" or procs.in_background()
+    adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""))
+    if not bg and not adapter_name:
+        return _manual("the session is not in zellij or tmux", focus)
+    h = home.home_of(cfg, sid)
+    if h:
+        age = home.context_age(h)
+        ctx = os.path.join(h, "context.md")
+        if age is None:
+            print("aisess compact: no %s — write it (/pre-compact: facts, decisions with quotes, next step, what not to "
+                  "do) and repeat the request" % ctx, file=sys.stderr)
+            return 4
+        if age > cc["context_max_age"]:
+            print("aisess compact: %s not updated for %d min — rewrite it in place (/pre-compact) and repeat the request"
+                  % (ctx, age // 60), file=sys.stderr)
+            return 4
+    title = claude.session_title(sid)
+    if not title:
+        return _manual("the session has no name (/rename) — its pane cannot be identified", focus)
+    if bg:
+        row = claude.by_sid(sid) or {}
+        cwd = row.get("cwd") or cfg["_root"]
+        _write(sid, {"sid": sid, "bg": True, "cwd": cwd, "title": title, "focus": focus, "wake": wake})
+        _log("request %s bg cwd=%s title=%s wake=%s" % (sid, cwd, title, wake))
+        print("aisess compact: request accepted — background session %r: after this turn it will be stopped and resumed "
+              "with /compact%s." % (title, ", then /wake-up" if wake else ""))
+        return 0
+    adapter = terminal.get(adapter_name, cfg)
+    pane = terminal.own_pane(dict(os.environ))
+    patterns = cfg["terminal"].get("launcher_patterns") or []
+    addr = terminal.find(adapter, pane, title, dict(os.environ), sid, patterns)
+    if not addr:
+        cand = []
+        for s in adapter.live_sessions():
+            t = adapter.pane_title(s, pane)
+            if t is not None:
+                cand.append("%s: %r" % (s, t))
+        return _manual("pane %s %r is not found unambiguously in any %s session (panes with this id: %s)"
+                       % (pane, title, adapter_name, "; ".join(cand) or "none"), focus)
+    env_key = "ZELLIJ_PANE_ID" if adapter_name == "zellij" else "TMUX_PANE"
+    pid = procs.claude_ancestor(need_env={env_key: pane})
+    req = dict(addr, sid=sid, title=title, focus=focus, wake=wake, pid=str(pid or ""),
+               start=procs.start(pid) if pid else "")
+    _write(sid, req)
+    _log("request %s %s=%s pane=%s title=%s pid=%s wake=%s" % (sid, adapter_name, addr["session"], pane, title,
+                                                              pid or "?", wake))
+    print("aisess compact: request accepted — %s %s, pane %s %r; /compact will come by itself after this turn%s."
+          % (adapter_name, addr["session"], pane, title, ", then /wake-up" if wake else ""))
+    return 0
+
+
+def fire(sid: str) -> int:
+    """Stop hook. Never blocks, never fails."""
+    if not sid:
+        return 0
+    req = os.path.join(_dir(), sid + ".json")
+    if not os.path.isfile(req):
+        return 0
+    cfg = config.load()
+    ttl = cfg["compact"]["ttl"]
+    try:
+        age = state.now() - os.stat(req).st_mtime
+    except OSError:
+        return 0
+    if age > ttl:
+        os.replace(req, req + ".stale")
+        _log("fire %s: request older than %d s — not executed" % (sid, ttl))
+        return 0
+    try:
+        os.replace(req, req + ".fired")  # one request — one run, even if Stop comes twice
+    except OSError:
+        return 0
+    delay = cfg["compact"]["delay"]
+    if os.environ.get("AISESS_SYNC") == "1":  # tests: run in place
+        return type_(sid, delay)
+    try:
+        subprocess.Popen([sys.executable, "-m", "aisess", "compact", "type", sid, "--delay", str(delay)],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True, close_fds=True,
+                         env=dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p)))
+    except OSError as e:
+        _log("fire %s: cannot start the typing process: %s" % (sid, e))
+        return 0
+    _log("fire %s: in %s s" % (sid, delay))
+    return 0
+
+
+def type_(sid: str, delay: float = 0) -> int:
+    if delay:
+        time.sleep(float(delay))
+    path = os.path.join(_dir(), sid + ".json.fired")
+    try:
+        with open(path, encoding="utf-8") as f:
+            req = json.load(f)
+    except (OSError, ValueError):
+        _log("type %s: no request" % sid)
+        return 0
+    cfg = config.load(req.get("cwd") or None) if req.get("bg") else config.load()
+    cc = cfg["compact"]
+
+    def done(suffix: str = "") -> int:
+        if suffix:
+            os.replace(path, path.replace(".fired", "." + suffix))
+        else:
+            os.unlink(path)
+        return 0
+
+    if req.get("bg"):
+        return done(_type_bg(cfg, req))
+    adapter = terminal.get(req["adapter"], cfg)
+    patterns = cfg["terminal"].get("launcher_patterns") or []
+    if not terminal.still_same(adapter, req, req["title"], req.get("pid", ""), req.get("start", ""), sid, patterns):
+        _log("type %s: pane %s %r in %s is no longer the same — not typing" % (sid, req["pane"], req["title"],
+                                                                               req["session"]))
+        return done("failed")
+    lg = lambda m: _log("type %s: %s (/compact)" % (sid, m))
+    if not terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
+        _log("type %s: input busy — /compact not typed" % sid)
+        return done("busy")
+    if not terminal.type_line(adapter, req, "/compact " + req["focus"]):
+        _log("type %s: %s did not type" % (sid, req["adapter"]))
+        return done("failed")
+    _log("type %s: typed into %s %s" % (sid, req["session"], req["pane"]))
+    if req.get("wake"):
+        time.sleep(cc["wake_delay"])  # /compact must leave the input line first, or the two glue together
+        lg = lambda m: _log("type %s: %s (/wake-up)" % (sid, m))
+        if terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
+                terminal.type_line(adapter, req, "/wake-up"):
+            _log("type %s: /wake-up queued" % sid)
+        else:
+            _log("type %s: /wake-up not typed" % sid)
+    return done()
+
+
+def _bg_state(sid: str):
+    row = claude.by_sid(sid)
+    if not row or row.get("status") is None:
+        return None, "gone"
+    return row, row.get("status")
+
+
+def _bg_wait(sid: str, want: str, seconds: float, poll: float) -> bool:
+    end = time.time() + seconds
+    while True:
+        _, st = _bg_state(sid)
+        if st == want:
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(poll)
+
+
+def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> str:
+    """Stop an idle background session after its turn and resume it with `prompt`. Returns the NEW session id ("" on
+    failure); the home pin follows it."""
+    cc = cfg["compact"]
+    orig = sid
+    for attempt in (1, 2):
+        if not _bg_wait(sid, "idle", cc["bg_idle_timeout"], cc["poll"]):
+            log("background session did not become idle — not touching it")
+            return ""
+        row, _ = _bg_state(sid)
+        try:
+            claude.run(["stop", (row or {}).get("id") or sid[:8]], timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if not _bg_wait(sid, "gone", 60, cc["poll"]):
+            log("claude stop did not stop the session")
+            return ""
+        args = ["--bg"] + list(cfg["tab"].get("bg_args") or []) + ["-n", name] + tiers.settings_args(cfg, name) + [
+            "--resume", sid, prompt]
+        try:
+            ok = claude.run(args, timeout=60, cwd=cwd).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if ok:
+            new = home.wait_sid_by_name(name, int(os.environ.get("AISESS_SPAWN_TRIES") or 20), cc["poll"])
+            if new:
+                moved = home.rebind(cfg, orig, new)
+                log("id %s → %s%s" % (orig, new, ", pin: " + moved if moved else ""))
+                return new
+            log("after --resume %r there is no session %r" % (prompt.split(" ")[0], name))
+            return ""
+        log("--resume %r refused (attempt %d)" % (prompt.split(" ")[0], attempt))
+        other = home.wait_sid_by_name(name, 1, 0)  # someone else resumed it meanwhile — continue with that one
+        if other:
+            sid = other
+    return ""
+
+
+def _type_bg(cfg: dict, req: dict) -> str:
+    sid, cc = req["sid"], cfg["compact"]
+    log = lambda m: _log("type %s: %s" % (sid, m))
+    n0 = claude.boundaries(sid)
+    cur = relaunch_bg(cfg, sid, req["cwd"], req["title"], "/compact " + req["focus"], log)
+    if not cur:
+        return "failed"
+    log("background — resumed with /compact, new id %s" % cur)
+    end = time.time() + cc["bg_compact_timeout"]
+    while claude.boundaries(cur) <= n0:  # the new transcript is a copy: old boundaries are already in it
+        if time.time() >= end:
+            log("no compaction boundary in the transcript — /wake-up not sent")
+            return "failed"
+        time.sleep(cc["poll"])
+    log("background — compacted")
+    if req.get("wake"):
+        new = relaunch_bg(cfg, cur, req["cwd"], req["title"], "/wake-up", log)
+        log("/wake-up queued, id %s" % new if new else "/wake-up not sent")
+    return ""
+
+
+def main(argv: list) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "request":
+        return request(rest)
+    if cmd == "fire":
+        return fire(rest[0] if rest else "")
+    if cmd == "type":
+        delay = 0.0
+        if "--delay" in rest:
+            i = rest.index("--delay")
+            delay = float(rest[i + 1])
+            rest = rest[:i] + rest[i + 2:]
+        return type_(rest[0] if rest else "", delay)
+    print(__doc__)
+    return 2
