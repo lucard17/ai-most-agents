@@ -27,11 +27,11 @@ def locate(cfg: dict, row: dict) -> Optional[dict]:
     if not pid:
         return None
     env = procs.environ(int(pid))
-    name = terminal.detect(env, cfg["terminal"].get("adapter", ""))
+    name = terminal.detect(env, cfg["terminal"].get("adapter", ""), int(pid))
     if not name:
         return None
     adapter = terminal.get(name, cfg)
-    pane = terminal.own_pane(env)
+    pane = terminal.pane_of(name, env)
     addr = terminal.find(adapter, pane, row.get("name") or "", env, row.get("sessionId") or "",
                          cfg["terminal"].get("launcher_patterns") or [])
     if addr:

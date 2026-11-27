@@ -117,7 +117,7 @@ def mux_session(cfg: dict, name: str, role: str = "", explicit: str = "") -> str
 
 
 def pick_adapter(cfg: dict):
-    name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""))
+    name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""), os.getpid())
     if not name:
         for cand in ("zellij", "tmux"):
             if shutil.which(terminal.get(cand, cfg).bin):

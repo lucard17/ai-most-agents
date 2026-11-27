@@ -55,7 +55,8 @@ def request(argv: list) -> int:
     cfg = config.load()
     cc = cfg["compact"]
     bg = os.environ.get("AISESS_FORCE_BG") == "1" or procs.in_background()
-    adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""))
+    cpid = procs.claude_ancestor()
+    adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""), cpid or os.getpid())
     if not bg and not adapter_name:
         return _manual("the session is not in zellij or tmux", focus)
     h = home.home_of(cfg, sid)
@@ -82,7 +83,7 @@ def request(argv: list) -> int:
               "with /compact%s." % (title, ", then /wake-up" if wake else ""))
         return 0
     adapter = terminal.get(adapter_name, cfg)
-    pane = terminal.own_pane(dict(os.environ))
+    pane = terminal.pane_of(adapter_name, dict(os.environ))
     patterns = cfg["terminal"].get("launcher_patterns") or []
     addr = terminal.find(adapter, pane, title, dict(os.environ), sid, patterns)
     if not addr:

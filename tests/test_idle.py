@@ -95,6 +95,7 @@ class Base(Isolated):
         os.environ["AISESS_AIMOST"] = path
 
     def pane_proc(self, pid=100, role="ops", name="fz"):
+        self.proc(1, 0, ["zellij", "--server", "/run/zellij/sock"])  # the pane's multiplexer, by the process tree
         self.proc(pid, 1, ["claude", "--agent", role, "-n", name],
                   {"ZELLIJ": "0", "ZELLIJ_PANE_ID": "5", "ZELLIJ_SESSION_NAME": "zs1"})
 

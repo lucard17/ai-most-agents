@@ -65,7 +65,8 @@ class Restart(Isolated):
         self.wd = os.path.join(self.tmp, "work dir")
         os.makedirs(self.wd)
         zenv = {"ZELLIJ": "0", "ZELLIJ_PANE_ID": "5", "ZELLIJ_SESSION_NAME": "zs1"}
-        self.proc(1, 0, ["/bin/bash"])
+        self.proc(5, 0, ["zellij", "--server", "/run/zellij/sock"])
+        self.proc(1, 5, ["/bin/bash"])
         self.proc(100, 1, ["/usr/bin/claude", "--dangerously-skip-permissions", "--agent", "probe-role", "-n", "probe",
                            "--settings", "/old/tiers.json", "--resume", "probe", "first prompt"], zenv, start="500")
         self.proc(101, 1, ["/usr/bin/claude", "-n", "probe"], zenv, start="600")
@@ -249,14 +250,14 @@ class Restart(Isolated):
         self.assertEqual(self.typed(), [])
 
     def test_pane_closing_with_session_refused(self):  # oracle: bash -ic without exec bash
-        self.proc(1, 0, ["bash", "-ic", "claude -n probe"])
+        self.proc(1, 5, ["bash", "-ic", "claude -n probe"])
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 1)
         self.assertIn("closes with the session", err)
         self.assertEqual(self.typed(), [])
 
     def test_exec_bash_parent_is_fine(self):
-        self.proc(1, 0, ["bash", "-ic", "claude -n probe; exec bash"])
+        self.proc(1, 5, ["bash", "-ic", "claude -n probe; exec bash"])
         self.assertEqual(run("run", "probe")[0], 0)
 
     def test_not_in_a_pane_refused(self):

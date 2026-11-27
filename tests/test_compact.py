@@ -274,3 +274,42 @@ class Background(Isolated):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InheritedEnvironment(Isolated):
+    """2026-11-28 live incident: a tmux server started from a zellij pane passes ZELLIJ_PANE_ID to everything inside
+    it; a request filed in tmux was typed into the zellij pane of the session that had started that tmux."""
+
+    BOTH = {"ZELLIJ": "0", "ZELLIJ_PANE_ID": "2", "ZELLIJ_SESSION_NAME": "outer", "TMUX": "/tmp/t,1,0",
+            "TMUX_PANE": "%5"}
+
+    def tree(self, server_argv):
+        self.proc(10, 1, server_argv)
+        self.proc(20, 10, ["bash", "-ic", "claude -n probe"])
+        self.proc(30, 20, ["/usr/bin/claude", "-n", "probe"], self.BOTH)
+
+    def test_tmux_inside_zellij_is_tmux(self):
+        self.tree(["tmux", "-L", "x", "new-session", "-d"])
+        self.assertEqual(terminal.detect(self.BOTH, "", 30), "tmux")
+
+    def test_zellij_server_is_zellij(self):
+        self.tree(["/home/u/.local/bin/zellij", "--server", "/run/zellij/sock"])
+        self.assertEqual(terminal.detect(self.BOTH, "", 30), "zellij")
+
+    def test_no_multiplexer_above_despite_environment(self):
+        self.tree(["/usr/lib/systemd/systemd", "--user"])
+        self.assertEqual(terminal.detect(self.BOTH, "", 30), "")
+
+    def test_without_proc_the_environment_decides(self):
+        self.assertEqual(terminal.detect({"TMUX": "/t,1,0", "TMUX_PANE": "%5"}, "", 999), "tmux")
+
+    def test_locate_other_session_by_its_tree(self):
+        from aisess import config, deliver
+        self.tree(["tmux", "-L", "x", "new-session", "-d"])
+        self.world["zellij"] = {"outer": {"panes": [{"id": 2, "title": "Pane #1", "tab_name": "mine"}],
+                                          "screens": {"2": SCREEN_EMPTY}}}
+        self.world["tmux"] = {"live": {"panes": [{"id": "%5", "window": "probe", "title": "probe",
+                                                  "screen": SCREEN_EMPTY}]}}
+        self.save_world()
+        addr = deliver.locate(config.load(), {"pid": 30, "name": "probe", "sessionId": SID})
+        self.assertEqual((addr["adapter"], addr["session"], addr["pane"]), ("tmux", "live", "%5"))

@@ -69,7 +69,7 @@ def ancestors(pid: int, depth: int = 12):
     p = pid
     for _ in range(depth):
         p = parent(p)
-        if not p or p <= 1:
+        if not p or p < 1:
             return
         yield p
 

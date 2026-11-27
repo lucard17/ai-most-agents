@@ -6,6 +6,7 @@ config `terminal.adapter`. A pane address is a dict: {"adapter", "session", "pan
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Dict, List, Optional
@@ -66,14 +67,44 @@ def input_of_screen(screen: str) -> Optional[str]:
 ADAPTERS = {"zellij": _zellij.Zellij, "tmux": _tmux.Tmux}
 
 
-def detect(env: Dict[str, str], forced: str = "") -> str:
+def mux_of_process(pid: int) -> Optional[str]:
+    """The multiplexer a process really runs in: its nearest ancestor that is a tmux or zellij server. None — /proc is
+    not readable here (fall back to the environment); "" — readable, and no multiplexer above the process."""
+    from .. import procs
+    if not procs.alive(pid):
+        return None
+    for p in procs.ancestors(pid, 20):
+        args = procs.cmdline(p)
+        exe = os.path.basename(args[0]) if args else ""
+        if exe == "tmux" or exe.startswith("tmux:"):
+            return "tmux"
+        if exe == "zellij":
+            return "zellij"
+    return ""
+
+
+def detect(env: Dict[str, str], forced: str = "", pid: Optional[int] = None) -> str:
+    """Adapter for a process. Environment variables are inherited: a tmux started from a zellij pane passes
+    ZELLIJ_PANE_ID to everything inside it (2026-11-28: a request filed in tmux was typed into the zellij pane of the
+    session that had started that tmux). So the process tree decides; the environment is only a fallback without /proc."""
     if forced in ADAPTERS:
         return forced
+    tree = mux_of_process(pid) if pid else None
+    if tree is not None:
+        if tree == "zellij" and env.get("ZELLIJ_PANE_ID"):
+            return "zellij"
+        if tree == "tmux" and env.get("TMUX_PANE"):
+            return "tmux"
+        return ""
     if env.get("ZELLIJ") is not None and env.get("ZELLIJ_PANE_ID"):
         return "zellij"
     if env.get("TMUX") and env.get("TMUX_PANE"):
         return "tmux"
     return ""
+
+
+def pane_of(adapter_name: str, env: Dict[str, str]) -> str:
+    return env.get("ZELLIJ_PANE_ID", "") if adapter_name == "zellij" else env.get("TMUX_PANE", "")
 
 
 def get(name: str, cfg: dict):
