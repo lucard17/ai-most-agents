@@ -83,7 +83,10 @@ The maintainer asked for `/self-compact`, not `/ai-most-sessions:self-compact`. 
 documented only with the prefix (code.claude.com/docs: slash-commands, plugins-reference). So every command ships as a skill.
 Where a project or user command has the same name (`/pre-compact`, `/wake-up` in a workspace that has its own), the bare
 name goes to that command and the plugin one stays reachable by the full name; to give the bare name to the plugin, the
-project turns its command into the extra-steps file of D5. To be checked on a live install before release.
+project turns its command into the extra-steps file of D5. Checked 2026-11-28 on a live install (`claude --plugin-dir`):
+with user-level `pre-compact`, `self-compact`, `wake-up` present, those bare names stay with the user's commands and the
+plugin's are listed as `ai-most-sessions:<name>`; the plugin's `bin/` is on the session's `PATH`, so skills call `aisess`
+directly (`CLAUDE_PLUGIN_ROOT` is not set in the Bash environment).
 
 ## D8. The author's live setup is not touched — 2026-11-27
 

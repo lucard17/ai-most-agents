@@ -1,0 +1,14 @@
+{
+  "description": "ai-most-sessions: run this session's self-compaction request at the end of the turn; name the pinned work home at start; tell the session its real context size at its thresholds. Silent where nothing is set up.",
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aisess-hook stop", "timeout": 10}]}
+    ],
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aisess-hook session-start", "timeout": 10}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "*", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aisess-hook budget", "timeout": 10}]}
+    ]
+  }
+}

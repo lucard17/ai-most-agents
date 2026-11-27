@@ -1,0 +1,23 @@
+---
+name: wake-up
+description: Bring the session back after compaction, a pause or a hand-over — read the work home's context.md and check it against the world (outside-git state, alarms, background tasks, inbox, git, clock), then continue. Pair to /pre-compact; /self-compact types it by itself after compacting.
+---
+
+# /wake-up — the summary is a hint, the home is the anchor, the world is the truth
+
+Every line of the anchor is checked, not believed. `aisess` below is this plugin's CLI (its `bin/` is on `PATH` while the plugin is enabled).
+
+1. **Home and `context.md`.** The home named in the summary, or the pinned one (`aisess home show`). Read its
+   `context.md` first and in full — the state written before the compaction. File and summary disagree — trust the file.
+   No home — say so and look for the anchor the summary points to.
+2. **Outside git.** Check each "hanging" line of the anchor: services (`systemctl --user status …` / `launchctl list`),
+   containers (`docker ps -a`), occupied resources, files in `/tmp` (after a reboot they are gone: `uptime`). Name what changed.
+3. **Alarms and background tasks.** Scheduled wake-ups against the anchor (after a restart of Claude Code they are gone —
+   set them up again); background tasks — read their output; unfinished ones — name them.
+4. **Inbox.** Only if the `aimost` command exists (`command -v aimost`): read this session's inbox (`aimost inbox name`,
+   then `aimost inbox unread <name> --ack`) — what arrived while the session slept. No `aimost` — skip this step silently.
+5. **Git.** For each repo and worktree of the anchor: `status --short`, `log @{u}..`, how far behind `origin`.
+6. **Clock.** `date`; whatever the anchor scheduled for by now — did it happen (by the world, not by memory).
+7. **Project extra steps.** Run `aisess steps wake-up`; if it prints steps, follow them.
+8. **Answer and continue.** To the person, 3–5 lines: where I stand, what changed (only what steps 2–7 found), the next
+   step; then continue from the anchor's next step without asking "shall I continue?".
