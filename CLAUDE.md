@@ -1,0 +1,17 @@
+# ai-most-sessions — long agent sessions that survive compaction (Claude Code plugin)
+
+The author's own session layer, made public (MIT): a work home with `context.md` per task, pinned to the session;
+`/pre-compact`, `/self-compact`, `/wake-up`; opening role sessions in terminal tabs. Works without Mattermost; when the
+ai-most bridge (`github.com/lucard17/ai-most`) is installed, `/wake-up` also reads the session's inbox (`aimost inbox`) —
+no shared code, only the CLI.
+
+Where upstream lives on this machine — `.work/upstream` (gitignored; read-only for this repo; do not rewrite its
+history — it is proof of authorship).
+
+**This repo will be public.** Everything here — code, docs, commit messages, tests — is written as for GitHub:
+- English only (code, docs, commits); dialogue with the maintainer in Russian.
+- No company names, internal hostnames, people's logins, workspace paths, company-specific logic.
+- Nothing from the maintainer's other paid work.
+
+Remote: none yet (target `github.com/lucard17/ai-most-sessions`); push only on the maintainer's command.
+Working brief and state — `.work/` (gitignored): start with `.work/brief.md`, keep `.work/context.md` current.
