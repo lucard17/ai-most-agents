@@ -78,6 +78,18 @@ The plugin does the common part; a project adds to it, nothing is replaced:
   name; then the plugin's one is `/ai-most-sessions:<name>`. To give the bare name to the plugin, turn your own command
   into the extra-steps file.
 
+## Running idle compaction on a timer
+
+`aisess idle once` makes one pass: idle sessions close to losing their prompt cache are compacted first. Nothing
+installs a timer for you; examples are in [`contrib/`](contrib):
+
+- Linux: [`contrib/systemd`](contrib/systemd) — a user service and a 5-minute timer (`systemctl --user enable --now
+  aisess-idle.timer` after copying both files to `~/.config/systemd/user/`).
+- macOS: [`contrib/launchd`](contrib/launchd) — a LaunchAgent with a 300-second interval (copy it to
+  `~/Library/LaunchAgents/` and `launchctl load` it).
+
+Check the path to `aisess` in either file first: timers do not see the plugin's `bin/` on their `PATH`.
+
 ## Development
 
 ```bash
