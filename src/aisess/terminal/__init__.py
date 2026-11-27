@@ -107,8 +107,17 @@ def pane_of(adapter_name: str, env: Dict[str, str]) -> str:
     return env.get("ZELLIJ_PANE_ID", "") if adapter_name == "zellij" else env.get("TMUX_PANE", "")
 
 
-def get(name: str, cfg: dict):
-    return ADAPTERS[name](cfg.get("terminal", {}))
+def server_of(adapter_name: str, env: Dict[str, str]) -> str:
+    """The multiplexer server the pane lives on: tmux socket path from `$TMUX` (`<socket>,<pid>,<n>`); zellij — ""."""
+    if adapter_name == "tmux":
+        return (env.get("TMUX") or "").split(",")[0]
+    return ""
+
+
+def get(name: str, cfg: dict, server: str = ""):
+    adapter = ADAPTERS[name](cfg.get("terminal", {}))
+    adapter.server = server
+    return adapter
 
 
 def own_pane(env: Dict[str, str]) -> str:
@@ -119,19 +128,19 @@ def find(adapter, pane: str, name: str, env: Dict[str, str], sid: str = "", patt
     """Unambiguous pane address of session `name` with pane id `pane`; None if not found or ambiguous."""
     hits = [s for s in adapter.live_sessions() if names_pane(adapter.pane_title(s, pane) or "", name, sid, patterns)]
     if len(hits) == 1:
-        return {"adapter": adapter.NAME, "session": hits[0], "pane": pane, "seen": name}
+        return {"adapter": adapter.NAME, "server": adapter.server, "session": hits[0], "pane": pane, "seen": name}
     if hits:
         return None
     hits = [s for s in adapter.live_sessions() if tab_names(adapter.tab_of(s, pane) or "", name)]
     if len(hits) == 1:
-        return {"adapter": adapter.NAME, "session": hits[0], "pane": pane, "seen": name}
+        return {"adapter": adapter.NAME, "server": adapter.server, "session": hits[0], "pane": pane, "seen": name}
     hits = []
     # Fallback for an untitled pane only ("Pane #N"): a title with another name is SOMEONE ELSE's pane.
     own = adapter.env_session(env)
     if own and own in adapter.live_sessions():
         t = adapter.pane_title(own, pane) or ""
         if PANE_N.match(t):
-            return {"adapter": adapter.NAME, "session": own, "pane": pane, "seen": t}
+            return {"adapter": adapter.NAME, "server": adapter.server, "session": own, "pane": pane, "seen": t}
     return None
 
 

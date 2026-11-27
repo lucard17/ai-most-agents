@@ -308,8 +308,25 @@ class InheritedEnvironment(Isolated):
         self.tree(["tmux", "-L", "x", "new-session", "-d"])
         self.world["zellij"] = {"outer": {"panes": [{"id": 2, "title": "Pane #1", "tab_name": "mine"}],
                                           "screens": {"2": SCREEN_EMPTY}}}
-        self.world["tmux"] = {"live": {"panes": [{"id": "%5", "window": "probe", "title": "probe",
-                                                  "screen": SCREEN_EMPTY}]}}
+        self.world["tmux@/tmp/t"] = {"live": {"panes": [{"id": "%5", "window": "probe", "title": "probe",
+                                                         "screen": SCREEN_EMPTY}]}}
         self.save_world()
         addr = deliver.locate(config.load(), {"pid": 30, "name": "probe", "sessionId": SID})
-        self.assertEqual((addr["adapter"], addr["session"], addr["pane"]), ("tmux", "live", "%5"))
+        self.assertEqual((addr["adapter"], addr["server"], addr["session"], addr["pane"]),
+                         ("tmux", "/tmp/t", "live", "%5"))
+
+    def test_typing_goes_to_the_sessions_own_tmux_server(self):
+        """Same live check: the probe ran on `tmux -L aisess-live`; the default server has its own %1."""
+        self.world["tmux"] = {"main": {"panes": [{"id": "%1", "window": "probe", "title": "probe",
+                                                  "screen": SCREEN_EMPTY}]}}
+        self.world["tmux@/tmp/tmux-1/aisess-live"] = {"live": {"panes": [
+            {"id": "%1", "window": "probe", "title": "probe", "screen": SCREEN_EMPTY}]}}
+        self.save_world()
+        self.named(SID, "probe")
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "TMUX": "/tmp/tmux-1/aisess-live,7,0", "TMUX_PANE": "%1"})
+        rc, out, _ = run(compact.request, ["focus"])
+        self.assertEqual(rc, 0, out)
+        stop_hook(SID)
+        w = self.load_world()
+        self.assertTrue(w["tmux@/tmp/tmux-1/aisess-live"]["live"]["panes"][0].get("typed"))
+        self.assertFalse(w["tmux"]["main"]["panes"][0].get("typed"))

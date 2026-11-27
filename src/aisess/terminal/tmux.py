@@ -1,5 +1,6 @@
 """tmux adapter. A pane is its global id (`%12`, `$TMUX_PANE`); a session is a tmux session name. Claude Code sets the
-terminal title, which tmux keeps as `pane_title`. `$AISESS_TMUX_SOCKET` selects a server (`-L`, tests)."""
+terminal title, which tmux keeps as `pane_title`. The server is the socket of the session's own `$TMUX` (`-S`), so a
+session on a non-default server (`tmux -L x`) is reached there; `$AISESS_TMUX_SOCKET` forces one (`-L`, tests)."""
 
 from __future__ import annotations
 
@@ -18,7 +19,9 @@ class Tmux(Adapter):
 
     def run(self, args, timeout=3):
         sock = os.environ.get("AISESS_TMUX_SOCKET")
-        return super().run((["-L", sock] if sock else []) + args, timeout)
+        if sock:
+            return super().run(["-L", sock] + args, timeout)
+        return super().run((["-S", self.server] if self.server else []) + args, timeout)
 
     def live_sessions(self) -> List[str]:
         out = self.run(["list-sessions", "-F", "#{session_name}"]) or ""

@@ -112,5 +112,23 @@
   "old": "        return \"\"\n    if env.get(\"ZELLIJ\")",
   "new": "        pass\n    if env.get(\"ZELLIJ\")",
   "why": "no multiplexer above but environment trusted"
+ },
+ {
+  "file": "src/aisess/terminal/tmux.py",
+  "old": "        return super().run(([\"-S\", self.server] if self.server else []) + args, timeout)",
+  "new": "        return super().run(args, timeout)",
+  "why": "tmux server socket ignored — the default server is addressed"
+ },
+ {
+  "file": "src/aisess/terminal/__init__.py",
+  "old": "        return (env.get(\"TMUX\") or \"\").split(\",\")[0]",
+  "new": "        return \"\"",
+  "why": "server of the session not taken from $TMUX"
+ },
+ {
+  "file": "src/aisess/compact.py",
+  "old": "terminal.get(req[\"adapter\"], cfg, req.get(\"server\", \"\"))",
+  "new": "terminal.get(req[\"adapter\"], cfg)",
+  "why": "typing step forgets the server of the request"
  }
 ]

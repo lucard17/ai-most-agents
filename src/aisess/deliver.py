@@ -30,7 +30,7 @@ def locate(cfg: dict, row: dict) -> Optional[dict]:
     name = terminal.detect(env, cfg["terminal"].get("adapter", ""), int(pid))
     if not name:
         return None
-    adapter = terminal.get(name, cfg)
+    adapter = terminal.get(name, cfg, terminal.server_of(name, env))
     pane = terminal.pane_of(name, env)
     addr = terminal.find(adapter, pane, row.get("name") or "", env, row.get("sessionId") or "",
                          cfg["terminal"].get("launcher_patterns") or [])
@@ -44,7 +44,7 @@ def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
     addr = locate(cfg, row)
     if not addr:
         return False
-    adapter = terminal.get(addr["adapter"], cfg)
+    adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
     cc = cfg["compact"]
     import time
     for i, line in enumerate(lines):

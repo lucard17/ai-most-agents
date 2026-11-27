@@ -17,6 +17,7 @@ class Adapter:
         self.chunk = int(cfg.get("chunk") or 64)
         self.chunk_pause = float(cfg.get("chunk_pause") or 0.03)
         self.bin = os.environ.get(self.ENV_BIN) or self.DEFAULT_BIN
+        self.server = ""  # which server of the multiplexer (tmux socket path); "" — the default one
 
     def run(self, args: List[str], timeout: float = 3) -> Optional[str]:
         """stdout on exit 0, None on failure or timeout (a hung multiplexer is a failure, not a wait)."""

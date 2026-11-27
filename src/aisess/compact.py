@@ -82,7 +82,7 @@ def request(argv: list) -> int:
         print("aisess compact: request accepted — background session %r: after this turn it will be stopped and resumed "
               "with /compact%s." % (title, ", then /wake-up" if wake else ""))
         return 0
-    adapter = terminal.get(adapter_name, cfg)
+    adapter = terminal.get(adapter_name, cfg, terminal.server_of(adapter_name, dict(os.environ)))
     pane = terminal.pane_of(adapter_name, dict(os.environ))
     patterns = cfg["terminal"].get("launcher_patterns") or []
     addr = terminal.find(adapter, pane, title, dict(os.environ), sid, patterns)
@@ -164,7 +164,7 @@ def type_(sid: str, delay: float = 0) -> int:
 
     if req.get("bg"):
         return done(_type_bg(cfg, req))
-    adapter = terminal.get(req["adapter"], cfg)
+    adapter = terminal.get(req["adapter"], cfg, req.get("server", ""))
     patterns = cfg["terminal"].get("launcher_patterns") or []
     if not terminal.still_same(adapter, req, req["title"], req.get("pid", ""), req.get("start", ""), sid, patterns):
         _log("type %s: pane %s %r in %s is no longer the same — not typing" % (sid, req["pane"], req["title"],

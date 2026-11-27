@@ -249,7 +249,7 @@ def run(name: str, force: bool) -> int:
     addr = deliver.locate(cfg, row)
     if not addr:
         return _fail("the pane of %r is not found — close it and start it yourself: claude --resume %s" % (name, sid))
-    adapter = terminal.get(addr["adapter"], cfg)
+    adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
     screen = lambda: adapter.screen(addr["session"], addr["pane"]) or ""
     dialog = False
     if st == "waiting":

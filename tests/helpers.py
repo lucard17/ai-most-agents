@@ -102,6 +102,10 @@ FAKE_TMUX = textwrap.dedent('''\
     t = world.setdefault("tmux", {})
     if args[:2] == ["-L", args[1] if len(args) > 1 else ""]:
         args = args[2:]
+    elif args[:1] == ["-S"]:  # a server by socket path; ".../default" is the default server
+        if os.path.basename(args[1]) != "default":
+            t = world.setdefault("tmux@" + args[1], {})
+        args = args[2:]
     def target():
         return args[args.index("-t") + 1]
     def find_pane(pid):
