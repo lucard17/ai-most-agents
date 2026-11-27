@@ -1,0 +1,113 @@
+# Decisions
+
+Decisions taken before any code was moved. Each entry: what, why, what it rules out.
+
+## D1. A separate open repository, MIT — 2026-11-27
+
+The session layer (work home with `context.md`, `/pre-compact`, `/self-compact`, `/wake-up`, role tabs, idle compaction,
+restarts, context thresholds) is published apart from the ai-most bridge: a different audience (anyone running long
+Claude Code sessions, no chat server needed), no shared code, its own releases. License MIT, like ai-most.
+
+- Public history starts fresh. No internal hostnames, workspace paths, people, or company-specific logic.
+- The author's live tools stay where they are; this repository is a generalized copy (see D8).
+
+## D2. Works without a chat bridge; ai-most is optional — 2026-11-27
+
+Nothing here requires Mattermost. Where the upstream version talks to a session through the bridge inbox, this one has its
+own path (D6). When the `aimost` command is on `PATH`, `/wake-up` also reads the session's inbox (`aimost inbox`);
+otherwise that step is skipped silently. No code is shared with ai-most — only its CLI is called.
+
+## D3. Scope of v1: all eight tools — 2026-11-27
+
+The maintainer chose "everything at once" over a smaller core:
+
+| Tool | What it does |
+| --- | --- |
+| work home | a folder with `context.md` per task, pinned to the session id; read by `/wake-up`, required fresh by `/self-compact` |
+| `/pre-compact` | checklist: move everything that lives only in the conversation into files before compaction |
+| `/self-compact` + Stop hook | the session compacts itself: request → after the turn `/compact <focus>` is typed into its own pane, then `/wake-up` |
+| `/wake-up` | after compaction, pause or hand-over: read `context.md`, check it against the world (git, background tasks, clock) |
+| `agent-tab` | open a named session (or a role, `claude --agent`) in a terminal tab or in the background; refuse a duplicate |
+| `agents-compact` | compact idle sessions shortly before their prompt cache expires (`off` / `remind` / `force` per session) |
+| `agents-restart` | restart sessions one by one with `--resume`, only when idle and after the session agreed |
+| `context-stats`, `context-tiers` | read-only view of context size and compactions per session; low context thresholds for listed sessions |
+
+`context-tiers` upstream only feeds a context-budget hook that lives in another repository; v1 ships its own
+context-budget hook (advice at the first threshold, a request to `/self-compact` at the second), otherwise the thresholds
+would have no reader.
+
+## D4. Terminal is an adapter: zellij, tmux, or a line to paste — 2026-11-27
+
+Claude Code cannot run `/compact` on its own; something has to type it into the session's input. That is possible only
+where an outside process can write into the pane:
+
+| Where the session runs | `/compact` and `/wake-up` |
+| --- | --- |
+| zellij | typed automatically (as upstream today) |
+| tmux | typed automatically (`tmux send-keys`; new adapter, own tests) |
+| background session (`claude --bg`) | automatic: stop after the turn, `claude --bg --resume <id> "/compact <focus>"`, then `/wake-up` |
+| plain terminal | not possible (Linux no longer lets a process inject input into another terminal); the session prints a ready `/compact …` line, the person pastes it |
+
+Safety rules kept from upstream: type only into an empty input line (never glue onto what a person is typing), re-check
+before typing that the pane still holds the same Claude process, type in short chunks (a long single write is taken as a
+paste), one request — one run, a request older than 15 minutes is dropped.
+
+## D5. Embedding into a project's harness: the project extends, the plugin does the common part — 2026-11-27
+
+The maintainer will share the plugin with a team whose workspace already has its own `/pre-compact`, `/wake-up` and a
+hook that pins a work home. Decision: the plugin does the common part and the project adds to it, nothing is replaced.
+
+- **Extra steps.** `/pre-compact` and `/wake-up` end by reading a project file with additional steps, if present
+  (`.claude/sessions/pre-compact.md`, `.claude/sessions/wake-up.md`; paths configurable).
+- **Home pin.** Where the pin lives is configurable (a path template with `{session_id}`). A project that already pins
+  homes its own way points the template at its pin; there is never a second home. Default: `.claude/sessions/pins/{session_id}`.
+- **Launch.** How `agent-tab` starts a role is configurable (default `claude --agent {role} -n {name}`; a project may
+  set its own launcher script).
+- Config: project `.claude/ai-most-sessions.json`, user `~/.config/ai-most-sessions/config.json`; project wins.
+
+## D6. Without the bridge, talking to a session goes through its pane or `--resume` — 2026-11-27
+
+Upstream `agents-compact remind` and `agents-restart ask` put a message into the bridge inbox. Here:
+
+- interactive session in zellij/tmux, idle, empty input → the text is typed into the pane as a user message;
+- background session, done → `claude --bg --resume <id> "<text>"`;
+- with ai-most installed → its inbox, as upstream.
+
+A session answers `agents-restart ask` with a CLI call (`… restart answer yes|no "<why>"`), stored in the plugin state;
+`run` reads it. No chat needed.
+
+## D7. Commands are plugin skills — short names work — 2026-11-27
+
+The maintainer asked for `/self-compact`, not `/ai-most-sessions:self-compact`. Claude Code runs a plugin *skill*
+(`skills/<name>/SKILL.md`) by its bare name unless another command already uses that name; plugin `commands/*.md` are
+documented only with the prefix (code.claude.com/docs: slash-commands, plugins-reference). So every command ships as a skill.
+Where a project or user command has the same name (`/pre-compact`, `/wake-up` in a workspace that has its own), the bare
+name goes to that command and the plugin one stays reachable by the full name; to give the bare name to the plugin, the
+project turns its command into the extra-steps file of D5. To be checked on a live install before release.
+
+## D8. The author's live setup is not touched — 2026-11-27
+
+The author's private harness and user commands are read-only sources; their history is not rewritten. Switching the author's
+own sessions to the plugin is a separate later decision. What stays private: role definitions and their launcher, personal
+flow rules between sessions, project-specific checklist items, the memory-limited systemd scope around `claude`, the
+author's tables (which tab session a role goes to, which sessions get low thresholds) — the plugin reads such tables from
+config, the author's content is not shipped.
+
+## D9. Language: Python standard library, port with cleanup — 2026-11-27
+
+Same choice as ai-most: Python ≥ 3.8, no runtime dependencies, one CLI `aisess` with subcommands (`compact`, `tab`,
+`idle`, `restart`, `stats`, `tiers`, `home`); hooks are 3–5 line shims. Reasons: upstream logic leans on `jq`, `/proc`
+and `systemd-run`, which do not exist on macOS; pytest with fakes for `claude` and the multiplexer is easier to keep honest
+than shell tests; the two projects then share conventions. The upstream shell tests (≈1.2k lines) are the behavioural
+oracle: same input, same observable result; each ported module also gets a mutation check (break the guard → a test fails).
+
+Rejected: keep bash (cheapest port, but Linux-only and `jq` required), TypeScript (no benefit for a CLI of this size).
+
+## D10. Order of work — 2026-11-27
+
+1. Port map: every upstream file → plugin / stays private ([port-map.md](port-map.md)).
+2. Specs in English (`openspec/specs/<area>`), with D4–D7 built in.
+3. Port module by module: spec scenarios → pytest → code; mutation check per guard.
+4. Packaging: Claude Code plugin (`.claude-plugin/`, `skills/`, `hooks/hooks.json`, `bin/`), `uv`/`pipx` install, CI on Linux and macOS.
+5. Live check: install the plugin in a throwaway project, run each skill in zellij, tmux and a plain terminal.
+6. Publish on GitHub — only on the maintainer's word.
