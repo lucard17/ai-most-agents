@@ -9,7 +9,7 @@ against the world.
 
 | | |
 | --- | --- |
-| **work home** | one folder per task with `context.md`, pinned to the session id — found again after compaction, restart or hand-over |
+| **work home** | one folder per task with `context.md`, pinned to the session id — found again after compaction, restart or hand-over; default `<repo>/.work/<session name>/` (`.work/` keeps itself out of git) |
 | `/pre-compact` | checklist: uncommitted work, state outside git, memory, docs, promises to other sessions, background tasks → files |
 | `/self-compact` | the session compacts itself: after its turn `/compact <pointers-only focus>` is typed into its own pane, then `/wake-up` |
 | `/wake-up` | read `context.md` first, trust it over the summary, check each line against the world, continue |
@@ -57,7 +57,7 @@ All keys are optional; defaults in [`src/aia/config.py`](src/aia/config.py).
 
 ```json
 {
-  "home": {"pin": ".claude/sessions/pins/{session_id}"},
+  "home": {"pin": "{data}/pins/{session_id}"},
   "extra_steps": {"pre-compact": ".claude/sessions/pre-compact.md", "wake-up": ".claude/sessions/wake-up.md"},
   "tab": {"launch": ["claude", "--agent", "{role}", "-n", "{name}"], "sessions": [["ops-*", "infra"]]},
   "idle": {"pct": 70, "lead": 600},

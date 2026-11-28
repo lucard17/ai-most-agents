@@ -20,6 +20,16 @@ def state_dir(*parts: str) -> str:
     return path
 
 
+def data_dir(*parts: str) -> str:
+    """Durable per-user data that must survive a reboot (pins): $AIA_DATA_DIR, else $XDG_STATE_HOME/ai-most-agents,
+    else ~/.local/state/ai-most-agents. Never the runtime dir."""
+    base = os.environ.get("AIA_DATA_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "ai-most-agents")
+    path = os.path.join(base, *parts)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
 def now() -> float:
     v = os.environ.get("AIA_NOW")
     return float(v) if v else time.time()

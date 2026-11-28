@@ -1,6 +1,6 @@
 ---
 name: home
-description: Pin a work home to this session (a folder with context.md that holds the task's state across compactions, restarts and hand-overs), or show the pinned one. Use on "/home <dir>", "/home", "pin a home", or at the start of any task longer than one sitting.
+description: Pin a work home to this session — a folder with context.md that holds the task's state across compactions, restarts and hand-overs (default <repo>/.work/<session name>/), or show the pinned one. Use on "/home <dir>", "/home", "pin a home", or at the start of any task longer than one sitting.
 ---
 
 # /home — the work home of this session
@@ -14,8 +14,11 @@ Knowledge put anywhere else is not lost loudly — it is just not found by whoev
 
 - With an argument (`/home <dir>`): `aia home set <dir>` — creates the folder if needed and pins it. If the folder is
   new, create `context.md` in it at once: the task in one paragraph, what is decided, the next step.
-- Without an argument: `aia home show` — the pinned home and how old its `context.md` is; none pinned — say so and
-  propose a folder name from the task.
+- Without an argument: `aia home show` — the pinned home and how old its `context.md` is. None pinned — pin the
+  default one: `aia home set` with no dir puts it at `<repo>/.work/<session name>/`, in the **main copy** of the repo of
+  the work (not a worktree). The session must have a name (`/rename`). A task across several repos — run it from the
+  main repo of the work, or from the meta repo if there is no main one. `.work/` keeps itself out of git (the plugin
+  writes `.work/.gitignore` = `*`).
 
 One task — one home. Do not scatter the task's notes into per-session scratch folders; put them into the home.
 Where the project pins homes its own way, the plugin is configured to read that pin (`home.pin` in

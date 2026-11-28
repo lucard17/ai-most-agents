@@ -60,7 +60,7 @@ hook that pins a work home. Decision: the plugin does the common part and the pr
 - **Extra steps.** `/pre-compact` and `/wake-up` end by reading a project file with additional steps, if present
   (`.claude/sessions/pre-compact.md`, `.claude/sessions/wake-up.md`; paths configurable).
 - **Home pin.** Where the pin lives is configurable (a path template with `{session_id}`). A project that already pins
-  homes its own way points the template at its pin; there is never a second home. Default: `.claude/sessions/pins/{session_id}`.
+  homes its own way points the template at its pin; there is never a second home. Default: `{data}/pins/{session_id}` (see D12).
 - **Launch.** How `agent-tab` starts a role is configurable (default `claude --agent {role} -n {name}`; a project may
   set its own launcher script).
 - Config: project `.claude/ai-most-agents.json`, user `~/.config/ai-most-agents/config.json`; project wins.
@@ -121,3 +121,12 @@ Renamed from `ai-most-sessions` before publication. The plugin is about running 
 idle compaction, restarts, stats), not only about one session surviving compaction. The CLI follows: `aia`
 (environment variables `AIA_*`, config `~/.config/ai-most-agents/`, project file `.claude/ai-most-agents.json`).
 Nothing was published under the old name, so no compatibility aliases are kept.
+
+## D12. Home in the repo of the work: `<repo>/.work/<session name>/` — 2026-11-28
+
+The maintainer's rule: a session's data is pinned into the repo being worked on — `.work/` in that repo, or in the meta
+repo for a multi-repo task; inside it, a folder per session. `aia home set` without a dir does exactly that, in the main
+copy (not a worktree). `.work/` ignores itself with its own `.gitignore` (`*`) instead of a global git ignore: it works
+for every teammate with no change to their git config. The pin moved out of the project into the user's durable data
+dir with an absolute path: the upstream pin was looked up under one fixed project root, so sessions started elsewhere
+had none and the freshness check silently did nothing.

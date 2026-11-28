@@ -33,7 +33,7 @@ def session_start(data: dict) -> None:
         _emit("SessionStart", "Work home: " + home.describe(h) + ". Read its context.md before acting on a summary.")
     else:
         _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
-                              "`aia home set <dir>` (or /home <dir>); keep its context.md current.")
+                              "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current.")
 
 
 def thresholds(cfg: dict) -> tuple:

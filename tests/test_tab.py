@@ -427,7 +427,7 @@ class Background(Base):
                                               '"AIA_CONTEXT_TIERS":"20 35 50"}}', "--model", "sonnet", "/inbox"])
 
     def test_resume_defaults_to_wake_up_and_moves_pin(self):  # oracle 8
-        pins = os.path.join(self.project, ".claude", "sessions", "pins")
+        pins = self.pins()
         self.write(os.path.join(pins, SID_A), "work/review\n")
         rc, out, err = run(["bg", "reviewer", "--name", "reviewer-3", "--resume", SID_A])
         self.assertEqual(rc, 0, err)
@@ -453,7 +453,7 @@ class Background(Base):
         self.assertEqual(self.bg_calls()[2][2:6], ["--agent", "worker-2", "-n", "worker-2"])
 
     def test_resume_without_new_session_keeps_pin(self):
-        pins = os.path.join(self.project, ".claude", "sessions", "pins")
+        pins = self.pins()
         self.write(os.path.join(pins, SID_A), "work/review\n")
         self.world["no_spawn"] = True
         self.save_world()

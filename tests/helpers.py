@@ -161,7 +161,7 @@ class Isolated(unittest.TestCase):
                 "AIA_ZELLIJ", "AIA_TMUX", "AIA_TEST_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
                 "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "AIA_SYNC",
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
-                "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST")
+                "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME")
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="aia-test-")
@@ -175,6 +175,7 @@ class Isolated(unittest.TestCase):
         os.environ.update({
             "AIA_TEST_DIR": self.tmp,
             "AIA_STATE_DIR": os.path.join(self.tmp, "state"),
+            "AIA_DATA_DIR": os.path.join(self.tmp, "data"),
             "AIA_CONFIG_HOME": os.path.join(self.tmp, "config"),
             "AIA_PROJECTS": os.path.join(self.tmp, "projects"),
             "AIA_PROC": os.path.join(self.tmp, "proc"),
@@ -251,6 +252,10 @@ class Isolated(unittest.TestCase):
     def log(self, component: str = "compact") -> str:
         path = os.path.join(self.tmp, "state", component + ".log")
         return self.read(path) if os.path.exists(path) else ""
+
+    def pins(self, *parts: str) -> str:
+        """Where the default pins live (`{data}/pins`)."""
+        return os.path.join(self.tmp, "data", "pins", *parts)
 
     # transcripts
     def transcript(self, sid: str, records: list) -> str:

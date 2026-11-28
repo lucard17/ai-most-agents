@@ -14,7 +14,7 @@ import subprocess
 
 DEFAULTS = {
     "home": {
-        "pin": ".claude/sessions/pins/{session_id}",
+        "pin": "{data}/pins/{session_id}",
     },
     "extra_steps": {
         "pre-compact": ".claude/sessions/pre-compact.md",
@@ -110,6 +110,10 @@ def load(root: str | None = None) -> dict:
 
 
 def expand(path: str, root: str) -> str:
-    """`~` and `{project}` expanded; relative paths are relative to the project root."""
+    """`~`, `{project}` and `{data}` (the plugin's durable per-user dir) expanded; relative paths are relative to the
+    project root."""
+    if "{data}" in path:
+        from . import state
+        path = path.replace("{data}", state.data_dir())
     path = os.path.expanduser(path.replace("{project}", root))
     return path if os.path.isabs(path) else os.path.join(root, path)

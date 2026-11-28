@@ -1,4 +1,6 @@
-"""aia home set <dir> | show — the work home pinned to the calling session (home spec)."""
+"""aia home set [<dir>] | show — the work home pinned to the calling session (home spec).
+
+set without <dir>: <main copy of the current repo>/.work/<session name>/"""
 
 from __future__ import annotations
 
@@ -19,16 +21,25 @@ def main(argv: list) -> int:
         return 2
     cfg = config.load()
     if cmd == "set":
-        if len(argv) != 2:
-            print("usage: aia home set <dir>", file=sys.stderr)
+        if len(argv) > 2:
+            print("usage: aia home set [<dir>]", file=sys.stderr)
             return 2
-        path = home.set_home(cfg, sid, argv[1])
+        target = argv[1] if len(argv) == 2 else ""
+        if not target:
+            target, why = home.default_home(sid, os.getcwd())
+            if not target:
+                print("aia home: " + why, file=sys.stderr)
+                return 2
+        path = home.set_home(cfg, sid, target)
+        if home.in_linked_worktree(path):
+            print("aia home: warning — %s is inside a linked git worktree; `git worktree remove` deletes the home with "
+                  "it. Prefer the main copy: aia home set (from the main copy)" % path, file=sys.stderr)
         print("work home: " + home.describe(path))
         print("pin: " + home.pin_path(cfg, sid))
         return 0
     h = home.home_of(cfg, sid)
     if not h:
-        print("no work home pinned for this session (pin: %s); set one: aia home set <dir>" % home.pin_path(cfg, sid))
+        print("no work home pinned for this session (pin: %s); set one: aia home set [<dir>]" % home.pin_path(cfg, sid))
         return 1
     print("work home: " + home.describe(h))
     return 0

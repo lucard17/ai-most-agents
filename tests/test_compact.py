@@ -242,8 +242,8 @@ class Background(Isolated):
         self.config({"context": {"tiers": [["worker-*", 20, 35, 50]]}})
 
     def test_background_is_resumed_with_compact_then_wake_up(self):
-        os.makedirs(os.path.join(self.project, ".claude", "sessions", "pins"))
-        with open(os.path.join(self.project, ".claude", "sessions", "pins", SID), "w") as f:
+        os.makedirs(self.pins())
+        with open(self.pins(SID), "w") as f:
             f.write("work/x\n")
         os.makedirs(os.path.join(self.project, "work", "x"))
         self.write(os.path.join(self.project, "work", "x", "context.md"), "s")
@@ -258,7 +258,7 @@ class Background(Isolated):
         settings = json.loads(resumes[0][resumes[0].index("--settings") + 1])
         self.assertEqual(settings["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "50")
         self.assertIn(["claude", "stop", SID[:8]], self.calls("claude"))
-        pins = os.listdir(os.path.join(self.project, ".claude", "sessions", "pins"))
+        pins = os.listdir(self.pins())
         self.assertEqual(len(pins), 1)
         self.assertNotEqual(pins[0], SID)  # the pin followed the new id (twice)
 

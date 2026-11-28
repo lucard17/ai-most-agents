@@ -163,7 +163,7 @@ class SessionStart(Isolated):
         self.write(os.path.join(home, "context.md"), "x")
         old = time.time() - 600
         os.utime(os.path.join(home, "context.md"), (old, old))
-        self.write(os.path.join(self.project, ".claude", "sessions", "pins", SID), "work/billing\n")
+        self.write(self.pins(SID), "work/billing\n")
         rc, out, _ = hook("session-start", {"session_id": SID, "hook_event_name": "SessionStart"})
         self.assertEqual(rc, 0)
         msg = context_of(out)
@@ -171,7 +171,7 @@ class SessionStart(Isolated):
         self.assertIn("updated 10 min ago", msg)
 
     def test_pinned_home_without_context(self):
-        self.write(os.path.join(self.project, ".claude", "sessions", "pins", SID), "work/x\n")
+        self.write(self.pins(SID), "work/x\n")
         self.assertIn("context.md: missing", context_of(hook("session-start", {"session_id": SID})[1]))
 
     def test_no_pin_hint(self):

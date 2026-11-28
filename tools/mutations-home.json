@@ -1,0 +1,13 @@
+[
+ {"file": "src/aia/config.py", "old": "\"pin\": \"{data}/pins/{session_id}\",", "new": "\"pin\": \".claude/sessions/pins/{session_id}\",", "why": "pin under the project root again"},
+ {"file": "src/aia/state.py", "old": "    base = os.environ.get(\"AIA_DATA_DIR\") or os.path.join(", "new": "    base = os.environ.get(\"AIA_DATA_DIR\") or os.environ.get(\"XDG_RUNTIME_DIR\") or os.path.join(", "why": "pins in the runtime dir (lost on reboot)"},
+ {"file": "src/aia/home.py", "old": "    if os.path.basename(common) == \".git\":\n        return os.path.dirname(common)", "new": "    if False:\n        return os.path.dirname(common)", "why": "home in the linked worktree"},
+ {"file": "src/aia/home.py", "old": "        if os.path.basename(d) == WORK:", "new": "        if False:", "why": ".work not ignored"},
+ {"file": "src/aia/home.py", "old": "            if os.path.exists(gi):\n                return \"\"", "new": "            if False:\n                return \"\"", "why": "existing .work/.gitignore overwritten"},
+ {"file": "src/aia/home.py", "old": "    return bool(git_dir and common) and", "new": "    return False and", "why": "no worktree warning"},
+ {"file": "src/aia/home.py", "old": "    inside = not os.path.relpath(pin, root).startswith(\"..\")", "new": "    inside = True", "why": "user-level pin gets a project-relative path"},
+ {"file": "src/aia/home.py", "old": "    inside = not os.path.relpath(pin, root).startswith(\"..\")", "new": "    inside = False", "why": "project pin gets an absolute path"},
+ {"file": "src/aia/home.py", "old": "    if not name:\n        return \"\", \"the session has no name", "new": "    if False:\n        return \"\", \"the session has no name", "why": "unnamed session gets a home"},
+ {"file": "src/aia/home.py", "old": "re.sub(r\"[/\\\\\\s]+\", \"-\", name.strip())", "new": "name.strip()", "why": "slash in the name makes nested folders"},
+ {"file": "src/aia/home.py", "old": "    if not top:\n        return \"\", (", "new": "    if not top:\n        top = cwd\n    if False:\n        return \"\", (", "why": "home outside git accepted"}
+]

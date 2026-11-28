@@ -72,8 +72,8 @@ class Restart(Isolated):
         self.proc(101, 1, ["/usr/bin/claude", "-n", "probe"], zenv, start="600")
         self.proc(200, 1, ["/usr/bin/claude", "--bg", "--agent", "worker", "-n", "worker-1", "/inbox"])
         self.proc(201, 200, ["node", "playwright-mcp"])
-        self.write(os.path.join(self.project, ".claude", "sessions", "pins", OLD), "work/probe-home\n")
-        self.write(os.path.join(self.project, ".claude", "sessions", "pins", BG), "work/bg-home\n")
+        self.write(self.pins(OLD), "work/probe-home\n")
+        self.write(self.pins(BG), "work/bg-home\n")
         self.world = {
             "agents": [
                 {"kind": "interactive", "name": "probe", "status": "idle", "pid": 100, "sessionId": OLD, "cwd": self.wd},
@@ -124,7 +124,7 @@ class Restart(Isolated):
             shlex.quote(self.wd), shlex.quote(st), OLD)
 
     def pin(self, sid):
-        p = os.path.join(self.project, ".claude", "sessions", "pins", sid)
+        p = self.pins(sid)
         return self.read(p).strip() if os.path.exists(p) else None
 
     def answer(self, sid, *argv):
