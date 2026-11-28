@@ -37,13 +37,20 @@ Oracle: `agents-restart.test.sh`
 For an interactive session in a known pane `run` SHALL type `/exit` into the empty input, wait for the process to exit
 (`restart.exit_timeout`, 30 s; a "stop background tasks?" dialog is confirmed and the session is told afterwards to set up
 its alarms again), then type the return command: `claude` (not the binary path, so the shell's own wrapper applies) + the
-original launch arguments from `/proc/<pid>/cmdline` without `--resume/-r`, `--continue/-c`, `--session-id`, `--settings`
-and the trailing prompt, + fresh context thresholds, + `--resume <sessionId>`. Then wait until the name is live and idle again.
+original launch arguments from `/proc/<pid>/cmdline` without `--resume/-r`, `--continue/-c`, `--session-id` and the
+trailing prompt, + `--resume <sessionId>`. `--settings`: when the plugin has context thresholds for the name, they replace
+the original; otherwise the original `--settings` is kept as it was (it may carry the project's own thresholds — dropping
+it would bring the session back without them). Then wait until the name is live and idle again.
 
 #### Scenario: return command
-- **WHEN** the process was started as `claude -n probe --model x --settings '{…}' "hello"`
+- **WHEN** the process was started as `claude -n probe --model x --settings '{…}' "hello"` and the plugin has tiers for `probe`
 - **THEN** the typed command is `claude -n probe --model x --settings '<current>' --resume <id>`
 Oracle: `agents-restart.test.sh`
+
+#### Scenario: the project's own settings
+- **WHEN** the same process, and the plugin has no tiers for `probe`
+- **THEN** the typed command keeps `--settings '{…}'` unchanged
+NEW
 
 ### Requirement: ls shows candidates
 `restart ls` SHALL list live sessions: name, kind, status, last answer to `ask`, and processes among the session's

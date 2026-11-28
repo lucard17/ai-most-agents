@@ -27,9 +27,10 @@ DIALOG = "Exit and stop tasks"
 # flags of `claude` that take a value: the value is kept with the flag (it is not the trailing prompt)
 TAKES = {"-n", "--name", "--agent", "--model", "--permission-mode", "--add-dir", "--mcp-config",
          "--append-system-prompt", "--system-prompt", "--fallback-model", "--allowedTools", "--disallowedTools",
-         "--setting-sources"}
-# dropped with their value: a new id is given by --resume below, thresholds are fresh from tiers
-DROP_VALUE = {"--resume", "-r", "--session-id", "--settings"}
+         "--setting-sources", "--plugin-dir", "--permission-prompt-tool", "--max-turns", "--output-format",
+         "--input-format", "--betas"}
+# dropped with their value: a new id is given by --resume below
+DROP_VALUE = {"--resume", "-r", "--session-id"}
 DROP_FLAG = {"--continue", "-c"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh"}
 
@@ -154,13 +155,24 @@ def answer(argv: list) -> int:
 
 def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
     """The launch of `pid` again: `claude` (not the binary path — the shell's own wrapper applies) + its arguments
-    without resume/continue/session-id/settings and the prompt, + fresh tiers, + `--resume <sid>`."""
+    without resume/continue/session-id and the prompt, + `--resume <sid>`. `--settings`: fresh tiers when the plugin
+    has tiers for this name, else the session's own `--settings` as it was (it may carry the project's thresholds)."""
     args = procs.cmdline(pid)[1:]
+    fresh = tiers.settings_args(cfg, name)
     out = ["claude"]
     i = 0
     while i < len(args):
         a = args[i]
         i += 1
+        if fresh and (a == "--settings" or a.startswith("--settings=")):
+            i += 0 if "=" in a else 1
+            continue
+        if a == "--settings":
+            out.append(a)
+            if i < len(args):
+                out.append(args[i])
+                i += 1
+            continue
         if a in DROP_VALUE:
             i += 1
             continue
@@ -175,7 +187,7 @@ def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
         if a.startswith("-"):
             out.append(a)
         # a positional is the launch prompt: not repeated
-    return out + tiers.settings_args(cfg, name) + ["--resume", sid]
+    return out + fresh + ["--resume", sid]
 
 
 def _shell_stays(pid: int) -> bool:

@@ -342,8 +342,26 @@ class ReturnCommand(Isolated):
 
     def test_drops_resume_continue_session_id(self):
         got = self.cmd(["claude", "-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X", "--verbose",
-                        "--add-dir", "/a b", "--settings=/s.json", "prompt"])
+                        "--add-dir", "/a b", "prompt"])
         self.assertEqual(got, ["claude", "--verbose", "--add-dir", "/a b", "--resume", "S-ID"])
+
+    def test_own_settings_kept_without_plugin_tiers(self):
+        """Live sessions carry the project's thresholds in --settings; with no tiers in the plugin they must come back
+        with them, not without any."""
+        own = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","PROJECT_TIERS":"20 35"}}'
+        got = self.cmd(["claude", "--agent", "r", "--settings", own, "-n", "probe"])
+        self.assertEqual(got, ["claude", "--agent", "r", "--settings", own, "-n", "probe", "--resume", "S-ID"])
+        got = self.cmd(["claude", "--settings=/s.json", "-n", "probe"])
+        self.assertEqual(got, ["claude", "--settings=/s.json", "-n", "probe", "--resume", "S-ID"])
+
+    def test_plugin_tiers_replace_own_settings(self):
+        got = self.cmd(["claude", "--settings=/s.json", "-n", "probe"], TIERS)
+        self.assertEqual(got.count("--settings"), 1)
+        self.assertNotIn("--settings=/s.json", got)
+
+    def test_plugin_dir_value_kept(self):
+        got = self.cmd(["claude", "--plugin-dir", "/p/plugin", "-n", "probe"])
+        self.assertEqual(got, ["claude", "--plugin-dir", "/p/plugin", "-n", "probe", "--resume", "S-ID"])
 
     def test_value_of_flag_is_not_a_prompt(self):
         got = self.cmd(["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan"])
