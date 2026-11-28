@@ -54,6 +54,9 @@ def prompt(data: dict) -> None:
     """UserPromptSubmit: `/session-config …` is applied here, by the session id of the hook input."""
     from . import session_config
     text = session_config.handle(data)
+    if not text:
+        from . import plan
+        text = plan.handle_prompt(data)
     if text:
         _emit("UserPromptSubmit", text)
 

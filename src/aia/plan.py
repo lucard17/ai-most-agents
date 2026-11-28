@@ -10,8 +10,8 @@
   aia plan stop <name> <n> --why "<…>"       stop the plan at this step and ask the person
   aia plan ask <name>                        ask the person to agree in the chat (the ai-most bridge)
 
-The person agrees in the terminal by typing `/plan approve <name>` and marks a person's step by `/plan done <name> <n>`
-(applied by the plugin's prompt hook). No command here writes an agreement.
+The person agrees in the terminal by typing `/agree <name>` and gives the "ok" of a person's step by `/agree <name> <n>`
+(applied by the plugin's prompt hook from the person's own prompt). No command here writes an agreement.
 Exit codes: 0 done; 1 refused (the reason); 2 usage.
 """
 
@@ -116,7 +116,7 @@ def _step(plan: dict, n: str) -> Optional[dict]:
 def _agreement_line(st: dict) -> str:
     a = st["agreed"]
     if not a:
-        return "not agreed (draft) — the person agrees with /plan approve <name> or aia plan ask <name>"
+        return "not agreed (draft) — the person agrees with /agree <name> or aia plan ask <name>"
     if not st["current"]:
         return "not agreed: changed after the agreement of %s — the person agrees again" % a.get("t")
     return "agreed by %s · %s · %s · @%s" % (a.get("by"), a.get("via"), a.get("t"), (a.get("sha") or "")[:8])
@@ -172,7 +172,8 @@ def ls() -> int:
 
 def _actor_check(cfg: dict, s: dict) -> Optional[str]:
     if s["who"] in people(cfg):
-        return "step %d is %s's (a person's step — the person marks it: /plan done)" % (s["num"], s["who"])
+        return "step %d is %s's (a person's step — the person gives the ok: /agree <plan> %d)" % (
+            s["num"], s["who"], s["num"])
     name, role, _ = caller()
     if not name:
         return "call it from a named Claude Code session"
@@ -324,7 +325,7 @@ def main(argv: list) -> int:
         for p in out:
             print("aia plan: " + p, file=sys.stderr)
         if not out:
-            print("aia plan: %s can be agreed — the person: /plan approve %s (or aia plan ask %s)"
+            print("aia plan: %s can be agreed — the person: /agree %s (or aia plan ask %s)"
                   % (rest[0], rest[0], rest[0]))
         return 1 if out else 0
     if cmd == "show" and len(rest) == 1:
@@ -350,5 +351,113 @@ def main(argv: list) -> int:
     return 2
 
 
-def ask(cfg: dict, name: str) -> int:  # task 4
-    return _fail("not yet", 1)
+# the person ---------------------------------------------------------------------------------------------------------
+
+PROMPT = re.compile(r"^\s*/(ai-most-agents:)?agree\s+([a-z0-9][a-z0-9-]*)(?:\s+(\d+))?\s*$")
+PREFIX = "⚙️ /agree: "
+RELAY = "\n(Relay this to the person in one or two lines and do nothing else.)"
+
+
+def _person(cfg: dict) -> str:
+    p = sorted(people(cfg))
+    return p[0] if len(p) == 1 else "the person"
+
+
+def approve(cfg: dict, name: str, via: str, sid: str, by: str) -> Tuple[bool, str]:
+    """Record the person's agreement to the current content, if it passes `check`."""
+    out = problems(cfg, name)
+    if out:
+        return False, "not agreed — %s cannot be agreed yet:\n- %s" % (name, "\n- ".join(out))
+    text, plan, sha, st = load(name)
+    if st["current"]:
+        return True, "%s is already agreed (@%s)" % (name, sha[:8])
+    plan_store.append(name, {"ev": "approve", "by": by, "via": via, "sid": sid, "sha": sha})
+    _log("%s approve @%s by %s via %s" % (name, sha[:8], by, via))
+    _after_mark(cfg, name)
+    return True, ("agreed %s @%s by %s. From now on its steps run without questions — including the merges and "
+                  "rollouts they name; anything not in it still asks. Any edit of the plan withdraws this agreement."
+                  % (name, sha[:8], by))
+
+
+def person_ok(cfg: dict, name: str, n: str, via: str, by: str) -> Tuple[bool, str]:
+    """The person's "ok" for a person's step."""
+    try:
+        text, plan, sha, st = load(name)
+    except ValueError as e:
+        return False, str(e)
+    if not st["current"]:
+        return False, _agreement_line(st)
+    s = _step(plan, n)
+    if not s:
+        return False, "no step %s in %s" % (n, name)
+    if s["who"] not in people(cfg):
+        return False, "step %d is %s's, not a person's — its actor marks it" % (s["num"], s["who"])
+    missing = [a for a in s["after"] if st["marks"].get(a) != "done"]
+    if missing:
+        return False, "step %d waits for step %s" % (s["num"], ", ".join(str(a) for a in missing))
+    if st["marks"][s["num"]] == "done":
+        return True, "step %d is already done" % s["num"]
+    plan_store.append(name, {"ev": "done", "step": s["num"], "by": by, "via": via, "sha": sha,
+                             "proof": "%s: ok from %s" % (via, by)})
+    _log("%s step %d ok by %s via %s" % (name, s["num"], by, via))
+    _after_mark(cfg, name)
+    return True, "step %d of %s done (ok from %s)" % (s["num"], name, by)
+
+
+def handle_prompt(data: dict) -> Optional[str]:
+    """UserPromptSubmit: `/agree <plan>` and `/agree <plan> <n>` typed by the person; None — not this command."""
+    m = PROMPT.match(data.get("prompt") or "")
+    if not m:
+        return None
+    cfg = config.load(data.get("cwd") or None)
+    from . import session_config
+    if not m.group(1) and session_config.bare_name_taken(cfg["_root"], "agree"):
+        return None
+    name, n = m.group(2), m.group(3)
+    by = _person(cfg)
+    try:
+        if n:
+            ok, text = person_ok(cfg, name, n, "terminal", by)
+        else:
+            ok, text = approve(cfg, name, "terminal", data.get("session_id") or "", by)
+    except ValueError as e:
+        text = str(e)
+    return PREFIX + text + RELAY
+
+
+def ask(cfg: dict, name: str) -> int:
+    """Ask the person to agree through the bridge's owner confirmation."""
+    import json
+    import subprocess
+    from . import deliver
+    bridge = deliver.aimost()
+    if not bridge:
+        return _fail("no bridge: the person agrees in the terminal — /agree %s" % name)
+    out = problems(cfg, name)
+    if out:
+        return _fail("cannot be agreed yet:\n- " + "\n- ".join(out))
+    text, plan, sha, st = load(name)
+    if st["current"]:
+        print("aia plan: %s is already agreed (@%s)" % (name, sha[:8]))
+        return 0
+    spec = {"do": "agree to plan %s @%s: %s" % (name, sha[:8], plan["title"]),
+            "why": plan["goal"],
+            "steps": ["%d. %s — %s; done when: %s; if not: %s" % (s["num"], s["what"], s["who"], s["done"],
+                                                               s["if_not"]["kind"] + (" %d" % s["if_not"]["n"]
+                                                                                      if s["if_not"]["n"] else ""))
+                      for s in plan["steps"]],
+            "keeps": "anything not in the plan still asks; any edit of the plan withdraws the agreement",
+            "rollback": "aia plan stop %s <step> --why \"…\" stops it at any step" % name}
+    try:
+        p = subprocess.run([bridge, "confirm", "--spec", "-"], input=json.dumps(spec, ensure_ascii=False),
+                           capture_output=True, text=True, timeout=float((cfg.get("plan") or {}).get("ask_timeout")
+                                                                         or 3600))
+    except (OSError, subprocess.SubprocessError) as e:
+        return _fail("the bridge did not answer: %s" % e)
+    if p.returncode != 0:
+        return _fail("not agreed (%s)" % ((p.stdout or p.stderr).strip() or "declined"))
+    if plan_format.sha(plan_store.read(name)[0] or "") != sha:
+        return _fail("the plan changed while the person was asked — not agreed; ask again")
+    ok, msg = approve(cfg, name, "chat", os.environ.get("CLAUDE_CODE_SESSION_ID", ""), _person(cfg))
+    print("aia plan: " + msg)
+    return 0 if ok else 1

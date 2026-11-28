@@ -29,12 +29,12 @@ RELAY = "\n(Relay this to the person in one or two lines and do nothing else.)"
 USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default")
 
 
-def bare_name_taken(root: str) -> bool:
+def bare_name_taken(root: str, name: str = "session-config") -> bool:
     """A project or user command/skill of the same name owns the bare `/session-config` (Claude Code gives the bare name
     to it, the plugin's one is `/ai-most-agents:session-config`): then only the prefixed form is the plugin's."""
     for base in (os.path.join(root, ".claude"), os.path.expanduser("~/.claude")):
-        if os.path.isfile(os.path.join(base, "commands", "session-config.md")) or os.path.isdir(
-                os.path.join(base, "skills", "session-config")):
+        if os.path.isfile(os.path.join(base, "commands", name + ".md")) or os.path.isdir(
+                os.path.join(base, "skills", name)):
             return True
     return False
 
