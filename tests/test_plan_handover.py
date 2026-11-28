@@ -97,6 +97,16 @@ class Handover(PlanWorld):
         bg = [c for c in self.calls("claude") if "--bg" in c]
         self.assertTrue(any("ai-plan" in c for c in bg), bg)
 
+    def test_bridge_off_keeps_the_plan_off_the_chat(self):
+        self.config({"plan": {"bridge": False}}, user=True)
+        self.world["agents"] = [{"name": "ai-plan", "sessionId": SIDS["ai-plan"], "kind": "background",
+                                 "status": "idle", "state": "done", "pid": 4343, "cwd": self.project}]
+        self.save_world()
+        self.agree_now()
+        self.assertEqual(self.sent(), "")  # no thread, no inbox, no post
+        how = {r["step"]: r["how"] for r in ps.journal("delivery") if r.get("ev") == "notified"}
+        self.assertNotEqual(how.get(1), "aimost")
+
     def test_an_edited_plan_announces_nothing(self):
         self.agree_now()
         before = self.sent()

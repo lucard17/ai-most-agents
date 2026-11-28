@@ -67,8 +67,8 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "    if s[\"who\"] not in people(cfg):\n        return False, \"step %d is %s's, not a person's",
-  "new": "    if False:\n        return False, \"step %d is %s's, not a person's",
+  "old": "        return False, \"step %d is %s's, not a person's — its actor marks it\" % (s[\"num\"], s[\"who\"])",
+  "new": "        pass",
   "why": "the person's ok marks a session's step"
  },
  {
@@ -133,7 +133,7 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "    _set_mode(plan, s)\n",
+  "old": "    _set_mode(cfg, plan, s)\n",
   "new": "",
   "why": "the actor's mode not set"
  },
@@ -208,5 +208,17 @@
   "old": "            _log(\"%s step %d go by %s via %s\" % (name, s[\"num\"], by, via))\n            _after_mark(cfg, name)",
   "new": "            _log(\"%s step %d go by %s via %s\" % (name, s[\"num\"], by, via))",
   "why": "no handover after the go"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if (cfg.get(\"plan\") or {}).get(\"bridge\", True) is False:\n        return \"\"",
+  "new": "    if False:\n        return \"\"",
+  "why": "plan.bridge false still uses the chat"
+ },
+ {
+  "file": "src/aia/deliver.py",
+  "old": "    bridge = aimost() if use_bridge else \"\"",
+  "new": "    bridge = aimost()",
+  "why": "deliver ignores use_bridge"
  }
 ]

@@ -45,6 +45,14 @@ def _log(msg: str) -> None:
     state.log("plan", msg)
 
 
+def chat_bridge(cfg: dict) -> str:
+    """The ai-most CLI for plans, or "" — `plan.bridge: false` keeps plans off the chat (everything goes to panes)."""
+    from . import deliver
+    if (cfg.get("plan") or {}).get("bridge", True) is False:
+        return ""
+    return deliver.aimost()
+
+
 def people(cfg: dict) -> Set[str]:
     return set((cfg.get("plan") or {}).get("people") or [])
 
@@ -233,7 +241,7 @@ def start(cfg: dict, name: str, n: str) -> int:
         if not ask_go(cfg, name, plan, s, sha):
             return _fail("step %d needs the person's go at its start — the person: /agree %s %d (or the chat button)"
                          % (s["num"], name, s["num"]))
-    _set_mode(plan, s)
+    _set_mode(cfg, plan, s)
     _record(name, "start", s, sha)
     print("aia plan: step %d «%s» started. Do exactly this step, without asking; done when: %s. Then: aia plan done "
           "%s %d --proof \"…\"" % (s["num"], s["what"], s["done"], name, s["num"]))
@@ -258,7 +266,7 @@ def ask_go(cfg: dict, name: str, plan: dict, s: dict, sha: str) -> bool:
     import json
     import subprocess
     from . import deliver
-    bridge = deliver.aimost()
+    bridge = chat_bridge(cfg)
     if not bridge:
         return False
     spec = {"do": "step %d of plan %s: %s" % (s["num"], name, s["what"]),
@@ -279,11 +287,11 @@ def ask_go(cfg: dict, name: str, plan: dict, s: dict, sha: str) -> bool:
     return True
 
 
-def _set_mode(plan: dict, s: dict) -> None:
+def _set_mode(cfg: dict, plan: dict, s: dict) -> None:
     """The actor's inbox mode while its step runs (plan header `Actors: <name>=cli|chat|auto`)."""
     from . import deliver
     mode = (plan.get("modes") or {}).get(s["who"])
-    bridge = deliver.aimost()
+    bridge = chat_bridge(cfg)
     me, _, _ = caller()
     if mode and bridge and me:
         import subprocess
@@ -512,7 +520,7 @@ def ask(cfg: dict, name: str) -> int:
     import json
     import subprocess
     from . import deliver
-    bridge = deliver.aimost()
+    bridge = chat_bridge(cfg)
     if not bridge:
         return _fail("no bridge: the person agrees in the terminal — /agree %s" % name)
     out = problems(cfg, name)

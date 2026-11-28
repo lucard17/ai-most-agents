@@ -57,9 +57,9 @@ def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
     return True
 
 
-def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aia") -> str:
+def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aia", use_bridge: bool = True) -> str:
     name = row.get("name") or ""
-    bridge = aimost()
+    bridge = aimost() if use_bridge else ""
     if bridge and name:
         try:
             if subprocess.run([bridge, "inbox", "put", name, text, "--from", sender, "--kind", "message"],

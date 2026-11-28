@@ -40,8 +40,8 @@ def to_actor(cfg: dict, actor: str, text: str) -> str:
     log = lambda m: _log("handover %s: %s" % (actor, m))
     row = _row_of(actor)
     if row:
-        return deliver.deliver(cfg, row, text, log, sender="aia-plan")
-    bridge = deliver.aimost()
+        return deliver.deliver(cfg, row, text, log, sender="aia-plan", use_bridge=bool(plan.chat_bridge(cfg)))
+    bridge = plan.chat_bridge(cfg)
     if bridge:
         try:
             if subprocess.run([bridge, "inbox", "put", actor, text, "--from", "aia-plan", "--kind", "message"],
@@ -76,7 +76,7 @@ def thread_of(name: str) -> str:
 def ensure_thread(cfg: dict, name: str) -> str:
     """The plan's chat thread: created once (the bridge), the curator and every actor follow it. "" — no bridge."""
     root = thread_of(name)
-    bridge = deliver.aimost()
+    bridge = plan.chat_bridge(cfg)
     if root or not bridge:
         return root
     text, p, sha, st = plan.load(name)
@@ -103,7 +103,7 @@ def ensure_thread(cfg: dict, name: str) -> str:
 
 def to_person(cfg: dict, text: str, agreed: dict, root: str = "") -> str:
     """The person: the plan's thread, else the bridge's DM, else a line in the session where the plan was agreed."""
-    bridge = deliver.aimost()
+    bridge = plan.chat_bridge(cfg)
     if bridge:
         try:
             where = ["--thread", root] if root else ["--channel", "dm"]
@@ -114,7 +114,8 @@ def to_person(cfg: dict, text: str, agreed: dict, root: str = "") -> str:
     sid = (agreed or {}).get("sid") or ""
     row = claude.by_sid(sid) if sid else None
     if row:
-        return deliver.deliver(cfg, row, text, lambda m: _log("handover person: " + m), sender="aia-plan")
+        return deliver.deliver(cfg, row, text, lambda m: _log("handover person: " + m), sender="aia-plan",
+                               use_bridge=bool(plan.chat_bridge(cfg)))
     _log("handover person: nowhere to say: " + text)
     return ""
 
