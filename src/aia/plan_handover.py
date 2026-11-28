@@ -6,10 +6,11 @@ the plan go to the person once. Once = a `notified` record per (what, step, sha)
 
 from __future__ import annotations
 
+import re
 import subprocess
 from typing import Optional
 
-from . import claude, deliver, plan, plan_store, recipe, state
+from . import claude, deliver, plan, plan_format, plan_store, recipe, state
 
 
 def _log(msg: str) -> None:
@@ -44,7 +45,7 @@ def to_actor(cfg: dict, actor: str, text: str) -> str:
     if bridge:
         try:
             if subprocess.run([bridge, "inbox", "put", actor, text, "--from", "aia-plan", "--kind", "message"],
-                              capture_output=True, timeout=20).returncode == 0:
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0:
                 # the inbox wakes a known role itself; a session that is not running gets it on start
                 return "aimost"
         except (OSError, subprocess.SubprocessError):
@@ -64,13 +65,49 @@ def to_actor(cfg: dict, actor: str, text: str) -> str:
     return ""
 
 
-def to_person(cfg: dict, text: str, agreed: dict) -> str:
-    """The person: the bridge's DM, else a line in the session where the plan was agreed."""
+def thread_of(name: str) -> str:
+    root = ""
+    for r in plan_store.journal(name):
+        if r.get("ev") == "thread" and r.get("root"):
+            root = r["root"]
+    return root
+
+
+def ensure_thread(cfg: dict, name: str) -> str:
+    """The plan's chat thread: created once (the bridge), the curator and every actor follow it. "" — no bridge."""
+    root = thread_of(name)
+    bridge = deliver.aimost()
+    if root or not bridge:
+        return root
+    text, p, sha, st = plan.load(name)
+    head = "plan %s — %s\nGoal: %s\n%s" % (name, p["title"], p["goal"], "\n".join(
+        "%d. %s — %s" % (s["num"], s["what"], s["who"]) for s in p["steps"]))
+    try:
+        out = subprocess.run([bridge, "post", "--new-thread", head], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    ids = re.findall(r"\b[a-z0-9]{26}\b", out.stdout or "")
+    if out.returncode != 0 or not ids:
+        _log("thread %s: not created: %s" % (name, (out.stdout or out.stderr).strip()[:200]))
+        return ""
+    root = ids[-1]
+    plan_store.append(name, {"ev": "thread", "root": root, "sha": sha})
+    for who in sorted({s["who"] for s in p["steps"]} - plan.people(cfg) | ({p["curator"]} if p.get("curator")
+                                                                           else set())):
+        try:
+            subprocess.run([bridge, "inbox", "follow", who, root], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return root
+
+
+def to_person(cfg: dict, text: str, agreed: dict, root: str = "") -> str:
+    """The person: the plan's thread, else the bridge's DM, else a line in the session where the plan was agreed."""
     bridge = deliver.aimost()
     if bridge:
         try:
-            if subprocess.run([bridge, "post", "--channel", "dm", text], capture_output=True,
-                              timeout=30).returncode == 0:
+            where = ["--thread", root] if root else ["--channel", "dm"]
+            if subprocess.run([bridge, "post"] + where + [text], stdin=subprocess.DEVNULL, capture_output=True, timeout=30).returncode == 0:
                 return "aimost"
         except (OSError, subprocess.SubprocessError):
             pass
@@ -90,7 +127,10 @@ def notify(cfg: dict, name: str) -> list:
     recs = plan_store.journal(name)
     done_before = _notified(recs, sha)
     people = plan.people(cfg)
+    root = thread_of(name)
+    curator = p.get("curator") or ""
     out = []
+    person = lambda msg: (lambda: to_person(cfg, msg, st["agreed"], root))
 
     def once(what, step, how_fn):
         if (what, step) in done_before:
@@ -104,18 +144,68 @@ def notify(cfg: dict, name: str) -> list:
         if s["who"] in people:
             msg = ("plan %s, step %d «%s» is yours: %s. When it is so — type /agree %s %d"
                    % (name, n, s["what"], s["done"], name, n))
-            once("person", n, lambda: to_person(cfg, msg, st["agreed"]))
+            once("person", n, person(msg))
         else:
             msg = ("plan %s, step %d «%s» is yours — aia plan start %s %d. Done when: %s. The plan is agreed: do it "
                    "without asking; anything not in it — aia plan stop and ask." % (name, n, s["what"], name, n,
                                                                                  s["done"]))
+            if s.get("confirm") == "yes":
+                msg += " This step is marked Confirm: `aia plan start` asks the person for the go first."
             once("actor", n, lambda: to_actor(cfg, s["who"], msg))
     for s in p["steps"]:
         n = s["num"]
         if st["marks"][n] == "stop":
             msg = ("plan %s stopped at step %d «%s» (%s): %s. What next? Edit the plan and /agree %s again, or leave it "
                    "stopped." % (name, n, s["what"], s["who"], st["why"][n], name))
-            once("stop", n, lambda: to_person(cfg, msg, st["agreed"]))
+            if curator:  # the curator looks into it and brings the person the options
+                once("stop", n, lambda: to_actor(cfg, curator, "[curator] " + msg + " Find the cause in the journal "
+                                                 "(aia plan show %s) and bring the person the options with buttons."
+                                                 % name))
+            else:
+                once("stop", n, person(msg))
+    if curator:  # every mark of the agreed content
+        for r in recs:
+            if r.get("sha") == sha and r.get("ev") in ("start", "done", "fail", "rolled-back", "go"):
+                key = "%s:%s:%s" % (r["ev"], r.get("step"), r.get("ts") or r.get("t"))
+                once("mark", key, lambda r=r: to_actor(cfg, curator, "[curator] plan %s: step %s %s by %s%s" % (
+                    name, r.get("step"), r["ev"], r.get("by"), (": " + (r.get("proof") or r.get("why") or ""))
+                    if (r.get("proof") or r.get("why")) else "")))
     if st["status"] == "done":
-        once("done", 0, lambda: to_person(cfg, "plan %s is done: %s" % (name, p["goal"]), st["agreed"]))
+        once("done", 0, person("plan %s is done: %s" % (name, p["goal"])))
+    return out
+
+
+def watch(cfg: dict) -> list:
+    """One pass over all plans: a step running longer than its Within (or plan.step_within) is told once to the
+    curator, else to the person. Returns [(plan, "overdue", step, how)]."""
+    out = []
+    default = plan_format.seconds((cfg.get("plan") or {}).get("step_within") or "4h") or 4 * 3600
+    for name in plan_store.names():
+        try:
+            text, p, sha, st = plan.load(name)
+        except ValueError:
+            continue
+        if not st["current"]:
+            continue
+        recs = plan_store.journal(name)
+        seen = _notified(recs, sha)
+        root = thread_of(name)
+        for s in p["steps"]:
+            n = s["num"]
+            if st["marks"][n] != "run":
+                continue
+            limit = plan_format.seconds(s.get("within") or "") or default
+            if state.now() - st["started"][n] <= limit:
+                continue
+            key = "%d:%s" % (n, st["started"][n])
+            if ("overdue", key) in seen:
+                continue
+            msg = ("plan %s: step %d «%s» (%s) runs longer than %s. Ask the actor what is going on; no answer — "
+                   "bring it to the person." % (name, n, s["what"], s["who"], s.get("within") or "the default"))
+            if p.get("curator"):
+                how = to_actor(cfg, p["curator"], "[curator] " + msg)
+            else:
+                how = to_person(cfg, msg, st["agreed"], root)
+            plan_store.append(name, {"ev": "notified", "what": "overdue", "step": key, "sha": sha, "how": how})
+            out.append((name, "overdue", n, how))
     return out

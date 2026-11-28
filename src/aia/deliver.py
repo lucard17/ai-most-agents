@@ -63,7 +63,7 @@ def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aia") -> str:
     if bridge and name:
         try:
             if subprocess.run([bridge, "inbox", "put", name, text, "--from", sender, "--kind", "message"],
-                              capture_output=True, timeout=20).returncode == 0:
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0:
                 return "aimost"
         except (OSError, subprocess.SubprocessError):
             pass

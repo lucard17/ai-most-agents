@@ -29,6 +29,10 @@ Goal: <one sentence: what is true when the plan is done>
 
 - `#` — a step number, unique; `After` — numbers of steps that must be done first (empty — none); the order is the graph
   of `After`, steps without a path between them may run in parallel.
+- Optional header lines (part of the agreed content): `Curator: <session>` — the plan's curator; `Actors: <name>=cli|chat|auto, …`
+  — the inbox mode of an actor while its step runs (the ai-most bridge).
+- Optional columns after the six, in any order: `Within` (`30m`, `2h`, `1d` — how long the step may run; default
+  `plan.step_within`, 4h) and `Confirm` (`yes` — the step needs the person's go at its start).
 - `If not` — `fix <N>` (the actor fixes and checks again, at most N rounds, then stop), `rollback` (the actor undoes this
   step, then stop), `stop`; optional text after `:`.
 - Text before the table other than the title and `Goal:` is free (notes); it is part of the agreed content.
@@ -112,4 +116,35 @@ state, and what waits for whom; `aia plan ls` lists plans with their state (draf
 #### Scenario: show
 - **WHEN** steps 1, 2 are ✅, 3 is ▶
 - **THEN** `show` prints the table with ✅ ✅ ▶ ⏳, "agreed by alice · terminal · <time>", "running: step 3 (devops)"
+NEW
+
+### Requirement: A Confirm step asks for the go at its start
+A step with `Confirm` = `yes` SHALL start only after the person's go for this run: given in the terminal (`/agree <name>
+<n>` on a session's step) or asked by `start` itself through the bridge's owner confirmation; without it `start` is
+refused with how to give it. One go — one run: after a `fail` round the next start needs a new go.
+
+#### Scenario: a rollout step
+- **WHEN** devops runs `aia plan start delivery 3` (Confirm yes) and the person has not given the go
+- **THEN** code 1 "step 3 needs the person's go at its start — the person: /agree delivery 3", or with the bridge the button is posted and the step starts on ✅
+NEW
+
+### Requirement: The plan has a thread, a curator and the actors' modes
+With the bridge, the agreement SHALL create the plan's chat thread once (its root is recorded in the journal) and make the
+curator and every session actor follow it; the person's notices go to that thread. When a step starts, the actor's inbox
+mode is set from `Actors:`. With a curator, every mark of the agreed content and every ⛔ go to the curator (who finds the
+cause and brings the person the options), not straight to the person; without one — to the person. The curator neither
+agrees, nor starts or marks steps.
+
+#### Scenario: the curator is told
+- **WHEN** a curated plan's step 1 is done with proof `ci/7`
+- **THEN** the curator gets "plan delivery: step 1 done by ai-plan: ci/7"
+NEW
+
+### Requirement: A step that runs too long is noticed
+`aia plan watch` (one pass, for a timer) SHALL tell, once per run of a step, the curator — else the person — about every
+▶ step running longer than its `Within` (else `plan.step_within`).
+
+#### Scenario: overdue
+- **WHEN** step 1 (`Within` 1h) was started 61 minutes ago
+- **THEN** one pass tells the curator once; the next pass says nothing new
 NEW

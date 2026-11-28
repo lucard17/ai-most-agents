@@ -62,6 +62,7 @@ DEFAULTS = {
     "plan": {
         "people": [],
         "actors": [],
+        "step_within": "4h",
         "check_words": ["green", "merged", "deployed", "enabled", "passes", "returns", "exists", "\"ok\" from"],
     },
     "ask_guard": {

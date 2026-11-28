@@ -1,21 +1,200 @@
 [
- {"file": "src/aia/plan_store.py", "old": "    current = bool(agreed and agreed.get(\"sha\") == current_sha)", "new": "    current = bool(agreed)", "why": "an edited plan stays agreed"},
- {"file": "src/aia/plan_store.py", "old": "            if r.get(\"sha\") != agreed.get(\"sha\") or n not in steps:", "new": "            if n not in steps:", "why": "marks of other content count"},
- {"file": "src/aia/plan_store.py", "old": "                    if rounds[n] > limit:", "new": "                    if rounds[n] > limit + 5:", "why": "fix rounds not limited"},
- {"file": "src/aia/plan_store.py", "old": "                elif kind == \"rollback\":\n                    marks[n] = \"rollback\"", "new": "                elif kind == \"rollback\":\n                    marks[n] = \"stop\"", "why": "rollback not awaited"},
- {"file": "src/aia/plan.py", "old": "    if s[\"who\"] not in (name, role):", "new": "    if False:", "why": "anyone runs any step"},
- {"file": "src/aia/plan.py", "old": "    if s[\"who\"] in people(cfg):\n        return \"step %d is %s's (a person's step", "new": "    if False:\n        return \"step %d is %s's (a person's step", "why": "a session marks a person's step"},
- {"file": "src/aia/plan.py", "old": "    missing = [a for a in s[\"after\"] if st[\"marks\"].get(a) != \"done\"]\n    if missing:\n        return _fail(", "new": "    missing = []\n    if missing:\n        return _fail(", "why": "a step starts before its predecessors"},
- {"file": "src/aia/plan.py", "old": "    if not proof.strip():\n        return _fail('a proof is required", "new": "    if False:\n        return _fail('a proof is required", "why": "done without a proof"},
- {"file": "src/aia/plan.py", "old": "        plan, sha, st, s = _guard(cfg, name, n, (\"run\",))\n    except ValueError as e:\n        return _fail(str(e))\n    _record(name, \"done\"", "new": "        plan, sha, st, s = _guard(cfg, name, n, (\"wait\", \"run\"))\n    except ValueError as e:\n        return _fail(str(e))\n    _record(name, \"done\"", "why": "done without a start"},
- {"file": "src/aia/plan.py", "old": "    out = problems(cfg, name)\n    if out:\n        return False, \"not agreed", "new": "    out = []\n    if out:\n        return False, \"not agreed", "why": "a plan failing check gets agreed"},
- {"file": "src/aia/plan.py", "old": "PROMPT = re.compile(r\"^\\s*/(ai-most-agents:)?agree", "new": "PROMPT = re.compile(r\".*/(ai-most-agents:)?agree", "why": "a quoted /agree in a message agrees"},
- {"file": "src/aia/plan.py", "old": "    if s[\"who\"] not in people(cfg):\n        return False, \"step %d is %s's, not a person's", "new": "    if False:\n        return False, \"step %d is %s's, not a person's", "why": "the person's ok marks a session's step"},
- {"file": "src/aia/plan.py", "old": "    if p.returncode != 0:\n        return _fail(\"not agreed (%s)\"", "new": "    if False:\n        return _fail(\"not agreed (%s)\"", "why": "a declined chat agreement counts"},
- {"file": "src/aia/plan_format.py", "old": "        if not checkable(s[\"done\"], words):", "new": "        if False:", "why": "uncheckable Done when accepted"},
- {"file": "src/aia/plan_format.py", "old": "    cyc = _cycle(plan[\"steps\"])", "new": "    cyc = None", "why": "a cycle accepted"},
- {"file": "src/aia/plan_format.py", "old": "        elif s[\"who\"] not in known and s[\"who\"] not in people:", "new": "        elif False:", "why": "an unknown actor accepted"},
- {"file": "src/aia/plan_handover.py", "old": "        if (what, step) in done_before:\n            return", "new": "        if False:\n            return", "why": "a notice sent twice"},
- {"file": "src/aia/plan_handover.py", "old": "    if not st[\"current\"]:\n        return []", "new": "    if False:\n        return []", "why": "an edited plan still hands over"},
- {"file": "src/aia/plan_handover.py", "old": "    if st[\"status\"] == \"done\":\n        once(", "new": "    if False:\n        once(", "why": "the end not told"}
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "    current = bool(agreed and agreed.get(\"sha\") == current_sha)",
+  "new": "    current = bool(agreed)",
+  "why": "an edited plan stays agreed"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "            if r.get(\"sha\") != agreed.get(\"sha\") or n not in steps:",
+  "new": "            if n not in steps:",
+  "why": "marks of other content count"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "                    if rounds[n] > limit:",
+  "new": "                    if rounds[n] > limit + 5:",
+  "why": "fix rounds not limited"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "                elif kind == \"rollback\":\n                    marks[n] = \"rollback\"",
+  "new": "                elif kind == \"rollback\":\n                    marks[n] = \"stop\"",
+  "why": "rollback not awaited"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if s[\"who\"] not in (name, role):",
+  "new": "    if False:",
+  "why": "anyone runs any step"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if s[\"who\"] in people(cfg):\n        return \"step %d is %s's (a person's step",
+  "new": "    if False:\n        return \"step %d is %s's (a person's step",
+  "why": "a session marks a person's step"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    missing = [a for a in s[\"after\"] if st[\"marks\"].get(a) != \"done\"]\n    if missing:\n        return _fail(",
+  "new": "    missing = []\n    if missing:\n        return _fail(",
+  "why": "a step starts before its predecessors"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if not proof.strip():\n        return _fail('a proof is required",
+  "new": "    if False:\n        return _fail('a proof is required",
+  "why": "done without a proof"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "        plan, sha, st, s = _guard(cfg, name, n, (\"run\",))\n    except ValueError as e:\n        return _fail(str(e))\n    _record(name, \"done\"",
+  "new": "        plan, sha, st, s = _guard(cfg, name, n, (\"wait\", \"run\"))\n    except ValueError as e:\n        return _fail(str(e))\n    _record(name, \"done\"",
+  "why": "done without a start"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    out = problems(cfg, name)\n    if out:\n        return False, \"not agreed",
+  "new": "    out = []\n    if out:\n        return False, \"not agreed",
+  "why": "a plan failing check gets agreed"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "PROMPT = re.compile(r\"^\\s*/(ai-most-agents:)?agree",
+  "new": "PROMPT = re.compile(r\".*/(ai-most-agents:)?agree",
+  "why": "a quoted /agree in a message agrees"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if s[\"who\"] not in people(cfg):\n        return False, \"step %d is %s's, not a person's",
+  "new": "    if False:\n        return False, \"step %d is %s's, not a person's",
+  "why": "the person's ok marks a session's step"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if p.returncode != 0:\n        return _fail(\"not agreed (%s)\"",
+  "new": "    if False:\n        return _fail(\"not agreed (%s)\"",
+  "why": "a declined chat agreement counts"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "        if not checkable(s[\"done\"], words):",
+  "new": "        if False:",
+  "why": "uncheckable Done when accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "    cyc = _cycle(plan[\"steps\"])",
+  "new": "    cyc = None",
+  "why": "a cycle accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "        elif s[\"who\"] not in known and s[\"who\"] not in people:",
+  "new": "        elif False:",
+  "why": "an unknown actor accepted"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "        if (what, step) in done_before:\n            return",
+  "new": "        if False:\n            return",
+  "why": "a notice sent twice"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    if not st[\"current\"]:\n        return []",
+  "new": "    if False:\n        return []",
+  "why": "an edited plan still hands over"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    if st[\"status\"] == \"done\":\n        once(",
+  "new": "    if False:\n        once(",
+  "why": "the end not told"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if s.get(\"confirm\") == \"yes\" and not go_given(name, s[\"num\"], sha):",
+  "new": "    if False:",
+  "why": "a Confirm step starts without the go"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "        elif r.get(\"ev\") == \"start\":\n            given = False",
+  "new": "        elif False:\n            given = False",
+  "why": "one go serves many runs"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if p.returncode != 0:\n        return False\n    plan_store.append(name, {\"ev\": \"go\"",
+  "new": "    if False:\n        return False\n    plan_store.append(name, {\"ev\": \"go\"",
+  "why": "a declined go counts"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    _set_mode(plan, s)\n",
+  "new": "",
+  "why": "the actor's mode not set"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "        if s.get(\"confirm\") not in (\"\", \"yes\", \"no\"):",
+  "new": "        if False:",
+  "why": "a bad Confirm value accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "        if s.get(\"within\") and seconds(s[\"within\"]) is None:",
+  "new": "        if False:",
+  "why": "a bad Within accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "    if plan.get(\"curator\") and plan[\"curator\"] not in known:",
+  "new": "    if False:",
+  "why": "an unknown curator accepted"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if curator:  # the curator looks into it",
+  "new": "            if False:  # the curator looks into it",
+  "why": "a stop skips the curator"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    if curator:  # every mark of the agreed content",
+  "new": "    if False:  # every mark of the agreed content",
+  "why": "the curator gets no marks"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if state.now() - st[\"started\"][n] <= limit:",
+  "new": "            if True:",
+  "why": "overdue never noticed"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if (\"overdue\", key) in seen:\n                continue",
+  "new": "            if False:\n                continue",
+  "why": "overdue told every pass"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            limit = plan_format.seconds(s.get(\"within\") or \"\") or default",
+  "new": "            limit = default",
+  "why": "Within ignored"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            where = [\"--thread\", root] if root else [\"--channel\", \"dm\"]",
+  "new": "            where = [\"--channel\", \"dm\"]",
+  "why": "the plan's thread ignored"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    for who in sorted({s[\"who\"] for s in p[\"steps\"]} - plan.people(cfg) | ({p[\"curator\"]} if p.get(\"curator\")",
+  "new": "    for who in sorted(set() | ({p[\"curator\"]} if p.get(\"curator\")",
+  "why": "actors do not follow the thread"
+ }
 ]

@@ -26,4 +26,15 @@ description: Work by an agreed plan — draft a plan of an important, easily che
 - Failed: `aia plan fail <name> <N> --why "…"` — it follows the step's `If not` (fix and start again, roll back and
   then `--rolled-back`, or stop).
 
+## Curating a plan (the session named in `Curator:`)
+You do no steps. You get every mark and every stop of the plan, and `aia plan watch` tells you about steps running
+longer than their `Within`. A step overdue: ask its actor what is going on (`aimost inbox put` / its pane); no answer by
+the next notice — bring it to the person. A stop: find the cause (`aia plan show`, the proofs, the actor's output) and
+bring the person the options with AskUserQuestion — "edit the plan and agree it again" (draft the edit yourself) or
+"leave it stopped". Keep one status post of the plan in its thread, edited in place. You cannot agree, start or mark
+steps — the tool refuses.
+
+A step marked `Confirm`: `aia plan start` asks the person for the go first; without the bridge the person types
+`/agree <plan> <n>`.
+
 An edit of `plan.md` after the agreement withdraws it: every start is refused until the person agrees again.

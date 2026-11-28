@@ -6,7 +6,7 @@ import unittest
 from helpers import SID  # noqa: F401
 
 from aia import plan_store as ps
-from test_plan import FAKE_BRIDGE, SIDS, PlanWorld, aia
+from test_plan import EXAMPLE, FAKE_BRIDGE, SIDS, PlanWorld, aia
 
 
 class Handover(PlanWorld):
@@ -70,7 +70,7 @@ class Handover(PlanWorld):
         self.step("ai-plan", "1")
         self.step("ai-most", "2")
         self.step("worker-7", "3", "200")
-        self.assertIn("post --channel dm plan delivery, step 4", self.sent())
+        self.assertIn("post --thread abcdefghijklmnopqrstuvwxyz plan delivery, step 4", self.sent())
         self.assertIn("/agree delivery 4", self.sent())
         from aia import plan as cli
         cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery 4", "cwd": self.project})
@@ -104,6 +104,124 @@ class Handover(PlanWorld):
         from aia import plan_handover, config
         self.assertEqual(plan_handover.notify(config.load(), "delivery"), [])
         self.assertEqual(self.sent(), before)
+
+
+CURATED = EXAMPLE.replace("Notes are free text.", "Curator: plan-cur\nActors: devops=chat, ai-plan=cli\n\nNotes.").replace(
+    "| # | Step | Who | After | Done when | If not |\n|---|------|-----|-------|-----------|--------|",
+    "| # | Step | Who | After | Done when | If not | Within | Confirm |\n|---|---|---|---|---|---|---|---|").replace(
+    "| fix 2 |\n| 2 |", "| fix 2 | 1h | |\n| 2 |").replace(
+    "| fix 2: then ask |", "| fix 2: then ask | | |").replace("| rollback |", "| rollback | 2h | yes |").replace(
+    "| stop |\n", "| stop | | |\n")
+
+
+class Curated(Handover):
+    def setUp(self):
+        super().setUp()
+        self.config({"plan": {"actors": ["ai-plan", "ai-most", "devops", "plan-cur"]}}, user=True)
+        ps.write("delivery", CURATED)
+
+    def test_curated_plan_parses_and_checks(self):
+        from aia import plan as cli, config
+        self.assertEqual(cli.problems(config.load(), "delivery"), [])
+        _, p, _ = ps.read("delivery")
+        self.assertEqual((p["curator"], p["modes"]["devops"], p["steps"][2]["confirm"], p["steps"][0]["within"]),
+                         ("plan-cur", "chat", "yes", "1h"))
+
+    def test_thread_and_followers_at_the_agreement(self):
+        self.agree_now()
+        sent = self.sent()
+        self.assertIn("post --new-thread plan delivery", sent)
+        for who in ("ai-plan", "ai-most", "devops", "plan-cur"):
+            self.assertIn("inbox follow %s abcdefghijklmnopqrstuvwxyz" % who, sent)
+        self.assertNotIn("inbox follow alice", sent)
+
+    def test_mode_of_the_actor_is_set_at_start(self):
+        self.agree_now()
+        self.step("ai-plan", "1")
+        self.assertIn("inbox mode ai-plan cli", self.sent())
+
+    def test_curator_gets_the_marks_and_the_stop(self):
+        self.agree_now()
+        self.step("ai-plan", "1", "ci/7")
+        self.assertIn("inbox put plan-cur [curator] plan delivery: step 1 done by ai-plan: ci/7", self.sent())
+        self.as_("ai-most")
+        aia("stop", "delivery", "2", "--why", "bridge repo locked")
+        self.assertIn("inbox put plan-cur [curator] plan delivery stopped at step 2", self.sent())
+        self.assertNotIn("post --thread abcdefghijklmnopqrstuvwxyz plan delivery stopped", self.sent())
+
+    def test_confirm_step_needs_the_go(self):
+        self.agree_now()
+        self.step("ai-plan", "1")
+        self.step("ai-most", "2")
+        os.environ["AIA_AIMOST"] = "-"
+        self.as_("worker-7")
+        rc, _, err = aia("start", "delivery", "3")
+        self.assertEqual(rc, 1)
+        self.assertIn("needs the person's go", err)
+        from aia import plan as cli
+        out = cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery 3", "cwd": self.project})
+        self.assertIn("go for step 3", out)
+        self.assertEqual(aia("start", "delivery", "3")[0], 0)
+        aia("fail", "delivery", "3", "--why", "500")
+        aia("fail", "delivery", "3", "--why", "undone", "--rolled-back")
+
+    def test_go_is_for_one_run(self):
+        from aia import plan as cli
+        self.agree_now()
+        os.environ["AIA_AIMOST"] = "-"
+        _, p, _ = ps.read("delivery")
+        sha = __import__("aia.plan_format", fromlist=["sha"]).sha(ps.read("delivery")[0])
+        ps.append("delivery", {"ev": "go", "step": 3, "sha": sha})
+        self.assertTrue(cli.go_given("delivery", 3, sha))
+        ps.append("delivery", {"ev": "start", "step": 3, "sha": sha})
+        self.assertFalse(cli.go_given("delivery", 3, sha))
+
+    def test_confirm_step_asks_through_the_bridge(self):
+        self.agree_now()
+        self.step("ai-plan", "1")
+        self.step("ai-most", "2")
+        self.as_("worker-7")
+        rc, _, err = aia("start", "delivery", "3")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("confirm --spec -", self.sent())
+        self.assertIn('"do": "step 3 of plan delivery', self.sent())
+
+    def test_a_declined_go_stops_the_start(self):
+        self.agree_now()
+        self.step("ai-plan", "1")
+        self.step("ai-most", "2")
+        with open(os.environ["AIA_AIMOST"], "w") as f:
+            f.write(FAKE_BRIDGE % {"log": self.log, "rc": 1})
+        self.as_("worker-7")
+        rc, _, err = aia("start", "delivery", "3")
+        self.assertEqual(rc, 1)
+        self.assertIn("needs the person's go", err)
+        self.assertEqual([r for r in ps.journal("delivery") if r.get("ev") == "go"], [])
+
+    def test_watch_tells_the_curator_once(self):
+        from aia import plan as cli, config
+        os.environ["AIA_NOW"] = "1000000"
+        self.agree_now()
+        self.as_("ai-plan")
+        aia("start", "delivery", "1")
+        from aia import plan_handover
+        self.assertEqual(plan_handover.watch(config.load()), [])
+        os.environ["AIA_NOW"] = str(1000000 + 3601)
+        got = plan_handover.watch(config.load())
+        self.assertEqual([(g[0], g[1], g[2]) for g in got], [("delivery", "overdue", 1)])
+        self.assertIn("[curator] plan delivery: step 1", self.sent())
+        self.assertEqual(plan_handover.watch(config.load()), [])
+
+    def test_watch_default_limit(self):
+        from aia import config, plan_handover
+        os.environ["AIA_NOW"] = "1000000"
+        self.agree_now()
+        self.as_("ai-most")
+        aia("start", "delivery", "2")
+        os.environ["AIA_NOW"] = str(1000000 + 3 * 3600)
+        self.assertEqual(plan_handover.watch(config.load()), [])
+        os.environ["AIA_NOW"] = str(1000000 + 4 * 3600 + 1)
+        self.assertEqual(len(plan_handover.watch(config.load())), 1)
 
 
 if __name__ == "__main__":

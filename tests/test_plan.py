@@ -99,6 +99,18 @@ class Check(unittest.TestCase):
                    '"ok" from alice', "3 hosts", "PR merged"]:
             self.assertEqual(problems(self.plan(self.row(1, done=ok))), [], ok)
 
+    def test_optional_columns_and_header(self):
+        head = "# Plan: t\nGoal: g\nCurator: %s\nActors: %s\n\n| # | Step | Who | After | Done when | If not | %s |\n|---|---|---|---|---|---|---|\n"
+        bad = problems(head % ("devops", "devops=loud", "Within") + "| 1 | x | devops | | CI green | stop | soon |\n")
+        self.assertTrue(any("Within 'soon'" in p for p in bad), bad)
+        self.assertTrue(any("devops=loud" in p for p in bad), bad)
+        bad = problems(head % ("ghost", "devops=chat", "Confirm") + "| 1 | x | devops | | CI green | stop | maybe |\n")
+        self.assertTrue(any("Confirm 'maybe'" in p for p in bad), bad)
+        self.assertTrue(any("unknown curator 'ghost'" in p for p in bad), bad)
+        bad = problems(head % ("devops", "stranger=chat", "Within") + "| 1 | x | devops | | CI green | stop | 2h |\n")
+        self.assertTrue(any("stranger is neither" in p for p in bad), bad)
+        self.assertTrue(problems(head % ("devops", "devops=chat", "Colour") + "| 1 | x | devops | | CI green | stop | red |\n"))
+
     def test_empty_actor(self):
         out = problems(self.plan(self.row(1, who="")))
         self.assertTrue(any("no actor" in p for p in out), out)
@@ -351,8 +363,8 @@ class Cli(PlanWorld):
 
 FAKE_BRIDGE = """#!/bin/sh
 echo "$@" >> "%(log)s"
-cat >> "%(log)s"
-echo
+[ "$1" = confirm ] && { cat >> "%(log)s"; echo >> "%(log)s"; }
+[ "$1 $2" = "post --new-thread" ] && echo "posted abcdefghijklmnopqrstuvwxyz"
 exit %(rc)d
 """
 

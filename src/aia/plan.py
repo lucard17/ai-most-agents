@@ -9,6 +9,8 @@
   aia plan fail <name> <n> --why "<…>" [--rolled-back]   the step failed: follows its "If not"
   aia plan stop <name> <n> --why "<…>"       stop the plan at this step and ask the person
   aia plan ask <name>                        ask the person to agree in the chat (the ai-most bridge)
+  aia plan watch                             one pass: steps running longer than their Within → the curator
+  aia plan thread <name>                     the plan's chat thread (created at the agreement when the bridge is there)
 
 The person agrees in the terminal by typing `/agree <name>` and gives the "ok" of a person's step by `/agree <name> <n>`
 (applied by the plugin's prompt hook from the person's own prompt). No command here writes an agreement.
@@ -227,10 +229,68 @@ def start(cfg: dict, name: str, n: str) -> int:
     missing = [a for a in s["after"] if st["marks"].get(a) != "done"]
     if missing:
         return _fail("step %d waits for step %s — not done yet" % (s["num"], ", ".join(str(a) for a in missing)))
+    if s.get("confirm") == "yes" and not go_given(name, s["num"], sha):
+        if not ask_go(cfg, name, plan, s, sha):
+            return _fail("step %d needs the person's go at its start — the person: /agree %s %d (or the chat button)"
+                         % (s["num"], name, s["num"]))
+    _set_mode(plan, s)
     _record(name, "start", s, sha)
     print("aia plan: step %d «%s» started. Do exactly this step, without asking; done when: %s. Then: aia plan done "
           "%s %d --proof \"…\"" % (s["num"], s["what"], s["done"], name, s["num"]))
     return 0
+
+
+def go_given(name: str, n: int, sha: str) -> bool:
+    """The person's go for step n of this content, given after the step's last start (one go — one run)."""
+    given = False
+    for r in plan_store.journal(name):
+        if r.get("step") != n or r.get("sha") != sha:
+            continue
+        if r.get("ev") == "go":
+            given = True
+        elif r.get("ev") == "start":
+            given = False
+    return given
+
+
+def ask_go(cfg: dict, name: str, plan: dict, s: dict, sha: str) -> bool:
+    """Ask the person for the go of a Confirm step through the bridge's owner confirmation; True — given."""
+    import json
+    import subprocess
+    from . import deliver
+    bridge = deliver.aimost()
+    if not bridge:
+        return False
+    spec = {"do": "step %d of plan %s: %s" % (s["num"], name, s["what"]),
+            "why": "the plan is agreed (@%s); this step is marked Confirm — it needs your go now" % sha[:8],
+            "steps": [s["what"], "done when: " + s["done"]],
+            "keeps": "the other steps of the plan",
+            "rollback": {"fix": "fixed again by its actor, at most %d rounds" % s["if_not"]["n"],
+                         "rollback": "the actor rolls this step back", "stop": "the plan stops"}[s["if_not"]["kind"]]}
+    try:
+        p = subprocess.run([bridge, "confirm", "--spec", "-"], input=json.dumps(spec, ensure_ascii=False),
+                           capture_output=True, text=True,
+                           timeout=float((cfg.get("plan") or {}).get("ask_timeout") or 3600))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if p.returncode != 0:
+        return False
+    plan_store.append(name, {"ev": "go", "step": s["num"], "by": _person(cfg), "via": "chat", "sha": sha})
+    return True
+
+
+def _set_mode(plan: dict, s: dict) -> None:
+    """The actor's inbox mode while its step runs (plan header `Actors: <name>=cli|chat|auto`)."""
+    from . import deliver
+    mode = (plan.get("modes") or {}).get(s["who"])
+    bridge = deliver.aimost()
+    me, _, _ = caller()
+    if mode and bridge and me:
+        import subprocess
+        try:
+            subprocess.run([bridge, "inbox", "mode", me, mode], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def done(cfg: dict, name: str, n: str, proof: str) -> int:
@@ -347,6 +407,18 @@ def main(argv: list) -> int:
             return stop(cfg, rest[0], rest[1], why)
     if cmd == "ask" and len(rest) == 1:
         return ask(cfg, rest[0])
+    if cmd == "watch" and not rest:
+        from . import plan_handover
+        for name, what, step, how in plan_handover.watch(cfg):
+            print("aia plan: %s %s step %s → %s" % (name, what, step, how or "nowhere"))
+        return 0
+    if cmd == "thread" and len(rest) == 1:
+        from . import plan_handover
+        root = plan_handover.ensure_thread(cfg, rest[0])
+        if not root:
+            return _fail("no thread: the ai-most bridge is not installed or did not answer")
+        print("aia plan: thread %s" % root)
+        return 0
     print(__doc__, file=sys.stderr if cmd else sys.stdout)
     return 2
 
@@ -373,6 +445,11 @@ def approve(cfg: dict, name: str, via: str, sid: str, by: str) -> Tuple[bool, st
         return True, "%s is already agreed (@%s)" % (name, sha[:8])
     plan_store.append(name, {"ev": "approve", "by": by, "via": via, "sid": sid, "sha": sha})
     _log("%s approve @%s by %s via %s" % (name, sha[:8], by, via))
+    try:
+        from . import plan_handover
+        plan_handover.ensure_thread(cfg, name)
+    except Exception as e:  # no thread is not a reason to undo the agreement
+        _log("%s thread: %r" % (name, e))
     _after_mark(cfg, name)
     return True, ("agreed %s @%s by %s. From now on its steps run without questions — including the merges and "
                   "rollouts they name; anything not in it still asks. Any edit of the plan withdraws this agreement."
@@ -391,6 +468,10 @@ def person_ok(cfg: dict, name: str, n: str, via: str, by: str) -> Tuple[bool, st
     if not s:
         return False, "no step %s in %s" % (n, name)
     if s["who"] not in people(cfg):
+        if s.get("confirm") == "yes" and st["marks"][s["num"]] == "wait":
+            plan_store.append(name, {"ev": "go", "step": s["num"], "by": by, "via": via, "sha": sha})
+            _log("%s step %d go by %s via %s" % (name, s["num"], by, via))
+            return True, "go for step %d of %s (%s may start it now)" % (s["num"], name, s["who"])
         return False, "step %d is %s's, not a person's — its actor marks it" % (s["num"], s["who"])
     missing = [a for a in s["after"] if st["marks"].get(a) != "done"]
     if missing:

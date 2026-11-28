@@ -14,6 +14,16 @@ import re
 from typing import Dict, Iterable, List, Optional, Tuple
 
 COLUMNS = ["#", "Step", "Who", "After", "Done when", "If not"]
+# optional columns, after the six, in any order: Within — how long a step may run (30m, 2h, 1d; the curator is told when
+# it is longer); Confirm — `yes`: the step needs the person's go at its start, the agreement of the plan is not enough
+OPTIONAL = ["Within", "Confirm"]
+MODES = ("cli", "chat", "auto")
+DURATION = re.compile(r"^(\d+)\s*([mhd])$")
+
+
+def seconds(text: str) -> Optional[int]:
+    m = DURATION.match((text or "").strip())
+    return int(m.group(1)) * {"m": 60, "h": 3600, "d": 86400}[m.group(2)] if m else None
 IF_NOT = re.compile(r"^(fix\s+(\d+)|rollback|stop)\s*(?::\s*(.*))?$", re.I)
 CHECKABLE = re.compile(r"\d|https?://|`[^`]+`")
 UNCHECKABLE = "step %d: 'Done when' cannot be checked — give a number, a link, a command or a state"
@@ -39,8 +49,18 @@ def parse(text: str) -> Tuple[Optional[dict], List[str]]:
     "done", "if_not": {"kind", "n", "text"}}."""
     errors: List[str] = []
     lines = (text or "").splitlines()
-    title = goal = ""
+    title = goal = curator = ""
+    modes: Dict[str, str] = {}
     for l in lines:
+        m = re.match(r"^Actors:\s*(.+?)\s*$", l)
+        if m and not modes:
+            for part in m.group(1).split(","):
+                k, _, v = part.strip().partition("=")
+                if k.strip():
+                    modes[k.strip()] = v.strip()
+        m = re.match(r"^Curator:\s*(\S+)\s*$", l)
+        if m and not curator:
+            curator = m.group(1)
         m = re.match(r"^#\s+Plan:\s*(.+?)\s*$", l)
         if m and not title:
             title = m.group(1)
@@ -53,8 +73,12 @@ def parse(text: str) -> Tuple[Optional[dict], List[str]]:
         errors.append("no Goal: line")
     head = None
     for i, l in enumerate(lines):
-        if l.strip().startswith("|") and _cells(l) == COLUMNS:
+        cells = _cells(l) if l.strip().startswith("|") else []
+        if cells[:len(COLUMNS)] == COLUMNS and all(x in OPTIONAL for x in cells[len(COLUMNS):]) and len(
+                set(cells[len(COLUMNS):])) == len(cells) - len(COLUMNS):
             head = i
+            width = len(cells)
+            extra = cells[len(COLUMNS):]
             break
     if head is None:
         errors.append("no step table with the columns: " + " | ".join(COLUMNS))
@@ -64,8 +88,8 @@ def parse(text: str) -> Tuple[Optional[dict], List[str]]:
         if not l.strip().startswith("|"):
             break
         c = _cells(l)
-        if len(c) != len(COLUMNS):
-            errors.append("a row with %d cells instead of %d: %s" % (len(c), len(COLUMNS), l.strip()))
+        if len(c) != width:
+            errors.append("a row with %d cells instead of %d: %s" % (len(c), width, l.strip()))
             continue
         try:
             num = int(c[0])
@@ -86,12 +110,14 @@ def parse(text: str) -> Tuple[Optional[dict], List[str]]:
         else:
             if_not = {"kind": "", "n": 0, "text": c[5]}
         if not bad:
-            steps.append({"num": num, "what": c[1], "who": c[2], "after": after, "done": c[4], "if_not": if_not})
+            opt = dict(zip(extra, c[len(COLUMNS):]))
+            steps.append({"num": num, "what": c[1], "who": c[2], "after": after, "done": c[4], "if_not": if_not,
+                          "within": opt.get("Within", ""), "confirm": opt.get("Confirm", "").lower()})
     if not steps and head is not None:
         errors.append("the step table has no steps")
     if errors:
         return None, errors
-    return {"title": title, "goal": goal, "steps": steps}, []
+    return {"title": title, "goal": goal, "curator": curator, "modes": modes, "steps": steps}, []
 
 
 def _cycle(steps: List[dict]) -> Optional[List[int]]:
@@ -143,6 +169,18 @@ def check(plan: dict, known: Iterable[str], people: Iterable[str], words: Iterab
             out.append("step %d: If not %r — use fix <N>, rollback or stop" % (n, s["if_not"]["text"]))
         if not checkable(s["done"], words):
             out.append(UNCHECKABLE % n)
+        if s.get("within") and seconds(s["within"]) is None:
+            out.append("step %d: Within %r — use 30m, 2h or 1d" % (n, s["within"]))
+        if s.get("confirm") not in ("", "yes", "no"):
+            out.append("step %d: Confirm %r — use yes or leave it empty" % (n, s["confirm"]))
+    actors = {s["who"] for s in plan["steps"]} | ({plan["curator"]} if plan.get("curator") else set())
+    for k, v in (plan.get("modes") or {}).items():
+        if v not in MODES:
+            out.append("Actors: %s=%s — the mode is cli, chat or auto" % (k, v))
+        if k not in actors:
+            out.append("Actors: %s is neither an actor of a step nor the curator" % k)
+    if plan.get("curator") and plan["curator"] not in known:
+        out.append("unknown curator %r — not a session or role" % plan["curator"])
     cyc = _cycle(plan["steps"])
     if cyc:
         out.append("After makes a cycle: " + " → ".join(str(x) for x in cyc))

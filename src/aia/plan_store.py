@@ -54,7 +54,7 @@ def write(name: str, text: str) -> str:
 
 
 def append(name: str, rec: dict) -> dict:
-    rec = dict(rec, t=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    rec = dict(rec, t=time.strftime("%Y-%m-%dT%H:%M:%S%z"), ts=state.now())
     os.makedirs(path(name), mode=0o700, exist_ok=True)
     with open(path(name, "journal.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -83,6 +83,7 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
     marks = {n: "wait" for n in steps}
     rounds = {n: 0 for n in steps}
     why = {n: "" for n in steps}
+    started = {n: 0.0 for n in steps}
     agreed = None
     for r in recs:
         if r.get("ev") == "approve":
@@ -95,6 +96,7 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
                 continue
             if ev == "start":
                 marks[n] = "run"
+                started[n] = float(r.get("ts") or 0)
             elif ev == "done":
                 marks[n], why[n] = "done", r.get("proof") or ""
             elif ev == "stop":
@@ -126,4 +128,5 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
         status = "running"
     else:
         status = "agreed"
-    return {"agreed": agreed, "current": current, "marks": marks, "rounds": rounds, "why": why, "status": status}
+    return {"agreed": agreed, "current": current, "marks": marks, "rounds": rounds, "why": why, "started": started,
+            "status": status}
