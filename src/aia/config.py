@@ -59,6 +59,11 @@ DEFAULTS = {
         "env_from_pane": [],
         "env_drop": [],
     },
+    "plan": {
+        "people": [],
+        "actors": [],
+        "check_words": ["green", "merged", "deployed", "enabled", "passes", "returns", "exists", "\"ok\" from"],
+    },
     "ask_guard": {
         "enabled": True,
     },

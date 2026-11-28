@@ -7,6 +7,10 @@ from helpers import Isolated  # noqa: F401  (later tasks)
 
 import os
 
+import io
+from contextlib import redirect_stderr, redirect_stdout
+
+from aia import plan as cli
 from aia import plan_format as pf
 from aia import plan_store as ps
 
@@ -178,6 +182,169 @@ class Store(Isolated):
         self.assertFalse(ps.valid("../x"))
         self.assertFalse(ps.valid("Big"))
         self.assertTrue(ps.valid("ai-plan-delivery"))
+
+
+def aia(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = cli.main(list(argv))
+    return rc, out.getvalue(), err.getvalue()
+
+
+SIDS = {"ai-plan": "a0000000-0000-0000-0000-000000000001", "ai-most": "a0000000-0000-0000-0000-000000000002",
+        "worker-7": "a0000000-0000-0000-0000-000000000003"}
+
+
+class Cli(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.config({"plan": {"people": ["alice"], "actors": ["ai-plan", "ai-most", "devops"]}}, user=True)
+        for name, sid in SIDS.items():
+            self.named(sid, name)
+        ps.write("delivery", EXAMPLE)
+
+    def as_(self, name):
+        os.environ["CLAUDE_CODE_SESSION_ID"] = SIDS[name]
+
+    def agree(self):
+        text = ps.read("delivery")[0]
+        ps.append("delivery", {"ev": "approve", "by": "alice", "via": "terminal", "sha": pf.sha(text)})
+
+    def marks(self):
+        _, _, _, st = cli.load("delivery")
+        return st["marks"]
+
+    def test_new_and_check(self):
+        rc, _, _ = aia("new", "fresh")
+        self.assertEqual(rc, 0)
+        self.assertEqual(aia("new", "fresh")[0], 1)
+        rc, _, err = aia("check", "fresh")
+        self.assertEqual(rc, 1)
+        self.assertIn("unknown actor", err)
+        rc, out, _ = aia("check", "delivery")
+        self.assertEqual(rc, 0)
+        self.assertIn("/plan approve delivery", out)
+        self.assertEqual(aia("new", "../evil")[0], 2)
+
+    def test_start_refused_until_agreed(self):
+        self.as_("ai-plan")
+        rc, _, err = aia("start", "delivery", "1")
+        self.assertEqual(rc, 1)
+        self.assertIn("not agreed (draft)", err)
+
+    def test_edit_after_agreement_withdraws_it(self):
+        self.agree()
+        ps.write("delivery", EXAMPLE.replace("fix 2 |", "fix 9 |", 1))
+        self.as_("ai-plan")
+        rc, _, err = aia("start", "delivery", "1")
+        self.assertEqual(rc, 1)
+        self.assertIn("changed after the agreement", err)
+
+    def test_only_the_actor(self):
+        self.agree()
+        self.as_("ai-most")
+        rc, _, err = aia("start", "delivery", "1")
+        self.assertEqual(rc, 1)
+        self.assertIn("step 1 is ai-plan's", err)
+
+    def test_role_counts_as_the_actor(self):
+        self.agree()
+        from aia import recipe
+        recipe._write({"name": "worker-7", "session_id": SIDS["worker-7"], "cwd": self.project, "agent": "devops",
+                       "kind": "interactive", "args": [], "user_set": []})
+        self.as_("ai-plan"); aia("start", "delivery", "1"); aia("done", "delivery", "1", "--proof", "ci/1")
+        self.as_("ai-most"); aia("start", "delivery", "2"); aia("done", "delivery", "2", "--proof", "ci/2")
+        self.as_("worker-7")
+        rc, out, err = aia("start", "delivery", "3")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("without asking", out)
+
+    def test_predecessors_first(self):
+        self.agree()
+        from aia import recipe
+        recipe._write({"name": "worker-7", "session_id": SIDS["worker-7"], "cwd": self.project, "agent": "devops",
+                       "kind": "interactive", "args": [], "user_set": []})
+        self.as_("ai-plan"); aia("start", "delivery", "1"); aia("done", "delivery", "1", "--proof", "ci/1")
+        self.as_("worker-7")
+        rc, _, err = aia("start", "delivery", "3")
+        self.assertEqual(rc, 1)
+        self.assertIn("waits for step 2", err)
+
+    def test_done_needs_proof_and_a_running_step(self):
+        self.agree()
+        self.as_("ai-plan")
+        self.assertEqual(aia("done", "delivery", "1", "--proof", "x")[0], 1)  # not started
+        aia("start", "delivery", "1")
+        self.assertEqual(aia("done", "delivery", "1")[0], 2)
+        self.assertEqual(aia("done", "delivery", "1", "--proof", "  ")[0], 2)
+        self.assertEqual(aia("done", "delivery", "1", "--proof", "https://ci/1")[0], 0)
+        self.assertEqual(self.marks()[1], "done")
+        self.assertEqual(aia("start", "delivery", "1")[0], 1)  # done is done
+
+    def test_fail_with_fix_rounds(self):
+        self.agree()
+        self.as_("ai-plan")
+        for _ in range(2):
+            aia("start", "delivery", "1")
+            rc, out, _ = aia("fail", "delivery", "1", "--why", "red")
+            self.assertIn("fix it and start it again", out)
+        aia("start", "delivery", "1")
+        rc, out, _ = aia("fail", "delivery", "1", "--why", "red")
+        self.assertIn("stopped", out)
+        self.assertEqual(self.marks()[1], "stop")
+        self.assertEqual(aia("fail", "delivery", "1")[0], 2)
+
+    def test_rollback_needs_confirmation(self):
+        self.agree()
+        from aia import recipe
+        recipe._write({"name": "worker-7", "session_id": SIDS["worker-7"], "cwd": self.project, "agent": "devops",
+                       "kind": "interactive", "args": [], "user_set": []})
+        for who, n in (("ai-plan", "1"), ("ai-most", "2")):
+            self.as_(who); aia("start", "delivery", n); aia("done", "delivery", n, "--proof", "ok")
+        self.as_("worker-7")
+        aia("start", "delivery", "3")
+        rc, out, _ = aia("fail", "delivery", "3", "--why", "500 on healthz")
+        self.assertIn("roll it back now", out)
+        self.assertEqual(self.marks()[3], "rollback")
+        self.assertEqual(aia("fail", "delivery", "3", "--why", "undone", "--rolled-back")[0], 0)
+        self.assertEqual(self.marks()[3], "stop")
+
+    def test_stop(self):
+        self.agree()
+        self.as_("ai-plan")
+        self.assertEqual(aia("stop", "delivery", "1", "--why", "the repo is archived")[0], 0)
+        _, out, _ = aia("show", "delivery")
+        self.assertIn("stopped at step 1 (ai-plan): the repo is archived", out)
+
+    def test_person_step_is_not_a_sessions(self):
+        self.agree()
+        self.as_("ai-plan")
+        rc, _, err = aia("start", "delivery", "4")
+        self.assertEqual(rc, 1)
+        self.assertIn("a person's step", err)
+
+    def test_show(self):
+        self.agree()
+        self.as_("ai-plan"); aia("start", "delivery", "1"); aia("done", "delivery", "1", "--proof", "ci/1")
+        self.as_("ai-most"); aia("start", "delivery", "2")
+        rc, out, _ = aia("show", "delivery")
+        self.assertEqual(rc, 0)
+        self.assertIn("agreed by alice · terminal", out)
+        self.assertIn("✅  1  ai-plan", out)
+        self.assertIn("▶  2  ai-most", out)
+        self.assertIn("⏳  3  devops", out)
+        self.assertIn("running: step 2 (ai-most)", out)
+        self.assertIn("ci/1", out)
+
+    def test_ls(self):
+        rc, out, _ = aia("ls")
+        self.assertIn("delivery", out)
+        self.assertIn("draft", out)
+
+    def test_no_command_writes_an_agreement(self):
+        for argv in (["approve", "delivery"], ["agree", "delivery"]):
+            self.assertEqual(aia(*argv)[0], 2)
+        self.assertEqual([r for r in ps.journal("delivery") if r.get("ev") == "approve"], [])
 
 
 if __name__ == "__main__":
