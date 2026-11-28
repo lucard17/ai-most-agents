@@ -17,8 +17,8 @@ by itself. Background tasks, Monitors and alarms of this process stop — set th
    something to read.
 3. `aia restart self` (or `aia restart self --no-wake` without the wake-up). Then **end the turn** with one short line —
    the restart starts when the turn has ended (the Stop hook), never in the middle of it.
-4. To come back somewhere else next time (another launch directory or role): `aia recipe set cwd <dir>` /
-   `aia recipe set agent <role>` before step 3.
+4. To come back somewhere else next time (another launch directory): `aia recipe set cwd <dir>` before step 3. The role
+   cannot be dropped this way: Claude Code keeps it in the transcript and `--resume` brings it back.
 
 If the session is in a plain terminal (no zellij/tmux pane to type into), the restart is refused and logged; restart it
 yourself: the line is `aia recipe show` → `command`.

@@ -66,7 +66,9 @@ class Record(Isolated):
         os.environ["CLAUDE_CODE_SESSION_ID"] = SID
         self.named(SID, "probe")
         self.assertEqual(cli("set", "cwd", other)[0], 0)
-        self.assertEqual(cli("set", "agent", "-")[0], 0)
+        rc, _, err = cli("set", "agent", "-")
+        self.assertEqual(rc, 0)
+        self.assertIn("keeps the role", err)
         self.launched(["--agent", "a", "-n", "probe"])
         rec = recipe.read("probe")
         self.assertEqual((rec["cwd"], rec["agent"], sorted(rec["user_set"])), (other, None, ["agent", "cwd"]))

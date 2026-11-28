@@ -72,7 +72,8 @@ version 1: `name`, `session_id`, `cwd`, `agent` or null, `kind`, `args` — the 
 `command` — the same as one shell line without environment, `user_set`, `updated` with seconds and time zone), atomically
 (temp file + rename), refreshing the id at every start. `aia recipe set cwd <dir>|agent <role>|-` corrects a field and
 adds it to `user_set`; the hook never overwrites a `user_set` field, and `run` follows it (launch directory, role). A
-name that is not `[A-Za-z0-9][A-Za-z0-9._-]*` is never used as a path.
+name that is not `[A-Za-z0-9][A-Za-z0-9._-]*` is never used as a path. `set agent` warns that a resumed conversation keeps
+its role anyway (Claude Code stores it in the transcript as `agentSetting`; live 2026-11-28).
 
 #### Scenario: a corrected launch directory
 - **WHEN** session `probe` runs `aia recipe set cwd /x`, and later is restarted

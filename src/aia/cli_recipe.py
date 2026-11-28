@@ -43,6 +43,12 @@ def main(argv: list) -> int:
             print("aia recipe: not a directory: %s" % e, file=sys.stderr)
             return 2
         print("aia recipe: %s = %s (%s)" % (rest[0], value, p))
+        if rest[0] == "agent":
+            # live 2026-11-28: Claude Code keeps the role in the transcript ("agentSetting") and `--resume` brings it
+            # back without the flag — the same conversation cannot drop its role
+            print("aia recipe: note — a resumed conversation keeps the role it was started with (Claude Code stores it "
+                  "in the transcript); %s takes effect for a new conversation of this name."
+                  % ("dropping the role" if value is None else "a different role"), file=sys.stderr)
         return 0
     if cmd == "off" and not rest:
         name = _own_name()
