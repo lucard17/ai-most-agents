@@ -18,11 +18,15 @@ class Adapter:
         self.chunk_pause = float(cfg.get("chunk_pause") or 0.03)
         self.bin = os.environ.get(self.ENV_BIN) or self.DEFAULT_BIN
         self.server = ""  # which server of the multiplexer (tmux socket path); "" — the default one
+        self.env_drop: Optional[List[str]] = None  # restart.env_drop (None — from the config)
 
     def run(self, args: List[str], timeout: float = 3) -> Optional[str]:
         """stdout on exit 0, None on failure or timeout (a hung multiplexer is a failure, not a wait)."""
         try:
-            p = subprocess.run([self.bin] + args, capture_output=True, text=True, timeout=timeout)
+            from ..freshenv import without_markers
+            # a server started by this call keeps its environment for every tab: never hand it the session's markers
+            p = subprocess.run([self.bin] + args, capture_output=True, text=True, timeout=timeout,
+                               env=without_markers(dict(os.environ), self.env_drop))
         except (OSError, subprocess.SubprocessError):
             return None
         return p.stdout if p.returncode == 0 else None

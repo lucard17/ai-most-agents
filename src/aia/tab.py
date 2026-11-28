@@ -365,7 +365,7 @@ def cmd_bg(argv: List[str]) -> int:
         tiers.settings_args(cfg, name) + (["--resume", resume] if resume else []) + \
         (["--model", model] if model else []) + [prompt]
     try:
-        p = claude.run(args, timeout=60, cwd=wd)
+        p = claude.run(args, timeout=60, cwd=wd, env_drop=(cfg.get("restart") or {}).get("env_drop") or [])
     except (OSError, subprocess.SubprocessError) as e:
         raise Fail("claude --bg failed: %s" % e)
     if p.returncode != 0:

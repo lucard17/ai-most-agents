@@ -333,6 +333,24 @@ class Verify(Base):
         self.assertEqual(rc, 1)   # created in the background, but nobody is attached
         self.assertIn(["zellij", "attach", "--create-background", "agents"], self.calls("zellij"))
 
+    def test_multiplexer_and_bg_never_get_the_session_markers(self):
+        # live 2026-11-28: a zellij session created from inside Claude kept CLAUDE_CODE_CHILD_SESSION for all its tabs
+        os.environ.update({"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_SESSION_ID": SID_A, "CLAUDECODE": "1",
+                           "CLAUDE_CODE_MESSAGING_TOKEN": "t", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+                           "PLAN_DB": "/stale"})
+        self.config({"tab": {"agent_dirs": ["{project}/.claude/agents"]}, "terminal": {"adapter": "zellij"},
+                     "restart": {"env_drop": ["PLAN_*"]}})
+        self.world["zellij"] = {}
+        self.save_world()
+        run(["open", "reviewer", "--no-verify"])
+        run(["bg", "ops"])
+        self.assertIn(["zellij", "attach", "--create-background", "agents"], self.calls("zellij"))
+        got = self.envs("zellij") + self.envs("claude")
+        self.assertTrue(got, got)
+        leaked = sorted({k for e in got for k in e if "_DISABLE_" not in k})
+        self.assertEqual(leaked, [])
+        self.assertTrue(all("CLAUDE_CODE_DISABLE_TERMINAL_TITLE" in e for e in got), got)  # settings stay
+
     def test_did_not_appear(self):
         rc, out, err = run(["open", "reviewer"])
         self.assertEqual(rc, 1)

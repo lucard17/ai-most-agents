@@ -33,5 +33,9 @@
  {"file": "src/aia/tab.py", "old": "    if p.returncode != 0:", "new": "    if False:", "why": "bg: launch failure reported as success"},
  {"file": "src/aia/tab.py", "old": "        if not new:\n            _log(", "new": "        if False:\n            _log(", "why": "bg --resume: missing new session reported as success"},
  {"file": "src/aia/tab.py", "old": "                wd = there\n", "new": "                pass\n", "why": "resume opens in the caller's directory, not the transcript's"},
- {"file": "src/aia/tab.py", "old": "        if isinstance(rec, dict) and rec.get(\"cwd\"):\n            return str(rec[\"cwd\"])", "new": "        pass", "why": "the transcript's cwd is never read"}
+ {"file": "src/aia/tab.py", "old": "        if isinstance(rec, dict) and rec.get(\"cwd\"):\n            return str(rec[\"cwd\"])", "new": "        pass", "why": "the transcript's cwd is never read"},
+ {"file": "src/aia/terminal/base.py", "old": "                               env=without_markers(dict(os.environ), self.env_drop))", "new": "                               env=None)", "why": "the multiplexer gets the session's markers"},
+ {"file": "src/aia/claude.py", "old": "    if env is None:\n", "new": "    if False:\n", "why": "claude --bg gets the session's markers"},
+ {"file": "src/aia/freshenv.py", "old": "    drop = DROP + list(_configured_drop() if extra is None else extra)", "new": "    drop = DROP + list(extra or [])", "why": "restart.env_drop is not read from the config"},
+ {"file": "src/aia/freshenv.py", "old": "\"CLAUDE_EFFORT\", \"CLAUDE_PROJECT_DIR\"]", "new": "\"CLAUDE_EFFORT\"]", "why": "CLAUDE_PROJECT_DIR is passed on"}
 ]

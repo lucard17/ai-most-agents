@@ -19,8 +19,13 @@ def binary() -> str:
     return os.environ.get("AIA_CLAUDE") or "claude"
 
 
-def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None, env: Optional[dict] = None
-        ) -> subprocess.CompletedProcess:
+def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None, env: Optional[dict] = None,
+        env_drop: Optional[List[str]] = None) -> subprocess.CompletedProcess:
+    """`claude <args>`; without `env` — this process's environment minus the calling session's markers (a session it
+    starts must not think it is a child of ours, see freshenv.without_markers)."""
+    if env is None:
+        from .freshenv import without_markers
+        env = without_markers(dict(os.environ), env_drop)
     return subprocess.run([binary()] + args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
 
 

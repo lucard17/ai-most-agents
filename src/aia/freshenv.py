@@ -14,14 +14,14 @@ import fnmatch
 import os
 import shlex
 import subprocess
-from typing import Dict, Iterable, List
+from typing import Dict, Iterable, List, Optional
 
 # from the session's own process: the terminal it lives in, and PATH — the manager's PATH often lacks the user's tool
 # managers (mise, nvm, ~/.local/bin), and `claude` itself is a script that needs them (live 2026-11-28)
 PANE_KEYS = ["PATH", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "ZELLIJ", "ZELLIJ_PANE_ID",
              "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "SSH_AUTH_SOCK", "SSH_CONNECTION", "SSH_TTY"]
 # never passed on: Claude Code's markers of "a session runs here" (inherited, they break the new session)
-DROP = ["CLAUDECODE", "CLAUDE_CODE_*", "CLAUDE_PID", "CLAUDE_EFFORT"]
+DROP = ["CLAUDECODE", "CLAUDE_CODE_*", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_PROJECT_DIR"]
 
 
 def manager_env() -> Dict[str, str]:
@@ -52,6 +52,27 @@ def build(cfg: dict, pane_env: Dict[str, str], fallback: Dict[str, str]) -> Dict
             base[k] = pane_env[k]
     drop = DROP + list(r.get("env_drop") or [])
     out = {k: v for k, v in base.items() if not _dropped(k, drop)}
+    if out.get("PATH"):
+        out["PATH"] = clean_path(out["PATH"])
+    return out
+
+
+def _configured_drop() -> List[str]:
+    from . import config
+    try:
+        return list((config.load().get("restart") or {}).get("env_drop") or [])
+    except Exception:  # the environment of a child is never worth a crash
+        return []
+
+
+def without_markers(env: Dict[str, str], extra: Optional[Iterable[str]] = None) -> Dict[str, str]:
+    """`env` without Claude Code's markers of "a session runs here" (its `*_DISABLE_*` settings stay), without `extra`
+    patterns (`restart.env_drop`), with PATH cleaned of plugin bin dirs. For every process aia starts from inside a
+    session that is not that session: a multiplexer server created now keeps the environment for all its tabs (live
+    2026-11-28: a zellij session created by `aia tab open` gave every claude in it "Transcript saving is off — inherited
+    CLAUDE_CODE_CHILD_SESSION marker")."""
+    drop = DROP + list(_configured_drop() if extra is None else extra)
+    out = {k: v for k, v in env.items() if ("_DISABLE_" in k and k.startswith("CLAUDE_CODE_")) or not _dropped(k, drop)}
     if out.get("PATH"):
         out["PATH"] = clean_path(out["PATH"])
     return out

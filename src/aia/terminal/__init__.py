@@ -117,6 +117,7 @@ def server_of(adapter_name: str, env: Dict[str, str]) -> str:
 def get(name: str, cfg: dict, server: str = ""):
     adapter = ADAPTERS[name](cfg.get("terminal", {}))
     adapter.server = server
+    adapter.env_drop = list((cfg.get("restart") or {}).get("env_drop") or [])
     return adapter
 
 

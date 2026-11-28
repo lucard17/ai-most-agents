@@ -24,6 +24,8 @@ FAKE = textwrap.dedent('''\
     args = sys.argv[1:]
     with open(os.path.join(T, "calls"), "a") as f:
         f.write(json.dumps(["%(tool)s"] + args) + "\\n")
+    with open(os.path.join(T, "envs"), "a") as f:  # the markers a fake was started with
+        f.write(json.dumps(["%(tool)s", sorted(k for k in os.environ if k.startswith(("CLAUDE", "PLAN_")))]) + "\\n")
     world_path = os.path.join(T, "world.json")
     world = json.load(open(world_path)) if os.path.exists(world_path) else {}
     def save():
@@ -240,6 +242,15 @@ class Isolated(unittest.TestCase):
         except OSError:
             return []
         return [r for r in rows if not tool or r[0] == tool]
+
+    def envs(self, tool: str = "") -> list:
+        """Per call of a fake: the Claude / PLAN_ variables of its environment."""
+        try:
+            with open(os.path.join(self.tmp, "envs")) as f:
+                rows = [json.loads(l) for l in f if l.strip()]
+        except OSError:
+            return []
+        return [r[1] for r in rows if not tool or r[0] == tool]
 
     def config(self, data: dict, user: bool = False):
         path = os.path.join(self.tmp, "config", "config.json") if user else os.path.join(
