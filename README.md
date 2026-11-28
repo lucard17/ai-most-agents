@@ -115,6 +115,9 @@ installs a timer for you; examples are in [`contrib/`](contrib):
 - macOS: [`contrib/launchd`](contrib/launchd) — a LaunchAgent with a 300-second interval (copy it to
   `~/Library/LaunchAgents/` and `launchctl load` it).
 
+`contrib/systemd/aia-plan-watch.*` is the same for agreed plans: every 10 minutes `aia plan watch` tells the
+curator about steps running longer than their `Within`.
+
 Check the path to `aia` in either file first: timers do not see the plugin's `bin/` on their `PATH`.
 
 ## Development
