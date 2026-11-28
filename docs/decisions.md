@@ -130,3 +130,15 @@ copy (not a worktree). `.work/` ignores itself with its own `.gitignore` (`*`) i
 for every teammate with no change to their git config. The pin moved out of the project into the user's durable data
 dir with an absolute path: the upstream pin was looked up under one fixed project root, so sessions started elsewhere
 had none and the freshness check silently did nothing.
+
+## D13. Agreed plans: one agreement, no questions between steps — 2026-11-28
+
+The maintainer's idea: for important, easily checked work across several sessions (a delivery of one project into
+another, infrastructure work) the person agrees to the plan once — steps, who does each, how each step's success is
+checked, what happens when it fails — and agents then do every step written in it without asking, a merge, a rollout or a
+production write included when the step names it; anything not in the plan stops and asks. Decided with the maintainer:
+the plan is a Markdown file with a strict table (what is read is what is agreed — the agreement is the sha256 of the
+file, any edit withdraws it); the person agrees in the terminal (a command applied by the prompt hook) or with the
+bridge's owner button; the tool refuses a step outside the agreed plan, of another actor, before its predecessors, or
+without a checkable "done when", and marks done only with a proof; the tool wakes the next actor itself. Not in v1:
+conditions on metrics, ai-plan integration, several machines. Spec: `openspec/specs/plan`.
