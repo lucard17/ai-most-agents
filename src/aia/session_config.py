@@ -68,7 +68,8 @@ def _compact_show(cfg: dict, name: str, sid: str) -> str:
         for line in out.splitlines():
             parts = line.split(None, 1)
             if parts and parts[0] == name:
-                return parts[1].strip() if len(parts) > 1 else "?"
+                # `<name> <mode> (<source>) …more columns`: the mode and its source are enough here
+                return " ".join(parts[1].split()[:2]) if len(parts) > 1 else "?"
         return "the tool's default (not in `%s ls`)" % os.path.basename(tool[0])
     row = claude.by_sid(sid) or {"name": name}
     mode, source = idle.mode_of(cfg, row, idle._load("marks.json"))

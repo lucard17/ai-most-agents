@@ -39,7 +39,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         world["agents"] = [r for r in rows if r.get("id") != args[1] and r.get("sessionId") != args[1]]
         save(); sys.exit(0)
     if "--bg" in args and "--resume" in args:
-        world["bg_env"] = {k: os.environ.get(k) for k in ("CLAUDE_CODE_CHILD_SESSION", "PLAN_DB", "HOME", "MARK")}
+        world["bg_env"] = {k: os.environ.get(k) for k in ("CLAUDE_CODE_CHILD_SESSION", "PLAN_DB", "HOME", "MARK", "PATH")}
         if world.get("resume_fail"):
             sys.exit(1)
         old = args[args.index("--resume") + 1]

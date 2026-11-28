@@ -362,7 +362,7 @@ class FreshEnvironment(RestartWorld):
 
     LEAK = {"PLAN_DB": "/stale/plan.db", "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDECODE": "1",
             "CLAUDE_CODE_SESSION_ID": OLD, "HOME": "/old-home", "PATH": os.environ["PATH"]}
-    MANAGER = {"HOME": "/home/u", "PATH": os.environ["PATH"], "WAYLAND_DISPLAY": "wayland-0", "LANG": "C.UTF-8"}
+    MANAGER = {"HOME": "/home/u", "PATH": "/usr/bin:/bin", "WAYLAND_DISPLAY": "wayland-0", "LANG": "C.UTF-8"}
 
     def leak(self):
         zenv = {"ZELLIJ": "0", "ZELLIJ_PANE_ID": "5", "ZELLIJ_SESSION_NAME": "zs1", "TERM": "xterm-ghostty"}
@@ -381,6 +381,8 @@ class FreshEnvironment(RestartWorld):
         self.assertFalse([k for k in env if k.startswith("CLAUDE")], env)
         # the terminal's own keys come from the pane
         self.assertEqual((env["ZELLIJ_PANE_ID"], env["ZELLIJ_SESSION_NAME"], env["TERM"]), ("5", "zs1", "xterm-ghostty"))
+        # PATH is the session's own: the manager's has no tool managers, and `claude` needs them (live 2026-11-28)
+        self.assertEqual(env["PATH"], self.LEAK["PATH"])
         # the typed line is short: the script replaces the old shell
         raw = self.lines(raw=True)[-1]
         self.assertTrue(raw.startswith("exec sh "), raw)
@@ -421,7 +423,8 @@ class FreshEnvironment(RestartWorld):
             os.environ.pop("CLAUDE_CODE_CHILD_SESSION", None)
             os.environ.pop("PLAN_DB", None)
         self.assertEqual(self.load_world()["bg_env"],
-                         {"CLAUDE_CODE_CHILD_SESSION": None, "PLAN_DB": None, "HOME": "/home/u", "MARK": "m"})
+                         {"CLAUDE_CODE_CHILD_SESSION": None, "PLAN_DB": None, "HOME": "/home/u", "MARK": "m",
+                          "PATH": os.environ["PATH"]})
 
 
 class SelfRestart(RestartWorld):
@@ -474,6 +477,31 @@ class SelfRestart(RestartWorld):
         self.assertEqual(run("self")[0], 0)
         self.stop()
         self.assertEqual(self.lines()[0], "/exit")
+
+    def test_detached_unit_gets_the_session_path(self):
+        """Live 2026-11-28: inside the systemd unit `claude agents` saw no sessions — the manager's PATH has no claude."""
+        log = os.path.join(self.tmp, "systemd-run.log")
+        fake = os.path.join(self.tmp, "systemd-run")
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "%s"\n' % log)
+        os.chmod(fake, 0o755)
+        os.environ["AIA_SYSTEMD_RUN"] = fake
+        os.environ.pop("AIA_SYNC")
+        try:
+            run("self")
+            self.stop()
+            for _ in range(50):
+                if os.path.exists(log) and self.read(log).strip():
+                    break
+                time.sleep(0.1)
+        finally:
+            os.environ["AIA_SYNC"] = "1"
+            os.environ.pop("AIA_SYSTEMD_RUN")
+        args = self.read(log).splitlines()
+        self.assertEqual(args[:3], ["--user", "--quiet", "--collect"])
+        self.assertIn("--setenv=PATH=" + os.environ["PATH"], args)
+        self.assertIn("--setenv=AIA_PROC=" + os.environ["AIA_PROC"], args)
+        self.assertEqual(args[-9:], ["aia", "restart", "run", "probe", "--force", "--wait", "120", "--then", "/wake-up"])
 
     def test_waits_for_idle(self):
         self.status("probe", "busy")

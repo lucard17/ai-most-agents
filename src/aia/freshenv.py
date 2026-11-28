@@ -16,8 +16,9 @@ import shlex
 import subprocess
 from typing import Dict, Iterable, List
 
-# from the pane: these describe the terminal the session lives in, not the shell's history
-PANE_KEYS = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "ZELLIJ", "ZELLIJ_PANE_ID",
+# from the session's own process: the terminal it lives in, and PATH — the manager's PATH often lacks the user's tool
+# managers (mise, nvm, ~/.local/bin), and `claude` itself is a script that needs them (live 2026-11-28)
+PANE_KEYS = ["PATH", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "ZELLIJ", "ZELLIJ_PANE_ID",
              "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "SSH_AUTH_SOCK", "SSH_CONNECTION", "SSH_TTY"]
 # never passed on: Claude Code's markers of "a session runs here" (inherited, they break the new session)
 DROP = ["CLAUDECODE", "CLAUDE_CODE_*", "CLAUDE_PID", "CLAUDE_EFFORT"]

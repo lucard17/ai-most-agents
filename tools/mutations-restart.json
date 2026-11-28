@@ -226,5 +226,23 @@
   "old": "            ok = claude.run(args, timeout=60, cwd=cwd, env=env).returncode == 0",
   "new": "            ok = claude.run(args, timeout=60, cwd=cwd).returncode == 0",
   "why": "fresh env: background resume inherits the caller"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "PANE_KEYS = [\"PATH\", \"TERM\",",
+  "new": "PANE_KEYS = [\"TERM\",",
+  "why": "fresh env: the manager's PATH without claude"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "freshenv.build(cfg, {\"PATH\": os.environ.get(\"PATH\", \"\")}, dict(os.environ))",
+  "new": "freshenv.build(cfg, {}, dict(os.environ))",
+  "why": "fresh env: background resume without the caller's PATH"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "                      if k in (\"PATH\", \"PYTHONPATH\", \"HOME\") or k.startswith((\"AIA_\", \"XDG_\"))]",
+  "new": "                      if k in (\"PYTHONPATH\",)]",
+  "why": "self-restart unit without PATH"
  }
 ]

@@ -230,7 +230,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
             env = None
             if cfg.get("restart", {}).get("fresh_env", True):
                 from . import freshenv
-                env = freshenv.build(cfg, {}, dict(os.environ))
+                env = freshenv.build(cfg, {"PATH": os.environ.get("PATH", "")}, dict(os.environ))
                 for k in ("AIA_CLAUDE", "AIA_TEST_DIR", "AIA_PROC"):  # the plugin's own overrides (tests, opt-in)
                     if k in os.environ:
                         env[k] = os.environ[k]

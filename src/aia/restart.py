@@ -404,11 +404,15 @@ def fire_self(sid: str) -> int:
     import shutil
     import subprocess
     try:
-        if shutil.which("systemd-run"):
-            # out of the session's own process group and scope: the restart outlives the process it stops
+        runner = os.environ.get("AIA_SYSTEMD_RUN") or shutil.which("systemd-run")
+        if runner:
+            # out of the session's own process group and scope: the restart outlives the process it stops. The unit
+            # gets the session's PATH and the plugin's own settings: the service manager's PATH has no `claude`
+            # (live 2026-11-28: "no live session" from inside the unit)
             unit = "aia-self-restart-%s-%d" % (sid[:8], int(time.time()))
-            subprocess.Popen(["systemd-run", "--user", "--quiet", "--collect", "--unit", unit,
-                              "--setenv=PYTHONPATH=" + env["PYTHONPATH"]] + cmd,
+            setenv = ["--setenv=%s=%s" % (k, v) for k, v in sorted(env.items())
+                      if k in ("PATH", "PYTHONPATH", "HOME") or k.startswith(("AIA_", "XDG_"))]
+            subprocess.Popen([runner, "--user", "--quiet", "--collect", "--unit", unit] + setenv + cmd,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True, env=env)
         else:
