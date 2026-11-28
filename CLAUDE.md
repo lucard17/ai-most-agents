@@ -14,4 +14,4 @@ history — it is proof of authorship).
 - Nothing from the maintainer's other paid work.
 
 Remote: none yet (target `github.com/lucard17/ai-most-agents`); push only on the maintainer's command.
-Working brief and state — `.work/` (gitignored): start with `.work/brief.md`, keep `.work/context.md` current.
+Working brief and state — `.work/` (gitignored): start with `.work/brief.md`; the session home is `.work/<session name>/` (`aia home set`), keep its `context.md` current.
