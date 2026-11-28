@@ -34,8 +34,31 @@ git clone https://github.com/lucard17/ai-most-agents
 claude --plugin-dir ./ai-most-agents          # try it in one session
 ```
 
-Or add it to a plugin marketplace you use and install it with `/plugin install`. While the plugin is enabled its `bin/`
-is on the session's `PATH`, so the skills and you can call `aia` directly.
+Or install it from the repo itself (it is its own marketplace) and keep it for every session:
+
+```bash
+claude plugin marketplace add ./ai-most-agents
+claude plugin install ai-most-agents@ai-most-agents --scope user
+```
+
+While the plugin is enabled its `bin/` is on the session's `PATH`, so the skills and you can call `aia` directly. A plugin
+installed from a local folder runs from that folder: an edit there is live in every session at once.
+
+### Which projects get it
+
+| Scope | Written to | Who gets the plugin |
+|---|---|---|
+| `user` | `~/.claude/settings.json` | every session of yours, in any folder |
+| `project` | `<repo>/.claude/settings.json` (committed) | everyone working in the repo |
+| `local` | `<repo>/.claude/settings.local.json` (not committed) | you, in this repo only |
+
+- On everywhere but off in one project: from that project, `claude plugin disable ai-most-agents@ai-most-agents --scope local`.
+- Only in some projects: install with `--scope local` (or `project` for the team) from each of them instead of `user`.
+- Settings that differ per project (the plugin's own: `.claude/ai-most-agents.json`; environment variables of other tools)
+  go into that project's files; `env` in `.claude/settings.local.json` beats the environment a session was started with.
+- A project with its own `/session-config` keeps the bare name; the plugin's is then `/ai-most-agents:session-config`.
+- Check: `claude plugin list`, `claude plugin details ai-most-agents@ai-most-agents`, `/plugin` in a session. Effects
+  start in new and restarted sessions.
 
 ## Where `/compact` can be typed automatically
 
