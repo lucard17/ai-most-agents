@@ -30,7 +30,9 @@ TAKES = {"-n", "--name", "--agent", "--model", "--permission-mode", "--add-dir",
          "--setting-sources", "--plugin-dir", "--permission-prompt-tool", "--max-turns", "--output-format",
          "--input-format", "--betas"}
 # dropped with their value: a new id is given by --resume below
-DROP_VALUE = {"--resume", "-r", "--session-id"}
+DROP_VALUE = {"--session-id"}
+# dropped with their value only if one follows (`--resume` alone opens the picker; the next token may be another flag)
+DROP_OPTIONAL = {"--resume", "-r"}
 DROP_FLAG = {"--continue", "-c"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh"}
 
@@ -155,10 +157,12 @@ def answer(argv: list) -> int:
 
 def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
     """The launch of `pid` again: `claude` (not the binary path — the shell's own wrapper applies) + its arguments
-    without resume/continue/session-id and the prompt, + `--resume <sid>`. `--settings`: fresh tiers when the plugin
+    without resume/continue/session-id and the prompt, + `--resume <sid>`. A flag without a value is kept once, and not
+    at all if `restart.wrapper_adds` says the shell's `claude` wrapper adds it. `--settings`: fresh tiers when the plugin
     has tiers for this name, else the session's own `--settings` as it was (it may carry the project's thresholds)."""
     args = procs.cmdline(pid)[1:]
     fresh = tiers.settings_args(cfg, name)
+    wrapper = set(cfg[C].get("wrapper_adds") or [])
     out = ["claude"]
     i = 0
     while i < len(args):
@@ -176,7 +180,11 @@ def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
         if a in DROP_VALUE:
             i += 1
             continue
-        if a in DROP_FLAG or any(a.startswith(d + "=") for d in DROP_VALUE):
+        if a in DROP_OPTIONAL:
+            if i < len(args) and not args[i].startswith("-"):
+                i += 1
+            continue
+        if a in DROP_FLAG or any(a.startswith(d + "=") for d in DROP_VALUE | DROP_OPTIONAL):
             continue
         if a in TAKES:
             out.append(a)
@@ -185,7 +193,9 @@ def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
                 i += 1
             continue
         if a.startswith("-"):
-            out.append(a)
+            # a flag without a value once: the shell's `claude` wrapper may add it again on every return
+            if a not in out and a not in wrapper:
+                out.append(a)
         # a positional is the launch prompt: not repeated
     return out + fresh + ["--resume", sid]
 

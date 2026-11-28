@@ -54,6 +54,7 @@ DEFAULTS = {
         "exit_timeout": 30,
         "up_timeout": 90,
         "watch": [],
+        "wrapper_adds": [],
     },
     "context": {
         "tiers": [],

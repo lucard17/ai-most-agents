@@ -37,8 +37,8 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "DROP_VALUE = {\"--resume\", \"-r\", \"--session-id\"}",
-  "new": "DROP_VALUE = {\"--session-id\"}",
+  "old": "DROP_OPTIONAL = {\"--resume\", \"-r\"}",
+  "new": "DROP_OPTIONAL = set()",
   "why": "return: old --resume kept"
  },
  {
@@ -49,8 +49,8 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        if a.startswith(\"-\"):\n            out.append(a)",
-  "new": "        out.append(a)",
+  "old": "        if a.startswith(\"-\"):\n            # a flag without a value once",
+  "new": "        if True:\n            # a flag without a value once",
   "why": "return: launch prompt repeated"
  },
  {
@@ -154,5 +154,23 @@
   "old": "\"--setting-sources\", \"--plugin-dir\",",
   "new": "\"--setting-sources\",",
   "why": "--plugin-dir value taken for a prompt"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            if a not in out and a not in wrapper:",
+  "new": "            if a not in wrapper:",
+  "why": "repeated flags pile up"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            if a not in out and a not in wrapper:",
+  "new": "            if a not in out:",
+  "why": "wrapper flags carried over"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            if i < len(args) and not args[i].startswith(\"-\"):",
+  "new": "            if i < len(args):",
+  "why": "bare --resume eats the next flag"
  }
 ]

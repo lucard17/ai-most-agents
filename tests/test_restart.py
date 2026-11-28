@@ -359,6 +359,26 @@ class ReturnCommand(Isolated):
         self.assertEqual(got.count("--settings"), 1)
         self.assertNotIn("--settings=/s.json", got)
 
+    def test_flags_do_not_pile_up(self):
+        """Live 2026-11-28 (smoke-tester): an alias `claude='claude --dangerously-skip-permissions'` adds the flag on
+        every return; it was carried over each time and piled up."""
+        D = "--dangerously-skip-permissions"
+        got = self.cmd(["/x/claude", D, D, D, D, "--agent", "smoke-tester", "-n", "smoke-tester", "--resume", "--resume",
+                        "8734"])
+        self.assertEqual(got, ["claude", D, "--agent", "smoke-tester", "-n", "smoke-tester", "--resume", "S-ID"])
+
+    def test_wrapper_flags_left_to_the_wrapper(self):
+        self.config({"restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
+        got = self.cmd(["claude", "--dangerously-skip-permissions", "-n", "probe"])
+        self.assertEqual(got, ["claude", "-n", "probe", "--resume", "S-ID"])
+
+    def test_bare_resume_does_not_eat_the_next_flag(self):
+        own = '{"env":{}}'
+        got = self.cmd(["claude", "-n", "probe", "--resume", "--settings", own])
+        self.assertEqual(got, ["claude", "-n", "probe", "--settings", own, "--resume", "S-ID"])
+        got = self.cmd(["claude", "-r", "--verbose", "-n", "probe"])
+        self.assertEqual(got, ["claude", "--verbose", "-n", "probe", "--resume", "S-ID"])
+
     def test_plugin_dir_value_kept(self):
         got = self.cmd(["claude", "--plugin-dir", "/p/plugin", "-n", "probe"])
         self.assertEqual(got, ["claude", "--plugin-dir", "/p/plugin", "-n", "probe", "--resume", "S-ID"])
