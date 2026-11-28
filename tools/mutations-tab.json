@@ -31,5 +31,7 @@
  {"file": "src/aia/tab.py", "old": "    if row.get(\"kind\") != \"background\":", "new": "    if False:", "why": "attach: interactive session accepted"},
  {"file": "src/aia/tab.py", "old": "        role = name if role_file(cfg, name) else re.sub(r\"-[0-9]+$\", \"\", name)", "new": "        role = re.sub(r\"-[0-9]+$\", \"\", name)", "why": "bg --resume: role from name ignores an exact role"},
  {"file": "src/aia/tab.py", "old": "    if p.returncode != 0:", "new": "    if False:", "why": "bg: launch failure reported as success"},
- {"file": "src/aia/tab.py", "old": "        if not new:\n            _log(", "new": "        if False:\n            _log(", "why": "bg --resume: missing new session reported as success"}
+ {"file": "src/aia/tab.py", "old": "        if not new:\n            _log(", "new": "        if False:\n            _log(", "why": "bg --resume: missing new session reported as success"},
+ {"file": "src/aia/tab.py", "old": "                wd = there\n", "new": "                pass\n", "why": "resume opens in the caller's directory, not the transcript's"},
+ {"file": "src/aia/tab.py", "old": "        if isinstance(rec, dict) and rec.get(\"cwd\"):\n            return str(rec[\"cwd\"])", "new": "        pass", "why": "the transcript's cwd is never read"}
 ]

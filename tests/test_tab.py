@@ -145,6 +145,18 @@ class Open(Base):
         self.assertEqual(rc, 0)
         self.assertNotIn("--resume", self.zellij_command("reviewer"))
 
+    def test_resume_opens_in_the_directory_of_the_transcript(self):
+        # live 2026-11-28: called from another repo, the tab opened there and --resume did not find the session
+        other = os.path.join(self.tmp, "workspace")
+        os.makedirs(other)
+        d = tab.project_dir(other)
+        os.makedirs(d)
+        self.write(os.path.join(d, SID_A + ".jsonl"), json.dumps({"type": "user", "cwd": other}) + "\n")
+        rc, out, err = run(["open", "reviewer", "--resume", SID_A, "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.zellij_command("reviewer").startswith("cd %s && " % other), self.zellij_command("reviewer"))
+        self.assertIn(other, err)
+
     def test_no_previous_session_is_new(self):
         rc, out, _ = run(["open", "reviewer", "--no-verify"])
         self.assertEqual(rc, 0)

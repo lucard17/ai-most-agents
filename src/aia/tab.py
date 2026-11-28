@@ -82,6 +82,15 @@ def project_dir(wd: str) -> str:
     return os.path.join(claude.projects_dir(), re.sub(r"[/.]", "-", os.path.abspath(wd)))
 
 
+def transcript_cwd(sid: str) -> str:
+    """The directory the session ran in: the first `cwd` of its transcript ("" — no transcript or no cwd)."""
+    path = claude.transcript(sid)
+    for rec in claude._lines(path) if path else ():
+        if isinstance(rec, dict) and rec.get("cwd"):
+            return str(rec["cwd"])
+    return ""
+
+
 def _title(path: str) -> str:
     title = ""
     for rec in claude._lines(path):
@@ -228,6 +237,12 @@ def cmd_open(argv: List[str]) -> int:
     _check_name(name)
     if mode == "resume":
         _check_uuid(sid)
+        if not cwd:  # `claude --resume` finds a session only from its own directory
+            there = transcript_cwd(sid)
+            if there and os.path.isdir(there) and os.path.abspath(there) != os.path.abspath(wd):
+                print("aia tab: %s was a session of %s — opening it there, not in %s" % (sid, there, wd),
+                      file=sys.stderr)
+                wd = there
     adapter = pick_adapter(cfg)
     target = mux_session(cfg, name, role, sess)
     refuse_live(name)
