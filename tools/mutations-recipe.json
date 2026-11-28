@@ -1,0 +1,104 @@
+[
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if any(a in (\"-p\", \"--print\") for a in argv[1:]):\n        return \"\"",
+  "new": "    if False:\n        return \"\"",
+  "why": "recipe for a -p session"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    for f in user_set:\n        rec[f] = old.get(f)",
+  "new": "    for f in []:\n        rec[f] = old.get(f)",
+  "why": "hook overwrites a corrected field"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    name = name or title",
+  "new": "    name = name",
+  "why": "transcript name ignored"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    os.replace(tmp, p)",
+  "new": "    os.replace(tmp, p + \".x\")",
+  "why": "recipe not written in place"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if not NAME_OK.match(name or \"\"):\n        return None",
+  "new": "    if False:\n        return None",
+  "why": "name used as a path unchecked"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if \"cwd\" in fixed and rec.get(\"cwd\"):\n        cwd = rec[\"cwd\"]",
+  "new": "    if False:\n        cwd = rec[\"cwd\"]",
+  "why": "restart ignores the corrected cwd"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if \"agent\" in fixed:",
+  "new": "    if False:",
+  "why": "restart ignores the corrected agent"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        if not os.path.isdir(value):\n            raise FileNotFoundError(value)",
+  "new": "        if False:\n            raise FileNotFoundError(value)",
+  "why": "recipe cwd set to a missing dir"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if len(rest) >= 2 and rest[-2] == \"--resume\":\n        rest = rest[:-2]",
+  "new": "    if False:\n        rest = rest[:-2]",
+  "why": "old --resume left in args"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "        recipe.record(cfg, sid,",
+  "new": "        (lambda *a: None)(cfg, sid,",
+  "why": "hook does not record the recipe"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        os.replace(p, p + \".fired\")  # one request — one run",
+  "new": "        pass",
+  "why": "self request runs twice"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    if age > SELF_TTL:",
+  "new": "    if False:",
+  "why": "stale self request runs"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    then = \"\" if \"--no-wake\" in argv else \"/wake-up\"",
+  "new": "    then = \"\"",
+  "why": "no wake-up after self-restart"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    if then:\n        nrow, _ = _row(name)",
+  "new": "    if False:\n        nrow, _ = _row(name)",
+  "why": "--then not typed"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        return run(req[\"name\"], True, 120,",
+  "new": "        return run(req[\"name\"], False, 120,",
+  "why": "own request blocked by a stored no"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        if not row or claude.is_idle(row) or time.time() >= end:",
+  "new": "        if True:",
+  "why": "--wait does not wait"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "    restart.fire_self(data.get(\"session_id\") or \"\")",
+  "new": "    pass",
+  "why": "Stop hook does not fire the self-restart"
+ }
+]

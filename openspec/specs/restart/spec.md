@@ -66,6 +66,30 @@ environment. `restart.fresh_env: false` types the return command into the old sh
 - **THEN** the restarted session has neither, and has the manager's `HOME`, `PATH`, display variables and the pane's `ZELLIJ_PANE_ID`
 NEW (live 2026-11-28: with CLAUDE_CODE_CHILD_SESSION inherited a new session kept no transcript)
 
+### Requirement: A named session has a return recipe
+The SessionStart hook SHALL write, for every session with a name (not `-p`), `{data}/recipes/<name>.json` (schema
+version 1: `name`, `session_id`, `cwd`, `agent` or null, `kind`, `args` — the other launch flags as a restart keeps them,
+`command` — the same as one shell line without environment, `user_set`, `updated` with seconds and time zone), atomically
+(temp file + rename), refreshing the id at every start. `aia recipe set cwd <dir>|agent <role>|-` corrects a field and
+adds it to `user_set`; the hook never overwrites a `user_set` field, and `run` follows it (launch directory, role). A
+name that is not `[A-Za-z0-9][A-Za-z0-9._-]*` is never used as a path.
+
+#### Scenario: a corrected launch directory
+- **WHEN** session `probe` runs `aia recipe set cwd /x`, and later is restarted
+- **THEN** the return command starts with `cd /x &&`, and the next session start keeps `cwd` = `/x`
+NEW
+
+### Requirement: A session can restart itself after its turn
+`aia restart self [--no-wake]` (skill `/self-restart`) SHALL store a request of the calling named session; the Stop hook
+starts it detached from the session (`systemd-run --user`, else a new process session) once per request, at most
+`900 s` after it: `run <name> --force --wait 120 --then /wake-up` — waiting for the session to become idle, the
+session's own request overriding its stored "no", `/wake-up` typed once it is back. Nothing is typed during the turn.
+
+#### Scenario: self-restart
+- **WHEN** `probe` runs `aia restart self` and ends its turn
+- **THEN** `/exit`, the return command and `/wake-up` are typed into its pane, in this order, once
+NEW
+
 ### Requirement: ls shows candidates
 `restart ls` SHALL list live sessions: name, kind, status, last answer to `ask`, and processes among the session's
 descendants matching `restart.watch` (e.g. a browser MCP server that leaves memory only with a restart).

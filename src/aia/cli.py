@@ -8,6 +8,7 @@
   aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)
   aia tiers settings|get|ls [<name>]   context thresholds per session
   aia steps pre-compact|wake-up       the project's extra steps for a skill, if any
+  aia recipe show|set|off [...]        the return recipe of a named session
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin)
 """
 
@@ -20,7 +21,7 @@ import sys
 from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
-           "stats": "stats", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks"}
+           "stats": "stats", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe"}
 
 
 def main(argv=None) -> int:

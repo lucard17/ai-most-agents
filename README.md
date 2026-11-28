@@ -14,6 +14,7 @@ against the world.
 | `/self-compact` | the session compacts itself: after its turn `/compact <pointers-only focus>` is typed into its own pane, then `/wake-up` |
 | `/wake-up` | read `context.md` first, trust it over the summary, check each line against the world, continue |
 | `/home` | pin or show the work home |
+| `/self-restart` | the session restarts itself after its turn: same conversation, same pane, fresh environment and settings, then `/wake-up`; where it comes back is its return recipe (`aia recipe`) |
 | `aia tab` | start a named session or a role (`claude --agent`) in a zellij/tmux tab or in the background, one copy per name |
 | `aia idle` | compact idle sessions a few minutes before their prompt cache expires (cheap while warm) |
 | `aia restart` | restart sessions one by one with `--resume` — only idle, only after the session agreed |

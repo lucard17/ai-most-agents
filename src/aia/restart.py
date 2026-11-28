@@ -4,7 +4,10 @@ idle, and only after it was asked.
   aia restart ls                     live sessions: name, kind, status, last answer, watched child processes
   aia restart ask <name>             ask an idle session whether it may be restarted now (busy / waiting — code 1)
   aia restart answer yes|no "<why>"  the asked session answers (its name from CLAUDE_CODE_SESSION_ID)
-  aia restart run <name> [--force]   restart: idle checked again; a stored "no" refuses unless --force
+  aia restart run <name> [--force] [--wait <s>] [--then <text>]
+                                     restart: idle checked again (--wait: up to <s> seconds for idle); a stored "no"
+                                     refuses unless --force; --then: typed into the session once it is back
+  aia restart self [--no-wake]       the calling session: restart me after this turn (/self-restart), then /wake-up
     background  — stopped and resumed with /wake-up; the pin follows the new id;
     interactive — /exit typed into the empty input of its pane, the process exit awaited (restart.exit_timeout), then
                   the return command typed: `cd <cwd> && claude <launch args> [--settings <tiers>] --resume <id>`.
@@ -20,7 +23,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, compact, config, deliver, freshenv, home, procs, state, terminal, tiers
+from . import claude, compact, config, deliver, freshenv, home, procs, recipe, state, terminal, tiers
 
 C = "restart"
 DIALOG = "Exit and stop tasks"
@@ -240,9 +243,19 @@ ALARMS = ("aia restart → %s: restart done, the conversation is the same. On ex
           "%s — check your scheduled tasks: durable ones survive a restart, set up again only the missing ones.")
 
 
-def run(name: str, force: bool) -> int:
+def _until_idle(name: str, seconds: float, poll: float):
+    """The row of `name` once it is idle (or the waiting exit dialog), waiting up to `seconds`; else the last row."""
+    end = time.time() + seconds
+    while True:
+        row, err = _row(name)
+        if not row or claude.is_idle(row) or time.time() >= end:
+            return row, err
+        time.sleep(poll or 1)
+
+
+def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
     cfg = config.load()
-    row, err = _row(name)
+    row, err = _until_idle(name, wait, cfg["compact"]["poll"]) if wait else _row(name)
     if not row:
         return _fail(err)
     st = row.get("status")
@@ -258,7 +271,7 @@ def run(name: str, force: bool) -> int:
         return _fail("%r has no sessionId — nothing to resume" % name)
     log = lambda m: _log("run %s: %s" % (name, m))
     if kind == "background":
-        new = compact.relaunch_bg(cfg, sid, row.get("cwd") or cfg["_root"], name, "/wake-up", log)
+        new = compact.relaunch_bg(cfg, sid, row.get("cwd") or cfg["_root"], name, then or "/wake-up", log)
         if not new:
             return _fail("background %r was not resumed — see the log" % name)
         log("background, stop → resume %s" % sid)
@@ -287,7 +300,8 @@ def run(name: str, force: bool) -> int:
             cwd = os.readlink(os.path.join(procs.root(), str(pid), "cwd"))
         except OSError:
             return _fail("the working directory of %r is unknown" % name)
-    back = "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in return_command(cfg, pid, sid, name)))
+    launch, cwd = recipe.apply(recipe.read(name), return_command(cfg, pid, sid, name), cwd)
+    back = "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in launch))
     cc = cfg["compact"]
     # read before /exit: the process and its environment are gone afterwards
     pid_env = procs.environ(pid)
@@ -324,12 +338,85 @@ def run(name: str, force: bool) -> int:
                                                                                        addr["session"]))
     moved = home.rebind(cfg, sid, new)
     log("interactive, /exit → %s; id %s → %s%s" % (back, sid, new, ", pin: " + moved if moved else ""))
+    if then:
+        nrow, _ = _row(name)
+        if nrow and deliver.type_into(cfg, nrow, [then], log):
+            log("typed after the return: %s" % then)
+        else:
+            log("could not type %r after the return" % then)
     if stopped:
         nrow, _ = _row(name)
         if not nrow or not deliver.deliver(cfg, nrow, ALARMS % (name, stopped), log, sender="aia-restart"):
             log("the reminder about stopped tasks did not reach the session")
     print("aia restart: %r restarted in pane %s (%s): id %s → %s%s" % (name, addr["pane"], addr["session"], sid, new,
                                                                          ", pin: " + moved if moved else ""))
+    return 0
+
+
+SELF_TTL = 900
+
+
+def _self_path(sid: str) -> str:
+    return os.path.join(state.state_dir(C), "self-%s.json" % sid)
+
+
+def self_request(argv: list) -> int:
+    """`aia restart self [--no-wake]`: the calling session asks to be restarted after this turn (/self-restart)."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        return _fail("no CLAUDE_CODE_SESSION_ID — call it from a Claude Code session", 2)
+    name = claude.session_title(sid) or ""
+    if not name:
+        return _fail("the session has no name — /rename it first (a restart finds the session by name)", 2)
+    if any(a not in ("--no-wake",) for a in argv):
+        print(__doc__)
+        return 2
+    then = "" if "--no-wake" in argv else "/wake-up"
+    with open(_self_path(sid), "w", encoding="utf-8") as f:
+        json.dump({"sid": sid, "name": name, "then": then}, f)
+    _log("self %s (%s): requested" % (name, sid))
+    print("aia restart: request accepted — after this turn %r is restarted (same conversation)%s. End the turn now."
+          % (name, ", then /wake-up" if then else ""))
+    return 0
+
+
+def fire_self(sid: str) -> int:
+    """Stop hook: start the requested self-restart detached from this session. Never blocks, never fails."""
+    p = _self_path(sid) if sid else ""
+    if not p or not os.path.isfile(p):
+        return 0
+    try:
+        age = state.now() - os.stat(p).st_mtime
+        with open(p, encoding="utf-8") as f:
+            req = json.load(f)
+        os.replace(p, p + ".fired")  # one request — one run
+    except (OSError, ValueError):
+        return 0
+    if age > SELF_TTL:
+        _log("self %s: request older than %d s — not executed" % (sid, SELF_TTL))
+        return 0
+    argv = ["restart", "run", req["name"], "--force", "--wait", "120"] + (["--then", req["then"]] if req.get("then")
+                                                                         else [])
+    if os.environ.get("AIA_SYNC") == "1":  # tests: in place
+        return run(req["name"], True, 120, req.get("then") or "")
+    cmd = [sys.executable, "-m", "aia"] + argv
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(x for x in sys.path if x))
+    import shutil
+    import subprocess
+    try:
+        if shutil.which("systemd-run"):
+            # out of the session's own process group and scope: the restart outlives the process it stops
+            unit = "aia-self-restart-%s-%d" % (sid[:8], int(time.time()))
+            subprocess.Popen(["systemd-run", "--user", "--quiet", "--collect", "--unit", unit,
+                              "--setenv=PYTHONPATH=" + env["PYTHONPATH"]] + cmd,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, env=env)
+        else:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, close_fds=True, env=env)
+        _log("self %s: started %s" % (req["name"], " ".join(argv)))
+    except OSError as e:
+        _log("self %s: cannot start: %s" % (req["name"], e))
     return 0
 
 
@@ -353,9 +440,27 @@ def main(argv: list) -> int:
     if cmd == "answer":
         return answer(rest)
     if cmd == "run" and rest:
-        force = "--force" in rest
-        names = [a for a in rest if a != "--force"]
-        if len(names) == 1:
-            return run(names[0], force)
+        force, wait, then, names, i = False, 0.0, "", [], 0
+        while i < len(rest):
+            a = rest[i]
+            if a == "--force":
+                force = True
+            elif a in ("--wait", "--then") and i + 1 < len(rest):
+                if a == "--wait":
+                    try:
+                        wait = float(rest[i + 1])
+                    except ValueError:
+                        break
+                else:
+                    then = rest[i + 1]
+                i += 1
+            else:
+                names.append(a)
+            i += 1
+        else:
+            if len(names) == 1:
+                return run(names[0], force, wait, then)
+    if cmd == "self":
+        return self_request([a for a in rest])
     print(__doc__)
     return 2

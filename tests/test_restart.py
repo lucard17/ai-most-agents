@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 import os
 import shlex
 from contextlib import redirect_stderr, redirect_stdout
@@ -421,6 +422,69 @@ class FreshEnvironment(RestartWorld):
             os.environ.pop("PLAN_DB", None)
         self.assertEqual(self.load_world()["bg_env"],
                          {"CLAUDE_CODE_CHILD_SESSION": None, "PLAN_DB": None, "HOME": "/home/u", "MARK": "m"})
+
+
+class SelfRestart(RestartWorld):
+    def setUp(self):
+        super().setUp()
+        os.environ["CLAUDE_CODE_SESSION_ID"] = OLD
+        self.named(OLD, "probe")
+
+    def stop(self):
+        from aia import hooks
+        out = io.StringIO()
+        with redirect_stdout(out):
+            hooks.stop({"session_id": OLD})
+
+    def test_after_the_turn_restart_then_wake_up(self):
+        rc, out, err = run("self")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("End the turn", out)
+        self.assertEqual(self.typed(), [])  # nothing during the turn
+        self.stop()
+        self.assertEqual(self.lines(), ["/exit", self.expected_back(), "/wake-up"])
+
+    def test_no_wake(self):
+        run("self", "--no-wake")
+        self.stop()
+        self.assertEqual(self.lines(), ["/exit", self.expected_back()])
+
+    def test_one_request_one_run(self):
+        run("self")
+        self.stop()
+        n = len(self.typed())
+        self.stop()
+        self.assertEqual(len(self.typed()), n)
+
+    def test_stale_request_not_executed(self):
+        run("self")
+        p = os.path.join(self.tmp, "state", "restart", "self-%s.json" % OLD)
+        old = time.time() - 2000
+        os.utime(p, (old, old))
+        self.stop()
+        self.assertEqual(self.typed(), [])
+
+    def test_unnamed_session_refused(self):
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "99999999-0000-0000-0000-000000000000"
+        self.assertEqual(run("self")[0], 2)
+
+    def test_a_stored_no_does_not_block_its_own_request(self):
+        self.answer(OLD, "no", "busy with X")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = OLD
+        self.assertEqual(run("self")[0], 0)
+        self.stop()
+        self.assertEqual(self.lines()[0], "/exit")
+
+    def test_waits_for_idle(self):
+        self.status("probe", "busy")
+        import threading
+        t = threading.Timer(1.0, lambda: self.status("probe", "idle"))
+        t.start()
+        try:
+            rc, _, err = run("run", "probe", "--wait", "10")
+        finally:
+            t.cancel()
+        self.assertEqual(rc, 0, err)
 
 
 class ReturnCommand(Isolated):

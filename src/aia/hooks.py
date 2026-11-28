@@ -12,7 +12,7 @@ import json
 import os
 import sys
 
-from . import claude, compact, config, home, state, tiers
+from . import claude, compact, config, home, procs, recipe, state, tiers
 
 
 def _emit(event: str, text: str) -> None:
@@ -21,6 +21,8 @@ def _emit(event: str, text: str) -> None:
 
 def stop(data: dict) -> None:
     compact.fire(data.get("session_id") or "")
+    from . import restart
+    restart.fire_self(data.get("session_id") or "")
 
 
 def session_start(data: dict) -> None:
@@ -34,6 +36,12 @@ def session_start(data: dict) -> None:
     else:
         _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
                               "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current.")
+    try:
+        pid = procs.claude_ancestor()
+        recipe.record(cfg, sid, data.get("cwd") or os.getcwd(), pid,
+                      "background" if procs.in_background() else "interactive")
+    except Exception as e:  # a hook must never break the session
+        state.log("recipe", "record %s: %r" % (sid, e))
 
 
 def thresholds(cfg: dict) -> tuple:

@@ -1,0 +1,55 @@
+"""aia recipe show [<name>] | set cwd <dir> | set agent <role>|- | off — the return recipe of a named session.
+
+Without <name>: the calling session (CLAUDE_CODE_SESSION_ID → its name). A field set here is kept by the SessionStart
+hook, which otherwise refreshes the recipe at every start."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from . import claude, recipe
+
+
+def _own_name() -> str:
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    return (claude.session_title(sid) or "") if sid else ""
+
+
+def main(argv: list) -> int:
+    cmd, rest = (argv[0], argv[1:]) if argv else ("show", [])
+    if cmd == "show":
+        name = rest[0] if rest else _own_name()
+        rec = recipe.read(name) if name else None
+        if not rec:
+            print("aia recipe: no recipe for %r (%s)" % (name, recipe.path(name) if name else "session has no name"),
+                  file=sys.stderr)
+            return 1
+        print(json.dumps(rec, ensure_ascii=False, indent=1))
+        return 0
+    if cmd == "set" and len(rest) == 2 and rest[0] in recipe.EDITABLE:
+        name = _own_name()
+        if not name:
+            print("aia recipe: call it from a named Claude Code session", file=sys.stderr)
+            return 2
+        value = None if rest[1] == "-" and rest[0] == "agent" else rest[1]
+        try:
+            p = recipe.set_field(name, rest[0], value)
+        except KeyError:
+            print("aia recipe: no recipe for %r yet (it is written at session start)" % name, file=sys.stderr)
+            return 1
+        except FileNotFoundError as e:
+            print("aia recipe: not a directory: %s" % e, file=sys.stderr)
+            return 2
+        print("aia recipe: %s = %s (%s)" % (rest[0], value, p))
+        return 0
+    if cmd == "off" and not rest:
+        name = _own_name()
+        if not name or not recipe.remove(name):
+            print("aia recipe: nothing to remove", file=sys.stderr)
+            return 1
+        print("aia recipe: removed for %r" % name)
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
