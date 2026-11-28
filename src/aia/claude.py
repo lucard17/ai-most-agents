@@ -19,8 +19,9 @@ def binary() -> str:
     return os.environ.get("AIA_CLAUDE") or "claude"
 
 
-def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None) -> subprocess.CompletedProcess:
-    return subprocess.run([binary()] + args, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None, env: Optional[dict] = None
+        ) -> subprocess.CompletedProcess:
+    return subprocess.run([binary()] + args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
 
 
 def agents() -> list:

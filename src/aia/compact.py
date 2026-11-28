@@ -227,7 +227,14 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
         args = ["--bg"] + list(cfg["tab"].get("bg_args") or []) + ["-n", name] + tiers.settings_args(cfg, name) + [
             "--resume", sid, prompt]
         try:
-            ok = claude.run(args, timeout=60, cwd=cwd).returncode == 0
+            env = None
+            if cfg.get("restart", {}).get("fresh_env", True):
+                from . import freshenv
+                env = freshenv.build(cfg, {}, dict(os.environ))
+                for k in ("AIA_CLAUDE", "AIA_TEST_DIR", "AIA_PROC"):  # the plugin's own overrides (tests, opt-in)
+                    if k in os.environ:
+                        env[k] = os.environ[k]
+            ok = claude.run(args, timeout=60, cwd=cwd, env=env).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
         if ok:

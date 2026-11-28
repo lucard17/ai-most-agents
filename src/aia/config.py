@@ -55,6 +55,9 @@ DEFAULTS = {
         "up_timeout": 90,
         "watch": [],
         "wrapper_adds": [],
+        "fresh_env": True,
+        "env_from_pane": [],
+        "env_drop": [],
     },
     "context": {
         "tiers": [],

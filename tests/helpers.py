@@ -39,6 +39,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         world["agents"] = [r for r in rows if r.get("id") != args[1] and r.get("sessionId") != args[1]]
         save(); sys.exit(0)
     if "--bg" in args and "--resume" in args:
+        world["bg_env"] = {k: os.environ.get(k) for k in ("CLAUDE_CODE_CHILD_SESSION", "PLAN_DB", "HOME", "MARK")}
         if world.get("resume_fail"):
             sys.exit(1)
         old = args[args.index("--resume") + 1]
@@ -149,6 +150,15 @@ FAKE_TMUX = textwrap.dedent('''\
     sys.exit(0)
 ''')
 
+FAKE_SYSTEMCTL = textwrap.dedent('''\
+    # `systemctl --user show-environment`: world["manager_env"], or no manager at all
+    env = world.get("manager_env")
+    if args[:2] != ["--user", "show-environment"] or env is None:
+        sys.exit(1)
+    for k, v in env.items(): print("%s=%s" % (k, v))
+    sys.exit(0)
+''')
+
 SCREEN_EMPTY = "some output\n" + "─" * 40 + "\n❯ \n" + "─" * 40 + "\n  ? for shortcuts"
 SCREEN_BUSY = "some output\n" + "─" * 40 + "\n❯ please also che\n" + "─" * 40 + "\n"
 SCREEN_NOFRAME = "just a shell prompt $ "
@@ -161,7 +171,8 @@ class Isolated(unittest.TestCase):
                 "AIA_ZELLIJ", "AIA_TMUX", "AIA_TEST_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
                 "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "AIA_SYNC",
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
-                "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME")
+                "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME",
+                "AIA_SYSTEMCTL")
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="aia-test-")
@@ -184,7 +195,8 @@ class Isolated(unittest.TestCase):
             "AIA_SPAWN_TRIES": "1",
             "AIA_AIMOST": "-",  # no real bridge in tests; a test that needs one points this at a fake
         })
-        for tool, body in (("claude", FAKE_CLAUDE), ("zellij", FAKE_ZELLIJ), ("tmux", FAKE_TMUX)):
+        for tool, body in (("claude", FAKE_CLAUDE), ("zellij", FAKE_ZELLIJ), ("tmux", FAKE_TMUX),
+                           ("systemctl", FAKE_SYSTEMCTL)):
             path = os.path.join(self.tmp, tool)
             with open(path, "w") as f:
                 f.write(FAKE % {"tool": tool})

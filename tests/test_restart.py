@@ -42,6 +42,13 @@ if "write" in args and "write-chars" not in args:
     elif pending == "" and z[s]["screens"].get(p) == r.get("dialog_screen"):
         z[s]["screens"][p] = r["empty_screen"]
         gone()
+    elif pending.startswith("exec sh "):
+        import shlex
+        path = shlex.split(pending)[2]
+        body = open(path).read()
+        world.setdefault("scripts", []).append({"path": path, "body": body})
+        if " --resume " in body and not r.get("no_comeback"):
+            world["agents"].append(r["comeback"])
     elif pending.startswith("cd ") and " --resume " in pending and not r.get("no_comeback"):
         world["agents"].append(r["comeback"])
     save(); sys.exit(0)
@@ -55,7 +62,7 @@ def run(*argv):
     return rc, out.getvalue(), err.getvalue()
 
 
-class Restart(Isolated):
+class RestartWorld(Isolated):
     def setUp(self):
         super().setUp()
         with open(os.path.join(self.tmp, "fake_zellij.py"), "w") as f:
@@ -105,7 +112,8 @@ class Restart(Isolated):
     def typed(self):
         return self.load_world()["zellij"]["zs1"].get("typed", {}).get("5", [])
 
-    def lines(self):
+    def lines(self, raw=False):
+        """Typed lines; a fresh-environment launch (`exec sh <script>`) is shown as the command it runs."""
         out, cur = [], ""
         for t in self.typed():
             if t == "<ENTER>":
@@ -113,7 +121,24 @@ class Restart(Isolated):
                 cur = ""
             else:
                 cur += t
-        return out
+        if raw:
+            return out
+        scripts = list(self.load_world().get("scripts", []))
+        return [self.script_command(scripts.pop(0)["body"]) if l.startswith("exec sh ") and scripts else l
+                for l in out]
+
+    @staticmethod
+    def script_command(body):
+        last = shlex.split(body.strip().splitlines()[-1])
+        assert last[:2] == ["exec", "env"] and last[-2] == "-ic", last
+        inner = last[-1]
+        cmd, _, tail = inner.rpartition("; exec ")
+        return cmd
+
+    def script_env(self, n=0):
+        last = shlex.split(self.load_world()["scripts"][n]["body"].strip().splitlines()[-1])
+        pairs = last[3:-3]
+        return dict(p.split("=", 1) for p in pairs)
 
     def expected_back(self):
         cfg = config.load()
@@ -136,6 +161,8 @@ class Restart(Isolated):
             os.environ.pop("CLAUDE_CODE_SESSION_ID")
 
     # ls
+
+class Restart(RestartWorld):
     def test_ls_watch_pattern(self):  # oracle ls
         self.config({"restart": {"watch": ["playwright"]}})
         rc, out, _ = run("ls")
@@ -326,6 +353,74 @@ class Restart(Isolated):
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.lines()[:2], ["", self.expected_back()])
+
+
+class FreshEnvironment(RestartWorld):
+    """Live 2026-11-28: a restarted session inherited the pane shell's leaked PLAN_* and Claude Code's own
+    CLAUDE_CODE_* markers (with CLAUDE_CODE_CHILD_SESSION the new session keeps no transcript)."""
+
+    LEAK = {"PLAN_DB": "/stale/plan.db", "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDECODE": "1",
+            "CLAUDE_CODE_SESSION_ID": OLD, "HOME": "/old-home", "PATH": os.environ["PATH"]}
+    MANAGER = {"HOME": "/home/u", "PATH": os.environ["PATH"], "WAYLAND_DISPLAY": "wayland-0", "LANG": "C.UTF-8"}
+
+    def leak(self):
+        zenv = {"ZELLIJ": "0", "ZELLIJ_PANE_ID": "5", "ZELLIJ_SESSION_NAME": "zs1", "TERM": "xterm-ghostty"}
+        self.proc(1, 5, ["/bin/bash"], self.LEAK)
+        self.proc(100, 1, ["/usr/bin/claude", "-n", "probe", "--resume", "probe"], dict(self.LEAK, **zenv), start="500")
+
+    def test_manager_env_not_the_old_shell(self):
+        self.leak()
+        self.edit(lambda w: w.update(manager_env=self.MANAGER))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        env = self.script_env()
+        self.assertEqual(env["HOME"], "/home/u")
+        self.assertEqual(env["WAYLAND_DISPLAY"], "wayland-0")
+        self.assertNotIn("PLAN_DB", env)
+        self.assertFalse([k for k in env if k.startswith("CLAUDE")], env)
+        # the terminal's own keys come from the pane
+        self.assertEqual((env["ZELLIJ_PANE_ID"], env["ZELLIJ_SESSION_NAME"], env["TERM"]), ("5", "zs1", "xterm-ghostty"))
+        # the typed line is short: the script replaces the old shell
+        raw = self.lines(raw=True)[-1]
+        self.assertTrue(raw.startswith("exec sh "), raw)
+        self.assertIn("-ic", self.load_world()["scripts"][0]["body"])
+
+    def test_without_a_manager_claude_markers_still_dropped(self):
+        self.leak()
+        self.config({"restart": {"env_drop": ["PLAN_*"]}})
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        env = self.script_env()
+        self.assertEqual(env["HOME"], "/old-home")  # fallback: the shell's own
+        self.assertNotIn("CLAUDE_CODE_CHILD_SESSION", env)
+        self.assertNotIn("PLAN_DB", env)  # by restart.env_drop
+
+    def test_script_is_one_shot_and_private(self):
+        self.leak()
+        self.edit(lambda w: w.update(manager_env=self.MANAGER))
+        run("run", "probe")
+        sc = self.load_world()["scripts"][0]
+        self.assertEqual(sc["body"].splitlines()[1], 'rm -f "$0"')
+        self.assertEqual(os.stat(sc["path"]).st_mode & 0o777, 0o600)
+        self.assertTrue(sc["body"].strip().endswith("exec bash'"), sc["body"])
+
+    def test_fresh_env_off_types_the_command_itself(self):
+        self.config({"restart": {"fresh_env": False}})
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.lines(raw=True)[-1].startswith("cd "), self.lines(raw=True))
+
+    def test_background_resume_gets_a_fresh_env(self):
+        os.environ.update({"CLAUDE_CODE_CHILD_SESSION": "1", "PLAN_DB": "/stale"})
+        try:
+            self.edit(lambda w: w.update(manager_env=dict(self.MANAGER, MARK="m")))
+            rc, _, err = run("run", "worker-1")
+            self.assertEqual(rc, 0, err)
+        finally:
+            os.environ.pop("CLAUDE_CODE_CHILD_SESSION", None)
+            os.environ.pop("PLAN_DB", None)
+        self.assertEqual(self.load_world()["bg_env"],
+                         {"CLAUDE_CODE_CHILD_SESSION": None, "PLAN_DB": None, "HOME": "/home/u", "MARK": "m"})
 
 
 class ReturnCommand(Isolated):

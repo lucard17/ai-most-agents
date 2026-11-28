@@ -172,5 +172,59 @@
   "old": "            if i < len(args) and not args[i].startswith(\"-\"):",
   "new": "            if i < len(args):",
   "why": "bare --resume eats the next flag"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "DROP = [\"CLAUDECODE\", \"CLAUDE_CODE_*\", \"CLAUDE_PID\", \"CLAUDE_EFFORT\"]",
+  "new": "DROP = [\"CLAUDECODE\", \"CLAUDE_PID\", \"CLAUDE_EFFORT\"]",
+  "why": "fresh env: CLAUDE_CODE_* carried over"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "    if not base.get(\"PATH\") or not base.get(\"HOME\"):\n        base = dict(fallback)",
+  "new": "    base = dict(fallback)\n    if False:\n        base = dict(fallback)",
+  "why": "fresh env: the old shell instead of the manager"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "        if k in pane_env:\n            base[k] = pane_env[k]",
+  "new": "        if False:\n            base[k] = pane_env[k]",
+  "why": "fresh env: terminal keys of the pane lost"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "    drop = DROP + list(r.get(\"env_drop\") or [])",
+  "new": "    drop = DROP",
+  "why": "fresh env: restart.env_drop ignored"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "    return \"#!/bin/sh\\nrm -f \\\"$0\\\"\\nexec env -i",
+  "new": "    return \"#!/bin/sh\\nexec env -i",
+  "why": "fresh env: script left behind"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "    inner = \"%s; exec %s\" % (command, shlex.quote(shell))",
+  "new": "    inner = command",
+  "why": "fresh env: pane closes when the session exits"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "0o600)",
+  "new": "0o644)",
+  "why": "fresh env: script readable by others"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    if cfg[C].get(\"fresh_env\", True):\n        typed = _fresh_launch",
+  "new": "    if False:\n        typed = _fresh_launch",
+  "why": "fresh env: return typed into the old shell"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "            ok = claude.run(args, timeout=60, cwd=cwd, env=env).returncode == 0",
+  "new": "            ok = claude.run(args, timeout=60, cwd=cwd).returncode == 0",
+  "why": "fresh env: background resume inherits the caller"
  }
 ]

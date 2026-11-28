@@ -20,7 +20,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, compact, config, deliver, home, procs, state, terminal, tiers
+from . import claude, compact, config, deliver, freshenv, home, procs, state, terminal, tiers
 
 C = "restart"
 DIALOG = "Exit and stop tasks"
@@ -289,6 +289,10 @@ def run(name: str, force: bool) -> int:
             return _fail("the working directory of %r is unknown" % name)
     back = "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in return_command(cfg, pid, sid, name)))
     cc = cfg["compact"]
+    # read before /exit: the process and its environment are gone afterwards
+    pid_env = procs.environ(pid)
+    pp = procs.parent(pid)
+    parent_argv, parent_env = (procs.cmdline(pp), procs.environ(pp)) if pp else ([], {})
     if not dialog:
         if not terminal.input_free(adapter, addr, cc["busy_tries"], cc["busy_pause"], log):
             return _fail("there is text in the input of %r — not typing" % name)
@@ -309,7 +313,10 @@ def run(name: str, force: bool) -> int:
         if time.time() >= end:
             return _fail("%r did not exit in %d s after /exit — the return command is not typed" % (name, timeout))
         time.sleep(cc["poll"])
-    if not terminal.type_line(adapter, addr, back):
+    typed = back
+    if cfg[C].get("fresh_env", True):
+        typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back)
+    if not terminal.type_line(adapter, addr, typed):
         return _fail("%s did not type the return command: %s" % (addr["adapter"], back))
     new = _wait_idle(name, float(cfg[C].get("up_timeout") or 90), cc["poll"])
     if not new:
@@ -324,6 +331,17 @@ def run(name: str, force: bool) -> int:
     print("aia restart: %r restarted in pane %s (%s): id %s → %s%s" % (name, addr["pane"], addr["session"], sid, new,
                                                                          ", pin: " + moved if moved else ""))
     return 0
+
+
+def _fresh_launch(cfg: dict, pid_env: dict, parent_argv: list, parent_env: dict, sid: str, back: str) -> str:
+    """Write a one-shot script that replaces the pane's old shell with a fresh one running `back`; return the line
+    to type. The old shell's environment is NOT inherited (see freshenv)."""
+    env = freshenv.build(cfg, pid_env, parent_env)
+    path = os.path.join(state.state_dir(C), "return-%s.sh" % sid)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(freshenv.script(env, freshenv.shell_of(parent_env, parent_argv), back))
+    return "exec sh %s" % shlex.quote(path)
 
 
 def main(argv: list) -> int:

@@ -52,6 +52,20 @@ Oracle: `agents-restart.test.sh`
 - **THEN** the typed command keeps `--settings '{…}'` unchanged
 NEW
 
+### Requirement: The session comes back with a fresh environment
+The return command SHALL NOT run in the pane's old shell environment: `run` writes a one-shot private script (mode 0600,
+removes itself) that `exec`s a fresh interactive shell (the pane's own shell, else `$SHELL`, else bash) with the
+environment of the user service manager (`systemctl --user show-environment`) — the old shell's when there is none — plus
+the terminal's own keys from the pane (`TERM`, `ZELLIJ*`, `TMUX*`, `SSH_*`, `restart.env_from_pane`), minus Claude Code's
+markers (`CLAUDECODE`, `CLAUDE_CODE_*`, `CLAUDE_PID`, `CLAUDE_EFFORT`) and `restart.env_drop`; the shell stays open after
+the session (`exec <shell>`). The typed line is `exec sh <script>`. A background session is resumed with the same fresh
+environment. `restart.fresh_env: false` types the return command into the old shell as before.
+
+#### Scenario: a leaked variable
+- **WHEN** the pane's shell has `PLAN_DB=/stale/plan.db` and `CLAUDE_CODE_CHILD_SESSION=1`, and the manager's environment does not
+- **THEN** the restarted session has neither, and has the manager's `HOME`, `PATH`, display variables and the pane's `ZELLIJ_PANE_ID`
+NEW (live 2026-11-28: with CLAUDE_CODE_CHILD_SESSION inherited a new session kept no transcript)
+
 ### Requirement: ls shows candidates
 `restart ls` SHALL list live sessions: name, kind, status, last answer to `ask`, and processes among the session's
 descendants matching `restart.watch` (e.g. a browser MCP server that leaves memory only with a restart).

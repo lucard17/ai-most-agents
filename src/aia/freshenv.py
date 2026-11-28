@@ -1,0 +1,73 @@
+"""A fresh environment for a session that is started again (restart spec: "The session comes back with a fresh
+environment").
+
+A pane's shell has lived for days; whatever leaked into it (a stale variable of some tool, and Claude Code's own
+`CLAUDE_CODE_*` markers — with `CLAUDE_CODE_CHILD_SESSION` set the new session keeps no transcript) would be inherited
+by a session typed into it. The base is the user service manager's environment (`systemctl --user show-environment`:
+what a window opened from the desktop menu gets); the terminal's own variables are taken from the pane; Claude Code's
+markers are always dropped.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import shlex
+import subprocess
+from typing import Dict, Iterable, List
+
+# from the pane: these describe the terminal the session lives in, not the shell's history
+PANE_KEYS = ["TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "ZELLIJ", "ZELLIJ_PANE_ID",
+             "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "SSH_AUTH_SOCK", "SSH_CONNECTION", "SSH_TTY"]
+# never passed on: Claude Code's markers of "a session runs here" (inherited, they break the new session)
+DROP = ["CLAUDECODE", "CLAUDE_CODE_*", "CLAUDE_PID", "CLAUDE_EFFORT"]
+
+
+def manager_env() -> Dict[str, str]:
+    """The user service manager's environment, {} where there is none (macOS, containers)."""
+    try:
+        p = subprocess.run([os.environ.get("AIA_SYSTEMCTL") or "systemctl", "--user", "show-environment"],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if p.returncode != 0:
+        return {}
+    return dict(l.split("=", 1) for l in p.stdout.splitlines() if "=" in l)
+
+
+def _dropped(key: str, patterns: Iterable[str]) -> bool:
+    return any(fnmatch.fnmatchcase(key, p) for p in patterns)
+
+
+def build(cfg: dict, pane_env: Dict[str, str], fallback: Dict[str, str]) -> Dict[str, str]:
+    """Base (manager, or `fallback` when there is no manager) + the pane's terminal keys, minus DROP and
+    `restart.env_drop`."""
+    r = cfg.get("restart", {})
+    base = manager_env()
+    if not base.get("PATH") or not base.get("HOME"):
+        base = dict(fallback)
+    for k in PANE_KEYS + list(r.get("env_from_pane") or []):
+        if k in pane_env:
+            base[k] = pane_env[k]
+    drop = DROP + list(r.get("env_drop") or [])
+    return {k: v for k, v in base.items() if not _dropped(k, drop)}
+
+
+def script(env: Dict[str, str], shell: str, command: str) -> str:
+    """A one-shot sh script: replace the pane's shell with a fresh interactive one running `command`, which stays
+    open after it (`exec <shell>`), so the pane keeps a shell with the fresh environment. The script removes itself."""
+    shell = shell or "bash"
+    pairs = " ".join(shlex.quote("%s=%s" % kv) for kv in sorted(env.items()))
+    inner = "%s; exec %s" % (command, shlex.quote(shell))
+    return "#!/bin/sh\nrm -f \"$0\"\nexec env -i %s %s -ic %s\n" % (pairs, shlex.quote(shell), shlex.quote(inner))
+
+
+def shell_of(env: Dict[str, str], parent_argv: List[str]) -> str:
+    """The shell to come back in: the pane's own (parent of claude) if it is a known shell, else $SHELL, else bash."""
+    from .restart import SHELLS
+    for a in parent_argv[:1]:
+        b = os.path.basename(a).lstrip("-")
+        if b in SHELLS:
+            return b
+    s = os.path.basename(env.get("SHELL") or "")
+    return s if s in SHELLS else "bash"
