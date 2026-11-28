@@ -196,5 +196,17 @@
   "old": "    for who in sorted({s[\"who\"] for s in p[\"steps\"]} - plan.people(cfg) | ({p[\"curator\"]} if p.get(\"curator\")",
   "new": "    for who in sorted(set() | ({p[\"curator\"]} if p.get(\"curator\")",
   "why": "actors do not follow the thread"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if s.get(\"confirm\") == \"yes\" and go and plan.go_given(name, n, sha):",
+  "new": "            if False:",
+  "why": "the go does not wake the actor"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "            _log(\"%s step %d go by %s via %s\" % (name, s[\"num\"], by, via))\n            _after_mark(cfg, name)",
+  "new": "            _log(\"%s step %d go by %s via %s\" % (name, s[\"num\"], by, via))",
+  "why": "no handover after the go"
  }
 ]

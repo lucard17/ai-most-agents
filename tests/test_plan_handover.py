@@ -161,6 +161,8 @@ class Curated(Handover):
         from aia import plan as cli
         out = cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery 3", "cwd": self.project})
         self.assertIn("go for step 3", out)
+        # live 2026-11-28: after the go nobody woke the actor
+        self.assertEqual([r["what"] for r in ps.journal("delivery") if r.get("ev") == "notified"].count("go"), 1)
         self.assertEqual(aia("start", "delivery", "3")[0], 0)
         aia("fail", "delivery", "3", "--why", "500")
         aia("fail", "delivery", "3", "--why", "undone", "--rolled-back")
@@ -185,6 +187,14 @@ class Curated(Handover):
         self.assertEqual(rc, 0, err)
         self.assertIn("confirm --spec -", self.sent())
         self.assertIn('"do": "step 3 of plan delivery', self.sent())
+
+    def test_the_go_wakes_the_actor(self):
+        from aia import plan as cli
+        self.agree_now()
+        self.step("ai-plan", "1")
+        self.step("ai-most", "2")
+        cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery 3", "cwd": self.project})
+        self.assertEqual(self.sent().count("the person gave the go — aia plan start delivery 3"), 1)
 
     def test_a_declined_go_stops_the_start(self):
         self.agree_now()

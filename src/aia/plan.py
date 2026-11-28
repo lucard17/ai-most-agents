@@ -471,6 +471,7 @@ def person_ok(cfg: dict, name: str, n: str, via: str, by: str) -> Tuple[bool, st
         if s.get("confirm") == "yes" and st["marks"][s["num"]] == "wait":
             plan_store.append(name, {"ev": "go", "step": s["num"], "by": by, "via": via, "sha": sha})
             _log("%s step %d go by %s via %s" % (name, s["num"], by, via))
+            _after_mark(cfg, name)
             return True, "go for step %d of %s (%s may start it now)" % (s["num"], name, s["who"])
         return False, "step %d is %s's, not a person's — its actor marks it" % (s["num"], s["who"])
     missing = [a for a in s["after"] if st["marks"].get(a) != "done"]

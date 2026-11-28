@@ -152,6 +152,12 @@ def notify(cfg: dict, name: str) -> list:
             if s.get("confirm") == "yes":
                 msg += " This step is marked Confirm: `aia plan start` asks the person for the go first."
             once("actor", n, lambda: to_actor(cfg, s["who"], msg))
+            go = [r for r in recs if r.get("ev") == "go" and r.get("step") == n and r.get("sha") == sha]
+            if s.get("confirm") == "yes" and go and plan.go_given(name, n, sha):
+                key = "%d:%s" % (n, go[-1].get("ts") or go[-1].get("t"))
+                gmsg = ("plan %s, step %d «%s»: the person gave the go — aia plan start %s %d now, and do it without "
+                        "asking." % (name, n, s["what"], name, n))
+                once("go", key, lambda: to_actor(cfg, s["who"], gmsg))
     for s in p["steps"]:
         n = s["num"]
         if st["marks"][n] == "stop":
