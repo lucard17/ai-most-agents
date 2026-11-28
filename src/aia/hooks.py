@@ -44,6 +44,14 @@ def session_start(data: dict) -> None:
         state.log("recipe", "record %s: %r" % (sid, e))
 
 
+def prompt(data: dict) -> None:
+    """UserPromptSubmit: `/session-config …` is applied here, by the session id of the hook input."""
+    from . import session_config
+    text = session_config.handle(data)
+    if text:
+        _emit("UserPromptSubmit", text)
+
+
 def thresholds(cfg: dict) -> tuple:
     raw = os.environ.get(tiers.ENV, "")
     try:
@@ -94,7 +102,7 @@ def main(argv: list) -> int:
         data = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         data = {}
-    fn = {"stop": stop, "session-start": session_start, "budget": budget}.get(argv[0] if argv else "")
+    fn = {"stop": stop, "session-start": session_start, "budget": budget, "prompt": prompt}.get(argv[0] if argv else "")
     if fn:
         try:
             fn(data if isinstance(data, dict) else {})

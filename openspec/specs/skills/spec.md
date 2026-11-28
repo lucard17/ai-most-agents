@@ -50,3 +50,27 @@ The skill SHALL explain the home and run `aia home set <dir>`; with no argument 
 - **WHEN** `/home` is called without arguments in a session without a pin
 - **THEN** it says there is no pin and how to set one
 NEW
+
+### Requirement: /session-config — applied by the hook, relayed by the model
+`/session-config [mode cli|chat|auto | pin [<dir>]|off | compact off|remind|force|default]` (also as
+`/ai-most-agents:session-config`) SHALL be applied by the plugin's `UserPromptSubmit` hook by the session id of its
+input — the model does not know the id — and return one line `⚙️ /session-config: …` as context, which the skill only
+relays. Only a prompt that starts with the command counts. `mode` goes to the ai-most bridge (`aimost inbox mode`) and
+is refused for a background session set to `cli`; without the bridge there is no mode. `pin` is `aia home set` (default
+`<repo>/.work/<session name>/` from the session's working directory), `pin off` removes the pin and keeps the folder.
+`compact` marks `aia idle`, or calls `session_config.compact_tool` (`set <name> <mode>` / `unset <name>` / `ls`).
+`mode` and `compact` need a session name.
+
+#### Scenario: show
+- **WHEN** a named session types `/session-config`
+- **THEN** its context gets name, home with the age of context.md, recipe, idle compaction (mode and its source), inbox mode and unread count, context thresholds
+NEW
+
+### Requirement: /self-restart — state, request, end the turn
+`/self-restart` SHALL first write the state down (`/pre-compact`), then `aia restart self`, then end the turn; the restart
+runs after the turn (see `restart`) and `/wake-up` comes in by itself. A session without a name is refused.
+
+#### Scenario: self-restart
+- **WHEN** `/self-restart` is called in a named session in a zellij or tmux pane
+- **THEN** after its turn the same conversation is back in the same pane with a fresh environment, and `/wake-up` is typed
+NEW

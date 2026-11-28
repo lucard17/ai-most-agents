@@ -59,6 +59,9 @@ DEFAULTS = {
         "env_from_pane": [],
         "env_drop": [],
     },
+    "session_config": {
+        "compact_tool": "",
+    },
     "context": {
         "tiers": [],
         "default_tiers": None,

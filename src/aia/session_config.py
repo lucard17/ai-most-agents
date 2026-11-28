@@ -1,0 +1,155 @@
+"""`/session-config` — this session's settings in one command (UserPromptSubmit hook; skills spec).
+
+  /session-config                                  show: name, home, recipe, idle compaction, inbox mode, thresholds
+  /session-config mode cli|chat|auto               inbox mode (the ai-most bridge, if installed)
+  /session-config pin [<dir>] | pin off            the work home (default <repo>/.work/<session name>/)
+  /session-config compact off|remind|force|default idle compaction of this session
+
+The hook applies it by the session id from its input (the model does not know the id, and parsing the phrase in a model
+turn is a chance to get it wrong) and returns one line as context; the model only relays it. Idle compaction goes to
+`aia idle`, or to `session_config.compact_tool` (a program with the same `set <name> <mode>` / `unset <name>` / `ls`).
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import shlex
+import subprocess
+from contextlib import redirect_stderr, redirect_stdout
+from typing import List, Optional
+
+from . import claude, config, deliver, home, idle, recipe, tiers
+
+COMMAND = re.compile(r"^\s*/(?:ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
+PREFIX = "⚙️ /session-config: "
+RELAY = "\n(Relay this to the person in one or two lines and do nothing else.)"
+USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default")
+
+
+def parse(prompt: str) -> Optional[List[str]]:
+    m = COMMAND.match(prompt or "")
+    if not m:
+        return None
+    try:
+        return shlex.split(m.group(1) or "")
+    except ValueError:
+        return (m.group(1) or "").split()
+
+
+def _call(argv: List[str], timeout: float = 20) -> tuple:
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout or p.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return 1, str(e)
+
+
+def _aia(module_main, argv: List[str]) -> tuple:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = module_main(argv)
+    return rc, (out.getvalue() or err.getvalue()).strip()
+
+
+def _compact_tool(cfg: dict) -> List[str]:
+    t = (cfg.get("session_config") or {}).get("compact_tool") or ""
+    if isinstance(t, str):
+        t = [t] if t else []
+    return [os.path.expanduser(x) for x in t]
+
+
+def _compact_show(cfg: dict, name: str, sid: str) -> str:
+    tool = _compact_tool(cfg)
+    if tool:
+        rc, out = _call(tool + ["ls"])
+        for line in out.splitlines():
+            parts = line.split(None, 1)
+            if parts and parts[0] == name:
+                return parts[1].strip() if len(parts) > 1 else "?"
+        return "the tool's default (not in `%s ls`)" % os.path.basename(tool[0])
+    row = claude.by_sid(sid) or {"name": name}
+    mode, source = idle.mode_of(cfg, row, idle._load("marks.json"))
+    return "%s (%s)" % (mode, source)
+
+
+def _show(cfg: dict, sid: str, name: str) -> str:
+    h = home.home_of(cfg, sid)
+    parts = ["name: " + (name or "none (/rename)"), "home: " + (home.describe(h) if h else "none")]
+    if name:
+        rec = recipe.read(name)
+        if rec:
+            parts.append("recipe: cd %s%s" % (rec.get("cwd"), (" · --agent " + rec["agent"]) if rec.get("agent") else ""))
+        parts.append("idle compaction: " + _compact_show(cfg, name, sid))
+        bridge = deliver.aimost()
+        if bridge:
+            rc, mode = _call([bridge, "inbox", "mode", name])
+            rc2, count = _call([bridge, "inbox", "count", name])
+            parts.append("mode: %s · unread in the inbox: %s" % (mode or "?", count or "0"))
+        else:
+            parts.append("mode: none (the ai-most bridge is not installed)")
+    t = tiers.get(cfg, name) if name else None
+    parts.append("context thresholds: %s" % ("/".join(str(x) for x in t) + " %" if t else
+                                             (os.environ.get(tiers.ENV) or "Claude Code's default")))
+    return " · ".join(parts)
+
+
+def handle(data: dict) -> Optional[str]:
+    """The line to return as context, or None when the prompt is not /session-config."""
+    args = parse(data.get("prompt") or "")
+    if args is None:
+        return None
+    sid = data.get("session_id") or ""
+    cfg = config.load(data.get("cwd") or None)
+    name = (claude.session_title(sid) or (claude.by_sid(sid) or {}).get("name") or "") if sid else ""
+    say = lambda text: PREFIX + text + RELAY
+    need_name = "the session has no name — /rename <name> first: mode, recipe and compaction are kept by name."
+    if not args:
+        return say(_show(cfg, sid, name))
+    what, rest = args[0], args[1:]
+    if what == "mode":
+        if not name:
+            return say(need_name)
+        bridge = deliver.aimost()
+        if not bridge:
+            return say("no mode to set: the ai-most bridge is not installed.")
+        if len(rest) != 1 or rest[0] not in ("cli", "chat", "auto"):
+            return say("mode is cli, chat or auto: /session-config mode cli|chat|auto. Now: %s."
+                       % _call([bridge, "inbox", "mode", name])[1])
+        if rest[0] == "cli" and os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
+            return say("refused: this is a background session — in cli mode nobody reads it in a terminal. Mode "
+                       "unchanged: %s." % _call([bridge, "inbox", "mode", name])[1])
+        rc, out = _call([bridge, "inbox", "mode", name, rest[0]])
+        return say("mode: %s" % out if rc == 0 else "mode not changed: %s" % out)
+    if what == "pin":
+        if not sid:
+            return say("no session id in the hook input — nothing to pin.")
+        if rest == ["off"]:
+            p = home.pin_path(cfg, sid)
+            try:
+                os.unlink(p)
+                return say("pin removed (%s); the home folder itself is kept." % p)
+            except OSError:
+                return say("no pin to remove.")
+        if len(rest) > 1:
+            return say("pin — /session-config pin [<dir>] or pin off.")
+        target = rest[0] if rest else ""
+        if not target:
+            target, why = home.default_home(sid, data.get("cwd") or os.getcwd())
+            if not target:
+                return say("not pinned: " + why)
+        path = home.set_home(cfg, sid, target)
+        warn = (" Warning: it is inside a linked git worktree — `git worktree remove` deletes it."
+                if home.in_linked_worktree(path) else "")
+        return say("home pinned: %s.%s" % (home.describe(path), warn))
+    if what == "compact":
+        if not name:
+            return say(need_name)
+        if len(rest) != 1 or rest[0] not in idle.MODES + ("default",):
+            return say("compaction is off, remind, force or default: /session-config compact <value>.")
+        tool = _compact_tool(cfg)
+        argv = ["unset", name] if rest[0] == "default" else ["set", name, rest[0]]
+        rc, out = _call(tool + argv) if tool else _aia(idle.main, argv)
+        return say("idle compaction: %s" % (out or "done") if rc == 0 else "idle compaction not changed: %s" % out)
+    return say("unknown %r. There is: %s." % (what, USAGE))
