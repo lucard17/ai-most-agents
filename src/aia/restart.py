@@ -330,7 +330,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
     typed = back
     if cfg[C].get("fresh_env", True):
         typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back)
-    if not terminal.type_line(adapter, addr, typed):
+    if not terminal.type_line(adapter, addr, typed, shell=True):
         return _fail("%s did not type the return command: %s" % (addr["adapter"], back))
     new = _wait_idle(name, float(cfg[C].get("up_timeout") or 90), cc["poll"])
     if not new:

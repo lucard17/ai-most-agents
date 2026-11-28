@@ -68,6 +68,9 @@ class Zellij(Adapter):
     def enter(self, session, pane):
         return self.run(["-s", session, "action", "write", "-p", "terminal_%s" % pane, "13"]) is not None
 
+    def submit(self, session, pane):
+        return self.run(["-s", session, "action", "write", "-p", "terminal_%s" % pane, "24", "13"]) is not None
+
     def env_session(self, env):
         return env.get("ZELLIJ_SESSION_NAME", "")
 

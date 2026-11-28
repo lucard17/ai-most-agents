@@ -244,5 +244,6 @@
   "old": "                      if k in (\"PATH\", \"PYTHONPATH\", \"HOME\") or k.startswith((\"AIA_\", \"XDG_\"))]",
   "new": "                      if k in (\"PYTHONPATH\",)]",
   "why": "self-restart unit without PATH"
- }
+ },
+ {"file": "src/aia/restart.py", "old": "typed, shell=True)", "new": "typed)", "why": "the return command into the shell gets Ctrl+X Enter"}
 ]

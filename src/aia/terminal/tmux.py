@@ -53,6 +53,9 @@ class Tmux(Adapter):
     def enter(self, session, pane):
         return self.run(["send-keys", "-t", pane, "Enter"]) is not None
 
+    def submit(self, session, pane):
+        return self.run(["send-keys", "-t", pane, "C-x", "Enter"]) is not None
+
     def env_session(self, env):
         pane = env.get("TMUX_PANE")
         if not pane:

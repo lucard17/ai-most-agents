@@ -172,5 +172,7 @@ def input_free(adapter, addr: dict, tries: int, pause: float, log=None) -> bool:
     return False
 
 
-def type_line(adapter, addr: dict, text: str) -> bool:
-    return adapter.type_text(addr["session"], addr["pane"], text) and adapter.enter(addr["session"], addr["pane"])
+def type_line(adapter, addr: dict, text: str, shell: bool = False) -> bool:
+    """Type a line and send it: into Claude Code's input (submit), or into a shell (`shell`: a plain Enter)."""
+    send = adapter.enter if shell else adapter.submit
+    return adapter.type_text(addr["session"], addr["pane"], text) and send(addr["session"], addr["pane"])

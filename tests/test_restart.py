@@ -31,6 +31,7 @@ if "write" in args and "write-chars" not in args:
     for t in typed:
         pending = "" if t == "<ENTER>" else pending + t
     typed.append("<ENTER>")
+    z[s].setdefault("keys", {}).setdefault(p, []).append("submit" if args[-2:] == ["24", "13"] else "enter")
     r = world.get("restart", {})
     def gone():
         shutil.rmtree(os.path.join(os.environ["AIA_PROC"], str(r["pid"])), ignore_errors=True)
@@ -315,6 +316,8 @@ class Restart(RestartWorld):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.lines(), ["/exit", self.expected_back()])
         self.assertIn("id %s → %s" % (OLD, NEW), out)
+        # /exit into Claude's input — submit (Ctrl+X Enter); the return command into the shell — a plain Enter
+        self.assertEqual(self.load_world()["zellij"]["zs1"]["keys"]["5"], ["submit", "enter"])
 
     def test_pin_follows_new_id(self):  # oracle: pin moved, log line
         run("run", "probe")
@@ -343,6 +346,7 @@ class Restart(RestartWorld):
         self.assertEqual(rc, 0, err)
         lines = self.lines()
         self.assertEqual(lines[:3], ["/exit", "", self.expected_back()])
+        self.assertEqual(self.load_world()["zellij"]["zs1"]["keys"]["5"][:3], ["submit", "enter", "enter"])
         self.assertEqual(len(lines), 4)
         self.assertIn("alarm 07:13", lines[3])
         self.assertIn("set up again", lines[3])

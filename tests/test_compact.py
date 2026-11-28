@@ -83,6 +83,8 @@ class ZellijCompact(Isolated):
         run(compact.request, ["focus here"])
         stop_hook(SID)
         self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>", "/wake-up", "<ENTER>"])
+        # live 2026-11-28: with "enter": "chat:newline" a bare Enter left /compact in the input
+        self.assertEqual(self.load_world()["zellij"]["dev"]["keys"]["11"], ["submit", "submit"])
         stop_hook(SID)
         self.assertEqual(len(self.typed()), 4)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "compact", SID + ".json")))
@@ -220,6 +222,7 @@ class TmuxCompact(Isolated):
         self.assertEqual(rc, 0, out)
         stop_hook(SID)
         self.assertEqual(self.typed(), ["/compact -focus starting with dash", "<ENTER>", "/wake-up", "<ENTER>"])
+        self.assertEqual(self.load_world()["tmux"]["work"]["panes"][0]["keys"], ["submit", "submit"])
         literal = [c for c in self.calls("tmux") if "send-keys" in c and "-l" in c]
         self.assertTrue(all(c[c.index("-l") + 1] == "--" for c in literal))
 

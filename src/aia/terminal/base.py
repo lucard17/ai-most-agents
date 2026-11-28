@@ -43,6 +43,9 @@ class Adapter:
     def screen(self, session: str, pane: str) -> Optional[str]: raise NotImplementedError
     def write(self, session: str, pane: str, text: str) -> bool: raise NotImplementedError
     def enter(self, session: str, pane: str) -> bool: raise NotImplementedError
+    # Submit the input of Claude Code: Ctrl+X Enter (chat:queueSubmit, bound by default) works whatever the person bound
+    # Enter to — with "enter": "chat:newline" a bare Enter only adds a line. A shell or a dialog gets `enter`.
+    def submit(self, session: str, pane: str) -> bool: raise NotImplementedError
     def env_session(self, env: dict) -> str: raise NotImplementedError
     def pane_of_env(self, env: dict) -> str: raise NotImplementedError
     def ensure(self, session: str) -> Optional[str]: raise NotImplementedError

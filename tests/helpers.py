@@ -79,6 +79,7 @@ FAKE_ZELLIJ = textwrap.dedent('''\
         txt = args[-1]
         z[s].setdefault("typed", {}).setdefault(pane_arg(), []).append(txt); save(); sys.exit(0)
     if "write" in args:
+        z[s].setdefault("keys", {}).setdefault(pane_arg(), []).append("submit" if args[-2:] == ["24", "13"] else "enter")
         z[s].setdefault("typed", {}).setdefault(pane_arg(), []).append("<ENTER>"); save(); sys.exit(0)
     if "list-clients" in args:
         print("CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND")
@@ -132,6 +133,8 @@ FAKE_TMUX = textwrap.dedent('''\
         sn, s, p = find_pane(target())
         if not p: sys.exit(1)
         key = "<ENTER>" if args[-1] == "Enter" and "-l" not in args else args[-1]
+        if key == "<ENTER>":
+            p.setdefault("keys", []).append("submit" if args[-2:] == ["C-x", "Enter"] else "enter")
         p.setdefault("typed", []).append(key); save(); sys.exit(0)
     if args[:1] == ["display-message"]:
         sn, s, p = find_pane(target())
