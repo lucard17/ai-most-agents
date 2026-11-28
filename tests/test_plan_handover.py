@@ -1,0 +1,110 @@
+"""plan spec — the tool hands the work over: the next actor once, the person on their steps, a stop and the end."""
+
+import os
+import unittest
+
+from helpers import SID  # noqa: F401
+
+from aia import plan_store as ps
+from test_plan import FAKE_BRIDGE, SIDS, PlanWorld, aia
+
+
+class Handover(PlanWorld):
+    def setUp(self):
+        super().setUp()
+        self.log = os.path.join(self.tmp, "bridge.log")
+        path = os.path.join(self.tmp, "aimost")
+        with open(path, "w") as f:
+            f.write(FAKE_BRIDGE % {"log": self.log, "rc": 0})
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        from aia import recipe
+        recipe._write({"name": "worker-7", "session_id": SIDS["worker-7"], "cwd": self.project, "agent": "devops",
+                       "kind": "interactive", "args": [], "user_set": []})
+
+    def sent(self):
+        return self.read(self.log) if os.path.exists(self.log) else ""
+
+    def agree_now(self):
+        from aia import plan as cli
+        cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery", "cwd": self.project})
+
+    def step(self, who, n, proof="ok"):
+        self.as_(who)
+        aia("start", "delivery", n)
+        return aia("done", "delivery", n, "--proof", proof)
+
+    def notices(self):
+        return [(r["what"], r["step"]) for r in ps.journal("delivery") if r.get("ev") == "notified"]
+
+    def test_agreement_announces_the_first_steps(self):
+        self.agree_now()
+        self.assertIn("inbox put ai-plan plan delivery, step 1", self.sent())
+        self.assertIn("inbox put ai-most plan delivery, step 2", self.sent())
+        self.assertNotIn("step 3", self.sent())
+        self.assertEqual(sorted(self.notices()), [("actor", 1), ("actor", 2)])
+
+    def test_parallel_steps_meet_once(self):
+        self.agree_now()
+        self.step("ai-plan", "1")
+        self.assertNotIn("step 3", self.sent())
+        self.step("ai-most", "2")
+        self.assertEqual(self.sent().count("inbox put devops plan delivery, step 3"), 1)
+        self.as_("ai-most")
+        aia("show", "delivery")
+        from aia import plan_handover
+        plan_handover.notify(__import__("aia.config", fromlist=["load"]).load(), "delivery")
+        self.assertEqual(self.sent().count("step 3"), 1)
+
+    def test_a_live_actor_by_role_gets_it_directly(self):
+        self.world["agents"] = [{"name": "worker-7", "sessionId": SIDS["worker-7"], "kind": "background",
+                                 "status": "busy", "state": "working", "pid": 4242, "cwd": self.project}]
+        self.save_world()
+        self.agree_now()
+        self.step("ai-plan", "1")
+        self.step("ai-most", "2")
+        self.assertIn("inbox put worker-7 plan delivery, step 3", self.sent())
+
+    def test_person_step_stop_and_end_go_to_the_person(self):
+        self.agree_now()
+        self.step("ai-plan", "1")
+        self.step("ai-most", "2")
+        self.step("worker-7", "3", "200")
+        self.assertIn("post --channel dm plan delivery, step 4", self.sent())
+        self.assertIn("/agree delivery 4", self.sent())
+        from aia import plan as cli
+        cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery 4", "cwd": self.project})
+        self.assertIn("plan delivery is done", self.sent())
+        self.assertEqual(self.sent().count("is done"), 1)
+
+    def test_a_stop_asks_the_person_once(self):
+        self.agree_now()
+        self.as_("ai-plan")
+        aia("stop", "delivery", "1", "--why", "the repo is archived")
+        self.assertEqual(self.sent().count("stopped at step 1"), 1)
+        self.as_("ai-most")
+        aia("start", "delivery", "2")
+        aia("done", "delivery", "2", "--proof", "ok")
+        self.assertEqual(self.sent().count("stopped at step 1"), 1)
+
+    def test_no_bridge_and_not_running_starts_the_role(self):
+        os.environ["AIA_AIMOST"] = "-"
+        agents = os.path.join(self.project, ".claude", "agents")
+        os.makedirs(agents)
+        for r in ("ai-plan", "ai-most", "devops"):
+            self.write(os.path.join(agents, r + ".md"), "---\nname: %s\n---\nx\n" % r)
+        self.agree_now()
+        bg = [c for c in self.calls("claude") if "--bg" in c]
+        self.assertTrue(any("ai-plan" in c for c in bg), bg)
+
+    def test_an_edited_plan_announces_nothing(self):
+        self.agree_now()
+        before = self.sent()
+        ps.write("delivery", ps.read("delivery")[0] + "\n")
+        from aia import plan_handover, config
+        self.assertEqual(plan_handover.notify(config.load(), "delivery"), [])
+        self.assertEqual(self.sent(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
