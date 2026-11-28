@@ -1,0 +1,11 @@
+{
+  "name": "ai-most-agents",
+  "owner": {"name": "lucard17"},
+  "plugins": [
+    {
+      "name": "ai-most-agents",
+      "source": "./",
+      "description": "Long Claude Code agent sessions: a work home with context.md, self-compaction, wake-up, return recipes and self-restart, role tabs, idle compaction, /session-config, questions asked with buttons."
+    }
+  ]
+}
