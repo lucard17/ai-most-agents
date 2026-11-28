@@ -52,10 +52,10 @@ enabled, passes, returns, exists, "ok" from). Agreement is possible only for a p
 NEW
 
 ### Requirement: Only the person agrees, to exact content
-A plan SHALL become agreed only by the person: in the terminal by typing `/plan approve <name>` (applied by the
+A plan SHALL become agreed only by the person: in the terminal by typing `/agree <name>` (applied by the
 `UserPromptSubmit` hook from the person's own prompt — a prompt that starts with the command; a message of another
-session is never a command), or in the chat by the bridge's owner confirmation (`aimost confirm`, when the bridge is
-installed). The agreement records the sha256 of `plan.md`, who, how (`terminal` | `chat`) and when, into the journal.
+session is never a command), or in the chat by the bridge's owner confirmation (`aia plan ask <name>` → `aimost confirm`, when the
+bridge is installed). `/plan` is Claude Code's own command, so the person's command is `/agree`. The agreement records the sha256 of `plan.md`, who, how (`terminal` | `chat`) and when, into the journal.
 A plan whose current sha256 differs from the agreed one is **not agreed** — any edit withdraws the agreement until the
 person agrees again; `aia plan show` says so. A session can neither write an agreement itself (`aia plan` has no such
 command) nor make an edited plan count as agreed.
@@ -95,7 +95,7 @@ When a step becomes ✅, the tool SHALL wake every actor whose step now has all 
 else into the session's pane or by resuming the background session (as `idle` and `restart` deliver); an actor that is
 not running is started by its return recipe, or for a role by `aia tab bg <role>`. A person's step and every ⛔ go to the
 person: a question with buttons through the bridge, else a line in the plan owner's session. A person's step is marked by
-the person, the same way as an agreement (`/plan done <name> <step>` typed in the terminal, or the bridge's button), with
+the person, the same way as an agreement (`/agree <name> <step>` typed in the terminal), with
 the person's words as the proof; a session cannot mark it. When the last step is ✅
 the plan is done and the person is told once.
 
