@@ -15,8 +15,8 @@ from . import compact, procs, terminal
 
 
 def aimost() -> str:
-    """Path of the ai-most CLI, or "" — `AISESS_AIMOST=-` means "no bridge" (tests, or to opt out)."""
-    v = os.environ.get("AISESS_AIMOST")
+    """Path of the ai-most CLI, or "" — `AIA_AIMOST=-` means "no bridge" (tests, or to opt out)."""
+    v = os.environ.get("AIA_AIMOST")
     if v == "-":
         return ""
     return v or shutil.which("aimost") or ""
@@ -57,7 +57,7 @@ def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
     return True
 
 
-def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aisess") -> str:
+def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aia") -> str:
     name = row.get("name") or ""
     bridge = aimost()
     if bridge and name:

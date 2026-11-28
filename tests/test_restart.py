@@ -10,7 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import FAKE_ZELLIJ, SCREEN_BUSY, SCREEN_EMPTY, Isolated
 
-from aisess import config, restart
+from aia import config, restart
 
 OLD = "aaaaaaaa-0000-0000-0000-000000000001"
 NEW = "bbbbbbbb-0000-0000-0000-000000000002"
@@ -32,7 +32,7 @@ if "write" in args and "write-chars" not in args:
     typed.append("<ENTER>")
     r = world.get("restart", {})
     def gone():
-        shutil.rmtree(os.path.join(os.environ["AISESS_PROC"], str(r["pid"])), ignore_errors=True)
+        shutil.rmtree(os.path.join(os.environ["AIA_PROC"], str(r["pid"])), ignore_errors=True)
         world["agents"] = [a for a in world["agents"] if a.get("pid") != r["pid"]]
     if pending == "/exit" and not r.get("no_exit"):
         if world.get("withtasks"):
@@ -117,7 +117,7 @@ class Restart(Isolated):
 
     def expected_back(self):
         cfg = config.load()
-        st = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AISESS_CONTEXT_TIERS": "20 35 50"}},
+        st = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AIA_CONTEXT_TIERS": "20 35 50"}},
                         separators=(",", ":"))
         self.assertEqual(cfg["context"]["tiers"], TIERS)
         return "cd %s && claude --dangerously-skip-permissions --agent probe-role -n probe --settings %s --resume %s" % (
@@ -158,7 +158,7 @@ class Restart(Isolated):
         q = self.lines()
         self.assertEqual(len(q), 1)
         self.assertIn("/self-compact", q[0])
-        self.assertIn('aisess restart answer yes|no "<why>"', q[0])
+        self.assertIn('aia restart answer yes|no "<why>"', q[0])
         _, out, _ = run("ls")
         self.assertIn("asked", [l for l in out.splitlines() if l.startswith("probe")][0])
 
@@ -336,7 +336,7 @@ class ReturnCommand(Isolated):
 
     def test_spec_scenario(self):  # spec: return command
         got = self.cmd(["/opt/bin/claude", "-n", "probe", "--model", "x", "--settings", '{"env":{}}', "hello"], TIERS)
-        cur = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AISESS_CONTEXT_TIERS": "20 35 50"}},
+        cur = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AIA_CONTEXT_TIERS": "20 35 50"}},
                          separators=(",", ":"))
         self.assertEqual(got, ["claude", "-n", "probe", "--model", "x", "--settings", cur, "--resume", "S-ID"])
 

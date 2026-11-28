@@ -1,4 +1,4 @@
-"""Claude Code hooks: `aisess hook stop|session-start|budget` with the hook JSON on stdin.
+"""Claude Code hooks: `aia hook stop|session-start|budget` with the hook JSON on stdin.
 
 stop          — compact spec: execute this session's self-compaction request, if any.
 session-start — home spec: tell the session its pinned home.
@@ -33,7 +33,7 @@ def session_start(data: dict) -> None:
         _emit("SessionStart", "Work home: " + home.describe(h) + ". Read its context.md before acting on a summary.")
     else:
         _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
-                              "`aisess home set <dir>` (or /home <dir>); keep its context.md current.")
+                              "`aia home set <dir>` (or /home <dir>); keep its context.md current.")
 
 
 def thresholds(cfg: dict) -> tuple:
@@ -61,7 +61,7 @@ def budget(data: dict) -> None:
     u = claude.last_usage(path, 512 * 1024)
     if not u["tokens"]:
         return
-    pct = 100 * u["tokens"] // claude.window(u["tokens"], u["model"], int(os.environ.get("AISESS_CONTEXT_WINDOW") or 0))
+    pct = 100 * u["tokens"] // claude.window(u["tokens"], u["model"], int(os.environ.get("AIA_CONTEXT_WINDOW") or 0))
     level = 2 if pct >= t[1] else 1 if pct >= t[0] else 0
     mark = os.path.join(state.state_dir("budget"), sid)
     try:

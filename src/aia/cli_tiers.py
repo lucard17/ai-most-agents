@@ -1,4 +1,4 @@
-"""aisess tiers settings <name> | get <name> | ls — context thresholds per session (context spec)."""
+"""aia tiers settings <name> | get <name> | ls — context thresholds per session (context spec)."""
 
 from __future__ import annotations
 

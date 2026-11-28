@@ -11,7 +11,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import SCREEN_BUSY, SCREEN_EMPTY, SCREEN_NOFRAME, SID, Isolated
 
-from aisess import compact, hooks, terminal
+from aia import compact, hooks, terminal
 
 
 def run(fn, *a):
@@ -238,7 +238,7 @@ class Background(Isolated):
         self.world["agents"] = [{"id": SID[:8], "sessionId": SID, "name": "worker-2", "kind": "background",
                                  "status": "idle", "state": "done", "cwd": self.project}]
         self.save_world()
-        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "AISESS_FORCE_BG": "1"})
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "AIA_FORCE_BG": "1"})
         self.config({"context": {"tiers": [["worker-*", 20, 35, 50]]}})
 
     def test_background_is_resumed_with_compact_then_wake_up(self):
@@ -304,7 +304,7 @@ class InheritedEnvironment(Isolated):
         self.assertEqual(terminal.detect({"TMUX": "/t,1,0", "TMUX_PANE": "%5"}, "", 999), "tmux")
 
     def test_locate_other_session_by_its_tree(self):
-        from aisess import config, deliver
+        from aia import config, deliver
         self.tree(["tmux", "-L", "x", "new-session", "-d"])
         self.world["zellij"] = {"outer": {"panes": [{"id": 2, "title": "Pane #1", "tab_name": "mine"}],
                                           "screens": {"2": SCREEN_EMPTY}}}
@@ -316,17 +316,17 @@ class InheritedEnvironment(Isolated):
                          ("tmux", "/tmp/t", "live", "%5"))
 
     def test_typing_goes_to_the_sessions_own_tmux_server(self):
-        """Same live check: the probe ran on `tmux -L aisess-live`; the default server has its own %1."""
+        """Same live check: the probe ran on `tmux -L aia-live`; the default server has its own %1."""
         self.world["tmux"] = {"main": {"panes": [{"id": "%1", "window": "probe", "title": "probe",
                                                   "screen": SCREEN_EMPTY}]}}
-        self.world["tmux@/tmp/tmux-1/aisess-live"] = {"live": {"panes": [
+        self.world["tmux@/tmp/tmux-1/aia-live"] = {"live": {"panes": [
             {"id": "%1", "window": "probe", "title": "probe", "screen": SCREEN_EMPTY}]}}
         self.save_world()
         self.named(SID, "probe")
-        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "TMUX": "/tmp/tmux-1/aisess-live,7,0", "TMUX_PANE": "%1"})
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "TMUX": "/tmp/tmux-1/aia-live,7,0", "TMUX_PANE": "%1"})
         rc, out, _ = run(compact.request, ["focus"])
         self.assertEqual(rc, 0, out)
         stop_hook(SID)
         w = self.load_world()
-        self.assertTrue(w["tmux@/tmp/tmux-1/aisess-live"]["live"]["panes"][0].get("typed"))
+        self.assertTrue(w["tmux@/tmp/tmux-1/aia-live"]["live"]["panes"][0].get("typed"))
         self.assertFalse(w["tmux"]["main"]["panes"][0].get("typed"))

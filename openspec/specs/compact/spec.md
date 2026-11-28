@@ -2,19 +2,19 @@
 
 ## Purpose
 `/compact` is a user command: a session cannot run it itself, and `/clear` would give it a new id (losing alarms,
-background tasks and its address). `aisess compact` lets a session compact itself in the same process: it first moves its
+background tasks and its address). `aia compact` lets a session compact itself in the same process: it first moves its
 state into files (`/pre-compact`, the home's `context.md`), then files a **request**; when the turn ends, a Stop hook
 makes the terminal adapter type `/compact <focus>` into the session's own pane, followed by `/wake-up`. A background
 session has no pane: it is stopped after the turn and resumed with `/compact <focus>` as its first prompt.
 
-Terms: **request** — `<state>/compact/<session_id>.json` (state dir: `$XDG_RUNTIME_DIR/ai-most-sessions`, else
-`~/.local/state/ai-most-sessions`, mode 0700); **focus** — one line, pointers not a retelling; **adapter** — D4 of
+Terms: **request** — `<state>/compact/<session_id>.json` (state dir: `$XDG_RUNTIME_DIR/ai-most-agents`, else
+`~/.local/state/ai-most-agents`, mode 0700); **focus** — one line, pointers not a retelling; **adapter** — D4 of
 `docs/decisions.md` (zellij, tmux).
 
 ## Requirements
 
 ### Requirement: A request is accepted only with a fresh context.md
-`aisess compact request [--no-wake] "<focus>"` SHALL refuse with code 4 when the session has a pinned home and its
+`aia compact request [--no-wake] "<focus>"` SHALL refuse with code 4 when the session has a pinned home and its
 `context.md` is missing or older than `compact.context_max_age` (900 s); no pinned home — no check. Newlines and tabs in
 the focus become single spaces; an empty focus is code 2.
 

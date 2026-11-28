@@ -1,4 +1,4 @@
 #!/bin/sh
 # CLI entry inside the plugin: runs the package from the plugin checkout, no install needed.
 root=$(cd "$(dirname "$0")/.." && pwd)
-PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "${AISESS_PYTHON:-python3}" -m aisess "$@"
+PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "${AIA_PYTHON:-python3}" -m aia "$@"

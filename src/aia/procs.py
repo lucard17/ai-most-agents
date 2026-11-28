@@ -1,4 +1,4 @@
-"""Processes via /proc (Linux). `$AISESS_PROC` replaces /proc (tests). Where /proc is absent every helper returns
+"""Processes via /proc (Linux). `$AIA_PROC` replaces /proc (tests). Where /proc is absent every helper returns
 "unknown" (None / empty) and callers fall back to the multiplexer's own data."""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from typing import Dict, List, Optional
 
 
 def root() -> str:
-    return os.environ.get("AISESS_PROC") or "/proc"
+    return os.environ.get("AIA_PROC") or "/proc"
 
 
 def _read(pid: int, name: str) -> Optional[bytes]:

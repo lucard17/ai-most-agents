@@ -5,9 +5,9 @@ description: Bring the session back after compaction, a pause or a hand-over —
 
 # /wake-up — the summary is a hint, the home is the anchor, the world is the truth
 
-Every line of the anchor is checked, not believed. `aisess` below is this plugin's CLI (its `bin/` is on `PATH` while the plugin is enabled).
+Every line of the anchor is checked, not believed. `aia` below is this plugin's CLI (its `bin/` is on `PATH` while the plugin is enabled).
 
-1. **Home and `context.md`.** The home named in the summary, or the pinned one (`aisess home show`). Read its
+1. **Home and `context.md`.** The home named in the summary, or the pinned one (`aia home show`). Read its
    `context.md` first and in full — the state written before the compaction. File and summary disagree — trust the file.
    No home — say so and look for the anchor the summary points to.
 2. **Outside git.** Check each "hanging" line of the anchor: services (`systemctl --user status …` / `launchctl list`),
@@ -18,6 +18,6 @@ Every line of the anchor is checked, not believed. `aisess` below is this plugin
    then `aimost inbox unread <name> --ack`) — what arrived while the session slept. No `aimost` — skip this step silently.
 5. **Git.** For each repo and worktree of the anchor: `status --short`, `log @{u}..`, how far behind `origin`.
 6. **Clock.** `date`; whatever the anchor scheduled for by now — did it happen (by the world, not by memory).
-7. **Project extra steps.** Run `aisess steps wake-up`; if it prints steps, follow them.
+7. **Project extra steps.** Run `aia steps wake-up`; if it prints steps, follow them.
 8. **Answer and continue.** To the person, 3–5 lines: where I stand, what changed (only what steps 2–7 found), the next
    step; then continue from the anchor's next step without asking "shall I continue?".

@@ -8,7 +8,7 @@ import fnmatch
 import json
 from typing import Optional, Tuple
 
-ENV = "AISESS_CONTEXT_TIERS"
+ENV = "AIA_CONTEXT_TIERS"
 
 
 def get(cfg: dict, name: str) -> Optional[Tuple[int, int, int]]:

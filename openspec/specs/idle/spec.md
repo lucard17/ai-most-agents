@@ -2,14 +2,14 @@
 
 ## Purpose
 The prompt cache lives an hour after the last model call. Compaction is one turn over the whole context: cheap while the
-cache is warm, several times dearer after it expired — and the first turn after idling rewrites it anyway. `aisess idle`
+cache is warm, several times dearer after it expired — and the first turn after idling rewrites it anyway. `aia idle`
 compacts idle sessions a few minutes before their cache expires: it reminds the session to `/self-compact` (it moves its
 state itself and may answer "not now: why"), or types `/compact` into its pane itself.
 
 ## Requirements
 
 ### Requirement: Mode per session, then per role, then remind
-A session's mode SHALL be `off | remind | force`: a mark set by `aisess idle set <name> <mode>` wins; else `idle-compact:`
+A session's mode SHALL be `off | remind | force`: a mark set by `aia idle set <name> <mode>` wins; else `idle-compact:`
 in the role's frontmatter; else `remind`. `unset` removes the mark. `ls` shows each live session with mode and its source,
 context %, and cache expiry.
 
@@ -19,7 +19,7 @@ context %, and cache expiry.
 Oracle: `agents-compact.test.sh` (5)
 
 ### Requirement: Only idle sessions in the compaction window
-`aisess idle once` SHALL act on a session only when all hold: interactive — status `idle` (busy or waiting for a person —
+`aia idle once` SHALL act on a session only when all hold: interactive — status `idle` (busy or waiting for a person —
 never), background — state done; context ≥ `idle.pct` (70) % of the window (window: 1M for opus/fable models or when usage
 > 200k, else 200k, override `idle.window`); the last answer's cache is the 1-hour kind, expires within `idle.lead` (600 s)
 and has not yet expired. Once per answer (state: name → answer time). The log gets only sessions in the window.
@@ -49,10 +49,10 @@ force SHALL, for an interactive session with an empty input, type `/compact <gen
 Oracle: `agents-compact.test.sh` (6, 7)
 
 ### Requirement: Runs on a timer
-The package SHALL ship example units (systemd user timer, launchd plist) running `aisess idle once` every 5 minutes;
+The package SHALL ship example units (systemd user timer, launchd plist) running `aia idle once` every 5 minutes;
 nothing is installed without the user.
 
 #### Scenario: dry run
-- **WHEN** `aisess idle once --dry-run`
+- **WHEN** `aia idle once --dry-run`
 - **THEN** the would-be actions are printed, nothing is typed or sent
 Oracle: `agents-compact.test.sh` (8)

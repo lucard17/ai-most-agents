@@ -1,12 +1,12 @@
-"""Named sessions in a multiplexer tab or in the background (tab spec): `aisess tab open|bg|attach|ls`.
+"""Named sessions in a multiplexer tab or in the background (tab spec): `aia tab open|bg|attach|ls`.
 
-  aisess tab open <role> [--new | --resume <uuid>] [--name <name>] [--session <s>] [--no-verify] [-- <claude args>…]
-  aisess tab open <name> --cwd <dir> …        a session without a role: `claude -n <name>` in that directory
-  aisess tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]
+  aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--session <s>] [--no-verify] [-- <claude args>…]
+  aia tab open <name> --cwd <dir> …        a session without a role: `claude -n <name>` in that directory
+  aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]
                                               background (`claude --bg`); with --resume the prompt defaults to /wake-up
                                               and the home pin moves to the new session id
-  aisess tab attach <name> [--session <s>]    a background session in a new tab named after it (`claude attach <name>`)
-  aisess tab ls                               tabs of the configured multiplexer sessions: live, pid, status
+  aia tab attach <name> [--session <s>]    a background session in a new tab named after it (`claude attach <name>`)
+  aia tab ls                               tabs of the configured multiplexer sessions: live, pid, status
 
 The tab command runs through `bash -ic`, so the user's shell wrappers around `claude` apply. Without --resume and
 --new, `open` resumes the most recent transcript named <name> in the project of the session's directory.
@@ -124,7 +124,7 @@ def pick_adapter(cfg: dict):
                 name = cand
                 break
     if not name:
-        raise Fail("no terminal multiplexer (zellij or tmux) — run the session in the background: aisess tab bg …", 2)
+        raise Fail("no terminal multiplexer (zellij or tmux) — run the session in the background: aia tab bg …", 2)
     return terminal.get(name, cfg)
 
 
@@ -210,7 +210,7 @@ def cmd_open(argv: List[str]) -> int:
             raise Fail("extra argument %s" % a, 2)
         i += 1
     if not first:
-        raise Fail("usage: aisess tab open <role> [--new | --resume <uuid>] [--name <name>] [-- <claude args>]", 2)
+        raise Fail("usage: aia tab open <role> [--new | --resume <uuid>] [--name <name>] [-- <claude args>]", 2)
     if cwd:
         if name:
             raise Fail("--name is for a copy of a role; a session without a role is named by the first argument", 2)
@@ -266,10 +266,10 @@ def cmd_attach(argv: List[str]) -> int:
             raise Fail("extra argument %s" % a, 2)
         i += 1
     if not name:
-        raise Fail("usage: aisess tab attach <name of a background session>", 2)
+        raise Fail("usage: aia tab attach <name of a background session>", 2)
     row = _live(name)
     if not row:
-        raise Fail("no live session %r — start it: aisess tab bg <role> --name %s [--resume <uuid>]" % (name, name))
+        raise Fail("no live session %r — start it: aia tab bg <role> --name %s [--resume <uuid>]" % (name, name))
     if row.get("kind") != "background":
         raise Fail("%r is not a background session (it has its own tab) — attach is not needed" % name)
     adapter = pick_adapter(cfg)
@@ -335,7 +335,7 @@ def cmd_bg(argv: List[str]) -> int:
     if resume and not role and name:
         role = name if role_file(cfg, name) else re.sub(r"-[0-9]+$", "", name)
     if not role or not prompt:
-        raise Fail('usage: aisess tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] "<prompt>"', 2)
+        raise Fail('usage: aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] "<prompt>"', 2)
     if resume:
         _check_uuid(resume)
     if not role_file(cfg, role):
@@ -359,7 +359,7 @@ def cmd_bg(argv: List[str]) -> int:
     print("background %s (role %s)%s" % (name, role, ", --resume " + resume if resume else ""))
     if resume:
         # a resumed background session gets a NEW id (a copy of the history) — the home pin follows it
-        new = home.wait_sid_by_name(name, int(os.environ.get("AISESS_SPAWN_TRIES") or 20),
+        new = home.wait_sid_by_name(name, int(os.environ.get("AIA_SPAWN_TRIES") or 20),
                                     float(cfg["compact"].get("poll") or 3))
         if not new:
             _log("bg %s: no session with this name after --resume %s" % (name, resume))
@@ -405,5 +405,5 @@ def main(argv: list) -> int:
     try:
         return cmds[argv[0]](argv[1:])
     except Fail as e:
-        print("aisess tab: %s" % e, file=sys.stderr)
+        print("aia tab: %s" % e, file=sys.stderr)
         return e.code

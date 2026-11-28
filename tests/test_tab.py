@@ -11,7 +11,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import Isolated
 
-from aisess import tab
+from aia import tab
 
 SID_A = "aaaaaaaa-2222-3333-4444-555555555555"
 SID_B = "bbbbbbbb-2222-3333-4444-555555555555"
@@ -201,7 +201,7 @@ class Open(Base):
         rc, _, err = run(["open", "reviewer", "--name", "reviewer-x", "--no-verify"])
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.zj()["tabs"], ["reviewer-x"])
-        settings = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","AISESS_CONTEXT_TIERS":"20 35 50"}}'
+        settings = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","AIA_CONTEXT_TIERS":"20 35 50"}}'
         self.assertEqual(self.zellij_command("reviewer-x"),
                          "cd %s && claude --agent reviewer -n reviewer-x --settings '%s' --resume %s; exec bash"
                          % (self.project, settings, SID_B))
@@ -424,7 +424,7 @@ class Background(Base):
         self.assertEqual(self.bg_calls()[0], ["--bg", "--dangerously-skip-permissions", "--agent", "reviewer", "-n",
                                               "reviewer-4", "--settings",
                                               '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50",'
-                                              '"AISESS_CONTEXT_TIERS":"20 35 50"}}', "--model", "sonnet", "/inbox"])
+                                              '"AIA_CONTEXT_TIERS":"20 35 50"}}', "--model", "sonnet", "/inbox"])
 
     def test_resume_defaults_to_wake_up_and_moves_pin(self):  # oracle 8
         pins = os.path.join(self.project, ".claude", "sessions", "pins")

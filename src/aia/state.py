@@ -1,4 +1,4 @@
-"""Plugin state and logs: $AISESS_STATE_DIR, else $XDG_RUNTIME_DIR/ai-most-sessions, else ~/.local/state/ai-most-sessions.
+"""Plugin state and logs: $AIA_STATE_DIR, else $XDG_RUNTIME_DIR/ai-most-agents, else ~/.local/state/ai-most-agents.
 
 Runtime dir is preferred: requests are meaningless after a reboot. Directories are created with mode 0700.
 """
@@ -10,18 +10,18 @@ import time
 
 
 def state_dir(*parts: str) -> str:
-    base = os.environ.get("AISESS_STATE_DIR")
+    base = os.environ.get("AIA_STATE_DIR")
     if not base:
         rt = os.environ.get("XDG_RUNTIME_DIR")
-        base = os.path.join(rt, "ai-most-sessions") if rt and os.path.isdir(rt) else os.path.join(
-            os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "ai-most-sessions")
+        base = os.path.join(rt, "ai-most-agents") if rt and os.path.isdir(rt) else os.path.join(
+            os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "ai-most-agents")
     path = os.path.join(base, *parts)
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
 
 
 def now() -> float:
-    v = os.environ.get("AISESS_NOW")
+    v = os.environ.get("AIA_NOW")
     return float(v) if v else time.time()
 
 

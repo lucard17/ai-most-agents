@@ -1,9 +1,9 @@
 """Idle compaction (idle spec): compact idle sessions a few minutes before their prompt cache expires.
 
-  aisess idle set <name> off|remind|force   mark a session (beats the role default)
-  aisess idle unset <name>                  drop the mark: role default, else remind
-  aisess idle ls                            live sessions: mode (source), context %, cache expiry, status
-  aisess idle once [--dry-run]              one pass (a timer runs it every 5 minutes)
+  aia idle set <name> off|remind|force   mark a session (beats the role default)
+  aia idle unset <name>                  drop the mark: role default, else remind
+  aia idle ls                            live sessions: mode (source), context %, cache expiry, status
+  aia idle once [--dry-run]              one pass (a timer runs it every 5 minutes)
 
 Modes: off — leave alone; remind — ask the session to /self-compact at a step boundary (it moves its state itself and may
 say "not now"); force — type `/compact <focus>` and `/wake-up` into its empty input line. A background session has nothing
@@ -13,8 +13,8 @@ A pass acts on a session only when all hold: idle (interactive — status idle; 
 >= idle.pct % of the window; the last answer's cache is the 1-hour kind, expires within idle.lead seconds and has not
 expired yet; this answer was not handled before. Only sessions in that window are logged.
 
-Marks and the once-per-answer memory are persistent (they must survive a reboot): $AISESS_STATE_DIR/idle, else
-$XDG_STATE_HOME/ai-most-sessions/idle (default ~/.local/state/...). The log is `idle.log` in the plugin state dir.
+Marks and the once-per-answer memory are persistent (they must survive a reboot): $AIA_STATE_DIR/idle, else
+$XDG_STATE_HOME/ai-most-agents/idle (default ~/.local/state/...). The log is `idle.log` in the plugin state dir.
 """
 
 from __future__ import annotations
@@ -30,13 +30,13 @@ from . import claude, config, deliver, procs, state
 
 C = "idle"
 MODES = ("off", "remind", "force")
-FOCUS = ("Idle compaction (aisess idle force). State lives in the session's work home (its context.md) and in files; "
+FOCUS = ("Idle compaction (aia idle force). State lives in the session's work home (its context.md) and in files; "
          "do not retell command output, diffs or logs — they are in files.")
 
 
 def persistent_dir() -> str:
-    base = os.environ.get("AISESS_STATE_DIR") or os.path.join(
-        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "ai-most-sessions")
+    base = os.environ.get("AIA_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "ai-most-agents")
     path = os.path.join(base, "idle")
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
@@ -144,9 +144,9 @@ def hhmm(ts: float) -> str:
 
 
 def remind_text(name: str, pct: int, until: str) -> str:
-    return ("aisess idle → %s: you are idle, context %d %%, prompt cache expires at %s. Do /self-compact now, at a step "
+    return ("aia idle → %s: you are idle, context %d %%, prompt cache expires at %s. Do /self-compact now, at a step "
             "boundary, while the cache is warm. If now is a bad moment (something in flight, waiting for an answer), "
-            "say so in one line \"not now: <why>\" and go on. To opt out: aisess idle set %s off." % (name, pct, until,
+            "say so in one line \"not now: <why>\" and go on. To opt out: aia idle set %s off." % (name, pct, until,
                                                                                                     name))
 
 
@@ -217,7 +217,7 @@ def once(cfg: dict, dry: bool) -> int:
                 act = "remind"
                 _log("force %s: no pane or busy input — remind" % name)
         if act == "remind":
-            how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until), log, sender="aisess-idle")
+            how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until), log, sender="aia-idle")
             _log("remind %s via %s (%s)" % (name, how, what) if how else
                  "remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
         done[name] = u["ts"]  # once per answer, delivered or not
@@ -230,7 +230,7 @@ def main(argv: list) -> int:
     cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "set":
         if len(rest) != 2 or rest[1] not in MODES:
-            print("aisess idle: set <name> off|remind|force", file=sys.stderr)
+            print("aia idle: set <name> off|remind|force", file=sys.stderr)
             return 2
         marks = _load("marks.json")
         marks[rest[0]] = rest[1]
@@ -240,7 +240,7 @@ def main(argv: list) -> int:
         return 0
     if cmd == "unset":
         if len(rest) != 1:
-            print("aisess idle: unset <name>", file=sys.stderr)
+            print("aia idle: unset <name>", file=sys.stderr)
             return 2
         marks = _load("marks.json")
         marks.pop(rest[0], None)

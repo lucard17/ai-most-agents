@@ -63,7 +63,7 @@ hook that pins a work home. Decision: the plugin does the common part and the pr
   homes its own way points the template at its pin; there is never a second home. Default: `.claude/sessions/pins/{session_id}`.
 - **Launch.** How `agent-tab` starts a role is configurable (default `claude --agent {role} -n {name}`; a project may
   set its own launcher script).
-- Config: project `.claude/ai-most-sessions.json`, user `~/.config/ai-most-sessions/config.json`; project wins.
+- Config: project `.claude/ai-most-agents.json`, user `~/.config/ai-most-agents/config.json`; project wins.
 
 ## D6. Without the bridge, talking to a session goes through its pane or `--resume` — 2026-11-27
 
@@ -78,14 +78,14 @@ A session answers `agents-restart ask` with a CLI call (`… restart answer yes|
 
 ## D7. Commands are plugin skills — short names work — 2026-11-27
 
-The maintainer asked for `/self-compact`, not `/ai-most-sessions:self-compact`. Claude Code runs a plugin *skill*
+The maintainer asked for `/self-compact`, not `/ai-most-agents:self-compact`. Claude Code runs a plugin *skill*
 (`skills/<name>/SKILL.md`) by its bare name unless another command already uses that name; plugin `commands/*.md` are
 documented only with the prefix (code.claude.com/docs: slash-commands, plugins-reference). So every command ships as a skill.
 Where a project or user command has the same name (`/pre-compact`, `/wake-up` in a workspace that has its own), the bare
 name goes to that command and the plugin one stays reachable by the full name; to give the bare name to the plugin, the
 project turns its command into the extra-steps file of D5. Checked 2026-11-28 on a live install (`claude --plugin-dir`):
 with user-level `pre-compact`, `self-compact`, `wake-up` present, those bare names stay with the user's commands and the
-plugin's are listed as `ai-most-sessions:<name>`; the plugin's `bin/` is on the session's `PATH`, so skills call `aisess`
+plugin's are listed as `ai-most-agents:<name>`; the plugin's `bin/` is on the session's `PATH`, so skills call `aia`
 directly (`CLAUDE_PLUGIN_ROOT` is not set in the Bash environment).
 
 ## D8. The author's live setup is not touched — 2026-11-27
@@ -98,7 +98,7 @@ config, the author's content is not shipped.
 
 ## D9. Language: Python standard library, port with cleanup — 2026-11-27
 
-Same choice as ai-most: Python ≥ 3.8, no runtime dependencies, one CLI `aisess` with subcommands (`compact`, `tab`,
+Same choice as ai-most: Python ≥ 3.8, no runtime dependencies, one CLI `aia` with subcommands (`compact`, `tab`,
 `idle`, `restart`, `stats`, `tiers`, `home`); hooks are 3–5 line shims. Reasons: upstream logic leans on `jq`, `/proc`
 and `systemd-run`, which do not exist on macOS; pytest with fakes for `claude` and the multiplexer is easier to keep honest
 than shell tests; the two projects then share conventions. The upstream shell tests (≈1.2k lines) are the behavioural
@@ -114,3 +114,10 @@ Rejected: keep bash (cheapest port, but Linux-only and `jq` required), TypeScrip
 4. Packaging: Claude Code plugin (`.claude-plugin/`, `skills/`, `hooks/hooks.json`, `bin/`), `uv`/`pipx` install, CI on Linux and macOS.
 5. Live check: install the plugin in a throwaway project, run each skill in zellij, tmux and a plain terminal.
 6. Publish on GitHub — only on the maintainer's word.
+
+## D11. Name: ai-most-agents, CLI `aia` — 2026-11-28
+
+Renamed from `ai-most-sessions` before publication. The plugin is about running a team of agent sessions (role tabs,
+idle compaction, restarts, stats), not only about one session surviving compaction. The CLI follows: `aia`
+(environment variables `AIA_*`, config `~/.config/ai-most-agents/`, project file `.claude/ai-most-agents.json`).
+Nothing was published under the old name, so no compatibility aliases are kept.

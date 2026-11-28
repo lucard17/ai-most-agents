@@ -29,7 +29,7 @@ def layout(cwd: str, command: str) -> str:
 
 class Zellij(Adapter):
     NAME = "zellij"
-    ENV_BIN = "AISESS_ZELLIJ"
+    ENV_BIN = "AIA_ZELLIJ"
     DEFAULT_BIN = "zellij"
 
     def live_sessions(self) -> List[str]:
@@ -98,7 +98,7 @@ class Zellij(Adapter):
         if not self.has_client(session):
             return ("zellij session %s has no client attached — a tab will not be created; open it "
                     "(zellij attach %s) and repeat" % (session, session))
-        fd, lay = tempfile.mkstemp(prefix="aisess-layout-", suffix=".kdl")
+        fd, lay = tempfile.mkstemp(prefix="aia-layout-", suffix=".kdl")
         with os.fdopen(fd, "w") as f:
             f.write(layout(cwd, command))
         try:

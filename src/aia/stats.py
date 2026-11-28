@@ -1,4 +1,4 @@
-"""aisess stats [--since YYYY-MM-DD] [--all] [--json] — do sessions compact? Read-only (context spec).
+"""aia stats [--since YYYY-MM-DD] [--all] [--json] — do sessions compact? Read-only (context spec).
 
 One row per live session: name, inbox mode (only with ai-most installed), autocompact % and tiers of its process, context
 of the last answer (tokens, % of the window), compactions since --since (default: local midnight) and in total — auto /
@@ -217,13 +217,13 @@ def main(argv: list) -> int:
         elif a == "--all":
             show_all = True
         else:
-            print("aisess stats: unexpected %r\n\n%s" % (a, __doc__.split("\n")[0]), file=sys.stderr)
+            print("aia stats: unexpected %r\n\n%s" % (a, __doc__.split("\n")[0]), file=sys.stderr)
             return 2
     if since_s:
         try:
             since = datetime.datetime.strptime(since_s, "%Y-%m-%d").timestamp()
         except ValueError:
-            print("aisess stats: --since YYYY-MM-DD", file=sys.stderr)
+            print("aia stats: --since YYYY-MM-DD", file=sys.stderr)
             return 2
     else:
         since = datetime.datetime.fromtimestamp(state.now()).replace(

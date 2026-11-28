@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Example launchd agent: `aisess idle once` every 5 minutes. Not installed by anything.
-     Install: copy to ~/Library/LaunchAgents/, fix the path to aisess, then
-       launchctl load ~/Library/LaunchAgents/io.github.aisess.idle.plist -->
+<!-- Example launchd agent: `aia idle once` every 5 minutes. Not installed by anything.
+     Install: copy to ~/Library/LaunchAgents/, fix the path to aia, then
+       launchctl load ~/Library/LaunchAgents/io.github.aia.idle.plist -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>io.github.aisess.idle</string>
+    <string>io.github.aia.idle</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/local/bin/aisess</string>
+        <string>/usr/local/bin/aia</string>
         <string>idle</string>
         <string>once</string>
     </array>
@@ -18,6 +18,6 @@
     <key>RunAtLoad</key>
     <false/>
     <key>StandardErrorPath</key>
-    <string>/tmp/aisess-idle.err</string>
+    <string>/tmp/aia-idle.err</string>
 </dict>
 </plist>

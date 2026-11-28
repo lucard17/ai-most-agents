@@ -1,4 +1,4 @@
-# ai-most-sessions
+# ai-most-agents
 
 Long Claude Code sessions that survive compaction. A Claude Code plugin, MIT.
 
@@ -14,10 +14,10 @@ against the world.
 | `/self-compact` | the session compacts itself: after its turn `/compact <pointers-only focus>` is typed into its own pane, then `/wake-up` |
 | `/wake-up` | read `context.md` first, trust it over the summary, check each line against the world, continue |
 | `/home` | pin or show the work home |
-| `aisess tab` | start a named session or a role (`claude --agent`) in a zellij/tmux tab or in the background, one copy per name |
-| `aisess idle` | compact idle sessions a few minutes before their prompt cache expires (cheap while warm) |
-| `aisess restart` | restart sessions one by one with `--resume` — only idle, only after the session agreed |
-| `aisess stats`, `aisess tiers` | context size and compactions per session; per-session context thresholds and a hook that tells the session when to compact |
+| `aia tab` | start a named session or a role (`claude --agent`) in a zellij/tmux tab or in the background, one copy per name |
+| `aia idle` | compact idle sessions a few minutes before their prompt cache expires (cheap while warm) |
+| `aia restart` | restart sessions one by one with `--resume` — only idle, only after the session agreed |
+| `aia stats`, `aia tiers` | context size and compactions per session; per-session context thresholds and a hook that tells the session when to compact |
 
 No chat server needed. If the [ai-most](https://github.com/lucard17/ai-most) bridge is installed, `/wake-up` also
 reads the session's inbox and reminders go through it.
@@ -27,12 +27,12 @@ reads the session's inbox and reminders go through it.
 Requires Python ≥ 3.8 (standard library only) and Claude Code.
 
 ```bash
-git clone https://github.com/lucard17/ai-most-sessions
-claude --plugin-dir ./ai-most-sessions          # try it in one session
+git clone https://github.com/lucard17/ai-most-agents
+claude --plugin-dir ./ai-most-agents          # try it in one session
 ```
 
 Or add it to a plugin marketplace you use and install it with `/plugin install`. While the plugin is enabled its `bin/`
-is on the session's `PATH`, so the skills and you can call `aisess` directly.
+is on the session's `PATH`, so the skills and you can call `aia` directly.
 
 ## Where `/compact` can be typed automatically
 
@@ -52,8 +52,8 @@ told from others.
 
 ## Configuration
 
-`.claude/ai-most-sessions.json` in the project, `~/.config/ai-most-sessions/config.json` for the user; the project wins.
-All keys are optional; defaults in [`src/aisess/config.py`](src/aisess/config.py).
+`.claude/ai-most-agents.json` in the project, `~/.config/ai-most-agents/config.json` for the user; the project wins.
+All keys are optional; defaults in [`src/aia/config.py`](src/aia/config.py).
 
 ```json
 {
@@ -69,26 +69,26 @@ All keys are optional; defaults in [`src/aisess/config.py`](src/aisess/config.py
 
 The plugin does the common part; a project adds to it, nothing is replaced:
 
-- **Extra steps.** `/pre-compact` and `/wake-up` end with `aisess steps <skill>`, which prints the project's file of
+- **Extra steps.** `/pre-compact` and `/wake-up` end with `aia steps <skill>`, which prints the project's file of
   additional steps (open merge requests, a task tracker, test stands — whatever your project needs).
 - **Its own home pin.** If the project already pins work homes, point `home.pin` at its path template; there is never a
   second home.
 - **Its own launcher.** `tab.launch` runs roles the project's way (a wrapper script, a different binary).
 - **Short names.** Skills run by their bare name (`/self-compact`) unless a project or user command already has that
-  name; then the plugin's one is `/ai-most-sessions:<name>`. To give the bare name to the plugin, turn your own command
+  name; then the plugin's one is `/ai-most-agents:<name>`. To give the bare name to the plugin, turn your own command
   into the extra-steps file.
 
 ## Running idle compaction on a timer
 
-`aisess idle once` makes one pass: idle sessions close to losing their prompt cache are compacted first. Nothing
+`aia idle once` makes one pass: idle sessions close to losing their prompt cache are compacted first. Nothing
 installs a timer for you; examples are in [`contrib/`](contrib):
 
 - Linux: [`contrib/systemd`](contrib/systemd) — a user service and a 5-minute timer (`systemctl --user enable --now
-  aisess-idle.timer` after copying both files to `~/.config/systemd/user/`).
+  aia-idle.timer` after copying both files to `~/.config/systemd/user/`).
 - macOS: [`contrib/launchd`](contrib/launchd) — a LaunchAgent with a 300-second interval (copy it to
   `~/Library/LaunchAgents/` and `launchctl load` it).
 
-Check the path to `aisess` in either file first: timers do not see the plugin's `bin/` on their `PATH`.
+Check the path to `aia` in either file first: timers do not see the plugin's `bin/` on their `PATH`.
 
 ## Development
 

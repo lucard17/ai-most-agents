@@ -1,18 +1,18 @@
 # restart Specification
 
 ## Purpose
-New hooks, settings and plugins are read by a session at start. `aisess restart` restarts sessions one by one, gently:
+New hooks, settings and plugins are read by a session at start. `aia restart` restarts sessions one by one, gently:
 the SAME session with its conversation (`--resume`), only while idle, and only after it agreed.
 
 ## Requirements
 
 ### Requirement: Ask first, only an idle session
-`aisess restart ask <name>` SHALL refuse (code 1) for a busy or waiting session; for an idle one it delivers (the same
+`aia restart ask <name>` SHALL refuse (code 1) for a busy or waiting session; for an idle one it delivers (the same
 channels as `idle` remind) the question "may I restart you now? do you need /self-compact first? answer with
-`aisess restart answer yes|no "<why>"`". The answer is stored in the plugin state with its time; `ls` shows it.
+`aia restart answer yes|no "<why>"`". The answer is stored in the plugin state with its time; `ls` shows it.
 
 #### Scenario: session declines
-- **WHEN** the session runs `aisess restart answer no "mid-migration"`
+- **WHEN** the session runs `aia restart answer no "mid-migration"`
 - **THEN** `restart ls` shows `no: mid-migration`, and `run` without `--force` refuses
 NEW (answer channel); Oracle: `agents-restart.test.sh` (ask)
 

@@ -13,7 +13,7 @@ The task is to **move knowledge into files**: the work home, project docs and pl
 Done means: *a session without a single line of this conversation can continue from the same place and will not break
 anything left in an inconsistent state.*
 
-`aisess` below is this plugin's CLI (its `bin/` is on `PATH` while the plugin is enabled).
+`aia` below is this plugin's CLI (its `bin/` is on `PATH` while the plugin is enabled).
 
 ## Checklist
 
@@ -66,11 +66,11 @@ the result will be. After compaction "I started it" turns into nothing.
 
 ### 7. The work home — `context.md`, rewritten in place
 
-`aisess home show` names the home pinned to this session (none — pin one: `aisess home set <dir>`).
+`aia home show` names the home pinned to this session (none — pin one: `aia home set <dir>`).
 Rewrite its `context.md` **in place** (not append): where the work stands, decisions of the person with quotes and dates,
 the next step, what we do NOT do and why, everything from item 2 that is still hanging, alarms and background tasks.
 `/wake-up` will read this file first and trust it over the summary.
 
 ### 8. Project extra steps
 
-Run `aisess steps pre-compact`. If it prints steps, follow them now — they are this project's additions to the checklist.
+Run `aia steps pre-compact`. If it prints steps, follow them now — they are this project's additions to the checklist.

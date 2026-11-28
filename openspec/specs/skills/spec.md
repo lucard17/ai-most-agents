@@ -23,7 +23,7 @@ NEW
 The skill SHALL: rewrite `context.md` (decisions with quotes, next step, what not to do and why, outside-git state,
 alarms); run `/pre-compact`; compose a focus (≤ 1500 chars, pointers: home, open branches/PRs, alarms, promises, pending
 decisions; last sentence "do not retell command outputs, diffs and logs — they are in files"; no secrets); run
-`aisess compact request "<focus>"`; on code 4 — fix `context.md` and repeat; on code 3 — show the printed `/compact …` line
+`aia compact request "<focus>"`; on code 4 — fix `context.md` and repeat; on code 3 — show the printed `/compact …` line
 to the person; on 0 — end the turn at once with one line, no further tool calls (typing must land in an idle session).
 
 #### Scenario: code 3
@@ -44,7 +44,7 @@ changed, next step) and continue without asking "continue?".
 NEW
 
 ### Requirement: /home — pin a home
-The skill SHALL explain the home and run `aisess home set <dir>`; with no argument — `aisess home show`.
+The skill SHALL explain the home and run `aia home set <dir>`; with no argument — `aia home show`.
 
 #### Scenario: no pin yet
 - **WHEN** `/home` is called without arguments in a session without a pin

@@ -1,7 +1,0 @@
-#!/bin/sh
-# Hook entry for Claude Code (hooks/hooks.json): `aisess-hook stop|session-start|budget`, hook JSON on stdin.
-# Never blocks and never fails the session: any error → exit 0 without output.
-command -v "${AISESS_PYTHON:-python3}" >/dev/null 2>&1 || exit 0
-root=$(cd "$(dirname "$0")/.." && pwd)
-PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" "${AISESS_PYTHON:-python3}" -m aisess hook "$@" 2>/dev/null
-exit 0

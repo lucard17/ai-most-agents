@@ -13,23 +13,23 @@ root), first line = the home path (absolute, or relative to the project root). D
 ## Requirements
 
 ### Requirement: A session pins its home explicitly
-`aisess home set <dir>` SHALL write the pin of the calling session (`CLAUDE_CODE_SESSION_ID`) and create `<dir>` if
-missing; `aisess home show` SHALL print the pinned home and the age of its `context.md`. A session id is never guessed:
+`aia home set <dir>` SHALL write the pin of the calling session (`CLAUDE_CODE_SESSION_ID`) and create `<dir>` if
+missing; `aia home show` SHALL print the pinned home and the age of its `context.md`. A session id is never guessed:
 outside a Claude Code session (no `CLAUDE_CODE_SESSION_ID`) `set` MUST fail with code 2.
 
 #### Scenario: pin and show
-- **WHEN** a session runs `aisess home set work/search-index`
-- **THEN** the pin file holds `work/search-index`, and `aisess home show` prints its absolute path and "context.md: missing"
+- **WHEN** a session runs `aia home set work/search-index`
+- **THEN** the pin file holds `work/search-index`, and `aia home show` prints its absolute path and "context.md: missing"
 NEW
 
 ### Requirement: The project's own pin is used as is
 When a project already pins homes its own way, setting `home.pin` to that project's path template MUST make every tool
-of the plugin read that pin; the plugin MUST NOT write a second pin elsewhere. `aisess home set` writes to the configured
+of the plugin read that pin; the plugin MUST NOT write a second pin elsewhere. `aia home set` writes to the configured
 template, not to the default one.
 
 #### Scenario: a workspace with its own pin hook
 - **WHEN** project config has `"home": {"pin": "temp/agent-state/session-folder-{session_id}"}` and that file names `temp/billing`
-- **THEN** `aisess home show` prints `<project>/temp/billing`, and no file is created under `.claude/sessions/pins/`
+- **THEN** `aia home show` prints `<project>/temp/billing`, and no file is created under `.claude/sessions/pins/`
 NEW
 
 ### Requirement: The session is told its home at start

@@ -1,7 +1,7 @@
 # tab Specification
 
 ## Purpose
-`aisess tab` starts a named Claude Code session one right way: in a multiplexer tab (`open`), in the background (`bg`),
+`aia tab` starts a named Claude Code session one right way: in a multiplexer tab (`open`), in the background (`bg`),
 or attaches a background session to a new tab (`attach`). Before it existed every tab was built by hand and differently
 each time; the tool fixes the launch, the name, the resume id and the duplicate check once.
 
@@ -17,7 +17,7 @@ status): two copies under one name answer twice. `--name <name>` starts a copy o
 `[a-z0-9][a-z0-9-]*`.
 
 #### Scenario: the role is already running
-- **WHEN** `aisess tab open reviewer` while `reviewer` is live
+- **WHEN** `aia tab open reviewer` while `reviewer` is live
 - **THEN** code 1, "reviewer is already live (pid N)", no tab is created
 Oracle: `agent-tab.test.sh` (3, 7)
 
@@ -28,7 +28,7 @@ up in the transcript folder of the session's working directory only (`claude --r
 `bg --resume` without a prompt sends `/wake-up`; the pin moves to the new id (see `home`).
 
 #### Scenario: short id
-- **WHEN** `aisess tab open reviewer --resume 3fa9c1`
+- **WHEN** `aia tab open reviewer --resume 3fa9c1`
 - **THEN** code 2, "full id only"
 Oracle: `agent-tab.test.sh` (4, 8)
 
@@ -65,6 +65,6 @@ Oracle: `agent-tab.test.sh` (1, 2)
 with that name already exists; otherwise a new tab named `<name>` runs `claude attach <name>`.
 
 #### Scenario: attach twice
-- **WHEN** tab `worker-1` exists and `aisess tab attach worker-1` runs
+- **WHEN** tab `worker-1` exists and `aia tab attach worker-1` runs
 - **THEN** code 1, "tab already exists — switch to it"
 Oracle: `agent-tab.test.sh`

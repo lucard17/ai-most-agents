@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import SID, Isolated
 
-from aisess import cli_tiers, hooks
+from aia import cli_tiers, hooks
 
 
 def run(fn, *a):
@@ -46,7 +46,7 @@ class Tiers(Isolated):
         rc, out, _ = run(cli_tiers.main, ["settings", "review-42"])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out), {"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50",
-                                                   "AISESS_CONTEXT_TIERS": "20 35 50"}})
+                                                   "AIA_CONTEXT_TIERS": "20 35 50"}})
 
     def test_settings_not_listed_is_empty(self):  # oracle 1
         self.assertEqual(run(cli_tiers.main, ["settings", "scout"]), (0, "", ""))
@@ -72,7 +72,7 @@ class Tiers(Isolated):
 class Budget(Isolated):
     def setUp(self):
         super().setUp()
-        os.environ["AISESS_CONTEXT_TIERS"] = "20 35 50"
+        os.environ["AIA_CONTEXT_TIERS"] = "20 35 50"
 
     def answer(self, tokens, model="claude-opus-5"):
         self.transcript(SID, [{"type": "assistant", "timestamp": "2026-11-27T10:00:00.000Z", "message": {
@@ -120,12 +120,12 @@ class Budget(Isolated):
         self.assertEqual(self.fire(), "")
 
     def test_silent_without_thresholds(self):
-        os.environ.pop("AISESS_CONTEXT_TIERS")
+        os.environ.pop("AIA_CONTEXT_TIERS")
         self.answer(900000)
         self.assertEqual(self.fire(), "")
 
     def test_default_tiers_from_config(self):
-        os.environ.pop("AISESS_CONTEXT_TIERS")
+        os.environ.pop("AIA_CONTEXT_TIERS")
         self.config({"context": {"default_tiers": [10, 30]}})
         self.answer(150000)
         self.assertIn("plan a /self-compact", self.fire())
@@ -147,7 +147,7 @@ class Budget(Isolated):
                       json.dumps({"session_id": 5, "transcript_path": 7})):
             rc, out, err = hook("budget", stdin)
             self.assertEqual((rc, out, err), (0, "", ""), stdin)
-        os.environ["AISESS_CONTEXT_TIERS"] = "garbage"
+        os.environ["AIA_CONTEXT_TIERS"] = "garbage"
         self.config({"context": {"default_tiers": ["x", "y"]}})
         self.answer(900000)
         self.assertEqual(hook("budget", {"session_id": SID}), (0, "", ""))
@@ -177,7 +177,7 @@ class SessionStart(Isolated):
     def test_no_pin_hint(self):
         msg = context_of(hook("session-start", {"session_id": SID})[1])
         self.assertIn("No work home pinned", msg)
-        self.assertIn("aisess home set", msg)
+        self.assertIn("aia home set", msg)
 
     def test_no_session_id_silent(self):
         self.assertEqual(hook("session-start", "garbage"), (0, "", ""))

@@ -1,4 +1,4 @@
-"""aisess home set <dir> | show — the work home pinned to the calling session (home spec)."""
+"""aia home set <dir> | show — the work home pinned to the calling session (home spec)."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ def main(argv: list) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     if not sid:
-        print("aisess home: no CLAUDE_CODE_SESSION_ID — call it from a Claude Code session", file=sys.stderr)
+        print("aia home: no CLAUDE_CODE_SESSION_ID — call it from a Claude Code session", file=sys.stderr)
         return 2
     cfg = config.load()
     if cmd == "set":
         if len(argv) != 2:
-            print("usage: aisess home set <dir>", file=sys.stderr)
+            print("usage: aia home set <dir>", file=sys.stderr)
             return 2
         path = home.set_home(cfg, sid, argv[1])
         print("work home: " + home.describe(path))
@@ -28,7 +28,7 @@ def main(argv: list) -> int:
         return 0
     h = home.home_of(cfg, sid)
     if not h:
-        print("no work home pinned for this session (pin: %s); set one: aisess home set <dir>" % home.pin_path(cfg, sid))
+        print("no work home pinned for this session (pin: %s); set one: aia home set <dir>" % home.pin_path(cfg, sid))
         return 1
     print("work home: " + home.describe(h))
     return 0

@@ -1,6 +1,6 @@
 """Claude Code from the outside: live sessions (`claude agents --json`), transcripts, names, usage, compactions.
 
-`$AISESS_CLAUDE` replaces the `claude` binary (tests); `$AISESS_PROJECTS` replaces ~/.claude/projects.
+`$AIA_CLAUDE` replaces the `claude` binary (tests); `$AIA_PROJECTS` replaces ~/.claude/projects.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 
 def binary() -> str:
-    return os.environ.get("AISESS_CLAUDE") or "claude"
+    return os.environ.get("AIA_CLAUDE") or "claude"
 
 
 def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None) -> subprocess.CompletedProcess:
@@ -56,7 +56,7 @@ def is_idle(row: dict) -> bool:
 
 
 def projects_dir() -> str:
-    return os.environ.get("AISESS_PROJECTS") or os.path.expanduser("~/.claude/projects")
+    return os.environ.get("AIA_PROJECTS") or os.path.expanduser("~/.claude/projects")
 
 
 def transcript(sid: str) -> Optional[str]:

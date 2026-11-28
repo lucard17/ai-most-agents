@@ -11,7 +11,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import Isolated
 
-from aisess import stats
+from aia import stats
 
 SINCE = "2026-11-27"
 S0 = datetime.datetime(2026, 11, 27).timestamp()
@@ -43,26 +43,26 @@ if a[:2] == ["inbox", "mode"]:
 class Base(Isolated):
     def setUp(self):
         super().setUp()
-        self._path, self._aimost = os.environ.get("PATH", ""), os.environ.get("AISESS_AIMOST")
-        os.environ.pop("AISESS_AIMOST", None)
+        self._path, self._aimost = os.environ.get("PATH", ""), os.environ.get("AIA_AIMOST")
+        os.environ.pop("AIA_AIMOST", None)
         # a real `aimost` on PATH must not leak into "bridge absent" cases
         os.environ["PATH"] = os.pathsep.join(
             d for d in self._path.split(os.pathsep) if not os.path.exists(os.path.join(d, "aimost")))
-        os.environ["AISESS_NOW"] = str(S0 + 20 * 3600)
+        os.environ["AIA_NOW"] = str(S0 + 20 * 3600)
 
     def tearDown(self):
         os.environ["PATH"] = self._path
         if self._aimost is None:
-            os.environ.pop("AISESS_AIMOST", None)
+            os.environ.pop("AIA_AIMOST", None)
         else:
-            os.environ["AISESS_AIMOST"] = self._aimost
+            os.environ["AIA_AIMOST"] = self._aimost
         super().tearDown()
 
     def bridge(self):
         path = os.path.join(self.tmp, "aimost")
         self.write(path, FAKE_AIMOST)
         os.chmod(path, 0o755)
-        os.environ["AISESS_AIMOST"] = path
+        os.environ["AIA_AIMOST"] = path
 
     def agents(self, rows):
         self.world["agents"] = rows
@@ -99,7 +99,7 @@ class Oracle(Base):
         # s3: opus 620k of 1M, threshold 50 via --settings, another turn above it -> warn
         t("s3", [ans(S0 + 3600, opus, 620000), ans(S0 + 3700, opus, 625000)])
         self.proc(103, 1, ["claude", "--settings",
-                           '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","AISESS_CONTEXT_TIERS":"20 35 50"}}',
+                           '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","AIA_CONTEXT_TIERS":"20 35 50"}}',
                            "-n", "high"])
         # s10: idle at 53 % after one answer above the threshold (no next request) -> no warn
         t("s10", [ans(S0 + 3600, opus, 400000), ans(S0 + 3700, opus, 530000)])
@@ -115,7 +115,7 @@ class Oracle(Base):
         # s8: background, threshold seen at a child shell; s9: background without children -> tiers table
         t("s8", [ans(S0 + 3600, son, 120000)])
         self.proc(108, 1, ["claude", "bg-spare"])
-        self.proc(1081, 108, ["bash"], {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AISESS_CONTEXT_TIERS": "20 35 50"})
+        self.proc(1081, 108, ["bash"], {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AIA_CONTEXT_TIERS": "20 35 50"})
         t("s9", [ans(S0 + 3600, son, 120000)])
         self.proc(109, 1, ["claude", "bg-spare"])
         # s5: no process, fresh transcript -> only with --all; s7: no process, old transcript -> never

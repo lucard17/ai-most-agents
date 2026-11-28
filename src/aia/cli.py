@@ -1,0 +1,38 @@
+"""aia — long Claude Code sessions that survive compaction.
+
+  aia home set <dir> | show            work home pinned to this session
+  aia compact request [--no-wake] "<focus>"   compact this session itself (fire/type — internal)
+  aia tab open|bg|attach|ls …          start a named session or role in a tab or in the background
+  aia idle set|unset|ls|once …         compact idle sessions before their prompt cache expires
+  aia restart ls|ask|answer|run …      restart sessions one by one, idle and asked first
+  aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)
+  aia tiers settings|get|ls [<name>]   context thresholds per session
+  aia steps pre-compact|wake-up       the project's extra steps for a skill, if any
+  aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin)
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import sys
+
+from . import __version__
+
+MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
+           "stats": "stats", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks"}
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    if argv[0] in ("--version", "version"):
+        print("aia " + __version__)
+        return 0
+    mod = MODULES.get(argv[0])
+    if not mod:
+        print("aia: unknown command %r\n\n%s" % (argv[0], __doc__.strip()), file=sys.stderr)
+        return 2
+    return importlib.import_module("aia." + mod).main(argv[1:])

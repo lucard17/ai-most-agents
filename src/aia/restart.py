@@ -1,10 +1,10 @@
 """Restart sessions one by one, gently (restart spec): the SAME session with its conversation (`--resume`), only while
 idle, and only after it was asked.
 
-  aisess restart ls                     live sessions: name, kind, status, last answer, watched child processes
-  aisess restart ask <name>             ask an idle session whether it may be restarted now (busy / waiting — code 1)
-  aisess restart answer yes|no "<why>"  the asked session answers (its name from CLAUDE_CODE_SESSION_ID)
-  aisess restart run <name> [--force]   restart: idle checked again; a stored "no" refuses unless --force
+  aia restart ls                     live sessions: name, kind, status, last answer, watched child processes
+  aia restart ask <name>             ask an idle session whether it may be restarted now (busy / waiting — code 1)
+  aia restart answer yes|no "<why>"  the asked session answers (its name from CLAUDE_CODE_SESSION_ID)
+  aia restart run <name> [--force]   restart: idle checked again; a stored "no" refuses unless --force
     background  — stopped and resumed with /wake-up; the pin follows the new id;
     interactive — /exit typed into the empty input of its pane, the process exit awaited (restart.exit_timeout), then
                   the return command typed: `cd <cwd> && claude <launch args> [--settings <tiers>] --resume <id>`.
@@ -39,7 +39,7 @@ def _log(msg: str) -> None:
 
 
 def _fail(msg: str, code: int = 1) -> int:
-    print("aisess restart: " + msg, file=sys.stderr)
+    print("aia restart: " + msg, file=sys.stderr)
     return code
 
 
@@ -115,9 +115,9 @@ def ls() -> int:
     return 0
 
 
-QUESTION = ("aisess restart → %s: planned restart (to pick up new hooks, settings and plugins; the conversation stays). "
+QUESTION = ("aia restart → %s: planned restart (to pick up new hooks, settings and plugins; the conversation stays). "
             "May I restart you now? Do you need /self-compact first? Answer with "
-            "`aisess restart answer yes|no \"<why>\"`.")
+            "`aia restart answer yes|no \"<why>\"`.")
 
 
 def ask(name: str) -> int:
@@ -127,12 +127,12 @@ def ask(name: str) -> int:
         return _fail(err)
     if not claude.is_idle(row):
         return _fail("%r is %s now — ask while it is idle" % (name, row.get("status")))
-    how = deliver.deliver(cfg, row, QUESTION % name, lambda m: _log("ask %s: %s" % (name, m)), sender="aisess-restart")
+    how = deliver.deliver(cfg, row, QUESTION % name, lambda m: _log("ask %s: %s" % (name, m)), sender="aia-restart")
     if not how:
         return _fail("the question did not reach %r" % name)
     _store(name, {"asked": state.now()})
     _log("ask %s: delivered (%s)" % (name, how))
-    print("aisess restart: the question is with %r (%s); its answer: aisess restart ls" % (name, how))
+    print("aia restart: the question is with %r (%s); its answer: aia restart ls" % (name, how))
     return 0
 
 
@@ -148,7 +148,7 @@ def answer(argv: list) -> int:
     why = " ".join(" ".join(argv[1:]).split())
     _store(name, {"answer": argv[0], "why": why, "at": state.now(), "sid": sid})
     _log("answer %s: %s: %s" % (name, argv[0], why))
-    print("aisess restart: answer stored for %r: %s%s" % (name, argv[0], ": " + why if why else ""))
+    print("aia restart: answer stored for %r: %s%s" % (name, argv[0], ": " + why if why else ""))
     return 0
 
 
@@ -214,7 +214,7 @@ def _stopped_tasks(screen: str) -> str:
     return "; ".join(lines[:5]) or "the session's tasks"
 
 
-ALARMS = ("aisess restart → %s: restart done, the conversation is the same. On exit these session tasks were stopped: "
+ALARMS = ("aia restart → %s: restart done, the conversation is the same. On exit these session tasks were stopped: "
           "%s — check your scheduled tasks: durable ones survive a restart, set up again only the missing ones.")
 
 
@@ -240,7 +240,7 @@ def run(name: str, force: bool) -> int:
         if not new:
             return _fail("background %r was not resumed — see the log" % name)
         log("background, stop → resume %s" % sid)
-        print("aisess restart: %r restarted (background, id %s → %s)" % (name, sid, new))
+        print("aia restart: %r restarted (background, id %s → %s)" % (name, sid, new))
         return 0
     pid = row.get("pid")
     if not pid:
@@ -297,9 +297,9 @@ def run(name: str, force: bool) -> int:
     log("interactive, /exit → %s; id %s → %s%s" % (back, sid, new, ", pin: " + moved if moved else ""))
     if stopped:
         nrow, _ = _row(name)
-        if not nrow or not deliver.deliver(cfg, nrow, ALARMS % (name, stopped), log, sender="aisess-restart"):
+        if not nrow or not deliver.deliver(cfg, nrow, ALARMS % (name, stopped), log, sender="aia-restart"):
             log("the reminder about stopped tasks did not reach the session")
-    print("aisess restart: %r restarted in pane %s (%s): id %s → %s%s" % (name, addr["pane"], addr["session"], sid, new,
+    print("aia restart: %r restarted in pane %s (%s): id %s → %s%s" % (name, addr["pane"], addr["session"], sid, new,
                                                                          ", pin: " + moved if moved else ""))
     return 0
 

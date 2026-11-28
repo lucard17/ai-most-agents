@@ -1,7 +1,7 @@
 """Configuration: built-in defaults <- user file <- project file (project wins).
 
-User file:    $AISESS_CONFIG_HOME/config.json, default ~/.config/ai-most-sessions/config.json
-Project file: <project root>/.claude/ai-most-sessions.json
+User file:    $AIA_CONFIG_HOME/config.json, default ~/.config/ai-most-agents/config.json
+Project file: <project root>/.claude/ai-most-agents.json
 Project root: $CLAUDE_PROJECT_DIR, else the git top level of the current directory, else the current directory.
 """
 
@@ -88,8 +88,8 @@ def project_root(cwd: str | None = None) -> str:
 
 
 def config_home() -> str:
-    return os.environ.get("AISESS_CONFIG_HOME") or os.path.join(
-        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ai-most-sessions")
+    return os.environ.get("AIA_CONFIG_HOME") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ai-most-agents")
 
 
 def _read(path: str) -> dict:
@@ -104,7 +104,7 @@ def _read(path: str) -> dict:
 def load(root: str | None = None) -> dict:
     root = root or project_root()
     cfg = _merge(DEFAULTS, _read(os.path.join(config_home(), "config.json")))
-    cfg = _merge(cfg, _read(os.path.join(root, ".claude", "ai-most-sessions.json")))
+    cfg = _merge(cfg, _read(os.path.join(root, ".claude", "ai-most-agents.json")))
     cfg["_root"] = root
     return cfg
 

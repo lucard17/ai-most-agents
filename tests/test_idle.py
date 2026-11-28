@@ -13,13 +13,13 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import SCREEN_BUSY, SCREEN_EMPTY, Isolated
 
-from aisess import idle
+from aia import idle
 
 NOW = 2000000000
 FAKE_AIMOST = textwrap.dedent('''\
     #!/usr/bin/env python3
     import json, os, sys
-    T = os.environ["AISESS_TEST_DIR"]
+    T = os.environ["AIA_TEST_DIR"]
     with open(os.path.join(T, "calls"), "a") as f:
         f.write(json.dumps(["aimost"] + sys.argv[1:]) + "\\n")
     w = os.path.join(T, "world.json")
@@ -44,8 +44,8 @@ class Base(Isolated):
         # hermetic: no real `aimost` from the user's PATH
         self._path = os.environ.get("PATH")
         os.environ["PATH"] = os.pathsep.join([os.path.dirname(sys.executable), "/usr/bin", "/bin"])
-        os.environ.pop("AISESS_AIMOST", None)
-        os.environ["AISESS_NOW"] = str(NOW)
+        os.environ.pop("AIA_AIMOST", None)
+        os.environ["AIA_NOW"] = str(NOW)
         self.roles = os.path.join(self.tmp, "roles")
         os.makedirs(self.roles)
         self.config({"tab": {"agent_dirs": [self.roles]}}, user=True)
@@ -58,7 +58,7 @@ class Base(Isolated):
             os.environ.pop("PATH", None)
         else:
             os.environ["PATH"] = self._path
-        os.environ.pop("AISESS_AIMOST", None)
+        os.environ.pop("AIA_AIMOST", None)
         super().tearDown()
 
     # fixtures
@@ -92,7 +92,7 @@ class Base(Isolated):
         with open(path, "w") as f:
             f.write(FAKE_AIMOST)
         os.chmod(path, 0o755)
-        os.environ["AISESS_AIMOST"] = path
+        os.environ["AIA_AIMOST"] = path
 
     def pane_proc(self, pid=100, role="ops", name="fz"):
         self.proc(1, 0, ["zellij", "--server", "/run/zellij/sock"])  # the pane's multiplexer, by the process tree
@@ -140,7 +140,7 @@ class Remind(Base):
         self.assertEqual(calls[0][:4], ["aimost", "inbox", "put", "a1"])
         text = calls[0][4]
         exp = time.strftime("%H:%M", time.localtime(NOW + 300))
-        for part in ("context 75 %", "expires at " + exp, "/self-compact", "step boundary", "aisess idle set a1 off"):
+        for part in ("context 75 %", "expires at " + exp, "/self-compact", "step boundary", "aia idle set a1 off"):
             self.assertIn(part, text)
         self.assertIn("remind a1 via aimost", self.log("idle"))
         # same answer again — silence
@@ -268,15 +268,15 @@ class Remind(Base):
     def test_marks_survive_runtime_dir_and_live_in_persistent_state(self):
         rt = os.path.join(self.tmp, "runtime")
         os.makedirs(rt)
-        os.environ.pop("AISESS_STATE_DIR")
+        os.environ.pop("AIA_STATE_DIR")
         os.environ["XDG_RUNTIME_DIR"] = rt
         old = os.environ.get("XDG_STATE_HOME")
         os.environ["XDG_STATE_HOME"] = os.path.join(self.tmp, "xdgstate")
         try:
             run("set", "w", "force")
-            self.assertTrue(os.path.isfile(os.path.join(self.tmp, "xdgstate", "ai-most-sessions", "idle",
+            self.assertTrue(os.path.isfile(os.path.join(self.tmp, "xdgstate", "ai-most-agents", "idle",
                                                         "marks.json")))
-            self.assertFalse(os.path.exists(os.path.join(rt, "ai-most-sessions", "idle")))
+            self.assertFalse(os.path.exists(os.path.join(rt, "ai-most-agents", "idle")))
         finally:
             if old is None:
                 os.environ.pop("XDG_STATE_HOME", None)

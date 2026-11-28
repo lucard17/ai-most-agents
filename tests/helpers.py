@@ -20,7 +20,7 @@ FAKE = textwrap.dedent('''\
     #!/usr/bin/env python3
     """Fake %(tool)s: answers from the world file, records calls."""
     import json, os, sys
-    T = os.environ["AISESS_TEST_DIR"]
+    T = os.environ["AIA_TEST_DIR"]
     args = sys.argv[1:]
     with open(os.path.join(T, "calls"), "a") as f:
         f.write(json.dumps(["%(tool)s"] + args) + "\\n")
@@ -157,14 +157,14 @@ SCREEN_NOFRAME = "just a shell prompt $ "
 class Isolated(unittest.TestCase):
     """Temp dir with state, config, projects and /proc; fakes on the env; world helpers."""
 
-    ENV_KEYS = ("AISESS_STATE_DIR", "AISESS_CONFIG_HOME", "AISESS_PROJECTS", "AISESS_PROC", "AISESS_CLAUDE",
-                "AISESS_ZELLIJ", "AISESS_TMUX", "AISESS_TEST_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
-                "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "AISESS_SYNC",
-                "AISESS_FORCE_BG", "AISESS_NOW", "AISESS_CONTEXT_TIERS", "AISESS_SPAWN_TRIES", "AISESS_CONTEXT_WINDOW",
-                "AISESS_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AISESS_AIMOST")
+    ENV_KEYS = ("AIA_STATE_DIR", "AIA_CONFIG_HOME", "AIA_PROJECTS", "AIA_PROC", "AIA_CLAUDE",
+                "AIA_ZELLIJ", "AIA_TMUX", "AIA_TEST_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
+                "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "AIA_SYNC",
+                "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
+                "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST")
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="aisess-test-")
+        self.tmp = tempfile.mkdtemp(prefix="aia-test-")
         self._env = {k: os.environ.get(k) for k in self.ENV_KEYS}
         for k in self.ENV_KEYS:
             os.environ.pop(k, None)
@@ -173,15 +173,15 @@ class Isolated(unittest.TestCase):
         for d in ("state", "config", "projects/p", "proc"):
             os.makedirs(os.path.join(self.tmp, d), exist_ok=True)
         os.environ.update({
-            "AISESS_TEST_DIR": self.tmp,
-            "AISESS_STATE_DIR": os.path.join(self.tmp, "state"),
-            "AISESS_CONFIG_HOME": os.path.join(self.tmp, "config"),
-            "AISESS_PROJECTS": os.path.join(self.tmp, "projects"),
-            "AISESS_PROC": os.path.join(self.tmp, "proc"),
+            "AIA_TEST_DIR": self.tmp,
+            "AIA_STATE_DIR": os.path.join(self.tmp, "state"),
+            "AIA_CONFIG_HOME": os.path.join(self.tmp, "config"),
+            "AIA_PROJECTS": os.path.join(self.tmp, "projects"),
+            "AIA_PROC": os.path.join(self.tmp, "proc"),
             "CLAUDE_PROJECT_DIR": self.project,
-            "AISESS_SYNC": "1",
-            "AISESS_SPAWN_TRIES": "1",
-            "AISESS_AIMOST": "-",  # no real bridge in tests; a test that needs one points this at a fake
+            "AIA_SYNC": "1",
+            "AIA_SPAWN_TRIES": "1",
+            "AIA_AIMOST": "-",  # no real bridge in tests; a test that needs one points this at a fake
         })
         for tool, body in (("claude", FAKE_CLAUDE), ("zellij", FAKE_ZELLIJ), ("tmux", FAKE_TMUX)):
             path = os.path.join(self.tmp, tool)
@@ -190,7 +190,7 @@ class Isolated(unittest.TestCase):
             os.chmod(path, 0o755)
             with open(os.path.join(self.tmp, "fake_%s.py" % tool), "w") as f:
                 f.write(body)
-            os.environ["AISESS_" + tool.upper()] = path
+            os.environ["AIA_" + tool.upper()] = path
         self.world = {}
         self.save_world()
         # fast timings for every test
@@ -227,7 +227,7 @@ class Isolated(unittest.TestCase):
 
     def config(self, data: dict, user: bool = False):
         path = os.path.join(self.tmp, "config", "config.json") if user else os.path.join(
-            self.project, ".claude", "ai-most-sessions.json")
+            self.project, ".claude", "ai-most-agents.json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         old = {}
         if os.path.exists(path):

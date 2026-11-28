@@ -1,4 +1,4 @@
-"""aisess steps pre-compact|wake-up — print the project's extra steps for a skill (decision D5), or nothing.
+"""aia steps pre-compact|wake-up — print the project's extra steps for a skill (decision D5), or nothing.
 
 The file is config `extra_steps.<skill>` (default .claude/sessions/<skill>.md), relative to the project root."""
 

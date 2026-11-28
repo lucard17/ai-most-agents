@@ -1,4 +1,4 @@
-"""Self-compaction (compact spec): `aisess compact request|fire|type`.
+"""Self-compaction (compact spec): `aia compact request|fire|type`.
 
 request — from the session (Bash): check the home's context.md, find the session's own pane, write the request.
 fire    — from the Stop hook: the request of this session, once, not stale → a detached child runs `type` after a delay.
@@ -29,7 +29,7 @@ def _log(msg: str) -> None:
 
 
 def _manual(why: str, focus: str) -> int:
-    print("aisess compact: %s — run it yourself:" % why)
+    print("aia compact: %s — run it yourself:" % why)
     print("/compact " + focus)
     return 3
 
@@ -47,14 +47,14 @@ def request(argv: list) -> int:
         wake, argv = False, argv[1:]
     focus = " ".join(" ".join(argv).split())
     if not focus:
-        print("aisess compact: empty focus", file=sys.stderr)
+        print("aia compact: empty focus", file=sys.stderr)
         return 2
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not sid:
         return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus)
     cfg = config.load()
     cc = cfg["compact"]
-    bg = os.environ.get("AISESS_FORCE_BG") == "1" or procs.in_background()
+    bg = os.environ.get("AIA_FORCE_BG") == "1" or procs.in_background()
     cpid = procs.claude_ancestor()
     adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""), cpid or os.getpid())
     if not bg and not adapter_name:
@@ -64,11 +64,11 @@ def request(argv: list) -> int:
         age = home.context_age(h)
         ctx = os.path.join(h, "context.md")
         if age is None:
-            print("aisess compact: no %s — write it (/pre-compact: facts, decisions with quotes, next step, what not to "
+            print("aia compact: no %s — write it (/pre-compact: facts, decisions with quotes, next step, what not to "
                   "do) and repeat the request" % ctx, file=sys.stderr)
             return 4
         if age > cc["context_max_age"]:
-            print("aisess compact: %s not updated for %d min — rewrite it in place (/pre-compact) and repeat the request"
+            print("aia compact: %s not updated for %d min — rewrite it in place (/pre-compact) and repeat the request"
                   % (ctx, age // 60), file=sys.stderr)
             return 4
     title = claude.session_title(sid)
@@ -79,7 +79,7 @@ def request(argv: list) -> int:
         cwd = row.get("cwd") or cfg["_root"]
         _write(sid, {"sid": sid, "bg": True, "cwd": cwd, "title": title, "focus": focus, "wake": wake})
         _log("request %s bg cwd=%s title=%s wake=%s" % (sid, cwd, title, wake))
-        print("aisess compact: request accepted — background session %r: after this turn it will be stopped and resumed "
+        print("aia compact: request accepted — background session %r: after this turn it will be stopped and resumed "
               "with /compact%s." % (title, ", then /wake-up" if wake else ""))
         return 0
     adapter = terminal.get(adapter_name, cfg, terminal.server_of(adapter_name, dict(os.environ)))
@@ -101,7 +101,7 @@ def request(argv: list) -> int:
     _write(sid, req)
     _log("request %s %s=%s pane=%s title=%s pid=%s wake=%s" % (sid, adapter_name, addr["session"], pane, title,
                                                               pid or "?", wake))
-    print("aisess compact: request accepted — %s %s, pane %s %r; /compact will come by itself after this turn%s."
+    print("aia compact: request accepted — %s %s, pane %s %r; /compact will come by itself after this turn%s."
           % (adapter_name, addr["session"], pane, title, ", then /wake-up" if wake else ""))
     return 0
 
@@ -128,10 +128,10 @@ def fire(sid: str) -> int:
     except OSError:
         return 0
     delay = cfg["compact"]["delay"]
-    if os.environ.get("AISESS_SYNC") == "1":  # tests: run in place
+    if os.environ.get("AIA_SYNC") == "1":  # tests: run in place
         return type_(sid, delay)
     try:
-        subprocess.Popen([sys.executable, "-m", "aisess", "compact", "type", sid, "--delay", str(delay)],
+        subprocess.Popen([sys.executable, "-m", "aia", "compact", "type", sid, "--delay", str(delay)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True, close_fds=True,
                          env=dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p)))
@@ -231,7 +231,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
         except (OSError, subprocess.SubprocessError):
             ok = False
         if ok:
-            new = home.wait_sid_by_name(name, int(os.environ.get("AISESS_SPAWN_TRIES") or 20), cc["poll"])
+            new = home.wait_sid_by_name(name, int(os.environ.get("AIA_SPAWN_TRIES") or 20), cc["poll"])
             if new:
                 moved = home.rebind(cfg, orig, new)
                 log("id %s → %s%s" % (orig, new, ", pin: " + moved if moved else ""))
