@@ -23,20 +23,32 @@ from typing import List, Optional
 
 from . import claude, config, deliver, home, idle, recipe, tiers
 
-COMMAND = re.compile(r"^\s*/(?:ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
+COMMAND = re.compile(r"^\s*/(ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
 PREFIX = "⚙️ /session-config: "
 RELAY = "\n(Relay this to the person in one or two lines and do nothing else.)"
 USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default")
 
 
-def parse(prompt: str) -> Optional[List[str]]:
+def bare_name_taken(root: str) -> bool:
+    """A project or user command/skill of the same name owns the bare `/session-config` (Claude Code gives the bare name
+    to it, the plugin's one is `/ai-most-agents:session-config`): then only the prefixed form is the plugin's."""
+    for base in (os.path.join(root, ".claude"), os.path.expanduser("~/.claude")):
+        if os.path.isfile(os.path.join(base, "commands", "session-config.md")) or os.path.isdir(
+                os.path.join(base, "skills", "session-config")):
+            return True
+    return False
+
+
+def parse(prompt: str, root: str = "") -> Optional[List[str]]:
     m = COMMAND.match(prompt or "")
     if not m:
         return None
+    if not m.group(1) and root and bare_name_taken(root):
+        return None
     try:
-        return shlex.split(m.group(1) or "")
+        return shlex.split(m.group(2) or "")
     except ValueError:
-        return (m.group(1) or "").split()
+        return (m.group(2) or "").split()
 
 
 def _call(argv: List[str], timeout: float = 20) -> tuple:
@@ -99,11 +111,13 @@ def _show(cfg: dict, sid: str, name: str) -> str:
 
 def handle(data: dict) -> Optional[str]:
     """The line to return as context, or None when the prompt is not /session-config."""
-    args = parse(data.get("prompt") or "")
+    if not COMMAND.match(data.get("prompt") or ""):
+        return None
+    cfg = config.load(data.get("cwd") or None)
+    args = parse(data.get("prompt") or "", cfg["_root"])
     if args is None:
         return None
     sid = data.get("session_id") or ""
-    cfg = config.load(data.get("cwd") or None)
     name = (claude.session_title(sid) or (claude.by_sid(sid) or {}).get("name") or "") if sid else ""
     say = lambda text: PREFIX + text + RELAY
     need_name = "the session has no name — /rename <name> first: mode, recipe and compaction are kept by name."

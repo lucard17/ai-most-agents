@@ -1,8 +1,8 @@
 [
  {
   "file": "src/aia/session_config.py",
-  "old": "COMMAND = re.compile(r\"^\\s*/(?:ai-most-agents:)?session-config(?:\\s+(.*))?\\s*$\", re.S)",
-  "new": "COMMAND = re.compile(r\".*/(?:ai-most-agents:)?session-config(?:\\s+(.*))?\\s*$\", re.S)",
+  "old": "COMMAND = re.compile(r\"^\\s*/(ai-most-agents:)?session-config(?:\\s+(.*))?\\s*$\", re.S)",
+  "new": "COMMAND = re.compile(r\".*/(ai-most-agents:)?session-config(?:\\s+(.*))?\\s*$\", re.S)",
   "why": "command matched inside any prompt"
  },
  {
@@ -64,5 +64,11 @@
   "old": "        if other:\n            return say(\"in this project",
   "new": "        if False:\n            return say(\"in this project",
   "why": "plugin pins where the project pins its own way"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "    if not m.group(1) and root and bare_name_taken(root):",
+  "new": "    if False:",
+  "why": "plugin applies the bare name a project command owns"
  }
 ]

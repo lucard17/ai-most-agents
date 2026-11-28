@@ -50,6 +50,14 @@ class SessionConfig(Isolated):
         self.assertIsNone(session_config.parse("/session-configs"))
         self.assertIsNone(session_config.parse("please run /session-config"))
 
+    def test_project_command_owns_the_bare_name(self):
+        """<project> has its own /session-config: both hooks would apply it. The plugin then answers only to its
+        prefixed name."""
+        self.write(os.path.join(self.project, ".claude", "commands", "session-config.md"), "x")
+        self.assertIsNone(self.say("/session-config compact off"))
+        self.assertEqual(idle._load("marks.json"), {})
+        self.assertIn("probe: off", self.say("/ai-most-agents:session-config compact off"))
+
     def test_message_of_another_session_is_not_a_command(self):
         """Live 2026-11-28 (another project's hook): a peer's message quoting "/session-config pin off" removed a pin.
         Only the person's own prompt that starts with the command counts."""
