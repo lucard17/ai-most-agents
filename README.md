@@ -16,6 +16,7 @@ against the world.
 | `/home` | pin or show the work home |
 | `/session-config` | show this session's settings or change one (inbox mode, home pin, idle compaction) — applied by a hook, by session id |
 | `/self-restart` | the session restarts itself after its turn: same conversation, same pane, fresh environment and settings, then `/wake-up`; where it comes back is its return recipe (`aia recipe`) |
+| *(Stop hook)* | a turn ending with a question to the person in text is sent back once: ask it with AskUserQuestion, so the tab shows a raised hand (`ask_guard.enabled`) |
 | `aia tab` | start a named session or a role (`claude --agent`) in a zellij/tmux tab or in the background, one copy per name |
 | `aia idle` | compact idle sessions a few minutes before their prompt cache expires (cheap while warm) |
 | `aia restart` | restart sessions one by one with `--resume` — only idle, only after the session agreed |

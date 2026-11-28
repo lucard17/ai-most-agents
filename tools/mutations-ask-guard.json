@@ -1,0 +1,14 @@
+[
+ {"file": "src/aia/ask_guard.py", "old": "    if data.get(\"stop_hook_active\"):\n        return None", "new": "    if False:\n        return None", "why": "repeated stop blocked again (loop)"},
+ {"file": "src/aia/ask_guard.py", "old": "    if _no_person(data):\n        return None", "new": "    if False:\n        return None", "why": "session without a person blocked"},
+ {"file": "src/aia/ask_guard.py", "old": "    if asked_with_buttons(cur):\n        return None", "new": "    if False:\n        return None", "why": "buttons in this turn ignored"},
+ {"file": "src/aia/ask_guard.py", "old": "    cur = turn(records)", "new": "    cur = records", "why": "buttons of an earlier turn count"},
+ {"file": "src/aia/ask_guard.py", "old": "    if rec.get(\"isMeta\") and not rec.get(\"origin\"):\n        return False", "new": "    if False:\n        return False", "why": "system note starts a turn"},
+ {"file": "src/aia/ask_guard.py", "old": "    tail = [l.strip() for l in lines if l.strip()][-TAIL:]", "new": "    tail = [l.strip() for l in lines if l.strip()]", "why": "a question in the middle counts"},
+ {"file": "src/aia/ask_guard.py", "old": "        if FENCE.match(line):\n            fenced = not fenced\n            continue", "new": "        if False:\n            fenced = not fenced\n            continue", "why": "code blocks count"},
+ {"file": "src/aia/ask_guard.py", "old": "        if l.startswith((\"#\", \"|\", \">\")):  # a heading, a table row, a quote", "new": "        if False:  # a heading, a table row, a quote", "why": "headings and tables count"},
+ {"file": "src/aia/ask_guard.py", "old": "re.sub(r\"`[^`]*`|https?://\\S+\", \"\", l)", "new": "l", "why": "inline code and URLs count"},
+ {"file": "src/aia/ask_guard.py", "old": "    text = text or last_text(cur)", "new": "    text = last_text(cur)", "why": "last_assistant_message of the input ignored"},
+ {"file": "src/aia/ask_guard.py", "old": "    if not (cfg.get(\"ask_guard\") or {}).get(\"enabled\", True):", "new": "    if False:", "why": "cannot be switched off"},
+ {"file": "src/aia/hooks.py", "old": "        print(json.dumps({\"decision\": \"block\", \"reason\": reason}))\n        return", "new": "        print(json.dumps({\"decision\": \"block\", \"reason\": reason}))", "why": "compaction fires on a blocked stop"}
+]

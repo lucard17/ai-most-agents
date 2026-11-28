@@ -75,3 +75,17 @@ runs after the turn (see `restart`) and `/wake-up` comes in by itself. A session
 - **WHEN** `/self-restart` is called in a named session in a zellij or tmux pane
 - **THEN** after its turn the same conversation is back in the same pane with a fresh environment, and `/wake-up` is typed
 NEW
+
+### Requirement: A question to the person is asked with AskUserQuestion
+A decision or question for the person SHALL be asked with AskUserQuestion (1–4 questions, the recommended option first,
+the consequences in the option descriptions), not as text at the end of an answer: with many tabs open a text question
+is not seen, a request for input marks the tab. The Stop hook enforces it: when the last 3 non-empty lines of the turn's
+last answer (outside code blocks; not headings, table rows or quotes; inline code and URLs ignored) end with `?`, and
+AskUserQuestion was not called since the turn's prompt, the stop is blocked (`decision: block`) with a reminder. It never
+blocks a session without a person (background, `-p`) or a repeated stop (`stop_hook_active`); `ask_guard.enabled: false`
+switches it off. A blocked stop does not fire self-compaction or self-restart.
+
+#### Scenario: a text question
+- **WHEN** a turn ends with "I can rename it to X.\n\nAgree?" and no AskUserQuestion in it
+- **THEN** the stop is blocked with the reminder to ask it with AskUserQuestion; the next stop passes
+NEW (replayed on 8867 real turns: 771 would be blocked — nearly all of them questions to the person)

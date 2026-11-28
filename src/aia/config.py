@@ -59,6 +59,9 @@ DEFAULTS = {
         "env_from_pane": [],
         "env_drop": [],
     },
+    "ask_guard": {
+        "enabled": True,
+    },
     "session_config": {
         "compact_tool": "",
         "pin_handled_by": "",

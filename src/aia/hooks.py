@@ -20,6 +20,12 @@ def _emit(event: str, text: str) -> None:
 
 
 def stop(data: dict) -> None:
+    # the question guard first: if the turn does not end, nothing that waits for its end may start
+    from . import ask_guard
+    reason = ask_guard.check(config.load(data.get("cwd") or None), data)
+    if reason:
+        print(json.dumps({"decision": "block", "reason": reason}))
+        return
     compact.fire(data.get("session_id") or "")
     from . import restart
     restart.fire_self(data.get("session_id") or "")
