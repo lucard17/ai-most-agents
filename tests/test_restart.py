@@ -11,7 +11,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import FAKE_ZELLIJ, SCREEN_BUSY, SCREEN_EMPTY, Isolated
 
-from aia import config, restart
+from aia import config, freshenv, restart
 
 OLD = "aaaaaaaa-0000-0000-0000-000000000001"
 NEW = "bbbbbbbb-0000-0000-0000-000000000002"
@@ -386,11 +386,22 @@ class FreshEnvironment(RestartWorld):
         # the terminal's own keys come from the pane
         self.assertEqual((env["ZELLIJ_PANE_ID"], env["ZELLIJ_SESSION_NAME"], env["TERM"]), ("5", "zs1", "xterm-ghostty"))
         # PATH is the session's own: the manager's has no tool managers, and `claude` needs them (live 2026-11-28)
-        self.assertEqual(env["PATH"], self.LEAK["PATH"])
+        self.assertEqual(env["PATH"], freshenv.clean_path(self.LEAK["PATH"]))
         # the typed line is short: the script replaces the old shell
         raw = self.lines(raw=True)[-1]
         self.assertTrue(raw.startswith("exec sh "), raw)
         self.assertIn("-ic", self.load_world()["scripts"][0]["body"])
+
+    def test_plugin_bin_dirs_of_the_old_session_are_dropped_from_path(self):
+        # live 2026-11-28: the old session's PATH had ai-most/0.1.3/bin first; after an update the restarted session
+        # still ran 0.1.3 (Claude Code adds the plugins' bin dirs itself, the current ones)
+        stale = os.path.join(os.path.expanduser("~"), ".claude", "plugins", "cache", "m", "p", "0.1.3", "bin")
+        self.LEAK = dict(self.LEAK, PATH=stale + os.pathsep + "/usr/local/bin:/usr/bin")
+        self.leak()
+        self.edit(lambda w: w.update(manager_env=self.MANAGER))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.script_env()["PATH"], "/usr/local/bin:/usr/bin")
 
     def test_without_a_manager_claude_markers_still_dropped(self):
         self.leak()
@@ -428,7 +439,7 @@ class FreshEnvironment(RestartWorld):
             os.environ.pop("PLAN_DB", None)
         self.assertEqual(self.load_world()["bg_env"],
                          {"CLAUDE_CODE_CHILD_SESSION": None, "PLAN_DB": None, "HOME": "/home/u", "MARK": "m",
-                          "PATH": os.environ["PATH"]})
+                          "PATH": freshenv.clean_path(os.environ["PATH"])})
 
 
 class SelfRestart(RestartWorld):

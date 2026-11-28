@@ -51,7 +51,28 @@ def build(cfg: dict, pane_env: Dict[str, str], fallback: Dict[str, str]) -> Dict
         if k in pane_env:
             base[k] = pane_env[k]
     drop = DROP + list(r.get("env_drop") or [])
-    return {k: v for k, v in base.items() if not _dropped(k, drop)}
+    out = {k: v for k, v in base.items() if not _dropped(k, drop)}
+    if out.get("PATH"):
+        out["PATH"] = clean_path(out["PATH"])
+    return out
+
+
+def plugin_dirs() -> List[str]:
+    """Where Claude Code keeps plugins: their bin dirs in PATH are added by Claude Code itself on start."""
+    homes = [os.path.expanduser("~/.claude")] + ([os.environ["CLAUDE_CONFIG_DIR"]]
+                                                if os.environ.get("CLAUDE_CONFIG_DIR") else [])
+    return [os.path.join(os.path.abspath(h), "plugins") + os.sep for h in homes]
+
+
+def clean_path(path: str) -> str:
+    """PATH without the old session's plugin bin dirs (a stale version would shadow the updated one) and repeats."""
+    seen, out = set(), []
+    for d in path.split(os.pathsep):
+        if not d or d in seen or any(os.path.abspath(d).startswith(p) for p in plugin_dirs()):
+            continue
+        seen.add(d)
+        out.append(d)
+    return os.pathsep.join(out)
 
 
 def script(env: Dict[str, str], shell: str, command: str) -> str:
