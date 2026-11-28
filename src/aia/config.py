@@ -61,6 +61,7 @@ DEFAULTS = {
     },
     "session_config": {
         "compact_tool": "",
+        "pin_handled_by": "",
     },
     "context": {
         "tiers": [],

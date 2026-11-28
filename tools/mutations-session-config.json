@@ -1,12 +1,68 @@
 [
- {"file": "src/aia/session_config.py", "old": "COMMAND = re.compile(r\"^\\s*/(?:ai-most-agents:)?session-config(?:\\s+(.*))?\\s*$\", re.S)", "new": "COMMAND = re.compile(r\".*/(?:ai-most-agents:)?session-config(?:\\s+(.*))?\\s*$\", re.S)", "why": "command matched inside any prompt"},
- {"file": "src/aia/session_config.py", "old": "        if rest[0] == \"cli\" and os.environ.get(\"CLAUDE_CODE_SESSION_ATTENDED\") == \"0\":", "new": "        if False:", "why": "background session set to cli"},
- {"file": "src/aia/session_config.py", "old": "        rc, out = _call([bridge, \"inbox\", \"mode\", name, rest[0]])", "new": "        rc, out = 0, rest[0]", "why": "mode not passed to the bridge"},
- {"file": "src/aia/session_config.py", "old": "        if rest == [\"off\"]:", "new": "        if False:", "why": "pin off pins a folder named off"},
- {"file": "src/aia/session_config.py", "old": "            target, why = home.default_home(sid, data.get(\"cwd\") or os.getcwd())", "new": "            target, why = home.default_home(sid, os.getcwd())", "why": "pin ignores the session's cwd"},
- {"file": "src/aia/session_config.py", "old": "        argv = [\"unset\", name] if rest[0] == \"default\" else [\"set\", name, rest[0]]", "new": "        argv = [\"set\", name, rest[0]]", "why": "compact default sets a mark"},
- {"file": "src/aia/session_config.py", "old": "        rc, out = _call(tool + argv) if tool else _aia(idle.main, argv)", "new": "        rc, out = _aia(idle.main, argv)", "why": "configured compact tool ignored"},
- {"file": "src/aia/session_config.py", "old": "    if tool:\n        rc, out = _call(tool + [\"ls\"])", "new": "    if False:\n        rc, out = _call(tool + [\"ls\"])", "why": "show ignores the configured tool"},
- {"file": "src/aia/session_config.py", "old": "        if not name:\n            return say(need_name)\n        bridge = deliver.aimost()", "new": "        bridge = deliver.aimost()", "why": "mode for an unnamed session"},
- {"file": "src/aia/hooks.py", "old": "    if text:\n        _emit(\"UserPromptSubmit\", text)", "new": "    if text:\n        _emit(\"SessionStart\", text)", "why": "prompt hook emits under the wrong event"}
+ {
+  "file": "src/aia/session_config.py",
+  "old": "COMMAND = re.compile(r\"^\\s*/(?:ai-most-agents:)?session-config(?:\\s+(.*))?\\s*$\", re.S)",
+  "new": "COMMAND = re.compile(r\".*/(?:ai-most-agents:)?session-config(?:\\s+(.*))?\\s*$\", re.S)",
+  "why": "command matched inside any prompt"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        if rest[0] == \"cli\" and os.environ.get(\"CLAUDE_CODE_SESSION_ATTENDED\") == \"0\":",
+  "new": "        if False:",
+  "why": "background session set to cli"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        rc, out = _call([bridge, \"inbox\", \"mode\", name, rest[0]])",
+  "new": "        rc, out = 0, rest[0]",
+  "why": "mode not passed to the bridge"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        if rest == [\"off\"]:",
+  "new": "        if False:",
+  "why": "pin off pins a folder named off"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "            target, why = home.default_home(sid, data.get(\"cwd\") or os.getcwd())",
+  "new": "            target, why = home.default_home(sid, os.getcwd())",
+  "why": "pin ignores the session's cwd"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        argv = [\"unset\", name] if rest[0] == \"default\" else [\"set\", name, rest[0]]",
+  "new": "        argv = [\"set\", name, rest[0]]",
+  "why": "compact default sets a mark"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        rc, out = _call(tool + argv) if tool else _aia(idle.main, argv)",
+  "new": "        rc, out = _aia(idle.main, argv)",
+  "why": "configured compact tool ignored"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "    if tool:\n        rc, out = _call(tool + [\"ls\"])",
+  "new": "    if False:\n        rc, out = _call(tool + [\"ls\"])",
+  "why": "show ignores the configured tool"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        if not name:\n            return say(need_name)\n        bridge = deliver.aimost()",
+  "new": "        bridge = deliver.aimost()",
+  "why": "mode for an unnamed session"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "    if text:\n        _emit(\"UserPromptSubmit\", text)",
+  "new": "    if text:\n        _emit(\"SessionStart\", text)",
+  "why": "prompt hook emits under the wrong event"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        if other:\n            return say(\"in this project",
+  "new": "        if False:\n            return say(\"in this project",
+  "why": "plugin pins where the project pins its own way"
+ }
 ]

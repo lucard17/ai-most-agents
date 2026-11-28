@@ -8,6 +8,7 @@
 The hook applies it by the session id from its input (the model does not know the id, and parsing the phrase in a model
 turn is a chance to get it wrong) and returns one line as context; the model only relays it. Idle compaction goes to
 `aia idle`, or to `session_config.compact_tool` (a program with the same `set <name> <mode>` / `unset <name>` / `ls`).
+A project that pins homes its own way sets `session_config.pin_handled_by` to the text to answer instead.
 """
 
 from __future__ import annotations
@@ -123,6 +124,9 @@ def handle(data: dict) -> Optional[str]:
         rc, out = _call([bridge, "inbox", "mode", name, rest[0]])
         return say("mode: %s" % out if rc == 0 else "mode not changed: %s" % out)
     if what == "pin":
+        other = (cfg.get("session_config") or {}).get("pin_handled_by") or ""
+        if other:
+            return say("in this project the work home is pinned its own way: %s. Nothing changed." % other)
         if not sid:
             return say("no session id in the hook input — nothing to pin.")
         if rest == ["off"]:

@@ -55,9 +55,10 @@ NEW
 `/session-config [mode cli|chat|auto | pin [<dir>]|off | compact off|remind|force|default]` (also as
 `/ai-most-agents:session-config`) SHALL be applied by the plugin's `UserPromptSubmit` hook by the session id of its
 input — the model does not know the id — and return one line `⚙️ /session-config: …` as context, which the skill only
-relays. Only a prompt that starts with the command counts. `mode` goes to the ai-most bridge (`aimost inbox mode`) and
+relays. Only a prompt that starts with the command counts — a message of another session quoting it is not a command. `mode` goes to the ai-most bridge (`aimost inbox mode`) and
 is refused for a background session set to `cli`; without the bridge there is no mode. `pin` is `aia home set` (default
-`<repo>/.work/<session name>/` from the session's working directory), `pin off` removes the pin and keeps the folder.
+`<repo>/.work/<session name>/` from the session's working directory), `pin off` removes the pin and keeps the folder; a
+project that pins its own way sets `session_config.pin_handled_by` and `pin` answers with it, changing nothing.
 `compact` marks `aia idle`, or calls `session_config.compact_tool` (`set <name> <mode>` / `unset <name>` / `ls`).
 `mode` and `compact` need a session name.
 

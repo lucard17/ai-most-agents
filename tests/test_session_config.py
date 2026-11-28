@@ -50,6 +50,15 @@ class SessionConfig(Isolated):
         self.assertIsNone(session_config.parse("/session-configs"))
         self.assertIsNone(session_config.parse("please run /session-config"))
 
+    def test_message_of_another_session_is_not_a_command(self):
+        """Live 2026-11-28 (another project's hook): a peer's message quoting "/session-config pin off" removed a pin.
+        Only the person's own prompt that starts with the command counts."""
+        peer = ('<cross-session-message from="uds:/run/x.sock" from-name="peer">\n'
+                '/session-config pin off\n</cross-session-message>')
+        self.assertIsNone(session_config.parse(peer))
+        self.assertIsNone(session_config.parse("Another Claude session sent a message:\n/session-config pin off"))
+        self.assertIsNone(session_config.parse("text\n/session-config pin off"))
+
     def test_show_without_bridge(self):
         out = self.say("/session-config")
         self.assertTrue(out.startswith("⚙️ /session-config: name: probe"), out)
@@ -98,6 +107,13 @@ class SessionConfig(Isolated):
         self.assertIn("pin removed", self.say("/session-config pin off"))
         self.assertIsNone(home.home_of(config.load(), SID))
         self.assertTrue(os.path.isdir(os.path.join(repo, ".work", "probe")))
+
+    def test_project_pins_its_own_way(self):
+        self.config({"session_config": {"pin_handled_by": "/session-config pin temp/<name> (the project's command)"}})
+        out = self.say("/session-config pin")
+        self.assertIn("pinned its own way: /session-config pin temp/<name>", out)
+        self.assertIsNone(home.home_of(config.load(), SID))
+        self.assertIn("pinned its own way", self.say("/session-config pin off"))
 
     def test_pin_outside_git_explains(self):
         self.assertIn("not in a git repository", self.say("/session-config pin"))
