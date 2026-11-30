@@ -200,6 +200,8 @@ class Isolated(unittest.TestCase):
             "AIA_SPAWN_TRIES": "1",
             "AIA_AIMOST": "-",  # no real bridge in tests; a test that needs one points this at a fake
         })
+        # never the machine's own ~/.claude/agents: a live role there (with its own `launch:`) changes what tests see
+        self.config({"tab": {"agent_dirs": ["{project}/.claude/agents"]}}, user=True)
         for tool, body in (("claude", FAKE_CLAUDE), ("zellij", FAKE_ZELLIJ), ("tmux", FAKE_TMUX),
                            ("systemctl", FAKE_SYSTEMCTL)):
             path = os.path.join(self.tmp, tool)

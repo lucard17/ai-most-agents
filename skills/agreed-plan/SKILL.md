@@ -15,6 +15,29 @@ description: Work by an agreed plan — draft a plan of an important, easily che
 3. Ask the person to agree: show the plan (`aia plan show <name>`) and say "type `/agree <name>`", or
    `aia plan ask <name>` (the chat button, with the bridge). Do not agree for the person — there is no such command.
 
+## Blocks, conditions, loops, recovery (the second format)
+For work that does not fit a table row write the plan as blocks: a `## Proposal` (**Why.** **What changes.** **What
+does not change.** **Risks.** **Rollback.**) and a fenced ```` ```plan ```` block:
+```
+step <id> [confirm]
+  who:  <actor>          after: <ids>          within: 30m
+  require  <check before acting — not met: aia plan stop <plan> <id> --why "require: …">
+  do       <hosts, files, commands>
+  ensure   <checkable result: a number, a `command`, a link, a state>
+  else     fix <N> (rounds of fixing THIS step) | rollback (<how>) | stop | run <recovery id>
+if <id>: <checkable condition>   (who/after; then <body>; otherwise <body>)
+for <var> in <items> [confirm]:  <body>   → steps <id>[<item>]; after: <id> waits for every iteration
+recovery <id>                     runs only from `else run <id>`; the plan stops after it
+noreturn <step id>                past it no `else rollback` — the way back is a recovery
+```
+A reusable plan: a **concept** with `${NAME}` and the **values** of one case (`NAME=value`, `#` comments) —
+`aia plan new <case> --concept <file> --values <file>` (read in place: the agreement is of the two files; an edit of
+the concept withdraws every case built on it). Hosts and addresses go into the values, never into the concept.
+`aia plan show <name>` prints the expanded plan before the agreement — show it to the person in full.
+
+A condition: its actor checks it and answers once — `aia plan decide <plan> <if> yes|no --proof "<…>"`; a person's
+condition — the person types `/agree <plan> <if> yes|no`. The branch not taken is skipped.
+
 ## Doing a step (the actor)
 - When the tool says "plan <name>, step N is yours": `aia plan start <name> <N>`. It refuses outside the agreed plan,
   before the steps it waits for, or if the step is not yours — then do nothing and say so.

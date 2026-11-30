@@ -220,5 +220,17 @@
   "old": "    bridge = aimost() if use_bridge else \"\"",
   "new": "    bridge = aimost()",
   "why": "deliver ignores use_bridge"
- }
+ },
+ {"file": "src/aia/plan_source.py", "old": "    problems += [\"value %s is not used by the concept\" % n for n in sorted(set(values) - used)]", "new": "", "why": "an unused value is accepted"},
+ {"file": "src/aia/plan_source.py", "old": "    problems = [\"unexpanded ${%s} — no such value\" % n for n in sorted(used - set(values))]", "new": "    problems = []", "why": "an unexpanded placeholder is accepted (values side)"},
+ {"file": "src/aia/plan_blocks.py", "old": "                out.append(\"step %s: unexpanded ${%s}\" % (s[\"num\"], m.group(1)))", "new": "                pass", "why": "an unexpanded placeholder is accepted (check side)"},
+ {"file": "src/aia/plan_store.py", "old": "    return plan_source.digest(src, plan_source.files(src)) if src else plan_format.sha(text)", "new": "    return plan_format.sha(text)", "why": "an edit of the concept keeps the agreement when it expands the same"},
+ {"file": "src/aia/plan_source.py", "old": "    return plan_format.sha(\"concept\\t%s\\t%s\\nvalues\\t%s\\t%s\\n\" % (src[\"concept\"], shas[\"concept\"] or \"-\",", "new": "    return plan_format.sha(\"concept\\t%s\\t%s\\nvalues\\t%s\\t%s\\n\" % (src[\"concept\"], \"-\",", "why": "the concept's content is not in the digest"},
+ {"file": "src/aia/plan.py", "old": "    if st[\"marks\"][s[\"num\"]] != \"wait\":\n        return False, \"%s was decided %s\"", "new": "    if False:\n        return False, \"%s was decided %s\"", "why": "a second decide is accepted"},
+ {"file": "src/aia/plan_store.py", "old": "DONE = (\"done\", \"skip\")", "new": "DONE = (\"done\",)", "why": "a skipped step does not count as done"},
+ {"file": "src/aia/plan_store.py", "old": "    marks = {n: \"off\" if s.get(\"kind\") == \"recovery\" else \"wait\" for n, s in steps.items()}", "new": "    marks = {n: \"wait\" for n, s in steps.items()}", "why": "a recovery is ready without a failure"},
+ {"file": "src/aia/plan.py", "old": "        err = _actor_check(cfg, s)\n        if err:\n            return False, err.replace(\"step \", \"condition \", 1)", "new": "        err = None", "why": "anyone answers a condition"},
+ {"file": "src/aia/plan.py", "old": "    if s.get(\"kind\") == \"if\":\n        return _fail(\"%s is a condition", "new": "    if False:\n        return _fail(\"%s is a condition", "why": "a condition can be started as a step"},
+ {"file": "src/aia/plan.py", "old": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or group_go(plan, name, s, sha)):", "new": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or True):", "why": "a confirm step starts without the go"},
+ {"file": "src/aia/plan_blocks.py", "old": "            if x != nr and steps[x][\"if_not\"][\"kind\"] == \"rollback\":", "new": "            if False:", "why": "rollback after noreturn accepted"}
 ]

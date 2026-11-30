@@ -74,7 +74,8 @@ NEW
 `aia plan new <name> --concept <path> --values <path>` SHALL record the two paths (not copies). The plan is the concept
 with `${NAME}` replaced by the values (`NAME=value` lines, `#` comments); `$${…}` is a literal. `check` SHALL refuse an
 unexpanded `${…}`, a value the concept does not use, a malformed values line and a missing file. `show` SHALL print the
-expanded plan — the real names and addresses — and after it each source path with its sha256.
+expanded plan — the real names and addresses — while the plan is not agreed (and always with `--full`), then each
+source path with its sha256; a running plan shows the marks.
 
 #### Scenario: a typo in the values
 - **WHEN** the values say `NEW_IPP=10.0.0.5` and the concept uses `${NEW_IP}`

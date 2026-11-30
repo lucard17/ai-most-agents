@@ -142,3 +142,17 @@ file, any edit withdraws it); the person agrees in the terminal (a command appli
 bridge's owner button; the tool refuses a step outside the agreed plan, of another actor, before its predecessors, or
 without a checkable "done when", and marks done only with a proof; the tool wakes the next actor itself. Not in v1:
 conditions on metrics, ai-plan integration, several machines. Spec: `openspec/specs/plan`.
+
+## D14. Plan blocks: an agreed plan as pseudocode, a concept plus the values of a case — 2026-11-30
+
+The first customer of agreed plans (host work: an application and a database moved between hosts) could not fit a step
+into a table row — preconditions, actions on several hosts, the result and the way back ran together — and plans are now
+reviewed in a merge request before the agreement. Decided with the maintainer (30.11) and reviewed by that customer: a
+plan may be a fenced ```plan block of step blocks (who, after, within, confirm, require, do, ensure, else) with `if`
+(a checkable condition answered once by its actor with a proof, or by the person), `for` (unrolled before the agreement,
+one step per item), `recovery` steps reached by `else run` and a `noreturn` marker, under a required proposal header.
+A reusable concept with `${NAME}` plus the values of one case are read in place, not copied: the agreement is the digest
+of both files with their paths, so what the merge request reviewed is literally what is agreed, and an edit of a concept
+withdraws every case built on it; `check` refuses an unexpanded placeholder and an unused value; `show` prints the
+expanded plan the person agrees to. `fix <N>` keeps its D13 meaning (rounds of the same step), a failed `require` stops
+the step. Table plans are unchanged. Change: `openspec/changes/plan-blocks`.

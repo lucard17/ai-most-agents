@@ -1,8 +1,10 @@
 """Agreed plans (plan spec): one agreement by the person, then the steps run without questions.
 
   aia plan new <name> [--from <file>]        a new plan (a template, or the file's content)
+  aia plan new <name> --concept <f> --values <f>   a plan of a concept and the values of one case — read in place
+  aia plan decide <name> <if> yes|no --proof "<…>"   answer a condition (its actor; a person's: /agree <name> <if> yes|no)
   aia plan check <name>                      what keeps the plan from being agreed (code 1) — or nothing (code 0)
-  aia plan show <name> | ls                  the table with the marks and the agreement / all plans
+  aia plan show <name> [--full] | ls                  the table with the marks and the agreement / all plans
   aia plan start <name> <n>                  start step n — only inside the agreed plan, only its actor, only after
                                              the steps it waits for
   aia plan done <name> <n> --proof "<…>"     the step is done — a proof is required (a link, a number, an output)
@@ -98,17 +100,22 @@ def load(name: str):
         raise ValueError("bad plan name %r — [a-z0-9][a-z0-9-]*" % name)
     text, plan, errors = plan_store.read(name)
     if text is None:
-        raise ValueError("no plan %r (aia plan new %s)" % (name, name))
+        raise ValueError("no plan %r (aia plan new %s)%s" % (name, name, (": " + "; ".join(errors)) if errors else ""))
     if errors:
         raise ValueError("plan %r does not parse: %s" % (name, "; ".join(errors)))
-    sha = plan_format.sha(text)
-    return text, plan, sha, plan_store.fold(plan, plan_store.journal(name), sha)
+    sha = plan_store.digest(name, text)
+    st = plan_store.fold(plan, plan_store.journal(name), sha)
+    src = plan_store.source(name)
+    if src and st["agreed"] and not st["current"]:
+        from . import plan_source
+        st["changed_files"] = plan_source.changed(src, st["agreed"])
+    return text, plan, sha, st
 
 
 def problems(cfg: dict, name: str) -> List[str]:
     text, plan, errors = plan_store.read(name)
     if text is None:
-        return ["no plan %r" % name]
+        return errors or ["no plan %r" % name]
     if errors:
         return errors
     words = (cfg.get("plan") or {}).get("check_words") or []
@@ -116,11 +123,12 @@ def problems(cfg: dict, name: str) -> List[str]:
 
 
 def _step(plan: dict, n: str) -> Optional[dict]:
-    try:
-        num = int(n)
-    except ValueError:
-        return None
-    return next((s for s in plan["steps"] if s["num"] == num), None)
+    """A step by its number (table) or id (`preflight`, `gateway[gw-2]`)."""
+    return next((s for s in plan["steps"] if str(s["num"]) == str(n).strip()), None)
+
+
+def _waits_for(st: dict, s: dict) -> List:
+    return [a for a in s["after"] if st["marks"].get(a) not in plan_store.DONE]
 
 
 def _agreement_line(st: dict) -> str:
@@ -128,31 +136,43 @@ def _agreement_line(st: dict) -> str:
     if not a:
         return "not agreed (draft) — the person agrees with /agree <name> or aia plan ask <name>"
     if not st["current"]:
-        return "not agreed: changed after the agreement of %s — the person agrees again" % a.get("t")
+        what = st.get("changed_files") or []
+        return "not agreed: %s after the agreement of %s — the person agrees again" % (
+            ", ".join(what) if what else "changed", a.get("t"))
     return "agreed by %s · %s · %s · @%s" % (a.get("by"), a.get("via"), a.get("t"), (a.get("sha") or "")[:8])
 
 
-def show(name: str) -> int:
+def show(name: str, full: bool = False) -> int:
     try:
         text, plan, sha, st = load(name)
     except ValueError as e:
         return _fail(str(e))
+    src = plan_store.source(name)
+    if full or (plan.get("format") == "blocks" and st["status"] in ("draft", "changed")):
+        # what the person agrees to: the plan as it will run — with the real names and addresses
+        print(text.rstrip("\n"))
+        print("-" * 40)
+    if src:
+        from . import plan_source
+        shas = plan_source.files(src)
+        for k in ("concept", "values"):
+            print("%-8s %s  sha256 %s" % (k, src[k], shas[k] or "MISSING"))
     print("plan %s — %s" % (name, plan["title"]))
     print("Goal: " + plan["goal"])
     print(_agreement_line(st))
     for s in plan["steps"]:
         n = s["num"]
         extra = st["why"].get(n) or ""
-        print(" %s %2d  %-14s %s%s" % (plan_store.MARKS[st["marks"][n]], n, s["who"], s["what"],
+        print((" %s %2d  %-14s %s%s" if isinstance(n, int) else " %s %-16s %-14s %s%s") % (
+            plan_store.MARKS[st["marks"][n]], n, s["who"], s["what"],
                                         ("  — " + extra) if extra else ""))
     print(_summary(plan, st))
     return 0
 
 
 def ready(plan: dict, st: dict) -> List[dict]:
-    """Steps that may start now: waiting, with every step of After done."""
-    return [s for s in plan["steps"] if st["marks"][s["num"]] == "wait"
-            and all(st["marks"].get(a) == "done" for a in s["after"])]
+    """Steps (and conditions) that may start now: waiting, with every step of After done or skipped."""
+    return [s for s in plan["steps"] if st["marks"][s["num"]] == "wait" and not _waits_for(st, s)]
 
 
 def _summary(plan: dict, st: dict) -> str:
@@ -161,12 +181,14 @@ def _summary(plan: dict, st: dict) -> str:
     if st["status"] == "done":
         return "status: done"
     stopped = [s for s in plan["steps"] if st["marks"][s["num"]] == "stop"]
+    recovering = [s for s in plan["steps"] if s.get("kind") == "recovery" and st["marks"][s["num"]] in ("wait", "run")]
     if stopped:
         s = stopped[0]
-        return "stopped at step %d (%s): %s" % (s["num"], s["who"], st["why"][s["num"]])
+        return "stopped at step %s (%s): %s%s" % (s["num"], s["who"], st["why"][s["num"]], "".join(
+            " · recovering: %s (%s)" % (r["num"], r["who"]) for r in recovering))
     running = [s for s in plan["steps"] if st["marks"][s["num"]] in ("run", "rollback")]
-    parts = ["running: step %d (%s)" % (s["num"], s["who"]) for s in running]
-    parts += ["waits for: step %d (%s)" % (s["num"], s["who"]) for s in ready(plan, st)]
+    parts = ["running: step %s (%s)" % (s["num"], s["who"]) for s in running]
+    parts += ["waits for: step %s (%s)" % (s["num"], s["who"]) for s in ready(plan, st)]
     return " · ".join(parts) or "status: " + st["status"]
 
 
@@ -182,13 +204,13 @@ def ls() -> int:
 
 def _actor_check(cfg: dict, s: dict) -> Optional[str]:
     if s["who"] in people(cfg):
-        return "step %d is %s's (a person's step — the person gives the ok: /agree <plan> %d)" % (
+        return "step %s is %s's (a person's step — the person gives the ok: /agree <plan> %s)" % (
             s["num"], s["who"], s["num"])
     name, role, _ = caller()
     if not name:
         return "call it from a named Claude Code session"
     if s["who"] not in (name, role):
-        return "step %d is %s's" % (s["num"], s["who"])
+        return "step %s is %s's" % (s["num"], s["who"])
     return None
 
 
@@ -204,8 +226,12 @@ def _guard(cfg: dict, name: str, n: str, allowed: Tuple[str, ...]):
     if err:
         raise ValueError(err)
     mark = st["marks"][s["num"]]
+    if mark == "off":
+        raise ValueError("%s is a recovery — it runs only when a step fails into it (else run %s)" % (s["num"], s["num"]))
+    if mark == "skip":
+        raise ValueError("step %s is skipped — its branch was not taken" % s["num"])
     if mark not in allowed:
-        raise ValueError("step %d is %s (%s)" % (s["num"], mark, plan_store.MARKS[mark]))
+        raise ValueError("step %s is %s (%s)" % (s["num"], mark, plan_store.MARKS[mark]))
     return plan, sha, st, s
 
 
@@ -213,7 +239,7 @@ def _record(name: str, ev: str, s: dict, sha: str, **kw) -> dict:
     who, _, sid = caller()
     rec = plan_store.append(name, dict({"ev": ev, "step": s["num"], "by": who, "sid": sid, "sha": sha, "via": "cli"},
                                        **kw))
-    _log("%s %s step %d by %s%s" % (name, ev, s["num"], who,
+    _log("%s %s step %s by %s%s" % (name, ev, s["num"], who,
                                    (": " + (kw.get("proof") or kw.get("why") or "")) if kw else ""))
     return rec
 
@@ -234,18 +260,35 @@ def start(cfg: dict, name: str, n: str) -> int:
         plan, sha, st, s = _guard(cfg, name, n, ("wait",))
     except ValueError as e:
         return _fail(str(e))
-    missing = [a for a in s["after"] if st["marks"].get(a) != "done"]
+    if s.get("kind") == "if":
+        return _fail("%s is a condition, not a step — decide it: aia plan decide %s %s yes|no --proof \"…\""
+                     % (s["num"], name, s["num"]))
+    missing = _waits_for(st, s)
     if missing:
-        return _fail("step %d waits for step %s — not done yet" % (s["num"], ", ".join(str(a) for a in missing)))
-    if s.get("confirm") == "yes" and not go_given(name, s["num"], sha):
+        return _fail("step %s waits for step %s — not done yet" % (s["num"], ", ".join(str(a) for a in missing)))
+    if s.get("confirm") == "yes" and not (go_given(name, s["num"], sha) or group_go(plan, name, s, sha)):
         if not ask_go(cfg, name, plan, s, sha):
-            return _fail("step %d needs the person's go at its start — the person: /agree %s %d (or the chat button)"
+            return _fail("step %s needs the person's go at its start — the person: /agree %s %s (or the chat button)"
                          % (s["num"], name, s["num"]))
     _set_mode(cfg, plan, s)
     _record(name, "start", s, sha)
-    print("aia plan: step %d «%s» started. Do exactly this step, without asking; done when: %s. Then: aia plan done "
-          "%s %d --proof \"…\"" % (s["num"], s["what"], s["done"], name, s["num"]))
+    if s.get("require"):
+        print("aia plan: first check (require): %s — not met: aia plan stop %s %s --why \"require: …\" (nothing is "
+              "done, nothing to undo)." % (s["require"].replace("\n", "; "), name, s["num"]))
+    if s.get("do"):
+        print("do:\n  " + s["do"].replace("\n", "\n  "))
+    print("aia plan: step %s «%s» started. Do exactly this step, without asking; done when: %s. Then: aia plan done "
+          "%s %s --proof \"…\"" % (s["num"], s["what"], s["done"], name, s["num"]))
     return 0
+
+
+def group_go(plan: dict, name: str, s: dict, sha: str) -> bool:
+    """`for … confirm:` — one go for the whole loop: a go given to any of its iterations in this agreement."""
+    if not s.get("group"):
+        return False
+    members = {x["num"] for x in plan["steps"] if x.get("group") == s["group"]}
+    return any(r.get("ev") == "go" and r.get("step") in members and r.get("sha") == sha
+               for r in plan_store.journal(name))
 
 
 def go_given(name: str, n: int, sha: str) -> bool:
@@ -269,12 +312,13 @@ def ask_go(cfg: dict, name: str, plan: dict, s: dict, sha: str) -> bool:
     bridge = chat_bridge(cfg)
     if not bridge:
         return False
-    spec = {"do": "step %d of plan %s: %s" % (s["num"], name, s["what"]),
+    spec = {"do": "step %s of plan %s: %s" % (s["num"], name, s["what"]),
             "why": "the plan is agreed (@%s); this step is marked Confirm — it needs your go now" % sha[:8],
             "steps": [s["what"], "done when: " + s["done"]],
             "keeps": "the other steps of the plan",
             "rollback": {"fix": "fixed again by its actor, at most %d rounds" % s["if_not"]["n"],
-                         "rollback": "the actor rolls this step back", "stop": "the plan stops"}[s["if_not"]["kind"]]}
+                         "rollback": "the actor rolls this step back", "stop": "the plan stops",
+                         "run": "recovery %s takes over" % s["if_not"].get("run")}.get(s["if_not"]["kind"], "stop")}
     try:
         p = subprocess.run([bridge, "confirm", "--spec", "-"], input=json.dumps(spec, ensure_ascii=False),
                            capture_output=True, text=True,
@@ -309,7 +353,7 @@ def done(cfg: dict, name: str, n: str, proof: str) -> int:
     except ValueError as e:
         return _fail(str(e))
     _record(name, "done", s, sha, proof=proof.strip())
-    print("aia plan: step %d done." % s["num"])
+    print("aia plan: step %s done." % s["num"])
     _after_mark(cfg, name)
     return 0
 
@@ -323,20 +367,23 @@ def fail(cfg: dict, name: str, n: str, why: str, rolled_back: bool) -> int:
         return _fail(str(e))
     if rolled_back:
         _record(name, "rolled-back", s, sha, why=why.strip())
-        print("aia plan: step %d rolled back — the plan stops here, the person is told." % s["num"])
+        print("aia plan: step %s rolled back — the plan stops here, the person is told." % s["num"])
     else:
         _record(name, "fail", s, sha, why=why.strip())
         kind, limit = s["if_not"]["kind"], s["if_not"]["n"]
         st2 = load(name)[3]
         mark = st2["marks"][s["num"]]
         if mark == "wait":
-            print("aia plan: step %d failed (round %d of %d) — fix it and start it again." % (
+            print("aia plan: step %s failed (round %d of %d) — fix it and start it again." % (
                 s["num"], st2["rounds"][s["num"]], limit))
+        elif kind == "run":
+            print("aia plan: step %s failed — recovery %s is handed to its actor; the plan stops after it." % (
+                s["num"], s["if_not"]["run"]))
         elif mark == "rollback":
-            print("aia plan: step %d failed — roll it back now, then: aia plan fail %s %d --why \"…\" --rolled-back"
+            print("aia plan: step %s failed — roll it back now, then: aia plan fail %s %s --why \"…\" --rolled-back"
                   % (s["num"], name, s["num"]))
         else:
-            print("aia plan: step %d stopped (%s) — the person is told." % (s["num"], kind))
+            print("aia plan: step %s stopped (%s) — the person is told." % (s["num"], kind))
     _after_mark(cfg, name)
     return 0
 
@@ -349,16 +396,63 @@ def stop(cfg: dict, name: str, n: str, why: str) -> int:
     except ValueError as e:
         return _fail(str(e))
     _record(name, "stop", s, sha, why=why.strip())
-    print("aia plan: plan %s stopped at step %d — the person is told." % (name, s["num"]))
+    print("aia plan: plan %s stopped at step %s — the person is told." % (name, s["num"]))
     _after_mark(cfg, name)
     return 0
 
 
-def new(name: str, src: str) -> int:
+def decide(cfg: dict, name: str, ifid: str, value: str, proof: str, via: str = "cli", by: str = "") -> Tuple[bool, str]:
+    """The answer to a condition (`if <id>`): by its actor (`aia plan decide`) or, for a person's `if`, by the person
+    (`/agree <plan> <id> yes|no`). Once per agreement."""
+    if value not in ("yes", "no"):
+        return False, "the answer is yes or no"
+    try:
+        text, plan, sha, st = load(name)
+    except ValueError as e:
+        return False, str(e)
+    if not st["current"]:
+        return False, _agreement_line(st)
+    s = _step(plan, ifid)
+    if not s or s.get("kind") != "if":
+        return False, "no condition %s in plan %s" % (ifid, name)
+    if via == "cli":
+        if not proof.strip():
+            return False, 'a proof is required: --proof "<the output the answer rests on>"'
+        err = _actor_check(cfg, s)
+        if err:
+            return False, err.replace("step ", "condition ", 1)
+    elif s["who"] not in people(cfg):
+        return False, "%s is decided by %s, not by the person" % (ifid, s["who"])
+    if st["marks"][s["num"]] != "wait":
+        return False, "%s was decided %s" % (ifid, (st["why"].get(s["num"]) or st["marks"][s["num"]]).split(":")[0])
+    missing = _waits_for(st, s)
+    if missing:
+        return False, "%s waits for step %s" % (ifid, ", ".join(str(a) for a in missing))
+    who, _, sid = caller() if via == "cli" else (by, "", "")
+    plan_store.append(name, {"ev": "decide", "step": s["num"], "value": value, "by": who, "sid": sid, "sha": sha,
+                             "via": via, "proof": proof.strip() or "%s: %s from %s" % (via, value, by)})
+    _log("%s decide %s=%s by %s" % (name, ifid, value, who))
+    _after_mark(cfg, name)
+    return True, "%s decided %s — the branch %s runs, the other is skipped" % (ifid, value,
+                                                                               "then" if value == "yes" else "otherwise")
+
+
+def new(name: str, src: str, concept: str = "", values: str = "") -> int:
     if not plan_store.valid(name):
         return _fail("bad plan name %r — [a-z0-9][a-z0-9-]*" % name, 2)
-    if plan_store.read(name)[0] is not None:
+    if plan_store.read(name)[0] is not None or plan_store.source(name):
         return _fail("plan %r exists" % name)
+    if concept or values:
+        if not (concept and values):
+            return _fail("a pair needs both: --concept <file> --values <file>", 2)
+        for f in (concept, values):
+            if not os.path.isfile(f):
+                return _fail("no file %s" % f, 2)
+        from . import plan_source
+        plan_source.write_source(plan_store.path(name), concept, values)
+        print("aia plan: %s = %s + %s (read in place, not copied) — then: aia plan check %s; aia plan show %s"
+              % (name, os.path.abspath(concept), os.path.abspath(values), name, name))
+        return 0
     text = TEMPLATE
     if src:
         try:
@@ -386,8 +480,10 @@ def main(argv: list) -> int:
         return ls()
     if cmd == "new" and rest:
         src, rest = _opt(rest, "--from")
+        concept, rest = _opt(rest, "--concept")
+        values, rest = _opt(rest, "--values")
         if len(rest) == 1:
-            return new(rest[0], src)
+            return new(rest[0], src, concept, values)
     if cmd == "check" and len(rest) == 1:
         out = problems(cfg, rest[0])
         for p in out:
@@ -396,8 +492,14 @@ def main(argv: list) -> int:
             print("aia plan: %s can be agreed — the person: /agree %s (or aia plan ask %s)"
                   % (rest[0], rest[0], rest[0]))
         return 1 if out else 0
-    if cmd == "show" and len(rest) == 1:
-        return show(rest[0])
+    if cmd == "show" and len([a for a in rest if a != "--full"]) == 1:
+        return show([a for a in rest if a != "--full"][0], "--full" in rest)
+    if cmd == "decide":
+        proof, rest = _opt(rest, "--proof")
+        if len(rest) == 3:
+            ok, text = decide(cfg, rest[0], rest[1], rest[2], proof)
+            print("aia plan: " + text, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 1
     if cmd == "start" and len(rest) == 2:
         return start(cfg, rest[0], rest[1])
     if cmd == "done":
@@ -433,7 +535,8 @@ def main(argv: list) -> int:
 
 # the person ---------------------------------------------------------------------------------------------------------
 
-PROMPT = re.compile(r"^\s*/(ai-most-agents:)?agree\s+([a-z0-9][a-z0-9-]*)(?:\s+(\d+))?\s*$")
+PROMPT = re.compile(r"^\s*/(ai-most-agents:)?agree\s+([a-z0-9][a-z0-9-]*)"
+                    r"(?:\s+(\d+|[a-z][a-z0-9-]*(?:\[[^\]\s]+\])?)(?:\s+(yes|no))?)?\s*$")
 PREFIX = "⚙️ /agree: "
 RELAY = "\n(Relay this to the person in one or two lines and do nothing else.)"
 
@@ -451,7 +554,13 @@ def approve(cfg: dict, name: str, via: str, sid: str, by: str) -> Tuple[bool, st
     text, plan, sha, st = load(name)
     if st["current"]:
         return True, "%s is already agreed (@%s)" % (name, sha[:8])
-    plan_store.append(name, {"ev": "approve", "by": by, "via": via, "sid": sid, "sha": sha})
+    rec = {"ev": "approve", "by": by, "via": via, "sid": sid, "sha": sha}
+    src = plan_store.source(name)
+    if src:  # which files were read: `show` names the one that changes later
+        from . import plan_source
+        shas = plan_source.files(src)
+        rec["files"] = {k: {"path": src[k], "sha": shas[k]} for k in ("concept", "values")}
+    plan_store.append(name, rec)
     _log("%s approve @%s by %s via %s" % (name, sha[:8], by, via))
     try:
         from . import plan_handover
@@ -478,20 +587,20 @@ def person_ok(cfg: dict, name: str, n: str, via: str, by: str) -> Tuple[bool, st
     if s["who"] not in people(cfg):
         if s.get("confirm") == "yes" and st["marks"][s["num"]] == "wait":
             plan_store.append(name, {"ev": "go", "step": s["num"], "by": by, "via": via, "sha": sha})
-            _log("%s step %d go by %s via %s" % (name, s["num"], by, via))
+            _log("%s step %s go by %s via %s" % (name, s["num"], by, via))
             _after_mark(cfg, name)
-            return True, "go for step %d of %s (%s may start it now)" % (s["num"], name, s["who"])
-        return False, "step %d is %s's, not a person's — its actor marks it" % (s["num"], s["who"])
-    missing = [a for a in s["after"] if st["marks"].get(a) != "done"]
+            return True, "go for step %s of %s (%s may start it now)" % (s["num"], name, s["who"])
+        return False, "step %s is %s's, not a person's — its actor marks it" % (s["num"], s["who"])
+    missing = _waits_for(st, s)
     if missing:
-        return False, "step %d waits for step %s" % (s["num"], ", ".join(str(a) for a in missing))
+        return False, "step %s waits for step %s" % (s["num"], ", ".join(str(a) for a in missing))
     if st["marks"][s["num"]] == "done":
-        return True, "step %d is already done" % s["num"]
+        return True, "step %s is already done" % s["num"]
     plan_store.append(name, {"ev": "done", "step": s["num"], "by": by, "via": via, "sha": sha,
                              "proof": "%s: ok from %s" % (via, by)})
-    _log("%s step %d ok by %s via %s" % (name, s["num"], by, via))
+    _log("%s step %s ok by %s via %s" % (name, s["num"], by, via))
     _after_mark(cfg, name)
-    return True, "step %d of %s done (ok from %s)" % (s["num"], name, by)
+    return True, "step %s of %s done (ok from %s)" % (s["num"], name, by)
 
 
 def handle_prompt(data: dict) -> Optional[str]:
@@ -506,7 +615,9 @@ def handle_prompt(data: dict) -> Optional[str]:
     name, n = m.group(2), m.group(3)
     by = _person(cfg)
     try:
-        if n:
+        if n and m.group(4):
+            ok, text = decide(cfg, name, n, m.group(4), "", "terminal", by)
+        elif n:
             ok, text = person_ok(cfg, name, n, "terminal", by)
         else:
             ok, text = approve(cfg, name, "terminal", data.get("session_id") or "", by)
@@ -532,7 +643,7 @@ def ask(cfg: dict, name: str) -> int:
         return 0
     spec = {"do": "agree to plan %s @%s: %s" % (name, sha[:8], plan["title"]),
             "why": plan["goal"],
-            "steps": ["%d. %s — %s; done when: %s; if not: %s" % (s["num"], s["what"], s["who"], s["done"],
+            "steps": ["%s. %s — %s; done when: %s; if not: %s" % (s["num"], s["what"], s["who"], s["done"],
                                                                s["if_not"]["kind"] + (" %d" % s["if_not"]["n"]
                                                                                       if s["if_not"]["n"] else ""))
                       for s in plan["steps"]],

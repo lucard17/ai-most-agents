@@ -17,7 +17,8 @@ from typing import List, Optional, Tuple
 from . import plan_format, state
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-MARKS = {"wait": "⏳", "run": "▶", "done": "✅", "stop": "⛔", "rollback": "↩"}
+MARKS = {"wait": "⏳", "run": "▶", "done": "✅", "stop": "⛔", "rollback": "↩", "skip": "⏭", "off": "·"}
+DONE = ("done", "skip")  # what counts as done for After and for the end of the plan
 
 
 def valid(name: str) -> bool:
@@ -30,10 +31,33 @@ def path(name: str, *parts: str) -> str:
 
 def names() -> List[str]:
     base = state.data_dir("plans")
-    return sorted(n for n in os.listdir(base) if valid(n) and os.path.isfile(os.path.join(base, n, "plan.md")))
+    return sorted(n for n in os.listdir(base) if valid(n) and (os.path.isfile(os.path.join(base, n, "plan.md")) or
+                                                                os.path.isfile(os.path.join(base, n, "source.json"))))
+
+
+def source(name: str) -> Optional[dict]:
+    from . import plan_source
+    return plan_source.read_source(path(name))
+
+
+def digest(name: str, text: str) -> str:
+    """What the agreement is of: sha256 of plan.md, or for a concept + values pair the digest of both files."""
+    from . import plan_source
+    src = source(name)
+    return plan_source.digest(src, plan_source.files(src)) if src else plan_format.sha(text)
 
 
 def read(name: str) -> Tuple[Optional[str], Optional[dict], List[str]]:
+    src = source(name)
+    if src:
+        from . import plan_source
+        text, hard, problems = plan_source.build(src)
+        if text is None:
+            return None, None, hard
+        plan, errors = plan_format.parse(text)
+        if plan is not None:
+            plan["source_problems"] = problems
+        return text, plan, errors
     try:
         with open(path(name, "plan.md"), encoding="utf-8", newline="") as f:
             text = f.read()
@@ -80,7 +104,9 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
     "rounds": {num: failed fix rounds}, "why": {num: last reason/proof}, "status": draft|changed|agreed|running|stopped|done}.
     Marks count only for the agreed content (records with its sha)."""
     steps = {s["num"]: s for s in plan["steps"]}
-    marks = {n: "wait" for n in steps}
+    # a recovery step is off until a failure sends there (`else run <id>`)
+    marks = {n: "off" if s.get("kind") == "recovery" else "wait" for n, s in steps.items()}
+    decided = {}
     rounds = {n: 0 for n in steps}
     why = {n: "" for n in steps}
     started = {n: 0.0 for n in steps}
@@ -103,9 +129,18 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
                 marks[n], why[n] = "stop", r.get("why") or ""
             elif ev == "rolled-back":
                 marks[n], why[n] = "stop", "rolled back: " + (r.get("why") or why[n])
+            elif ev == "decide":
+                marks[n], why[n] = "done", "%s: %s" % (r.get("value"), r.get("proof") or "")
+                decided[n] = r.get("value")
             elif ev == "fail":
                 kind, limit = steps[n]["if_not"]["kind"], steps[n]["if_not"]["n"]
                 why[n] = r.get("why") or ""
+                if kind == "run":
+                    target = steps[n]["if_not"]["run"]
+                    marks[n], why[n] = "stop", "failed → recovery %s: %s" % (target, why[n])
+                    if marks.get(target) == "off":
+                        marks[target] = "wait"
+                    continue
                 if kind == "fix":
                     rounds[n] += 1
                     if rounds[n] > limit:
@@ -116,17 +151,23 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
                     marks[n] = "rollback"
                 else:
                     marks[n] = "stop"
+    for s in plan["steps"]:  # the branch not taken (an outer one skipped — this one too; ifs precede their bodies)
+        b = s.get("branch")
+        if b and marks[s["num"]] == "wait":
+            ifid, side = b
+            if marks.get(ifid) == "skip" or (ifid in decided and decided[ifid] != ("yes" if side == "then" else "no")):
+                marks[s["num"]] = "skip"
     if not agreed:
         status = "draft"
     elif not current:
         status = "changed"
     elif any(m == "stop" for m in marks.values()):
         status = "stopped"
-    elif marks and all(m == "done" for m in marks.values()):
+    elif marks and all(m in DONE + ("off",) for m in marks.values()):
         status = "done"
-    elif any(m in ("run", "done", "rollback") for m in marks.values()):
+    elif any(m in ("run", "done", "rollback", "skip") for m in marks.values()):
         status = "running"
     else:
         status = "agreed"
     return {"agreed": agreed, "current": current, "marks": marks, "rounds": rounds, "why": why, "started": started,
-            "status": status}
+            "status": status, "decided": decided}

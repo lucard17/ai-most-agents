@@ -81,7 +81,7 @@ def ensure_thread(cfg: dict, name: str) -> str:
         return root
     text, p, sha, st = plan.load(name)
     head = "plan %s — %s\nGoal: %s\n%s" % (name, p["title"], p["goal"], "\n".join(
-        "%d. %s — %s" % (s["num"], s["what"], s["who"]) for s in p["steps"]))
+        "%s. %s — %s" % (s["num"], s["what"], s["who"]) for s in p["steps"]))
     try:
         out = subprocess.run([bridge, "post", "--new-thread", head], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
@@ -142,12 +142,22 @@ def notify(cfg: dict, name: str) -> list:
 
     for s in plan.ready(p, st):
         n = s["num"]
+        if s.get("kind") == "if":
+            if s["who"] in people:
+                msg = ("plan %s, condition %s is yours: %s — type /agree %s %s yes or /agree %s %s no"
+                       % (name, n, s["done"], name, n, name, n))
+                once("person", n, person(msg))
+            else:
+                msg = ("plan %s, condition %s is yours: %s. Check it and answer once — aia plan decide %s %s yes|no "
+                       "--proof \"<what the answer rests on>\"." % (name, n, s["done"], name, n))
+                once("actor", n, lambda: to_actor(cfg, s["who"], msg))
+            continue
         if s["who"] in people:
-            msg = ("plan %s, step %d «%s» is yours: %s. When it is so — type /agree %s %d"
+            msg = ("plan %s, step %s «%s» is yours: %s. When it is so — type /agree %s %s"
                    % (name, n, s["what"], s["done"], name, n))
             once("person", n, person(msg))
         else:
-            msg = ("plan %s, step %d «%s» is yours — aia plan start %s %d. Done when: %s. The plan is agreed: do it "
+            msg = ("plan %s, step %s «%s» is yours — aia plan start %s %s. Done when: %s. The plan is agreed: do it "
                    "without asking; anything not in it — aia plan stop and ask." % (name, n, s["what"], name, n,
                                                                                  s["done"]))
             if s.get("confirm") == "yes":
@@ -155,14 +165,31 @@ def notify(cfg: dict, name: str) -> list:
             once("actor", n, lambda: to_actor(cfg, s["who"], msg))
             go = [r for r in recs if r.get("ev") == "go" and r.get("step") == n and r.get("sha") == sha]
             if s.get("confirm") == "yes" and go and plan.go_given(name, n, sha):
-                key = "%d:%s" % (n, go[-1].get("ts") or go[-1].get("t"))
-                gmsg = ("plan %s, step %d «%s»: the person gave the go — aia plan start %s %d now, and do it without "
+                key = "%s:%s" % (n, go[-1].get("ts") or go[-1].get("t"))
+                gmsg = ("plan %s, step %s «%s»: the person gave the go — aia plan start %s %s now, and do it without "
                         "asking." % (name, n, s["what"], name, n))
                 once("go", key, lambda: to_actor(cfg, s["who"], gmsg))
     for s in p["steps"]:
         n = s["num"]
+        if s.get("kind") == "recovery" and st["marks"][n] == "done":  # rolled back by a recovery step
+            msg = ("plan %s: recovery %s done (%s) — the plan is rolled back and stopped. What next? Edit the plan and "
+                   "/agree %s again, or leave it stopped." % (name, n, st["why"][n], name))
+            if curator:
+                once("recovered", n, lambda: to_actor(cfg, curator, "[curator] " + msg))
+            else:
+                once("recovered", n, person(msg))
+        if st["marks"][n] == "stop" and s["if_not"].get("kind") == "run" and \
+                st["why"][n].startswith("failed → recovery"):
+            rec = s["if_not"]["run"]
+            msg = ("plan %s: step %s «%s» (%s) %s — recovery %s runs now; you are told when it is done."
+                   % (name, n, s["what"], s["who"], st["why"][n], rec))
+            if curator:
+                once("stop", n, lambda: to_actor(cfg, curator, "[curator] " + msg))
+            else:
+                once("stop", n, person(msg))
+            continue
         if st["marks"][n] == "stop":
-            msg = ("plan %s stopped at step %d «%s» (%s): %s. What next? Edit the plan and /agree %s again, or leave it "
+            msg = ("plan %s stopped at step %s «%s» (%s): %s. What next? Edit the plan and /agree %s again, or leave it "
                    "stopped." % (name, n, s["what"], s["who"], st["why"][n], name))
             if curator:  # the curator looks into it and brings the person the options
                 once("stop", n, lambda: to_actor(cfg, curator, "[curator] " + msg + " Find the cause in the journal "
@@ -172,7 +199,7 @@ def notify(cfg: dict, name: str) -> list:
                 once("stop", n, person(msg))
     if curator:  # every mark of the agreed content
         for r in recs:
-            if r.get("sha") == sha and r.get("ev") in ("start", "done", "fail", "rolled-back", "go"):
+            if r.get("sha") == sha and r.get("ev") in ("start", "done", "fail", "rolled-back", "go", "decide"):
                 key = "%s:%s:%s" % (r["ev"], r.get("step"), r.get("ts") or r.get("t"))
                 once("mark", key, lambda r=r: to_actor(cfg, curator, "[curator] plan %s: step %s %s by %s%s" % (
                     name, r.get("step"), r["ev"], r.get("by"), (": " + (r.get("proof") or r.get("why") or ""))
@@ -204,10 +231,10 @@ def watch(cfg: dict) -> list:
             limit = plan_format.seconds(s.get("within") or "") or default
             if state.now() - st["started"][n] <= limit:
                 continue
-            key = "%d:%s" % (n, st["started"][n])
+            key = "%s:%s" % (n, st["started"][n])
             if ("overdue", key) in seen:
                 continue
-            msg = ("plan %s: step %d «%s» (%s) runs longer than %s. Ask the actor what is going on; no answer — "
+            msg = ("plan %s: step %s «%s» (%s) runs longer than %s. Ask the actor what is going on; no answer — "
                    "bring it to the person." % (name, n, s["what"], s["who"], s.get("within") or "the default"))
             if p.get("curator"):
                 how = to_actor(cfg, p["curator"], "[curator] " + msg)

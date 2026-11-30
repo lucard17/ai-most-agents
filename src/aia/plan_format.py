@@ -26,7 +26,7 @@ def seconds(text: str) -> Optional[int]:
     return int(m.group(1)) * {"m": 60, "h": 3600, "d": 86400}[m.group(2)] if m else None
 IF_NOT = re.compile(r"^(fix\s+(\d+)|rollback|stop)\s*(?::\s*(.*))?$", re.I)
 CHECKABLE = re.compile(r"\d|https?://|`[^`]+`")
-UNCHECKABLE = "step %d: 'Done when' cannot be checked — give a number, a link, a command or a state"
+UNCHECKABLE = "step %s: 'Done when' cannot be checked — give a number, a link, a command or a state"
 
 
 def sha(text: str) -> str:
@@ -71,6 +71,15 @@ def parse(text: str) -> Tuple[Optional[dict], List[str]]:
         errors.append("no title: the first heading must be '# Plan: <title>'")
     if not goal:
         errors.append("no Goal: line")
+    from . import plan_blocks
+    if plan_blocks.has_block(text or ""):
+        body, berr = plan_blocks.parse_steps(text)
+        errors += berr
+        if errors:
+            return None, errors
+        return {"title": title, "goal": goal, "curator": curator, "modes": modes, "format": "blocks",
+                "steps": body["steps"], "noreturn": body["noreturn"],
+                "proposal": plan_blocks.proposal_problems(text)}, []
     head = None
     for i, l in enumerate(lines):
         cells = _cells(l) if l.strip().startswith("|") else []
@@ -112,7 +121,8 @@ def parse(text: str) -> Tuple[Optional[dict], List[str]]:
         if not bad:
             opt = dict(zip(extra, c[len(COLUMNS):]))
             steps.append({"num": num, "what": c[1], "who": c[2], "after": after, "done": c[4], "if_not": if_not,
-                          "within": opt.get("Within", ""), "confirm": opt.get("Confirm", "").lower()})
+                          "within": opt.get("Within", ""), "confirm": opt.get("Confirm", "").lower(),
+                          "kind": "step", "branch": None, "group": ""})
     if not steps and head is not None:
         errors.append("the step table has no steps")
     if errors:
@@ -155,24 +165,30 @@ def check(plan: dict, known: Iterable[str], people: Iterable[str], words: Iterab
     out: List[str] = []
     nums = [s["num"] for s in plan["steps"]]
     for n in sorted(set(x for x in nums if nums.count(x) > 1)):
-        out.append("step %d: the number repeats" % n)
+        out.append("step %s: the number repeats" % n)
     for s in plan["steps"]:
         n = s["num"]
         if not s["who"]:
-            out.append("step %d: no actor (Who)" % n)
+            out.append("step %s: no actor (Who)" % n)
         elif s["who"] not in known and s["who"] not in people:
-            out.append("step %d: unknown actor %r — not a session, role or person of plan.people" % (n, s["who"]))
+            out.append("step %s: unknown actor %r — not a session, role or person of plan.people" % (n, s["who"]))
         for a in s["after"]:
             if a not in nums:
-                out.append("step %d: After %d — no such step" % (n, a))
+                out.append("step %s: After %s — no such step" % (n, a))
         if not s["if_not"]["kind"]:
-            out.append("step %d: If not %r — use fix <N>, rollback or stop" % (n, s["if_not"]["text"]))
-        if not checkable(s["done"], words):
-            out.append(UNCHECKABLE % n)
+            out.append("step %s: If not %r — use fix <N>, rollback, stop or run <recovery>" % (n, s["if_not"]["text"]))
+        if s.get("kind") == "if":
+            if s["who"] not in people and not checkable(s["done"], words):
+                out.append("if %s: the condition cannot be checked — give a number, a link, a command or a state" % n)
+        elif not s["done"].strip() and plan.get("format") == "blocks":
+            pass  # "no ensure" is a parse error already
+        elif not checkable(s["done"], words):
+            out.append((UNCHECKABLE.replace("'Done when'", "'ensure'") if plan.get("format") == "blocks"
+                        else UNCHECKABLE) % n)
         if s.get("within") and seconds(s["within"]) is None:
-            out.append("step %d: Within %r — use 30m, 2h or 1d" % (n, s["within"]))
+            out.append("step %s: Within %r — use 30m, 2h or 1d" % (n, s["within"]))
         if s.get("confirm") not in ("", "yes", "no"):
-            out.append("step %d: Confirm %r — use yes or leave it empty" % (n, s["confirm"]))
+            out.append("step %s: Confirm %r — use yes or leave it empty" % (n, s["confirm"]))
     actors = {s["who"] for s in plan["steps"]} | ({plan["curator"]} if plan.get("curator") else set())
     for k, v in (plan.get("modes") or {}).items():
         if v not in MODES:
@@ -184,4 +200,9 @@ def check(plan: dict, known: Iterable[str], people: Iterable[str], words: Iterab
     cyc = _cycle(plan["steps"])
     if cyc:
         out.append("After makes a cycle: " + " → ".join(str(x) for x in cyc))
+    out += plan.get("source_problems") or []
+    if plan.get("format") == "blocks":
+        from . import plan_blocks
+        out += plan.get("proposal") or []
+        out += plan_blocks.check(plan, people)
     return out
