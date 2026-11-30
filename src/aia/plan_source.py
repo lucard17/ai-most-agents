@@ -74,6 +74,43 @@ def expand(concept: str, values: Dict[str, str], builtin=frozenset()) -> Tuple[s
     return text.replace(LITERAL, "${"), problems
 
 
+CONCEPT_LINE = re.compile(r"^#\s*concept:\s*(\S+)\s*$", re.M)
+
+
+def concept_of(values_path: str) -> Optional[str]:
+    """The concept a values file names in a `# concept: <path>` comment: relative to the root of the git repository
+    the values file is in (else to its directory). None — no such line."""
+    try:
+        with open(values_path, encoding="utf-8") as f:
+            m = CONCEPT_LINE.search(f.read())
+    except OSError:
+        return None
+    if not m:
+        return None
+    rel = m.group(1)
+    if os.path.isabs(rel):
+        return rel
+    import subprocess
+    here = os.path.dirname(os.path.abspath(values_path))
+    try:
+        top = subprocess.run(["git", "-C", here, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                             timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        top = ""
+    return os.path.normpath(os.path.join(top or here, rel))
+
+
+def repo_path(p: str) -> str:
+    """`p` relative to the root of its git repository (how a merge request names it), else as it is."""
+    import subprocess
+    try:
+        top = subprocess.run(["git", "-C", os.path.dirname(p), "rev-parse", "--show-toplevel"], capture_output=True,
+                             text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        top = ""
+    return os.path.relpath(p, top) if top and os.path.abspath(p).startswith(top + os.sep) else p
+
+
 def files(src: dict) -> Dict[str, Optional[str]]:
     """{"concept": sha256 | None, "values": sha256 | None} of the files now (None — missing)."""
     out = {}

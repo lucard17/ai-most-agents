@@ -1,6 +1,6 @@
 {
   "name": "ai-most-agents",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Long Claude Code sessions that survive compaction: a work home with context.md pinned to the session, /self-compact typed into the session's own zellij or tmux pane, /wake-up against the world, role tabs, idle compaction before the prompt cache expires, gentle restarts, per-session context thresholds.",
   "author": {"name": "lucard17"},
   "homepage": "https://github.com/lucard17/ai-most-agents",

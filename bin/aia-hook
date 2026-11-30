@@ -2,6 +2,8 @@
 # Hook entry for Claude Code (hooks/hooks.json): `aia-hook stop|session-start|budget`, hook JSON on stdin.
 # Never blocks and never fails the session: any error → exit 0 without output.
 command -v "${AIA_PYTHON:-python3}" >/dev/null 2>&1 || exit 0
-root=$(cd "$(dirname "$0")/.." && pwd)
+# through a symlink (~/.local/bin/aia → <clone>/bin/aia) the package is next to the link's target, not the link
+self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+root=$(cd "$(dirname "$self")/.." && pwd)
 PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" "${AIA_PYTHON:-python3}" -m aia hook "$@" 2>/dev/null
 exit 0

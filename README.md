@@ -42,8 +42,18 @@ claude plugin marketplace add ./ai-most-agents
 claude plugin install ai-most-agents@ai-most-agents --scope user
 ```
 
-While the plugin is enabled its `bin/` is on the session's `PATH`, so the skills and you can call `aia` directly. A plugin
-installed from a local folder runs from that folder: an edit there is live in every session at once.
+While the plugin is enabled its `bin/` is on the session's `PATH`, so the skills and you can call `aia` directly. Claude
+Code installs a copy of the plugin per version (`~/.claude/plugins/cache/…/<version>`), even from a local folder: an edit
+reaches the sessions after a version bump in `.claude-plugin/plugin.json` and `claude plugin update`, and a session picks
+it up when it starts.
+
+### `aia` outside Claude Code
+
+- In your own terminal: `ln -s <clone>/bin/aia ~/.local/bin/aia` (the launcher follows the link to the clone).
+- In CI, or anywhere without Claude Code: `pip install git+https://github.com/lucard17/ai-most-agents@<tag>` puts `aia` on
+  the `PATH`. Plans need no session there: `aia plan render --values <case>.env --format md` prints the expanded plan of a
+  concept + values pair (the values name their concept in a `# concept: <path from the repo root>` line) — a note for the
+  merge request that reviews them; the exit code is 1 when the plan does not pass `check`.
 
 ### Which projects get it
 

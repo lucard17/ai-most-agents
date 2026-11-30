@@ -220,6 +220,44 @@ class Pair(PlanWorld):
         self.assertEqual(len(cols), 1, rows)
         self.assertIn("preflight — ensure: `mover verify` exits 0", out)
 
+    def test_render_needs_no_local_state(self):
+        data = os.environ["AIA_DATA_DIR"]
+        rc, out, err = aia("render", "--concept", self.concept, "--values", self.values)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("rsync /opt/app from host-a to host-b", out)
+        self.assertIn("digest   ", out)
+        self.assertIn("gateway[gw-2]", out)
+        self.assertFalse(os.path.exists(os.path.join(data, "plans", "app-to-b")))
+
+    def test_render_finds_the_concept_named_by_the_values(self):
+        self.write(self.values, "# concept: host-works/app-move.md\n" + VALUES)
+        import subprocess
+        subprocess.run(["git", "init", "-q", os.path.join(self.tmp, "repo")], check=True)
+        rc, out, err = aia("render", "--values", self.values, "--format", "md")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("### Agreed plan `app-to-b` — ✅ passes check", out)
+        self.assertIn("~~~~markdown", out)
+        self.assertIn("| gateway[gw-1] | ai-plan |", out)
+        self.assertIn("| values | `environments/app-to-b.env` |", out)  # as the merge request names it
+        self.assertEqual(aia("new", "via-line", "--values", self.values)[0], 0)
+        self.assertEqual(ps.source("via-line")["concept"], self.concept)
+
+    def test_render_fails_with_the_check_problems(self):
+        self.write(self.values, VALUES.replace("NEW=", "NEWW="))
+        rc, out, err = aia("render", "--concept", self.concept, "--values", self.values, "--format", "md")
+        self.assertEqual(rc, 1)
+        self.assertIn("❌ does not pass check", out)
+        self.assertIn("- value NEWW is not used by the concept", out)
+        self.assertIn("unexpanded ${NEW}", err)
+
+    def test_render_of_a_broken_concept_still_names_the_values_problems(self):
+        self.write(self.concept, CONCEPT.replace("step report\n", "stepp report\n"))
+        self.write(self.values, VALUES + "EXTRA=1\n")
+        rc, out, _ = aia("render", "--concept", self.concept, "--values", self.values, "--format", "md")
+        self.assertEqual(rc, 1)
+        self.assertIn("not a statement", out)
+        self.assertIn("- value EXTRA is not used by the concept", out)
+
     def test_a_missing_file(self):
         self.new()
         os.unlink(self.values)

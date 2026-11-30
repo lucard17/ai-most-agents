@@ -234,5 +234,7 @@
  {"file": "src/aia/plan.py", "old": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or group_go(plan, name, s, sha)):", "new": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or True):", "why": "a confirm step starts without the go"},
  {"file": "src/aia/plan_blocks.py", "old": "            if x != nr and steps[x][\"if_not\"][\"kind\"] == \"rollback\":", "new": "            if False:", "why": "rollback after noreturn accepted"},
  {"file": "src/aia/plan_source.py", "old": "    builtin = {\"PLAN\": name} if name else {}", "new": "    builtin = {}", "why": "${PLAN} is not built in"},
- {"file": "src/aia/plan.py", "old": "    width = max([len(str(s[\"num\"])) for s in plan[\"steps\"]] + [2])", "new": "    width = 16", "why": "show does not align long ids"}
+ {"file": "src/aia/plan.py", "old": "    width = max([len(str(s[\"num\"])) for s in plan[\"steps\"]] + [2])", "new": "    width = 16", "why": "show does not align long ids"},
+ {"file": "src/aia/plan.py", "old": "    return 1 if problems else 0\n\n\ndef new(", "new": "    return 0\n\n\ndef new(", "why": "render passes a plan that fails check"},
+ {"file": "src/aia/plan.py", "old": "        problems = errors + src_problems", "new": "        problems = errors", "why": "render drops the values problems"}
 ]
