@@ -136,6 +136,12 @@ class Budget(Isolated):
         self.answer(60000, model="claude-sonnet-5")  # 30 % of 200k
         self.assertIn("30 %", self.fire())
 
+    def test_window_of_a_wrapper_model(self):
+        # a wrapper that runs claude against another model sets the window; 60k of 172k is 34 %, not 30 % of 200k
+        os.environ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = "172000"
+        self.answer(60000, model="local-model")
+        self.assertIn("34 %", self.fire())
+
     def test_transcript_path_from_hook_data(self):
         path = os.path.join(self.tmp, "elsewhere.jsonl")
         self.write(path, json.dumps({"type": "assistant", "timestamp": "2026-11-27T10:00:00.000Z", "message": {

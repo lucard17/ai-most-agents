@@ -360,6 +360,38 @@ class Restart(RestartWorld):
         self.assertEqual(self.lines()[:2], ["", self.expected_back()])
 
 
+class WrappedLaunch(RestartWorld):
+    """A role launched through a wrapper (`launch:` — e.g. claude on another model inside a slot): the pane shell is
+    above the wrapper, and the session comes back through the wrapper, not as plain claude (it would go to another
+    model)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(os.path.join(self.project, ".claude", "agents", "probe-role.md"),
+                   "---\nname: probe-role\nlaunch: claude-local --wait --agent {role} -n {name}\n---\nx\n")
+        zenv = {"ZELLIJ": "0", "ZELLIJ_PANE_ID": "5", "ZELLIJ_SESSION_NAME": "zs1"}
+        self.proc(1, 5, ["bash", "-ic", "cd /w && claude-local --wait --agent probe-role -n probe; exec bash"])
+        self.proc(50, 1, ["bash", "/home/u/bin/gpu-slot", "run", "--wait", "--", "bash", "-c", "inner"])
+        self.proc(100, 50, ["/usr/bin/claude", "--permission-mode", "default", "--agent", "probe-role", "-n", "probe",
+                            "--resume", "probe"], zenv, start="500")
+
+    def test_comes_back_through_the_wrapper(self):
+        self.config({"restart": {"up_timeout": 1, "fresh_env": False}, "context": {"tiers": TIERS}})
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        back = self.lines()[-1]
+        self.assertTrue(back.startswith("cd %s && claude-local --wait --agent probe-role -n probe "
+                                        "--permission-mode default --settings " % shlex.quote(self.wd)), back)
+        self.assertTrue(back.endswith("--resume " + OLD), back)
+
+    def test_recipe_keeps_the_launcher(self):
+        from aia import recipe
+        recipe.record(config.load(), OLD, self.wd, 100, "interactive")
+        rec = recipe.read("probe")
+        self.assertEqual(rec["launcher"], "claude-local")
+        self.assertTrue(rec["command"].startswith("cd %s && claude-local --wait " % shlex.quote(self.wd)), rec["command"])
+
+
 class FreshEnvironment(RestartWorld):
     """Live 2026-11-28: a restarted session inherited the pane shell's leaked PLAN_* and Claude Code's own
     CLAUDE_CODE_* markers (with CLAUDE_CODE_CHILD_SESSION the new session keeps no transcript)."""

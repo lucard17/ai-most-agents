@@ -200,19 +200,53 @@ def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
             if a not in out and a not in wrapper:
                 out.append(a)
         # a positional is the launch prompt: not repeated
+    agent = _value(out, "--agent")
+    from . import tab
+    launch = tab.role_launch(cfg, agent, name or _value(out, "-n") or "") if agent else []
+    if launch:  # the role's own launcher (a wrapper): it, then what the process had beyond it
+        own = set(launch)
+        rest, i = [], 1
+        while i < len(out):
+            a = out[i]
+            pair = a in TAKES or a in ("--agent", "-n", "--name", "--settings")
+            v = out[i + 1] if pair and i + 1 < len(out) else None
+            i += 2 if pair else 1
+            if a in ("--agent", "-n", "--name") or (a in own and (v is None or v in own)):
+                continue
+            rest += [a] + ([v] if v is not None else [])
+        out = launch + rest
     return out + fresh + ["--resume", sid]
 
 
-def _shell_stays(pid: int) -> bool:
-    """After /exit the pane must keep a shell to type the return command into."""
-    pp = procs.parent(pid)
-    argv = procs.cmdline(pp) if pp else []
+def _value(argv: list, flag: str) -> str:
+    return argv[argv.index(flag) + 1] if flag in argv[:-1] else ""
+
+
+def _stays(argv: list) -> bool:
     if not argv:
         return False
     if len(argv) == 1 and os.path.basename(argv[0]).lstrip("-") in SHELLS:
         return True
     joined = " ".join(argv)
     return any("exec " + s in joined for s in SHELLS)
+
+
+def _pane_shell(pid: int) -> int:
+    """The shell that stays in the pane after /exit — the parent of claude, or above a launcher between them (a wrapper
+    like `gpu-slot run -- claude`, which ends with claude). 0 — none."""
+    p = procs.parent(pid)
+    for _ in range(4):
+        if not p:
+            return 0
+        if _stays(procs.cmdline(p)):
+            return p
+        p = procs.parent(p)
+    return 0
+
+
+def _shell_stays(pid: int) -> bool:
+    """After /exit the pane must keep a shell to type the return command into."""
+    return bool(_pane_shell(pid))
 
 
 def _wait_idle(name: str, seconds: float, poll: float) -> str:
@@ -305,7 +339,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
     cc = cfg["compact"]
     # read before /exit: the process and its environment are gone afterwards
     pid_env = procs.environ(pid)
-    pp = procs.parent(pid)
+    pp = _pane_shell(pid) or procs.parent(pid)
     parent_argv, parent_env = (procs.cmdline(pp), procs.environ(pp)) if pp else ([], {})
     if not dialog:
         if not terminal.input_free(adapter, addr, cc["busy_tries"], cc["busy_pause"], log):

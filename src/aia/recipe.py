@@ -5,7 +5,7 @@ the hook. `aia restart run` and `/self-restart` follow it; an outside restorer (
 
 File: `{data}/recipes/<name>.json`, schema version 1:
   {"version": 1, "name", "session_id", "cwd", "agent" (or null), "kind" ("interactive" | "background"),
-   "args" (other launch flags), "command" (the same as one shell line, without environment), "user_set" ([fields]),
+   "args" (other launch flags), "launcher" (only when not claude: the role's `launch:` program), "command" (the same as one shell line, without environment), "user_set" ([fields]),
    "updated" (ISO time)}
 """
 
@@ -41,7 +41,7 @@ def read(name: str) -> Optional[dict]:
 
 
 def command(rec: dict) -> str:
-    argv = ["claude"] + list(rec.get("args") or [])
+    argv = [rec.get("launcher") or "claude"] + list(rec.get("args") or [])
     if rec.get("agent"):
         argv += ["--agent", rec["agent"]]
     argv += ["-n", rec["name"], "--resume", rec["session_id"]]
@@ -97,6 +97,8 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str) -> str:
     user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
     rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
            "user_set": user_set}
+    if launch and launch[0] != "claude":  # the role's own launcher (`launch:`), not claude itself
+        rec["launcher"] = launch[0]
     for f in user_set:
         rec[f] = old.get(f)
     return _write(rec)
@@ -135,7 +137,7 @@ def apply(rec: Optional[dict], argv: List[str], cwd: str) -> Tuple[List[str], st
     if "agent" in fixed:
         agent, name, args = split_launch(argv)
         tail = argv[-2:] if len(argv) >= 2 and argv[-2] == "--resume" else []
-        new = ["claude"] + args
+        new = [argv[0] if argv else "claude"] + args
         if rec.get("agent"):
             new += ["--agent", rec["agent"]]
         if name:

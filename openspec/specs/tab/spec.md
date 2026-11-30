@@ -6,8 +6,10 @@ or attaches a background session to a new tab (`attach`). Before it existed ever
 each time; the tool fixes the launch, the name, the resume id and the duplicate check once.
 
 Terms: **role** — an agent definition `<agents dir>/<role>.md` (`~/.claude/agents`, `<project>/.claude/agents`,
-`tab.agent_dirs`); its frontmatter may give `workdir:`; **name** — the session name (`claude -n`), equal to the role unless
-`--name`; **launcher** — `tab.launch` (default `["claude", "--agent", "{role}", "-n", "{name}"]`).
+`tab.agent_dirs`); its frontmatter may give `workdir:` and `launch:`; **name** — the session name (`claude -n`), equal to
+the role unless `--name`; **launcher** — the role's `launch:` line (shell words, `{role}` and `{name}` substituted — e.g.
+a wrapper that runs claude against another model: `launch: claude-local --wait --agent {role} -n {name}`), else
+`tab.launch` (default `["claude", "--agent", "{role}", "-n", "{name}"]`).
 
 ## Requirements
 

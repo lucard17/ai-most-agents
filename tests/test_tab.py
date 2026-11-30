@@ -157,6 +157,12 @@ class Open(Base):
         self.assertTrue(self.zellij_command("reviewer").startswith("cd %s && " % other), self.zellij_command("reviewer"))
         self.assertIn(other, err)
 
+    def test_role_launch_line_replaces_the_default(self):
+        self.role("local", "launch: claude-local --wait --agent {role} -n {name}\n")
+        rc, _, err = run(["open", "local", "--name", "local-2", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("&& claude-local --wait --agent local -n local-2; exec bash", self.zellij_command("local-2"))
+
     def test_no_previous_session_is_new(self):
         rc, out, _ = run(["open", "reviewer", "--no-verify"])
         self.assertEqual(rc, 0)

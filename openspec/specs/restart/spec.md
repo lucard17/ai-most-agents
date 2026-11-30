@@ -41,6 +41,18 @@ original launch arguments from `/proc/<pid>/cmdline` without `--resume/-r`, `--c
 trailing prompt, + `--resume <sessionId>`. `--settings`: when the plugin has context thresholds for the name, they replace
 the original; otherwise the original `--settings` is kept as it was (it may carry the project's own thresholds — dropping
 it would bring the session back without them). Then wait until the name is live and idle again.
+When the session's role has a `launch:` line (tab spec), the return command starts with it instead of `claude`, followed by
+the original arguments it does not already give: a session launched through a wrapper comes back through it (as plain
+`claude` it would come back on another model). The shell the command is typed into is the nearest ancestor of the
+process that stays in the pane after it ends — the parent, or above a wrapper between them. The recipe keeps the
+wrapper as `launcher`.
+
+#### Scenario: a role launched through a wrapper
+- **WHEN** role `probe-role` has `launch: claude-local --wait --agent {role} -n {name}`, and its session runs as
+  pane shell → `gpu-slot run -- …` → `claude --permission-mode default --agent probe-role -n probe`
+- **THEN** the typed command is `claude-local --wait --agent probe-role -n probe --permission-mode default
+  [--settings '<current>'] --resume <id>`, typed into the pane shell
+NEW
 
 #### Scenario: return command
 - **WHEN** the process was started as `claude -n probe --model x --settings '{…}' "hello"` and the plugin has tiers for `probe`

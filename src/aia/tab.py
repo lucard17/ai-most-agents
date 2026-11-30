@@ -54,25 +54,41 @@ def role_file(cfg: dict, role: str) -> Optional[str]:
     return None
 
 
+def role_field(cfg: dict, role: str, key: str) -> str:
+    """A `key: value` line of the role file's frontmatter ("" — no role, no such line)."""
+    path = role_file(cfg, role)
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ""
+    if lines and lines[0].strip() == "---":
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            m = re.match(r"^%s:\s*(.*?)\s*$" % re.escape(key), line)
+            if m:
+                return m.group(1).strip("\"'")
+    return ""
+
+
 def role_workdir(cfg: dict, role: str) -> str:
     """`workdir:` of the role's frontmatter (`~`, `{project}`, relative to the project root); default the project root."""
-    path = role_file(cfg, role)
-    wd = ""
-    if path:
-        try:
-            with open(path, encoding="utf-8") as f:
-                lines = f.read().splitlines()
-        except OSError:
-            lines = []
-        if lines and lines[0].strip() == "---":
-            for line in lines[1:]:
-                if line.strip() == "---":
-                    break
-                m = re.match(r"^workdir:\s*(.*?)\s*$", line)
-                if m:
-                    wd = m.group(1).strip("\"'")
-                    break
+    wd = role_field(cfg, role, "workdir")
     return config.expand(wd, cfg["_root"]) if wd else cfg["_root"]
+
+
+def role_launch(cfg: dict, role: str, name: str) -> List[str]:
+    """`launch:` of the role's frontmatter — the role's own launch line instead of `tab.launch`, e.g. a wrapper that
+    runs claude against another model: `launch: claude-local --wait --agent {role} -n {name}`. [] — none."""
+    line = role_field(cfg, role, "launch") if role else ""
+    try:
+        argv = shlex.split(line)
+    except ValueError:
+        return []
+    return [a.replace("{role}", role).replace("{name}", name) for a in argv]
 
 
 # sessions and transcripts --------------------------------------------------------------------------------------------
@@ -248,7 +264,7 @@ def cmd_open(argv: List[str]) -> int:
     refuse_live(name)
     if mode == "auto":
         sid = last_session(name, wd)
-    args = launch_args(cfg, role, name) if role else ["claude", "-n", name]
+    args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
     args += tiers.settings_args(cfg, name) + (["--resume", sid] if sid else []) + list(extra)
     # the tab stays after the session ends: what it ended with is visible
     command = "cd %s && %s; exec bash" % (shlex.quote(wd), " ".join(shlex.quote(a) for a in args))

@@ -246,5 +246,10 @@
   "why": "self-restart unit without PATH"
  },
  {"file": "src/aia/restart.py", "old": "typed, shell=True)", "new": "typed)", "why": "the return command into the shell gets Ctrl+X Enter"},
- {"file": "src/aia/freshenv.py", "old": "        out[\"PATH\"] = clean_path(out[\"PATH\"])", "new": "        pass", "why": "the old session's plugin bin dirs stay in PATH"}
+ {"file": "src/aia/freshenv.py", "old": "        out[\"PATH\"] = clean_path(out[\"PATH\"])", "new": "        pass", "why": "the old session's plugin bin dirs stay in PATH"},
+ {"file": "src/aia/tab.py", "old": "    args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role", "new": "    args = (launch_args(cfg, role, name)) if role", "why": "tab open ignores the role's launch line"},
+ {"file": "src/aia/restart.py", "old": "    if launch:  # the role's own launcher", "new": "    if False:  # the role's own launcher", "why": "restart comes back as plain claude"},
+ {"file": "src/aia/restart.py", "old": "    for _ in range(4):\n        if not p:", "new": "    for _ in range(1):\n        if not p:", "why": "the pane shell above a wrapper is not found"},
+ {"file": "src/aia/recipe.py", "old": "        rec[\"launcher\"] = launch[0]", "new": "        pass", "why": "the recipe forgets the launcher"},
+ {"file": "src/aia/hooks.py", "old": "(\"AIA_CONTEXT_WINDOW\", \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\")", "new": "(\"AIA_CONTEXT_WINDOW\",)", "why": "the wrapper's context window is ignored"}
 ]
