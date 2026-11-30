@@ -13,5 +13,5 @@ history — it is proof of authorship).
 - No company names, internal hostnames, people's logins, workspace paths, company-specific logic.
 - Nothing from the maintainer's other paid work.
 
-Remote: `github.com/lucard17/ai-most-agents` (private for now; public on the maintainer's word); push only on the maintainer's command.
+Remote: `github.com/lucard17/ai-most-agents` — public since 2026-11-30; push only on the maintainer's command; tags and releases on the maintainer's word. Before every push: `aiw public-check` (and `--history` before rewriting anything).
 Working brief and state — `.work/` (gitignored): start with `.work/brief.md`; the session home is `.work/<session name>/` (`aia home set`), keep its `context.md` current.
