@@ -51,7 +51,7 @@ class SessionConfig(Isolated):
         self.assertIsNone(session_config.parse("please run /session-config"))
 
     def test_project_command_owns_the_bare_name(self):
-        """<project> has its own /session-config: both hooks would apply it. The plugin then answers only to its
+        """a project may have its own /session-config: both hooks would apply it. The plugin then answers only to its
         prefixed name."""
         self.write(os.path.join(self.project, ".claude", "commands", "session-config.md"), "x")
         self.assertIsNone(self.say("/session-config compact off"))
