@@ -63,12 +63,12 @@ def parse_values(text: str) -> Tuple[Dict[str, str], List[str]]:
     return out, errors
 
 
-def expand(concept: str, values: Dict[str, str]) -> Tuple[str, List[str]]:
+def expand(concept: str, values: Dict[str, str], builtin=frozenset()) -> Tuple[str, List[str]]:
     """(text, problems): one pass; unknown ${NAME} stays (and is a problem); a value the concept does not use is a
     problem; `$${…}` becomes a literal `${…}`."""
     used = set(PLACEHOLDER.findall(concept))
     problems = ["unexpanded ${%s} — no such value" % n for n in sorted(used - set(values))]
-    problems += ["value %s is not used by the concept" % n for n in sorted(set(values) - used)]
+    problems += ["value %s is not used by the concept" % n for n in sorted(set(values) - used - set(builtin))]
     text = concept.replace("$${", LITERAL)
     text = PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), text)
     return text.replace(LITERAL, "${"), problems
@@ -91,7 +91,10 @@ def digest(src: dict, shas: Dict[str, Optional[str]]) -> str:
                                                                   src["values"], shas["values"] or "-"))
 
 
-def build(src: dict) -> Tuple[Optional[str], List[str], List[str]]:
+BUILTIN = ("PLAN",)  # ${PLAN} — the name of the case (a person's step says "/agree ${PLAN} <step>")
+
+
+def build(src: dict, name: str = "") -> Tuple[Optional[str], List[str], List[str]]:
     """(expanded text or None, parse errors that stop reading, problems for check)."""
     texts = {}
     for k in ("concept", "values"):
@@ -101,7 +104,9 @@ def build(src: dict) -> Tuple[Optional[str], List[str], List[str]]:
         except OSError:
             return None, ["%s %s is missing" % (k, src[k])], []
     values, verr = parse_values(texts["values"])
-    text, problems = expand(texts["concept"], values)
+    verr += ["values: %s is built in (the name of the case) — do not set it" % k for k in BUILTIN if k in values]
+    builtin = {"PLAN": name} if name else {}
+    text, problems = expand(texts["concept"], dict(values, **builtin), builtin=set(builtin))
     return text, [], verr + problems
 
 

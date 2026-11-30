@@ -158,7 +158,8 @@ class Parse(unittest.TestCase):
 class Check(unittest.TestCase):
     def test_a_step_without_a_checkable_ensure(self):
         out = problems(BLOCKS.replace("`mover verify` exits 0", "works well"))
-        self.assertIn("step preflight: 'ensure' cannot be checked — give a number, a link, a command or a state", out)
+        self.assertIn("step preflight: 'ensure' cannot be checked — give a number, a link, a command or a state "
+                      "(line 13): 'works well'", out)
 
     def test_a_step_without_ensure_or_else(self):
         out = problems(BLOCKS.replace("  ensure   `mover verify` exits 0\n", "").replace("  else     stop\n", "", 1))
@@ -186,8 +187,8 @@ class Check(unittest.TestCase):
 
     def test_if_condition_must_be_checkable_unless_a_person_decides(self):
         vague = BLOCKS.replace("`ssh host-a test -f /opt/app/.deployed-after-leave` exits 0", "it seems so")
-        self.assertIn("if carried: the condition cannot be checked — give a number, a link, a command or a state",
-                      problems(vague))
+        self.assertIn("if carried (line 22): the condition cannot be checked — give a number, a link, a command or a "
+                      "state: 'it seems so'", problems(vague))
         by_person = vague.replace("if carried: it seems so\n  who:     ops", "if carried: it seems so\n  who:     alice")
         self.assertEqual(problems(by_person), [])
 

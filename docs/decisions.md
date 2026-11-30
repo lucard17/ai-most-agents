@@ -155,4 +155,4 @@ A reusable concept with `${NAME}` plus the values of one case are read in place,
 of both files with their paths, so what the merge request reviewed is literally what is agreed, and an edit of a concept
 withdraws every case built on it; `check` refuses an unexpanded placeholder and an unused value; `show` prints the
 expanded plan the person agrees to. `fix <N>` keeps its D13 meaning (rounds of the same step), a failed `require` stops
-the step. Table plans are unchanged. Change: `openspec/changes/plan-blocks`.
+the step. Table plans are unchanged. Change: `openspec/changes/archive/2026-11-30-plan-blocks`.

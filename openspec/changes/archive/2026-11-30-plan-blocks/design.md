@@ -135,6 +135,8 @@ add the case's own reasons as comments. Both are in the agreed content.
   `{data}/plans/<name>/source.json`. No copy: the tool reads the files each time, so the agreement is of the files the
   merge request reviewed, and an edit of the concept withdraws the agreement of every case using it.
 - Expansion: `${NAME}` → value; `${var}` of a `for` → the item; `$${…}` → a literal `${…}`. One pass, no recursion.
+  `${PLAN}` is built in — the name of the case (a person's step: `ensure "ok" from alice: /agree ${PLAN} ci-var`); the
+  values may not set it.
 - `check` refuses: an unexpanded `${…}` after expansion; a value the concept does not use; a value file that is not
   `NAME=value`; a missing file.
 - `show` prints the **expanded** plan, then the sources: each path and its sha256, so the person can compare with

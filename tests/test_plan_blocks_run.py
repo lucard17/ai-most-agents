@@ -202,6 +202,24 @@ class Pair(PlanWorld):
         self.write(self.values, VALUES + "# a comment the person reads is agreed too\n")
         self.assertNotEqual(cli.load("app-to-b")[2], sha1)
 
+    def test_the_name_of_the_case_is_built_in(self):
+        self.write(self.concept, CONCEPT.replace("a link to the post https://chat.example/p/1",
+                                                 "a link to the post https://chat.example/p/1 about ${PLAN}"))
+        self.new()
+        self.assertEqual(aia("check", "app-to-b")[0], 0)
+        self.assertIn("about app-to-b", aia("show", "app-to-b", "--full")[1])
+        self.write(self.values, VALUES + "PLAN=x\n")
+        self.assertIn("values: PLAN is built in", aia("check", "app-to-b")[2])
+
+    def test_show_aligns_ids_and_says_what_counts_as_done(self):
+        self.write(self.values, VALUES.replace("gw-1 gw-2", "gw-1 a-much-longer-gateway-name"))
+        self.new()
+        out = aia("show", "app-to-b")[1].split("-" * 40)[-1]
+        rows = [l for l in out.splitlines() if "ai-plan" in l or "ai-most" in l]
+        cols = {l.index(" ai-") for l in rows}
+        self.assertEqual(len(cols), 1, rows)
+        self.assertIn("preflight — ensure: `mover verify` exits 0", out)
+
     def test_a_missing_file(self):
         self.new()
         os.unlink(self.values)

@@ -232,5 +232,7 @@
  {"file": "src/aia/plan.py", "old": "        err = _actor_check(cfg, s)\n        if err:\n            return False, err.replace(\"step \", \"condition \", 1)", "new": "        err = None", "why": "anyone answers a condition"},
  {"file": "src/aia/plan.py", "old": "    if s.get(\"kind\") == \"if\":\n        return _fail(\"%s is a condition", "new": "    if False:\n        return _fail(\"%s is a condition", "why": "a condition can be started as a step"},
  {"file": "src/aia/plan.py", "old": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or group_go(plan, name, s, sha)):", "new": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or True):", "why": "a confirm step starts without the go"},
- {"file": "src/aia/plan_blocks.py", "old": "            if x != nr and steps[x][\"if_not\"][\"kind\"] == \"rollback\":", "new": "            if False:", "why": "rollback after noreturn accepted"}
+ {"file": "src/aia/plan_blocks.py", "old": "            if x != nr and steps[x][\"if_not\"][\"kind\"] == \"rollback\":", "new": "            if False:", "why": "rollback after noreturn accepted"},
+ {"file": "src/aia/plan_source.py", "old": "    builtin = {\"PLAN\": name} if name else {}", "new": "    builtin = {}", "why": "${PLAN} is not built in"},
+ {"file": "src/aia/plan.py", "old": "    width = max([len(str(s[\"num\"])) for s in plan[\"steps\"]] + [2])", "new": "    width = 16", "why": "show does not align long ids"}
 ]

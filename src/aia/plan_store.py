@@ -51,7 +51,7 @@ def read(name: str) -> Tuple[Optional[str], Optional[dict], List[str]]:
     src = source(name)
     if src:
         from . import plan_source
-        text, hard, problems = plan_source.build(src)
+        text, hard, problems = plan_source.build(src, name)
         if text is None:
             return None, None, hard
         plan, errors = plan_format.parse(text)

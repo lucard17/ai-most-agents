@@ -160,11 +160,15 @@ def show(name: str, full: bool = False) -> int:
     print("plan %s — %s" % (name, plan["title"]))
     print("Goal: " + plan["goal"])
     print(_agreement_line(st))
+    width = max([len(str(s["num"])) for s in plan["steps"]] + [2])
     for s in plan["steps"]:
         n = s["num"]
         extra = st["why"].get(n) or ""
-        print((" %s %2d  %-14s %s%s" if isinstance(n, int) else " %s %-16s %-14s %s%s") % (
-            plan_store.MARKS[st["marks"][n]], n, s["who"], s["what"],
+        # a block step: what will count as done matters more before the agreement than how
+        what = s["what"] if plan.get("format") != "blocks" else (
+            "%s — ensure: %s" % (n, " ".join(s["done"].split())[:90]) if s.get("kind") != "if" else s["what"])
+        print((" %s %2d  %-14s %s%s" if isinstance(n, int) else " %s " + "%%-%ds" % width + "  %-14s %s%s") % (
+            plan_store.MARKS[st["marks"][n]], n, s["who"], what,
                                         ("  — " + extra) if extra else ""))
     print(_summary(plan, st))
     return 0

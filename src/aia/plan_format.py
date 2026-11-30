@@ -179,12 +179,13 @@ def check(plan: dict, known: Iterable[str], people: Iterable[str], words: Iterab
             out.append("step %s: If not %r — use fix <N>, rollback, stop or run <recovery>" % (n, s["if_not"]["text"]))
         if s.get("kind") == "if":
             if s["who"] not in people and not checkable(s["done"], words):
-                out.append("if %s: the condition cannot be checked — give a number, a link, a command or a state" % n)
+                out.append("if %s%s: the condition cannot be checked — give a number, a link, a command or a state: %r"
+                           % (n, " (line %d)" % s["line"] if s.get("line") else "", s["done"]))
         elif not s["done"].strip() and plan.get("format") == "blocks":
             pass  # "no ensure" is a parse error already
         elif not checkable(s["done"], words):
-            out.append((UNCHECKABLE.replace("'Done when'", "'ensure'") if plan.get("format") == "blocks"
-                        else UNCHECKABLE) % n)
+            out.append(UNCHECKABLE.replace("'Done when'", "'ensure'") % n + " (line %d): %r" % (s.get("line") or 0, s["done"])
+                       if plan.get("format") == "blocks" else UNCHECKABLE % n)
         if s.get("within") and seconds(s["within"]) is None:
             out.append("step %s: Within %r — use 30m, 2h or 1d" % (n, s["within"]))
         if s.get("confirm") not in ("", "yes", "no"):
