@@ -2,7 +2,8 @@
 
   aia plan new <name> [--from <file>]        a new plan (a template, or the file's content)
   aia plan new <name> --concept <f> --values <f>   a plan of a concept and the values of one case — read in place
-  aia plan render [--concept <f>] --values <f> [--name <case>] [--format md]   the expanded pair, no local state (CI)
+  aia plan new [<name>] --case <dir>          a case folder: values.env (+ its concept) and README.md, read in place
+  aia plan render (--case <dir> | [--concept <f>] --values <f>) [--name <n>] [--format md]   no local state (CI)
   aia plan decide <name> <if> yes|no --proof "<…>"   answer a condition (its actor; a person's: /agree <name> <if> yes|no)
   aia plan check <name>                      what keeps the plan from being agreed (code 1) — or nothing (code 0)
   aia plan show <name> [--full] | ls                  the table with the marks and the agreement / all plans
@@ -150,13 +151,17 @@ def show(name: str, full: bool = False) -> int:
         return _fail(str(e))
     src = plan_store.source(name)
     if full or (plan.get("format") == "blocks" and st["status"] in ("draft", "changed")):
-        # what the person agrees to: the plan as it will run — with the real names and addresses
+        # what the person agrees to: the case's README, then the plan as it will run — with the real names and addresses
+        readme = _readme(src)
+        if readme:
+            print(readme.rstrip("\n"))
+            print("=" * 40)
         print(text.rstrip("\n"))
         print("-" * 40)
     if src:
         from . import plan_source
         shas = plan_source.files(src)
-        for k in ("concept", "values"):
+        for k in plan_source.keys(src):
             print("%-8s %s  sha256 %s" % (k, src[k], shas[k] or "MISSING"))
     print("plan %s — %s" % (name, plan["title"]))
     print("Goal: " + plan["goal"])
@@ -442,19 +447,34 @@ def decide(cfg: dict, name: str, ifid: str, value: str, proof: str, via: str = "
                                                                                "then" if value == "yes" else "otherwise")
 
 
-def render(concept: str, values: str, name: str = "", fmt: str = "text") -> int:
+def _readme(src: Optional[dict]) -> str:
+    try:
+        with open((src or {}).get("readme") or "", encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def render(concept: str, values: str, name: str = "", fmt: str = "text", case: str = "") -> int:
     """`aia plan render`: the expanded plan of a concept + values pair, with no local state — for CI (a note in the
     merge request). Prints what `show` prints before the agreement; code 1 with the check's problems. Actors are not
     checked: there are no sessions to know them by."""
     from . import plan_source
-    if values and not concept:
-        concept = plan_source.concept_of(values) or ""
-        if not concept:
-            return _fail("no concept: give --concept <file> or a '# concept: <path>' line in %s" % values, 2)
-    if not (concept and values):
-        return _fail("usage: aia plan render [--concept <file>] --values <file> [--name <case>] [--format md]", 2)
-    src = {"concept": os.path.abspath(concept), "values": os.path.abspath(values)}
-    name = name or re.sub(r"\.[^.]*$", "", os.path.basename(values))
+    if case:
+        src, err = plan_source.case_source(case)
+        if not src:
+            return _fail(err, 2)
+        name = name or plan_source.case_name(case)
+    else:
+        if values and not concept:
+            concept = plan_source.concept_of(values) or ""
+            if not concept:
+                return _fail("no concept: give --concept <file> or a '# concept: <path>' line in %s" % values, 2)
+        if not (concept and values):
+            return _fail("usage: aia plan render (--case <dir> | [--concept <file>] --values <file>) [--name <case>] "
+                         "[--format md]", 2)
+        src = {"concept": os.path.abspath(concept), "values": os.path.abspath(values)}
+        name = name or re.sub(r"\.[^.]*$", "", os.path.basename(values))
     text, hard, src_problems = plan_source.build(src, name)
     plan = None
     if text is not None:
@@ -472,6 +492,7 @@ def render(concept: str, values: str, name: str = "", fmt: str = "text") -> int:
     rows = []
     for s in (plan or {}).get("steps") or []:
         rows.append((str(s["num"]), s["who"], s["done"] if s.get("kind") != "if" else "if: " + s["done"], s.get("kind")))
+    readme = _readme(src)
     if fmt == "md":
         print("### Agreed plan `%s` — %s" % (name, "❌ does not pass check" if problems else "✅ passes check"))
         print()
@@ -480,9 +501,13 @@ def render(concept: str, values: str, name: str = "", fmt: str = "text") -> int:
             for p in problems:
                 print("- " + p)
             print()
+        if readme:
+            print("<details open><summary>The case (README.md — agreed too)</summary>\n\n~~~~markdown")
+            print(readme.rstrip("\n"))
+            print("~~~~\n\n</details>\n")
         print("| | file | sha256 |\n|---|---|---|")
-        for k in ("concept", "values"):
-            print("| %s | `%s` | `%s` |" % (k, plan_source.repo_path(src[k]), shas[k] or "MISSING"))
+        for k in plan_source.keys(src):
+            print("| %s | `%s` | `%s` |" % (k, plan_source.repo_path(src[k]), shas.get(k) or "MISSING"))
         print("\nThe agreement will be of digest `%s` — `aia plan show %s` prints the same." % (digest[:16], name))
         if rows:
             print("\n| step | who | ensure |\n|---|---|---|")
@@ -494,11 +519,14 @@ def render(concept: str, values: str, name: str = "", fmt: str = "text") -> int:
             print(text.rstrip("\n"))
             print("~~~~\n\n</details>")
     else:
+        if readme:
+            print(readme.rstrip("\n"))
+            print("=" * 40)
         if text is not None:
             print(text.rstrip("\n"))
             print("-" * 40)
-        for k in ("concept", "values"):
-            print("%-8s %s  sha256 %s" % (k, src[k], shas[k] or "MISSING"))
+        for k in plan_source.keys(src):
+            print("%-8s %s  sha256 %s" % (k, src[k], shas.get(k) or "MISSING"))
         print("digest   %s" % digest)
         width = max([len(r[0]) for r in rows] + [2])
         for sid, who, ens, kind in rows:
@@ -508,7 +536,21 @@ def render(concept: str, values: str, name: str = "", fmt: str = "text") -> int:
     return 1 if problems else 0
 
 
-def new(name: str, src: str, concept: str = "", values: str = "") -> int:
+def new(name: str, src: str, concept: str = "", values: str = "", case: str = "") -> int:
+    if case:
+        from . import plan_source
+        csrc, err = plan_source.case_source(case)
+        if not csrc:
+            return _fail(err, 2)
+        name = name or plan_source.case_name(case)
+        if not plan_store.valid(name):
+            return _fail("bad plan name %r — [a-z0-9][a-z0-9-]*; give a name: aia plan new <name> --case <dir>" % name, 2)
+        if plan_store.read(name)[0] is not None or plan_store.source(name):
+            return _fail("plan %r exists" % name)
+        plan_source.write_source(plan_store.path(name), {"case": csrc["case"]}, "")
+        print("aia plan: %s = case %s (values.env, README.md and the concept it names — read in place) — then: "
+              "aia plan check %s; aia plan show %s" % (name, csrc["case"], name, name))
+        return 0
     if not plan_store.valid(name):
         return _fail("bad plan name %r — [a-z0-9][a-z0-9-]*" % name, 2)
     if plan_store.read(name)[0] is not None or plan_store.source(name):
@@ -556,8 +598,9 @@ def main(argv: list) -> int:
         src, rest = _opt(rest, "--from")
         concept, rest = _opt(rest, "--concept")
         values, rest = _opt(rest, "--values")
-        if len(rest) == 1:
-            return new(rest[0], src, concept, values)
+        case, rest = _opt(rest, "--case")
+        if len(rest) == 1 or (case and not rest):
+            return new(rest[0] if rest else "", src, concept, values, case)
     if cmd == "check" and len(rest) == 1:
         out = problems(cfg, rest[0])
         for p in out:
@@ -573,8 +616,9 @@ def main(argv: list) -> int:
         values, rest = _opt(rest, "--values")
         nm, rest = _opt(rest, "--name")
         fmt, rest = _opt(rest, "--format")
+        case, rest = _opt(rest, "--case")
         if not rest and fmt in ("", "text", "md"):
-            return render(concept, values, nm, fmt or "text")
+            return render(concept, values, nm, fmt or "text", case)
     if cmd == "decide":
         proof, rest = _opt(rest, "--proof")
         if len(rest) == 3:
@@ -640,7 +684,7 @@ def approve(cfg: dict, name: str, via: str, sid: str, by: str) -> Tuple[bool, st
     if src:  # which files were read: `show` names the one that changes later
         from . import plan_source
         shas = plan_source.files(src)
-        rec["files"] = {k: {"path": src[k], "sha": shas[k]} for k in ("concept", "values")}
+        rec["files"] = {k: {"path": src[k], "sha": shas[k]} for k in plan_source.keys(src)}
     plan_store.append(name, rec)
     _log("%s approve @%s by %s via %s" % (name, sha[:8], by, via))
     try:

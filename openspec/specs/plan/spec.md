@@ -240,3 +240,17 @@ source path with its sha256; a running plan shows the marks.
 - **WHEN** the values say `NEW_IPP=10.0.0.5` and the concept uses `${NEW_IP}`
 - **THEN** `check` says "unexpanded ${NEW_IP}" and "value NEW_IPP is not used by the concept", code 1
 NEW
+
+### Requirement: A case folder is agreed with its README
+`aia plan new [<name>] --case <dir>` and `aia plan render --case <dir>` SHALL read a case folder: `<dir>/values.env` (with
+the `# concept: <path>` line naming its concept) and `<dir>/README.md` (why, the person's decisions, the window, links).
+The plan's name defaults to the folder's name without a `YYYYMMDD-HHMM_` prefix. The agreement is the digest of the
+three files in the order concept, values, readme, with their paths (a pair without a README digests as before); an edit
+of the README withdraws the agreement and `show` names it; `result.md`, written after the work, is not part of it.
+`show` and `render` print the README above the expanded plan and the three paths with their sha256 below. `check`
+refuses a case without `values.env`, without the concept line, or without `README.md`.
+
+#### Scenario: the window moves in the README
+- **WHEN** case `runs/20261130-1900_app-to-b` is agreed and its README's window is edited
+- **THEN** `show app-to-b` prints "not agreed: readme …/README.md changed after the agreement of <time>"
+Test: `tests/test_plan_blocks_run.py` (Case)

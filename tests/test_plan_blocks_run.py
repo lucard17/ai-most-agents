@@ -266,5 +266,71 @@ class Pair(PlanWorld):
         self.assertIn("values %s is missing" % self.values, err)
 
 
+README = """# Case: the app to host-b, 30.11 19:00
+
+Why: host-a goes to maintenance. Decided by alice on 30.11 14:24. Window: 19:00-19:30.
+"""
+
+
+class Case(PlanWorld):
+    """A case folder: runs/<YYYYMMDD-HHMM>_<plan>/ with values.env (naming its concept) and README.md; result.md after."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["AIA_AIMOST"] = "-"
+        self.repo = os.path.join(self.tmp, "repo")
+        import subprocess
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        self.concept = os.path.join(self.repo, "work-plans", "app-move.md")
+        self.case = os.path.join(self.repo, "work-plans", "runs", "20261130-1900_app-to-b")
+        self.write(self.concept, CONCEPT)
+        self.write(os.path.join(self.case, "values.env"), "# concept: work-plans/app-move.md\n" + VALUES)
+        self.write(os.path.join(self.case, "README.md"), README)
+
+    def test_new_takes_the_name_from_the_folder_and_show_prints_the_readme(self):
+        rc, out, err = aia("new", "--case", self.case)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(aia("check", "app-to-b")[0], 0)
+        out = aia("show", "app-to-b")[1]
+        self.assertLess(out.index("Decided by alice on 30.11 14:24"), out.index("```plan"))
+        self.assertIn("readme   %s  sha256 " % os.path.join(self.case, "README.md"), out)
+
+    def test_the_readme_is_agreed_too_and_result_is_not(self):
+        aia("new", "--case", self.case)
+        self.assertIn("agreed app-to-b", cli.handle_prompt({"session_id": "h", "prompt": "/agree app-to-b",
+                                                             "cwd": self.project}))
+        self.write(os.path.join(self.case, "result.md"), "done at 19:12\n")
+        self.assertTrue(cli.load("app-to-b")[3]["current"])
+        self.write(os.path.join(self.case, "README.md"), README.replace("19:30", "20:00"))
+        out = aia("show", "app-to-b")[1]
+        self.assertIn("not agreed: readme %s changed after the agreement" % os.path.join(self.case, "README.md"), out)
+
+    def test_check_refuses_a_case_without_readme_or_values(self):
+        aia("new", "--case", self.case)
+        os.unlink(os.path.join(self.case, "README.md"))
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("readme %s is missing" % os.path.join(self.case, "README.md"), err)
+        self.write(os.path.join(self.case, "README.md"), README)
+        os.unlink(os.path.join(self.case, "values.env"))
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("no concept — values.env needs a '# concept: <path>' line (or values.env is missing)", err)
+
+    def test_render_a_case(self):
+        rc, out, err = aia("render", "--case", self.case, "--format", "md")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("### Agreed plan `app-to-b` — ✅ passes check", out)
+        self.assertIn("The case (README.md — agreed too)", out)
+        self.assertIn("| readme | `work-plans/runs/20261130-1900_app-to-b/README.md` |", out)
+
+    def test_a_pair_without_readme_digests_as_before(self):
+        from aia import plan_source
+        src = {"concept": "/c", "values": "/v"}
+        shas = {"concept": "a", "values": "b"}
+        from aia import plan_format
+        self.assertEqual(plan_source.digest(src, shas), plan_format.sha("concept\t/c\ta\nvalues\t/v\tb\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

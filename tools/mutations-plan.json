@@ -236,5 +236,8 @@
  {"file": "src/aia/plan_source.py", "old": "    builtin = {\"PLAN\": name} if name else {}", "new": "    builtin = {}", "why": "${PLAN} is not built in"},
  {"file": "src/aia/plan.py", "old": "    width = max([len(str(s[\"num\"])) for s in plan[\"steps\"]] + [2])", "new": "    width = 16", "why": "show does not align long ids"},
  {"file": "src/aia/plan.py", "old": "    return 1 if problems else 0\n\n\ndef new(", "new": "    return 0\n\n\ndef new(", "why": "render passes a plan that fails check"},
- {"file": "src/aia/plan.py", "old": "        problems = errors + src_problems", "new": "        problems = errors", "why": "render drops the values problems"}
+ {"file": "src/aia/plan.py", "old": "        problems = errors + src_problems", "new": "        problems = errors", "why": "render drops the values problems"},
+ {"file": "src/aia/plan_source.py", "old": "KEYS = (\"concept\", \"values\", \"readme\")", "new": "KEYS = (\"concept\", \"values\")", "why": "the case README is not agreed"},
+ {"file": "src/aia/plan_source.py", "old": "    return CASE_PREFIX.sub(\"\", os.path.basename(", "new": "    return (\"\" or os.path.basename(", "why": "the date prefix stays in the case name"},
+ {"file": "src/aia/plan_source.py", "old": "    return {\"case\": d, \"concept\": concept or \"\", \"values\": values, \"readme\": os.path.join(d, \"README.md\")}, \"\"", "new": "    return {\"case\": d, \"concept\": concept or \"\", \"values\": values}, \"\"", "why": "a case without README passes"}
 ]
