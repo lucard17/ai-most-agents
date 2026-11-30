@@ -97,7 +97,13 @@ def concept_of(values_path: str) -> Optional[str]:
                              timeout=5).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         top = ""
-    return os.path.normpath(os.path.join(top or here, rel))
+    if top:
+        return os.path.normpath(os.path.join(top, rel))
+    # no git here (a bare CI image): the job runs at the root of the checkout; else next to the values file
+    for base in (os.getcwd(), here):
+        if os.path.exists(os.path.join(base, rel)):
+            return os.path.normpath(os.path.join(base, rel))
+    return os.path.normpath(os.path.join(here, rel))
 
 
 def repo_path(p: str) -> str:
