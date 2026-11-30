@@ -5,7 +5,8 @@
 ### Requirement: A plan may be written as blocks
 A plan file with a fenced ```` ```plan ```` block SHALL be read as a **block plan** (design: "Grammar"): `step <id>
 [confirm]` blocks with `who:`, `after:`, `within:` and the sections `require`, `do`, `ensure` (required), `else`
-(required: `fix <N>` | `rollback (<how>)` | `stop` | `run <recovery id>`); `if <id>: <condition>` with `then` and an
+(required: `fix <N>` — at most N rounds of fixing this same step | `rollback (<how>)` | `stop` | `run <recovery id>`),
+applied when `ensure` is not met; a failed `require` stops the step (nothing was done); `if <id>: <condition>` with `then` and an
 optional `otherwise` body; `for <var> in <list>:`; `recovery <id>`; `noreturn <step id>`. A file without such a block is
 a table plan, read exactly as before. A block plan SHALL have a `## Proposal` with Why, What changes, What does not
 change, Risks and Rollback, each with text; it is part of the agreed content.
@@ -30,13 +31,20 @@ A `for <var> in <list>:` body SHALL be copied once per item before `check`, with
 becomes `<id>[<item>]`, each with its own marks and handover. `after: <id>` of a loop step means all its iterations. An
 empty list is a `check` error.
 
+#### Scenario: confirm in a loop
+- **WHEN** `step gateway confirm` is inside `for gw in gw-1 gw-2:`
+- **THEN** each of `gateway[gw-1]`, `gateway[gw-2]` needs its own go; with `for gw in gw-1 gw-2 confirm:` one go at the
+  first iteration covers both in this run
+NEW
+
 #### Scenario: one step per gateway
 - **WHEN** `for gw in ${GATEWAYS}:` with `GATEWAYS=gw-1 gw-2` holds `step gateway`
 - **THEN** the plan has `gateway[gw-1]` and `gateway[gw-2]`; `accept` (after `gateway`) is ready only when both are ✅
 NEW
 
 ### Requirement: A condition is decided once by its actor, with a proof
-`aia plan decide <plan> <if id> yes|no --proof "<…>"` SHALL be accepted only from the `if`'s actor, only when its `after`
+`aia plan decide <plan> <if id> yes|no --proof "<…>"` (or, when the `if`'s actor is a person, `/agree <plan> <if id>
+yes|no` from their own prompt) SHALL be accepted only from the `if`'s actor, only when its `after`
 are done, once per agreement; the decision is journaled. The steps of the branch not taken are marked skipped and count
 as done for `after` and for the end of the plan; the steps of the branch taken become ready as usual. An `if` whose
 condition is not checkable is a `check` error.

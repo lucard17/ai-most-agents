@@ -91,15 +91,25 @@ than its keyword. Keys are fixed and English; text is free and in any language.
 
 - `step <id> [confirm]` — `<id>`: `[a-z][a-z0-9-]*`, unique. Fields: `who:` (required), `after:` (ids, comma-separated;
   an id of a loop step means all its iterations; an id inside an `if` that was decided "no" counts as done), `within:`
-  (`30m`, `2h`, `1d`), sections `require` (preconditions — the actor checks them before acting; not met → the step fails
-  as by `else`), `do` (actions), `ensure` (required: the checkable result — the same rule as "Done when" in D13), `else`
-  (required: `fix <N>` | `rollback (<how>)` | `stop` | `run <recovery id>`).
-- `if <id>: <condition>` — a decision point. The condition must be checkable (the same rule as `ensure`). Fields `who:`
-  and `after:` as in a step; then `then` with a nested body, optionally `otherwise` with a nested body. Steps inside are
+  (`30m`, `2h`, `1d`), sections `require` (preconditions — the actor checks them before acting; not met → the step is
+  **stopped**, never `else`: nothing was done, there is nothing to fix or undo), `do` (actions), `ensure` (required: the
+  checkable result — the same rule as "Done when" in D13), `else` (required; what happens when `ensure` is not met):
+  - `fix <N>` — the actor fixes **this step** and checks again, at most N rounds, then stop. N is a count of rounds, not
+    a step: there is no jump to another step (a jump is `run`);
+  - `rollback (<how>)` — the actor undoes this step, then stop;
+  - `stop`;
+  - `run <recovery id>` — a recovery step takes over.
+- `if <id>: <condition>` — a decision point. The condition must be checkable (the same rule as `ensure`), or a question
+  to the person when `who:` is a person ("is the window now?"); the person decides by `/agree <plan> <if> yes|no` from
+  their own prompt, as for a person's step. Fields `who:` and `after:` as in a step; then `then` with a nested body, optionally `otherwise` with a nested body. Steps inside are
   ordinary steps; inside a branch the steps of that branch wait for the decision.
 - `for <var> in <list>:` — unrolled before anything else: one copy of the body per value, `${<var>}` replaced; a step
   `gateway` becomes `gateway[gw-1]`, `gateway[gw-2]`, …, each with its own marks. The list is a value of the case
-  (space- or comma-separated). An empty list is a `check` error.
+  (space- or comma-separated), or a literal list in the concept — for what does not change from case to case (service
+  names); hosts and addresses come from the values (a convention for the authors; the tool cannot tell a host from a
+  name). An empty list is a `check` error. `confirm` on a step inside a loop asks for the go **per iteration**;
+  `for <var> in <list> confirm:` asks once for the whole loop — the go given at the start of its first iteration covers
+  the others of this run.
 - `recovery <id>` — a step that runs only when a step's `else run <id>` sends there; otherwise it is never ready and not
   required for the end of the plan. After a recovery step is done the plan is **stopped** (rolled back) and goes to the
   person, as `rollback` does now.
@@ -169,8 +179,11 @@ work on one shape. `plan_format.parse` dispatches on the ```` ```plan ```` block
 - Reference mode: a plan breaks if its files move (a repository is checked out elsewhere). That is the intended safety —
   the agreement is withdrawn and `show` says which file is missing.
 
-## Open questions
+## Settled in review (the first customer's two plans)
 
-- Should `if` allow `who: <person>` (the person decides by `/agree <plan> <if> yes|no`)? Proposed: yes, by the same
-  hook as a person's step.
-- Concept lists in the values file only, or also literal lists in the concept (`for gw in gw-1, gw-2`)? Proposed: both.
+- `fix <N>` keeps its D13 meaning — rounds of the same step; read as "fix step N" it was ambiguous, so the grammar says
+  it in words and a jump is only `run <recovery>`.
+- A failed `require` stops the step; `else` is only for a failed `ensure`.
+- `confirm` in a loop: per iteration by default, once per loop with `for … confirm:`.
+- An `if` may be decided by the person (`/agree <plan> <if> yes|no`).
+- Literal lists in a concept: allowed, for what does not change between cases.
