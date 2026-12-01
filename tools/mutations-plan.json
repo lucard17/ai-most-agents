@@ -7,8 +7,8 @@
  },
  {
   "file": "src/aia/plan_store.py",
-  "old": "            if r.get(\"sha\") != agreed.get(\"sha\") or n not in steps:",
-  "new": "            if n not in steps:",
+  "old": "            if r.get(\"sha\") != agreed.get(\"sha\") and r.get(\"sfp\") != fps.get(n):",
+  "new": "            if False:",
   "why": "marks of other content count"
  },
  {
@@ -31,13 +31,13 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "    if s[\"who\"] in people(cfg):\n        return \"step %d is %s's (a person's step",
-  "new": "    if False:\n        return \"step %d is %s's (a person's step",
+  "old": "    if s[\"who\"] in people(cfg):\n        return \"step %s is %s's (a person's step",
+  "new": "    if False:\n        return \"step %s is %s's (a person's step",
   "why": "a session marks a person's step"
  },
  {
   "file": "src/aia/plan.py",
-  "old": "    missing = [a for a in s[\"after\"] if st[\"marks\"].get(a) != \"done\"]\n    if missing:\n        return _fail(",
+  "old": "    missing = _waits_for(st, s)\n    if missing:\n        return _fail(",
   "new": "    missing = []\n    if missing:\n        return _fail(",
   "why": "a step starts before its predecessors"
  },
@@ -67,7 +67,7 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "        return False, \"step %d is %s's, not a person's — its actor marks it\" % (s[\"num\"], s[\"who\"])",
+  "old": "        return False, \"step %s is %s's, not a person's — its actor marks it\" % (s[\"num\"], s[\"who\"])",
   "new": "        pass",
   "why": "the person's ok marks a session's step"
  },
@@ -79,8 +79,8 @@
  },
  {
   "file": "src/aia/plan_format.py",
-  "old": "        if not checkable(s[\"done\"], words):",
-  "new": "        if False:",
+  "old": "        elif not checkable(s[\"done\"], words):",
+  "new": "        elif True:",
   "why": "uncheckable Done when accepted"
  },
  {
@@ -115,7 +115,7 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "    if s.get(\"confirm\") == \"yes\" and not go_given(name, s[\"num\"], sha):",
+  "old": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or group_go(plan, name, s, sha)):",
   "new": "    if False:",
   "why": "a Confirm step starts without the go"
  },
@@ -205,8 +205,8 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "            _log(\"%s step %d go by %s via %s\" % (name, s[\"num\"], by, via))\n            _after_mark(cfg, name)",
-  "new": "            _log(\"%s step %d go by %s via %s\" % (name, s[\"num\"], by, via))",
+  "old": "            _log(\"%s step %s go by %s via %s\" % (name, s[\"num\"], by, via))\n            _after_mark(cfg, name)",
+  "new": "            _log(\"%s step %s go by %s via %s\" % (name, s[\"num\"], by, via))",
   "why": "no handover after the go"
  },
  {
@@ -221,11 +221,11 @@
   "new": "    bridge = aimost()",
   "why": "deliver ignores use_bridge"
  },
- {"file": "src/aia/plan_source.py", "old": "    problems += [\"value %s is not used by the concept\" % n for n in sorted(set(values) - used)]", "new": "", "why": "an unused value is accepted"},
+ {"file": "src/aia/plan_source.py", "old": "    problems += [\"value %s is not used by the concept\" % n for n in sorted(set(values) - used - set(builtin))]", "new": "", "why": "an unused value is accepted"},
  {"file": "src/aia/plan_source.py", "old": "    problems = [\"unexpanded ${%s} — no such value\" % n for n in sorted(used - set(values))]", "new": "    problems = []", "why": "an unexpanded placeholder is accepted (values side)"},
  {"file": "src/aia/plan_blocks.py", "old": "                out.append(\"step %s: unexpanded ${%s}\" % (s[\"num\"], m.group(1)))", "new": "                pass", "why": "an unexpanded placeholder is accepted (check side)"},
  {"file": "src/aia/plan_store.py", "old": "    return plan_source.digest(src, plan_source.files(src)) if src else plan_format.sha(text)", "new": "    return plan_format.sha(text)", "why": "an edit of the concept keeps the agreement when it expands the same"},
- {"file": "src/aia/plan_source.py", "old": "    return plan_format.sha(\"concept\\t%s\\t%s\\nvalues\\t%s\\t%s\\n\" % (src[\"concept\"], shas[\"concept\"] or \"-\",", "new": "    return plan_format.sha(\"concept\\t%s\\t%s\\nvalues\\t%s\\t%s\\n\" % (src[\"concept\"], \"-\",", "why": "the concept's content is not in the digest"},
+ {"file": "src/aia/plan_source.py", "old": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))", "new": "    return plan_format.sha(\"concept\\t%s\\t%s\\nvalues\\t%s\\t%s\\n\" % (src[\"concept\"], \"-\",", "why": "the concept's content is not in the digest"},
  {"file": "src/aia/plan.py", "old": "    if st[\"marks\"][s[\"num\"]] != \"wait\":\n        return False, \"%s was decided %s\"", "new": "    if False:\n        return False, \"%s was decided %s\"", "why": "a second decide is accepted"},
  {"file": "src/aia/plan_store.py", "old": "DONE = (\"done\", \"skip\")", "new": "DONE = (\"done\",)", "why": "a skipped step does not count as done"},
  {"file": "src/aia/plan_store.py", "old": "    marks = {n: \"off\" if s.get(\"kind\") == \"recovery\" else \"wait\" for n, s in steps.items()}", "new": "    marks = {n: \"wait\" for n, s in steps.items()}", "why": "a recovery is ready without a failure"},
@@ -244,5 +244,41 @@
  {"file": "src/aia/plan_source.py", "old": "    return INCLUDE_LINE.sub(one, text), problems", "new": "    return text, problems", "why": "the fragment is not spliced into the plan"},
  {"file": "src/aia/plan_source.py", "old": "                    problems.append(\"include %s itself has an `# include:` — depth is 1, put the rest in the concept\" % p)", "new": "                    pass", "why": "a fragment may include another"},
  {"file": "src/aia/plan_source.py", "old": "    for k in keys(src):\n        try:\n            with open(src[k], encoding=\"utf-8\", newline=\"\") as f:\n                texts[k] = f.read()", "new": "    for k in tuple(k for k in KEYS if src.get(k)):\n        try:\n            with open(src[k], encoding=\"utf-8\", newline=\"\") as f:\n                texts[k] = f.read()", "why": "a missing fragment is accepted"},
- {"file": "src/aia/plan_source.py", "old": "        if k not in was:\n            out.append(\"%s %s is new since the agreement\" % (k, src[k]))", "new": "        if False:\n            out.append(\"%s %s is new since the agreement\" % (k, src[k]))", "why": "a fragment added after the agreement is not named"}
+ {"file": "src/aia/plan_source.py", "old": "        if k not in was:\n            out.append(\"%s %s is new since the agreement\" % (k, src[k]))", "new": "        if False:\n            out.append(\"%s %s is new since the agreement\" % (k, src[k]))", "why": "a fragment added after the agreement is not named"},
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if s[\"who\"] not in people(cfg):\n        return _fail(\"step %s is %s's, not a person's",
+  "new": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], \"-\") for k in keys(src)))",
+  "why": "anyone's step is asked as the person's"
+ },
+{
+  "file": "src/aia/plan.py",
+  "old": "    if press == \"\":\n        return _fail(\"no answer in time",
+  "new": "    if False:\n        return _fail(\"no answer in time",
+  "why": "an expired ask answers the condition with no"
+ },
+{
+  "file": "src/aia/plan.py",
+  "old": "\"--timeout\", \"%d\" % timeout],",
+  "new": "\"--timeout\", \"60\"],",
+  "why": "the person's wait is capped at a minute"
+ },
+{
+  "file": "src/aia/plan.py",
+  "old": "\"yes\" if press == \"yes\" else \"no\"",
+  "new": "\"no\" if press == \"yes\" else \"yes\"",
+  "why": "a press of yes decides the condition the other way"
+ },
+{
+  "file": "src/aia/plan.py",
+  "old": "person_ok(cfg, name, str(s[\"num\"]), \"chat\", _person(cfg))",
+  "new": "person_ok(cfg, name, str(s[\"num\"]), \"terminal\", _person(cfg))",
+  "why": "a chat ok is recorded as a terminal one"
+ },
+{
+  "file": "src/aia/plan.py",
+  "old": "    if press == \"no\" and not cond:\n        return _fail(\"step %s declined",
+  "new": "    if False:\n        return _fail(\"step %s declined",
+  "why": "a declined step is marked done"
+ }
 ]
