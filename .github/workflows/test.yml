@@ -7,7 +7,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # ubuntu-latest (26.04) ships no Python 3.8 binary for setup-python; the floor is >=3.8, so pin the image that has it
+        os: [ubuntu-24.04, macos-latest]
         python: ["3.8", "3.13"]
         exclude:
           - os: macos-latest
@@ -21,6 +22,6 @@ jobs:
       - name: unit tests
         run: python -m unittest discover -s tests -t tests -v
       - name: mutation check
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        if: matrix.os == 'ubuntu-24.04' && matrix.python == '3.13'
         run: |
           for m in tools/mutations-*.json; do python tools/mutate.py "$m"; done
