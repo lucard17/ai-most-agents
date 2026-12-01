@@ -1,6 +1,6 @@
 # Tasks: plan-includes
 
-Code starts after the applicant's brief and l17's button («OpenSpec + Draft MR сразу», 01.12).
+Code starts after the applicant's brief and l17's button of 01.12 (the mode: OpenSpec change and a Draft MR at once).
 
 ## 1. Includes in the source
 - [x] 1.1 `plan_source`: the `# include: <path>` directive, path resolution shared with `# concept:`, `with_includes(src)`

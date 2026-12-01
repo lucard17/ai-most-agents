@@ -6,7 +6,7 @@ Two host-move plans of the same customer repeat their common parts — above all
 rights, which is identical for every host move. l17 wants the shared logic to live in one fragment **and to be part of
 what each case agrees to**: an edit of the fragment withdraws the agreement of every open case built on it (there are
 two — an acceptable price). Duplication of preflight/accept/report between concepts is the same problem wider.
-Requested by devops-ozon on l17's decision of 01.12 («OpenSpec + Draft MR сразу»).
+Requested by the maintainer's devops session, on l17's decision of 01.12 (the mode: OpenSpec change and a Draft MR at once).
 
 ## What changes
 

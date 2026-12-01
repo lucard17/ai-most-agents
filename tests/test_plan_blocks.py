@@ -5,7 +5,7 @@ import unittest
 from aia import plan_blocks, plan_format
 
 BLOCKS = """# Plan: move the app from host-a to host-b
-Goal: the app runs on host-b; nothing points to 10.0.0.1
+Goal: the app runs on host-b; nothing points to 203.0.113.1
 Curator: ops-curator
 
 ## Proposal
@@ -39,15 +39,15 @@ step switch confirm   # the person picks the minute
   who:     ops
   after:   preflight, carry-opt
   do       mover go
-  ensure   `mover check` exits 0; 10.0.0.1 in the proxy config — 0
+  ensure   `mover check` exits 0; 203.0.113.1 in the proxy config — 0
   else     run switch-back
 
 for gw in gw-1, gw-2:
   step gateway
     who:     ops
     after:   switch
-    do       on ${gw}: upstreams 10.0.0.1 -> 10.0.0.2, `nginx -t`, reload
-    ensure   10.0.0.1 in the file on ${gw} — 0
+    do       on ${gw}: upstreams 203.0.113.1 -> 203.0.113.2, `nginx -t`, reload
+    ensure   203.0.113.1 in the file on ${gw} — 0
     else     fix 2
 
 noreturn accept
