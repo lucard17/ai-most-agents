@@ -33,7 +33,10 @@ noreturn <step id>                past it no `else rollback` — the way back is
 A reusable plan: a **concept** with `${NAME}` and the **values** of one case (`NAME=value`, `#` comments) —
 `aia plan new <case> --concept <file> --values <file>` (read in place: the agreement is of the two files; an edit of
 the concept withdraws every case built on it). Hosts and addresses go into the values, never into the concept.
-`${PLAN}` is built in: the name of the case. A case folder (`values.env` + `README.md`, agreed together): `aia plan new --case <dir>`, `aia plan render --case <dir>`.
+`${PLAN}` is built in: the name of the case.
+Shared text (an access check every host move needs) lives in one file, pulled in by a `# include: <path>` line of the
+concept: the text is spliced in at that line before the values are substituted, and its sha256 joins the agreement — an
+edit of the fragment withdraws the agreement of every case that includes it. Depth 1: a fragment may not include. A case folder (`values.env` + `README.md`, agreed together): `aia plan new --case <dir>`, `aia plan render --case <dir>`.
 `aia plan show <name>` prints the expanded plan before the agreement — show it to the person in full.
 
 A condition: its actor checks it and answers once — `aia plan decide <plan> <if> yes|no --proof "<…>"`; a person's
