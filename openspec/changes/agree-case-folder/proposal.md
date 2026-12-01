@@ -14,7 +14,7 @@ approved by the maintainer on 01.12.
 
 - The agreed content of a case folder becomes **every regular file in it** (recursively) except a short fixed ignore
   list (design: "What is in"). Each file is one digest entry `file\t<path in the folder>\t<sha256>\n`, in sorted path
-  order, after concept, values, readme (and the include entries, when `plan-includes` is in).
+  order, after concept, values, readme and the include entries of `plan-includes` (D16, which lands first).
 - **A case folder with no extra files digests exactly as before**, byte for byte — a pinned reference digest in the
   tests. An agreement already given on such a folder stays valid; a folder that already holds scripts becomes "not
   agreed" until the person agrees again (the scripts were never agreed to — that is the gap being closed).
@@ -35,5 +35,7 @@ approved by the maintainer on 01.12.
 
 - Affected: `src/aia/plan_source.py` (the folder walk, the keys, `files`/`digest`/`changed`), `src/aia/plan.py` (`show`,
   `render`, `check`, the new `verify`), the `plan` spec, `skills/agreed-plan`.
-- Overlap: `plan-includes` (uncommitted, D16) also extends the digest keys — see Open Questions in `design.md`.
+- Depends on `plan-includes` (D16): both extend the digest keys; this change is written against the spec with it.
+- Consequence: a case that already holds scripts (open cases of the applicant) becomes "not agreed" and needs a new
+  `/agree` once this ships — the scripts were never agreed to.
 - Decisions: D17 in `docs/decisions.md` (written with the code, after the maintainer's approval).

@@ -6,8 +6,10 @@
 `aia plan new [<name>] --case <dir>` and `aia plan render --case <dir>` SHALL read a case folder: `<dir>/values.env` (with
 the `# concept: <path>` line naming its concept) and `<dir>/README.md` (why, the person's decisions, the window, links).
 The plan's name defaults to the folder's name without a `YYYYMMDD-HHMM_` prefix. The agreement is the digest of the
-three files in the order concept, values, readme, with their paths, followed by one `file:<path>` entry for every other
-file of the folder (see "The files of a case folder are agreed too"); a folder with no other file digests as before. An
+three files in the order concept, values, readme, with their paths, plus the include entries after them, followed by one
+`file:<path>` entry for every other file of the folder (see "The files of a case folder are agreed too"); a file that is
+both in the folder and an include is listed once, as the include; a folder with no other file and no include digests as
+before. An
 edit of the README withdraws the agreement and `show` names it; `result.md`, written after the work, is not part of it.
 `show` and `render` print the README above the expanded plan and the paths of all agreed files with their sha256 below.
 `check` refuses a case without `values.env`, without the concept line, or without `README.md`.

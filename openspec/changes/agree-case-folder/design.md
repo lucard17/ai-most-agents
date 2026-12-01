@@ -2,8 +2,8 @@
 
 ## Context
 
-`plan_source.keys(src)` lists what the agreement is of: `concept`, `values`, `readme` (case only), plus, in
-`plan-includes`, `include:<path>` keys. `files()` hashes each (bytes, `newline=""`), `digest()` hashes
+This change lands after `plan-includes` (D16) and takes it as given: `plan_source.keys(src)` lists what the agreement is
+of: `concept`, `values`, `readme` (case only), then the `include:<path>` keys. `files()` hashes each (bytes, `newline=""`), `digest()` hashes
 `"<key>\t<path>\t<sha>\n"` per key, `changed()` compares with the `files` map kept in the approve record. Every `start`
 recomputes the digest and refuses on mismatch ("A step runs only inside the agreed plan"). The folder's files join the
 same mechanism; nothing new has to be invented for the refusal itself.
@@ -31,7 +31,7 @@ Anything unreadable: hard error, like a missing file.
 - The case folder's own absolute path stays out of the file entries (a checkout in another place, the same content,
   the same entries). The three base entries keep their absolute paths exactly as now — that is the old digest.
 - The executable bit is part of the entry (`file:<path>` + `\tx` suffix when set) — a script made executable is a
-  change of what runs. (Open Question 3.)
+  change of what runs. 
 
 ### Compatibility with agreements already given
 - A case folder with no files beyond the base three: **no new entries → the old digest, byte for byte**; its agreement
@@ -53,10 +53,10 @@ Anything unreadable: hard error, like a missing file.
 ### Where the check sits
 - The gate stays where it is: the digest is recomputed at every `start`; a changed folder refuses the step. That
   covers "edited between agreement and the start of a step".
-- It does not cover "edited between `start` of the step and the moment the script runs" (a step may run minutes). Option
-  proposed: a read-only `aia plan verify <name>` — recomputes, prints the per-file match, exit 0 / 1 — which a plan's
+- It does not cover "edited between `start` of the step and the moment the script runs" (a step may run minutes). A
+  read-only `aia plan verify <name>` — recomputes, prints the per-file match, exit 0 / 1 — which a plan's
   `preflight` step (and any step that runs a script) calls as its first command. No new write path, no agreement
-  logic: only a check a step can ask for. (Open Question 4.)
+  logic: only a check a step can ask for.
 - `render` (CI, no local state) prints the file list with the sha256 as a section of the rendered plan.
 
 ### Removing the pin from the README
@@ -66,26 +66,24 @@ this ships and the cases are re-agreed, that pin and its manual check are redund
 
 ### Limits
 A folder with more than 200 files or 5 MB in total is a `check` problem ("a case folder is not a data store" — outputs
-go to `result.md` or elsewhere). (Open Question 5.)
+go to `result.md` or elsewhere).
+
+## Resolved
+
+Answers of the maintainer, 01.12, to the eight open questions of the first draft:
+
+1. **What is in:** the whole content of the folder except the fixed ignore list; unknown result files are part of the
+   agreement (so no extra exception for result outputs).
+2. **Symlinks:** refused by `check`.
+3. **Executable bit:** part of the entry.
+4. **`aia plan verify`:** yes.
+5. **Limits:** 200 files / 5 MB.
+6. **Order against `plan-includes`:** `plan-includes` (D16) lands first; this change is written against the spec *with*
+   it. Entry order: concept, values, readme, `include:…`, `file:…`; a file that is both in the folder and an include is
+   listed once, as the include.
+7. **Open cases that hold scripts** become "not agreed" until re-agreed — a stated consequence (see the proposal).
+8. **Per-file entries,** not one tree hash.
 
 ## Open Questions
 
-For the maintainer; none is decided by the author.
-
-1. **Scope of "what is in".** Everything except a fixed ignore list (proposed) or only named subfolders (`scripts/`)?
-   Is the ignore list above the right one — in particular, may a case have other result files than `result.md`
-   (e.g. `result/…`, `*.log`) that must stay out?
-2. **Symlinks.** Refuse (proposed) or hash the target path / the target content?
-3. **Executable bit** in the entry (proposed: yes) or content only? Content-only means `chmod +x` after the agreement
-   goes unnoticed — or, the other way, that a repo checkout which loses the mode does not withdraw the agreement.
-4. **`aia plan verify`** (proposed) — is a new read-only command acceptable, or is the gate at `start` enough and the
-   window between `start` and execution an accepted risk?
-5. **Limits** 200 files / 5 MB — right numbers, or no limit?
-6. **Overlap with `plan-includes`** (uncommitted, D16: `# include:` fragments in the digest). Both extend the digest
-   keys of a case and both modify the requirement "A case folder is agreed with its README". Which lands first? This
-   change is written against the main spec; entries order proposed: concept, values, readme, `include:…`, `file:…`.
-   A file that is both in the folder and an include would be listed once, as the include.
-7. **Re-agreement of the open cases that hold scripts:** once this lands they become "not agreed"
-   until re-agreed — acceptable, and who tells the applicant?
-8. **Tree entry vs per-file entries.** Per-file (proposed) names the changed file and is the same shape as the rest;
-   one tree hash would be a shorter record but "something in the folder changed" only. Confirm per-file.
+None.
