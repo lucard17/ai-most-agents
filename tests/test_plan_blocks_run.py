@@ -138,6 +138,37 @@ class Run(PlanWorld):
         self.do("gateway[gw-1]")
         self.assertEqual(aia("start", "move", "gateway[gw-2]")[0], 0)  # the loop's go covers it
 
+    def test_an_edit_reagreed_resumes_where_it_stopped(self):
+        self.agree()
+        self.do("preflight")
+        self.as_("ai-plan")
+        aia("decide", "move", "carried", "no", "--proof", "exits 1")
+        self.go("switch")
+        self.do("switch")
+        self.do("gateway[gw-1]")
+        self.do("gateway[gw-2]")
+        ps.write("move", ps.read("move")[0].replace("https://chat.example/p/1", "https://chat.example/p/2"))
+        self.assertEqual(cli.load("move")[3]["status"], "changed")  # until the person agrees again
+        self.agree()
+        st = cli.load("move")[3]
+        m = st["marks"]
+        # the steps the edit did not touch keep their marks and proofs; only the plan's digest moved
+        self.assertEqual((m["preflight"], m["carried"], m["carry-opt"], m["switch"]), ("done", "done", "skip", "done"))
+        self.assertEqual((m["gateway[gw-1]"], m["gateway[gw-2]"]), ("done", "done"))
+        self.assertEqual((m["accept"], m["report"]), ("wait", "wait"))
+        self.assertIn("ok", st["why"]["switch"])
+        self.assertEqual(st["status"], "running")
+        self.assertEqual(aia("start", "move", "accept")[0], 0)  # the work resumes, nothing is redone
+
+    def test_an_edit_reagreed_resets_the_edited_step(self):
+        self.agree()
+        self.do("preflight")
+        ps.write("move", ps.read("move")[0].replace("host-verify before", "host-verify before, then again"))
+        self.agree()
+        st = cli.load("move")[3]
+        self.assertEqual(st["marks"]["preflight"], "wait")  # its text moved, so its proof does not carry
+        self.assertEqual(st["why"]["preflight"], "")
+
 
 CONCEPT = RUN.replace("host-a", "${OLD}").replace("host-b", "${NEW}").replace("gw-1, gw-2", "${GATEWAYS}")
 VALUES = """# case: the maintenance of host-a, decided by alice on 30.11

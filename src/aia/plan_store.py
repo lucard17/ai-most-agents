@@ -1,7 +1,7 @@
 """Plans on disk and their journal (plan spec: "The journal is the record").
 
   {data}/plans/<name>/plan.md        the plan (Markdown, see plan_format)
-  {data}/plans/<name>/journal.jsonl  append-only: {"t", "ev", "step", "by", "sid", "sha", "via", "proof"|"why"}
+  {data}/plans/<name>/journal.jsonl  append-only: {"t", "ev", "step", "by", "sid", "sha", "sfp", "via", "proof"|"why"}
 
 ev: approve (the person) · start · done · fail · rolled-back · stop · notified. `fold` turns the journal into the state.
 """
@@ -99,11 +99,18 @@ def journal(name: str) -> List[dict]:
     return out
 
 
+def step_fp(step: dict) -> str:
+    """The fingerprint of one step's content — what a mark carries across an edit of the rest of the plan."""
+    return plan_format.sha(json.dumps(step, sort_keys=True, ensure_ascii=False))
+
+
 def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
     """{"agreed": the last approve or None, "current": it is of the current content, "marks": {num: mark},
     "rounds": {num: failed fix rounds}, "why": {num: last reason/proof}, "status": draft|changed|agreed|running|stopped|done}.
-    Marks count only for the agreed content (records with its sha)."""
+    A record counts under the agreement of its sha; after the plan was edited and agreed again, a record of a step
+    whose text the edit did not touch counts too — by the step's fingerprint (``sfp``)."""
     steps = {s["num"]: s for s in plan["steps"]}
+    fps = {n: step_fp(s) for n, s in steps.items()}
     # a recovery step is off until a failure sends there (`else run <id>`)
     marks = {n: "off" if s.get("kind") == "recovery" else "wait" for n, s in steps.items()}
     decided = {}
@@ -118,8 +125,10 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
     if agreed:
         for r in recs:
             n, ev = r.get("step"), r.get("ev")
-            if r.get("sha") != agreed.get("sha") or n not in steps:
+            if n not in steps:
                 continue
+            if r.get("sha") != agreed.get("sha") and r.get("sfp") != fps.get(n):
+                continue  # edited and re-agreed: only a step of the same text keeps its marks
             if ev == "start":
                 marks[n] = "run"
                 started[n] = float(r.get("ts") or 0)

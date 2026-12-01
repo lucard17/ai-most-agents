@@ -247,8 +247,8 @@ def _guard(cfg: dict, name: str, n: str, allowed: Tuple[str, ...]):
 
 def _record(name: str, ev: str, s: dict, sha: str, **kw) -> dict:
     who, _, sid = caller()
-    rec = plan_store.append(name, dict({"ev": ev, "step": s["num"], "by": who, "sid": sid, "sha": sha, "via": "cli"},
-                                       **kw))
+    rec = plan_store.append(name, dict({"ev": ev, "step": s["num"], "by": who, "sid": sid, "sha": sha,
+                                        "sfp": plan_store.step_fp(s), "via": "cli"}, **kw))
     _log("%s %s step %s by %s%s" % (name, ev, s["num"], who,
                                    (": " + (kw.get("proof") or kw.get("why") or "")) if kw else ""))
     return rec
@@ -440,7 +440,8 @@ def decide(cfg: dict, name: str, ifid: str, value: str, proof: str, via: str = "
         return False, "%s waits for step %s" % (ifid, ", ".join(str(a) for a in missing))
     who, _, sid = caller() if via == "cli" else (by, "", "")
     plan_store.append(name, {"ev": "decide", "step": s["num"], "value": value, "by": who, "sid": sid, "sha": sha,
-                             "via": via, "proof": proof.strip() or "%s: %s from %s" % (via, value, by)})
+                             "sfp": plan_store.step_fp(s), "via": via,
+                             "proof": proof.strip() or "%s: %s from %s" % (via, value, by)})
     _log("%s decide %s=%s by %s" % (name, ifid, value, who))
     _after_mark(cfg, name)
     return True, "%s decided %s — the branch %s runs, the other is skipped" % (ifid, value,
@@ -722,7 +723,7 @@ def person_ok(cfg: dict, name: str, n: str, via: str, by: str) -> Tuple[bool, st
     if st["marks"][s["num"]] == "done":
         return True, "step %s is already done" % s["num"]
     plan_store.append(name, {"ev": "done", "step": s["num"], "by": by, "via": via, "sha": sha,
-                             "proof": "%s: ok from %s" % (via, by)})
+                             "sfp": plan_store.step_fp(s), "proof": "%s: ok from %s" % (via, by)})
     _log("%s step %s ok by %s via %s" % (name, s["num"], by, via))
     _after_mark(cfg, name)
     return True, "step %s of %s done (ok from %s)" % (s["num"], name, by)

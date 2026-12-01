@@ -156,3 +156,13 @@ of both files with their paths, so what the merge request reviewed is literally 
 withdraws every case built on it; `check` refuses an unexpanded placeholder and an unused value; `show` prints the
 expanded plan the person agrees to. `fix <N>` keeps its D13 meaning (rounds of the same step), a failed `require` stops
 the step. Table plans are unchanged. Change: `openspec/changes/archive/2026-11-30-plan-blocks`.
+
+## D15. Re-agreeing an edited plan keeps the marks of the steps the edit did not touch — 2026-12-01
+
+An edit of an agreed plan always asks a new `/agree` (D13 stands); what the new agreement forgot until now was every
+mark, even on steps the edit never touched — a reworded late step reset a running plan to paper-zero, and in a live plan
+people worked around it by re-approving with the same proof, duplicating journal entries. Decided with the maintainer
+(01.12): every mark record carries the sha256 of its step's parsed content (`sfp`); after the fresh agreement `fold`
+counts a record under the agreement's sha or by that fingerprint, so an unchanged step keeps ✅ with its proof and only
+the edited, added or renumbered steps fall back to ⏳. A go for a Confirm step stays bound to the exact digest — after a
+re-agreement the person gives it again. Change: `openspec/changes/plan-carry-marks`.
