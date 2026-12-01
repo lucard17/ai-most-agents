@@ -183,7 +183,9 @@ class Isolated(unittest.TestCase):
                 "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "TESLA_CTX", "TESLA_SLOT")
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="aia-test-")
+        # on macOS the temp dir sits under /var, a symlink to /private/var: code under test and os.getcwd
+        # report the resolved path, so every expectation must be built from the resolved one (CI 01.12)
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="aia-test-"))
         self._env = {k: os.environ.get(k) for k in self.ENV_KEYS}
         for k in self.ENV_KEYS:
             os.environ.pop(k, None)
