@@ -3,7 +3,7 @@
   aia home set <dir> | show            work home pinned to this session
   aia compact request [--no-wake] "<focus>"   compact this session itself (fire/type — internal)
   aia tab open|bg|attach|ls …          start a named session or role in a tab or in the background
-  aia idle set|unset|ls|once …         compact idle sessions before their prompt cache expires
+  aia idle set|unset|ls|once|check …   compact idle sessions before their prompt cache expires (check: token threshold, exit 10 when acted)
   aia restart ls|ask|answer|run …      restart sessions one by one, idle and asked first
   aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)
   aia tiers settings|get|ls [<name>]   context thresholds per session

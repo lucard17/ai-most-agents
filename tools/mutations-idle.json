@@ -1,21 +1,218 @@
 [
- {"file": "src/aia/idle.py", "old": "        if not claude.is_idle(row):", "new": "        if False:", "why": "busy session touched"},
- {"file": "src/aia/idle.py", "old": "u[\"pct\"] < ic[\"pct\"]", "new": "u[\"pct\"] < 0", "why": "pct threshold ignored"},
- {"file": "src/aia/idle.py", "old": "u[\"tokens\"] * 100 // win", "new": "u[\"tokens\"] * 100 // 200000", "why": "window always 200k (opus 1M ignored)"},
- {"file": "src/aia/idle.py", "old": "u[\"exp\"] - now <= ic[\"lead\"]", "new": "True", "why": "lead window ignored"},
- {"file": "src/aia/idle.py", "old": "now < u[\"exp\"] and ", "new": "", "why": "expired cache acted on"},
- {"file": "src/aia/idle.py", "old": " or u[\"ttl\"] != 3600:", "new": ":", "why": "5-minute cache acted on"},
- {"file": "src/aia/idle.py", "old": "        if done.get(name) == u[\"ts\"]:\n            continue", "new": "        pass", "why": "not once per answer"},
- {"file": "src/aia/idle.py", "old": "        done[name] = u[\"ts\"]  # once per answer", "new": "        pass  # once per answer", "why": "nowhere-to-deliver retried"},
- {"file": "src/aia/idle.py", "old": "    if m in MODES:\n        return m, \"mark\"", "new": "    if m in MODES and not role_default(cfg, row)[0]:\n        return m, \"mark\"", "why": "role beats mark"},
- {"file": "src/aia/idle.py", "old": "    out.append(name)\n", "new": "", "why": "role by session name ignored"},
- {"file": "src/aia/idle.py", "old": "        if line.strip() == \"---\":\n            break", "new": "        pass", "why": "idle-compact read outside frontmatter"},
- {"file": "src/aia/idle.py", "old": "act = \"remind\" if mode == \"force\" and bg else mode", "new": "act = mode", "why": "background force not turned into remind"},
- {"file": "src/aia/idle.py", "old": "                act = \"remind\"\n", "new": "", "why": "force without pane/busy input: no remind fallback"},
- {"file": "src/aia/idle.py", "old": "    if not deliver.type_into(cfg, row, [\"/compact \" + FOCUS], log):", "new": "    if not deliver.type_into(cfg, row, [\"/compact \" + FOCUS], log) and False:", "why": "force claims success when nothing typed"},
- {"file": "src/aia/idle.py", "old": "    if not deliver.type_into(cfg, row, [\"/wake-up\"], log):", "new": "    if False:", "why": "force without /wake-up"},
- {"file": "src/aia/idle.py", "old": "        if dry:\n            print(", "new": "        if False:\n            print(", "why": "dry-run acts"},
- {"file": "src/aia/idle.py", "old": "            if not dry:\n                _log(\"skip", "new": "            if True:\n                _log(\"skip", "why": "dry-run writes the log"},
- {"file": "src/aia/idle.py", "old": "            if not dry:\n                _log(\"skip", "new": "            if False:\n                _log(\"skip", "why": "busy in window not logged"},
- {"file": "src/aia/idle.py", "old": "    path = os.path.join(base, \"idle\")", "new": "    path = os.path.join(state.state_dir(), \"idle\")", "why": "marks in runtime dir"}
+ {
+  "file": "src/aia/idle.py",
+  "old": "        if not claude.is_idle(row):",
+  "new": "        if False:",
+  "why": "busy session touched"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "u[\"pct\"] < ic[\"pct\"]",
+  "new": "u[\"pct\"] < 0",
+  "why": "pct threshold ignored"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "u[\"tokens\"] * 100 // win",
+  "new": "u[\"tokens\"] * 100 // 200000",
+  "why": "window always 200k (opus 1M ignored)"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "u[\"exp\"] - now <= ic[\"lead\"]",
+  "new": "True",
+  "why": "lead window ignored"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "now < u[\"exp\"] and ",
+  "new": "",
+  "why": "expired cache acted on"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "in_win = u[\"ttl\"] == 3600 and now < u[\"exp\"] and u[\"exp\"] - now <= ic[\"lead\"]",
+  "new": "in_win = now < u[\"exp\"] and u[\"exp\"] - now <= ic[\"lead\"]",
+  "why": "ttl kind ignored: a 5-minute cache counts as the hour window (re-pinned: the condition line was rewritten by the threshold change)"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "        if done.get(name) == u[\"ts\"]:\n            continue",
+  "new": "        pass",
+  "why": "not once per answer"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "        done[name] = u[\"ts\"]  # once per answer",
+  "new": "        pass  # once per answer",
+  "why": "nowhere-to-deliver retried"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "    if m in MODES:\n        return m, \"mark\"",
+  "new": "    if m in MODES and not role_default(cfg, row)[0]:\n        return m, \"mark\"",
+  "why": "role beats mark"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "    out.append(name)\n",
+  "new": "",
+  "why": "role by session name ignored"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "        if line.strip() == \"---\":\n            break",
+  "new": "        pass",
+  "why": "idle-compact read outside frontmatter"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "act = \"remind\" if mode == \"force\" and bg else mode",
+  "new": "act = mode",
+  "why": "background force not turned into remind"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "                act = \"remind\"\n",
+  "new": "",
+  "why": "force without pane/busy input: no remind fallback"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "    if not deliver.type_into(cfg, row, [\"/compact \" + FOCUS], log):",
+  "new": "    if not deliver.type_into(cfg, row, [\"/compact \" + FOCUS], log) and False:",
+  "why": "force claims success when nothing typed"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "    if not deliver.type_into(cfg, row, [\"/wake-up\"], log):",
+  "new": "    if False:",
+  "why": "force without /wake-up"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "        if dry:\n            print(",
+  "new": "        if False:\n            print(",
+  "why": "dry-run acts"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "            if not dry:\n                _log(\"skip",
+  "new": "            if True:\n                _log(\"skip",
+  "why": "dry-run writes the log"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "            if not dry:\n                _log(\"skip",
+  "new": "            if False:\n                _log(\"skip",
+  "why": "busy in window not logged"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "    path = os.path.join(base, \"idle\")",
+  "new": "    path = os.path.join(state.state_dir(), \"idle\")",
+  "why": "marks in runtime dir"
+ },
+ {
+  "old": "        if not u:",
+  "new": "        if False:",
+  "file": "src/aia/idle.py",
+  "why": "session with no transcript crashes instead of being invisible"
+ },
+ {
+  "old": "        elif not (thr and u[\"tokens\"] >= thr):",
+  "new": "        elif True:",
+  "file": "src/aia/idle.py",
+  "why": "threshold trigger dead: big idle sessions outside the window never act"
+ },
+ {
+  "old": "        elif not (thr and u[\"tokens\"] >= thr):",
+  "new": "        elif False:",
+  "file": "src/aia/idle.py",
+  "why": "every idle session outside the cache window acts, threshold ignored"
+ },
+ {
+  "old": "u[\"tokens\"] >= thr",
+  "new": "u[\"tokens\"] >= thr - 1",
+  "file": "src/aia/idle.py",
+  "why": "threshold boundary one token too low"
+ },
+ {
+  "old": "u[\"tokens\"] >= thr",
+  "new": "u[\"tokens\"] > thr",
+  "file": "src/aia/idle.py",
+  "why": "threshold boundary exclusive (exactly the threshold silent)"
+ },
+ {
+  "old": "in_win = u[\"ttl\"] == 3600 and now < u[\"exp\"] and u[\"exp\"] - now <= ic[\"lead\"]",
+  "new": "in_win = False",
+  "file": "src/aia/idle.py",
+  "why": "cache-window trigger dead (only the threshold acts)"
+ },
+ {
+  "old": "in_win = u[\"ttl\"] == 3600 and now < u[\"exp\"] and u[\"exp\"] - now <= ic[\"lead\"]",
+  "new": "in_win = True",
+  "file": "src/aia/idle.py",
+  "why": "everything counts as cache window (5-minute/expired treated as warm hour cache)"
+ },
+ {
+  "old": "        tokens = cfg[\"idle\"].get(\"compact_tokens\") or None",
+  "new": "        tokens = cfg[\"idle\"].get(\"compact_tokens\") or 100000",
+  "file": "src/aia/idle.py",
+  "why": "check sees a default threshold; the rc-2 no-threshold branch is unreachable"
+ },
+ {
+  "old": "    if tokens is None:\n        tokens = cfg[\"idle\"].get(\"compact_tokens\") or None",
+  "new": "    pass",
+  "file": "src/aia/idle.py",
+  "why": "check never reads the configured threshold"
+ },
+ {
+  "old": "    if tokens is None:\n        print(\"aia idle check: no threshold",
+  "new": "    if False:\n        print(\"aia idle check: no threshold",
+  "file": "src/aia/idle.py",
+  "why": "no-threshold usage error gone"
+ },
+ {
+  "old": "    return 10 if _pass(cfg, dry, tokens) else 0",
+  "new": "    return 0 if _pass(cfg, dry, tokens) else 10",
+  "file": "src/aia/idle.py",
+  "why": "exit codes swapped: the timer reads nothing as something"
+ },
+ {
+  "old": "            elif a == \"--tokens\" and rest and rest[0].isdigit():",
+  "new": "            elif a == \"--tokens\":",
+  "file": "src/aia/idle.py",
+  "why": "bad or missing --tokens value crashes instead of rc 2"
+ },
+ {
+  "old": "                tokens = int(rest.pop(0))",
+  "new": "                tokens = int(rest[0])",
+  "file": "src/aia/idle.py",
+  "why": "the --tokens value is not consumed, parsed as a stray argument"
+ },
+ {
+  "old": "\"compact_tokens\": 100000,",
+  "new": "\"compact_tokens\": 100001,",
+  "file": "src/aia/config.py",
+  "why": "default threshold off by one (100001)"
+ },
+ {
+  "old": "\"compact_tokens\": 100000,",
+  "new": "\"compact_tokens\": 0,",
+  "file": "src/aia/config.py",
+  "why": "default threshold 0: shipped default disables the trigger"
+ },
+ {
+  "old": "pct = \"%3d\" % u[\"pct\"] if u else \"  ?\"",
+  "new": "pct = \"%3d\" % u[\"pct\"] if u else \"  —\"",
+  "file": "src/aia/idle.py",
+  "why": "blind session goes silent again in ls instead of ?"
+ },
+ {
+  "old": "    _pass(cfg, dry, cfg[\"idle\"].get(\"compact_tokens\") or None)\n    return 0",
+  "new": "    _pass(cfg, dry, None)\n    return 0",
+  "file": "src/aia/idle.py",
+  "why": "once ignores the configured threshold"
+ }
 ]
