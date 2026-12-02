@@ -14,6 +14,10 @@ description: Work by an agreed plan — draft a plan of an important, easily che
 2. `aia plan check <name>` until it is clean.
 3. Ask the person to agree: show the plan (`aia plan show <name>`) and say "type `/agree <name>`", or
    `aia plan ask <name>` (the chat button, with the bridge). Do not agree for the person — there is no such command.
+4. A person's step is the person's to mark: they type `/agree <name> <step>` where the plan's journal lives, or the
+   waiting session runs `aia plan ask <name> <step>` — the person answers with a chat button and the answer is written
+   into the plan's own journal (this is how a plan running on another machine gets its person's marks). A declined or
+   expired ask marks nothing.
 
 ## Blocks, conditions, loops, recovery (the second format)
 For work that does not fit a table row write the plan as blocks: a `## Proposal` (**Why.** **What changes.** **What
@@ -40,7 +44,8 @@ edit of the fragment withdraws the agreement of every case that includes it. Dep
 `aia plan show <name>` prints the expanded plan before the agreement — show it to the person in full.
 
 A condition: its actor checks it and answers once — `aia plan decide <plan> <if> yes|no --proof "<…>"`; a person's
-condition — the person types `/agree <plan> <if> yes|no`. The branch not taken is skipped.
+condition — the person types `/agree <plan> <if> yes|no`, or the waiting session runs `aia plan ask <plan> <if>` and
+the person presses ✅/❌ (no press decides `no`; no answer marks nothing). The branch not taken is skipped.
 
 ## Doing a step (the actor)
 - When the tool says "plan <name>, step N is yours": `aia plan start <name> <N>`. It refuses outside the agreed plan,

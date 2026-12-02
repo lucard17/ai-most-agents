@@ -449,6 +449,154 @@ class Person(PlanWorld):
         self.assertEqual(rc, 1)
         self.assertIn("/agree delivery", err)
 
+    # ask <name> <n> — the person's ok of a person's step, and the answer of a person's condition, in the chat
+
+
+    def reach_step_4(self):
+        for who, n in (("ai-plan", "1"), ("ai-most", "2")):
+            self.as_(who); aia("start", "delivery", n); aia("done", "delivery", n, "--proof", "ok")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = SIDS["worker-7"]
+        from aia import recipe
+        recipe._write({"name": "worker-7", "session_id": SIDS["worker-7"], "cwd": self.project, "agent": "devops",
+                       "kind": "interactive", "args": [], "user_set": []})
+        aia("start", "delivery", "3"); aia("done", "delivery", "3", "--proof", "200")
+
+    def oks(self):
+        return [r for r in ps.journal("delivery") if r.get("ev") == "done" and r.get("step") == 4]
+
+    def test_ok_of_a_person_step_in_the_chat(self):
+        log = self.bridge(0)
+        self.agree()
+        self.reach_step_4()
+        rc, out, err = aia("ask", "delivery", "4")
+        self.assertEqual(rc, 0, err)
+        rec = self.oks()
+        self.assertEqual((len(rec), rec[0]["by"], rec[0]["via"], rec[0]["step"]), (1, "alice", "chat", 4))
+        self.assertIn("chat: ok from alice", rec[0]["proof"])
+        self.assertEqual(cli.load("delivery")[3]["status"], "done")
+        sent = self.read(log)
+        self.assertIn("confirm --spec - --timeout 3600", sent)
+        self.assertIn('"do": "the ok of step 4 of plan delivery', sent)
+
+    def test_a_declined_ok_marks_nothing(self):
+        self.bridge(1)
+        self.agree()
+        rc, _, err = aia("ask", "delivery", "4")
+        self.assertEqual(rc, 1)
+        self.assertIn("declined", err)
+        self.assertEqual(self.oks(), [])
+        self.assertEqual(cli.load("delivery")[3]["marks"][4], "wait")
+
+    def test_an_expired_ask_marks_nothing(self):
+        self.bridge(2)
+        self.agree()
+        rc, _, err = aia("ask", "delivery", "4")
+        self.assertEqual(rc, 1)
+        self.assertIn("no answer in time", err)
+        self.assertEqual(self.oks(), [])
+
+    def test_ask_of_a_sessions_step_is_refused_without_a_question(self):
+        log = self.bridge(0)
+        self.agree()
+        rc, _, err = aia("ask", "delivery", "1")
+        self.assertEqual(rc, 1)
+        self.assertIn("step 1 is ai-plan's", err)
+        self.assertFalse(os.path.exists(log))
+
+    def test_ask_a_step_without_a_bridge(self):
+        self.agree()
+        rc, _, err = aia("ask", "delivery", "4")
+        self.assertEqual(rc, 1)
+        self.assertIn("/agree delivery 4", err)
+
+    def test_the_plan_changed_while_the_person_was_asked(self):
+        # the person presses yes, but the plan was edited while the ask was open: nothing is marked
+        path, plan_file = os.path.join(self.tmp, "aimost-edit"), ps.path("delivery", "plan.md")
+        with open(path, "w") as f:
+            f.write('#!/bin/sh\ncat > /dev/null\nprintf "\\nEdited while the person was asked.\\n" >> "%s"\nexit 0\n'
+                    % plan_file)
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        self.agree()
+        rc, _, err = aia("ask", "delivery", "4")
+        self.assertEqual(rc, 1)
+        self.assertIn("changed after the agreement", err)
+        self.assertEqual(self.oks(), [])
+
+
+PERSON_IF = """# Plan: keep or drop
+Goal: the old directory is carried to the new host or removed.
+
+```plan
+step pre
+  who:     ai-plan
+  ensure   `ls` exits 0
+  else     stop
+
+if carried: `test -f /old` exits 0
+  who:     alice
+  after:   pre
+  then
+    step carry
+      who:     ai-plan
+      ensure   `test -d /opt/app` exits 0
+      else     stop
+  otherwise
+    step drop
+      who:     ai-plan
+      ensure   `test ! -e /old` exits 0
+      else     stop
+```
+"""
+
+
+class PersonCondition(PlanWorld):
+    def setUp(self):
+        super().setUp()
+        ps.write("ifs", PERSON_IF)
+        ps.append("ifs", {"ev": "approve", "by": "alice", "via": "terminal", "sha": pf.sha(PERSON_IF)})
+        self.as_("ai-plan")
+        aia("start", "ifs", "pre"); aia("done", "ifs", "pre", "--proof", "ls 0")
+
+    def bridge(self, rc):
+        path = os.path.join(self.tmp, "aimost")
+        with open(path, "w") as f:
+            f.write(FAKE_BRIDGE % {"log": os.path.join(self.tmp, "bridge.log"), "rc": rc})
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        return os.path.join(self.tmp, "bridge.log")
+
+    def decided(self):
+        return [r for r in ps.journal("ifs") if r.get("ev") == "decide"]
+
+    def test_a_persons_condition_answered_yes_in_the_chat(self):
+        log = self.bridge(0)
+        rc, out, err = aia("ask", "ifs", "carried")
+        self.assertEqual(rc, 0, err)
+        rec = self.decided()
+        self.assertEqual((len(rec), rec[0]["value"], rec[0]["by"], rec[0]["via"]), (1, "yes", "alice", "chat"))
+        self.assertIn("chat: yes from alice", rec[0]["proof"])
+        _, _, _, st = cli.load("ifs")
+        self.assertEqual((st["marks"]["carry"], st["marks"]["drop"]), ("wait", "skip"))
+        self.assertIn("--timeout 3600", self.read(log))
+        self.assertIn('"do": "the answer of condition carried of plan ifs', self.read(log))
+
+    def test_a_persons_condition_answered_no_in_the_chat(self):
+        self.bridge(1)
+        rc, out, err = aia("ask", "ifs", "carried")
+        self.assertEqual(rc, 0, err)  # a press of "no" is an answer too — the condition is decided
+        rec = self.decided()
+        self.assertEqual((len(rec), rec[0]["value"]), (1, "no"))
+        _, _, _, st = cli.load("ifs")
+        self.assertEqual((st["marks"]["carry"], st["marks"]["drop"]), ("skip", "wait"))
+
+    def test_an_expired_condition_stays_open(self):
+        self.bridge(2)
+        rc, _, err = aia("ask", "ifs", "carried")
+        self.assertEqual(rc, 1)
+        self.assertIn("no answer in time", err)
+        self.assertEqual(self.decided(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

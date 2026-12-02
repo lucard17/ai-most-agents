@@ -12,7 +12,8 @@
   aia plan done <name> <n> --proof "<…>"     the step is done — a proof is required (a link, a number, an output)
   aia plan fail <name> <n> --why "<…>" [--rolled-back]   the step failed: follows its "If not"
   aia plan stop <name> <n> --why "<…>"       stop the plan at this step and ask the person
-  aia plan ask <name>                        ask the person to agree in the chat (the ai-most bridge)
+  aia plan ask <name> [n]                    ask the person in the chat (the ai-most bridge): the agreement; with n —
+                                             the ok of a person's step, or the yes/no of a person's condition
   aia plan watch                             one pass: steps running longer than their Within → the curator
   aia plan thread <name>                     the plan's chat thread (created at the agreement when the bridge is there)
 
@@ -641,8 +642,8 @@ def main(argv: list) -> int:
         why, rest = _opt(rest, "--why")
         if len(rest) == 2:
             return stop(cfg, rest[0], rest[1], why)
-    if cmd == "ask" and len(rest) == 1:
-        return ask(cfg, rest[0])
+    if cmd == "ask" and len(rest) in (1, 2):
+        return ask(cfg, rest[0]) if len(rest) == 1 else ask_step(cfg, rest[0], rest[1])
     if cmd == "watch" and not rest:
         from . import plan_handover
         for name, what, step, how in plan_handover.watch(cfg):
@@ -787,4 +788,57 @@ def ask(cfg: dict, name: str) -> int:
         return _fail("the plan changed while the person was asked — not agreed; ask again")
     ok, msg = approve(cfg, name, "chat", os.environ.get("CLAUDE_CODE_SESSION_ID", ""), _person(cfg))
     print("aia plan: " + msg)
+    return 0 if ok else 1
+
+
+def ask_step(cfg: dict, name: str, n: str) -> int:
+    """The ok of a person's step (the yes/no of a person's condition) asked in the chat, with the answer written into
+    THIS journal by the waiting call — the writer is the one who waits. A plan running on a machine where the person
+    has no session (the plan's journal is local to it) is therefore marked on the machine its journal lives on: the
+    bridge never writes to a plan store and the answer needs no addressing. The exit code of `aimost confirm` is the
+    press itself: 0 — yes, 1 — no, 2 — no answer in time (nothing is then marked)."""
+    import json
+    import subprocess
+    bridge = chat_bridge(cfg)
+    if not bridge:
+        return _fail("no bridge: the person answers in the terminal — /agree %s %s" % (name, n))
+    try:
+        text, plan, sha, st = load(name)
+    except ValueError as e:
+        return _fail(str(e))
+    if not st["current"]:
+        return _fail(_agreement_line(st))
+    s = _step(plan, n)
+    if not s:
+        return _fail("no step %s in plan %s" % (n, name))
+    if s["who"] not in people(cfg):
+        return _fail("step %s is %s's, not a person's — its actor marks it" % (s["num"], s["who"]))
+    cond = s.get("kind") == "if"
+    spec = {"do": ("the answer of condition %s of plan %s (@%s): %s" if cond else
+                   "the ok of step %s of plan %s (@%s): %s") % (s["num"], name, sha[:8], s["what"]),
+            "why": ("condition %s is decided by %s (a person); done when: %s" if cond else
+                    "step %s is %s's (a person's step); done when: %s") % (s["num"], s["who"], s["done"]),
+            "steps": (["yes — the then-branch runs; no — the otherwise branch"] if cond else
+                      [s["what"], "done when: " + s["done"]]),
+            "keeps": "every other step of the plan stays as agreed",
+            "rollback": "aia plan stop %s %s --why \"…\" stops the plan at any step" % (name, s["num"])}
+    timeout = float((cfg.get("plan") or {}).get("ask_timeout") or 3600)
+    try:
+        p = subprocess.run([bridge, "confirm", "--spec", "-", "--timeout", "%d" % timeout],
+                           input=json.dumps(spec, ensure_ascii=False), capture_output=True, text=True,
+                           timeout=timeout + 60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return _fail("the bridge did not answer: %s" % e)
+    press = {0: "yes", 1: "no", 2: ""}.get(p.returncode)
+    if press is None:
+        return _fail((p.stdout or p.stderr).strip() or "the bridge refused (code %d)" % p.returncode)
+    if press == "":
+        return _fail("no answer in time — nothing is marked; ask again when %s is ready" % s["who"])
+    if press == "no" and not cond:
+        return _fail("step %s declined by %s — it stays ⏳ until %s is ready" % (s["num"], s["who"], s["who"]))
+    if cond:
+        ok, msg = decide(cfg, name, str(s["num"]), "yes" if press == "yes" else "no", "", "chat", _person(cfg))
+    else:
+        ok, msg = person_ok(cfg, name, str(s["num"]), "chat", _person(cfg))
+    print("aia plan: " + msg, file=sys.stdout if ok else sys.stderr)
     return 0 if ok else 1
