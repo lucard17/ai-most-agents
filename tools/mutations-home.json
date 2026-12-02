@@ -9,5 +9,11 @@
  {"file": "src/aia/home.py", "old": "    inside = not os.path.relpath(pin, root).startswith(\"..\")", "new": "    inside = False", "why": "project pin gets an absolute path"},
  {"file": "src/aia/home.py", "old": "    if not name:\n        return \"\", \"the session has no name", "new": "    if False:\n        return \"\", \"the session has no name", "why": "unnamed session gets a home"},
  {"file": "src/aia/home.py", "old": "re.sub(r\"[/\\\\\\s]+\", \"-\", name.strip())", "new": "name.strip()", "why": "slash in the name makes nested folders"},
- {"file": "src/aia/home.py", "old": "    if not top:\n        return \"\", (", "new": "    if not top:\n        top = cwd\n    if False:\n        return \"\", (", "why": "home outside git accepted"}
+ {"file": "src/aia/home.py", "old": "    if not top:\n        return \"\", (", "new": "    if not top:\n        top = cwd\n    if False:\n        return \"\", (", "why": "home outside git accepted"},
+{
+  "file": "src/aia/hooks.py",
+  "old": "    if not h and os.environ.get(\"AIA_HOME_PIN\"):",
+  "new": "    if not h and False:",
+  "why": "the launcher's --home pin is ignored"
+ }
 ]

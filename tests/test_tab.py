@@ -25,6 +25,8 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print(json.dumps(rows)); sys.exit(0)
     if "--bg" in args:
         world.setdefault("bg_cwd", []).append(os.getcwd())
+        if os.environ.get("AIA_HOME_PIN"):
+            world.setdefault("bg_env", {})[args[args.index("-n") + 1]] = os.environ["AIA_HOME_PIN"]
         if world.get("bg_fail"):
             save(); print("boom", file=sys.stderr); sys.exit(1)
         if not world.get("no_spawn"):
@@ -106,6 +108,22 @@ class Base(Isolated):
 
 
 class Open(Base):
+    def test_home_flag_passes_the_pin_env_and_creates_the_dir(self):
+        d = os.path.join(self.tmp, "homes", "reviewer")
+        rc, out, err = run(["open", "reviewer", "--no-verify", "--home", d])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(os.path.isdir(d))
+        self.assertIn("AIA_HOME_PIN=%s claude" % d, self.zellij_command("reviewer"))
+        self.assertIn("--home " + d, out)
+
+    def test_home_flag_refuses_an_uncreatable_dir_without_a_tab(self):
+        blocker = os.path.join(self.tmp, "file")
+        self.write(blocker, "x")
+        rc, _, err = run(["open", "reviewer", "--no-verify", "--home", os.path.join(blocker, "sub")])
+        self.assertEqual(rc, 2)
+        self.assertIn("--home", err)
+        self.assertEqual(self.new_tab_calls(), [])
+
     def test_resumes_last_session_of_the_name_from_role_dir_with_bars(self):  # oracle 1, 2
         self.session_file(self.project, SID_A, "reviewer", age=100)
         self.session_file(self.project, SID_B, "reviewer", age=50)   # most recent of this name
@@ -437,6 +455,21 @@ class Background(Base):
                                             "reviewer-2", "/inbox"]])
         self.assertEqual(self.load_world()["bg_cwd"], [self.project])
         self.assertIn("ok: reviewer-2 — pid", out)
+
+    def test_home_flag_goes_to_the_child_env(self):
+        d = os.path.join(self.tmp, "bg-home")
+        rc, out, err = run(["bg", "reviewer", "--name", "reviewer-9", "--home", d, "/inbox"])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(os.path.isdir(d))
+        self.assertEqual(self.load_world().get("bg_env"), {"reviewer-9": d})
+        self.assertIn("--home " + d, out)
+
+    def test_home_flag_refuses_an_uncreatable_dir(self):
+        blocker = os.path.join(self.tmp, "file")
+        self.write(blocker, "x")
+        rc, _, err = run(["bg", "reviewer", "--home", os.path.join(blocker, "sub"), "/inbox"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.bg_calls(), [])
 
     def test_live_copy_refused(self):
         self.agents([{"name": "reviewer-2", "status": "idle", "pid": 1}])

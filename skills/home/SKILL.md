@@ -20,6 +20,9 @@ Knowledge put anywhere else is not lost loudly — it is just not found by whoev
   main repo of the work, or from the meta repo if there is no main one. `.work/` keeps itself out of git (the plugin
   writes `.work/.gitignore` = `*`).
 
+A launcher can name the home up front: `aia tab open|bg --home <dir>` opens the new session with that home already
+pinned (it appears by its SessionStart; a resumed session's own pin is never overwritten).
+
 One task — one home. Do not scatter the task's notes into per-session scratch folders; put them into the home.
 Where the project pins homes its own way, the plugin is configured to read that pin (`home.pin` in
 `.claude/ai-most-agents.json`) — use the project's way of pinning then.

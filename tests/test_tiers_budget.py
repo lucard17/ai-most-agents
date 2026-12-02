@@ -185,6 +185,41 @@ class SessionStart(Isolated):
         self.assertIn("No work home pinned", msg)
         self.assertIn("aia home set", msg)
 
+    def launcher_hook(self, target):
+        os.environ["AIA_HOME_PIN"] = target
+        try:
+            return hook("session-start", {"session_id": SID})
+        finally:
+            del os.environ["AIA_HOME_PIN"]
+
+    def test_launcher_home_is_pinned_when_none_exists(self):
+        d = os.path.join(self.tmp, "launcher-home")
+        rc, out, err = self.launcher_hook(d)
+        self.assertEqual(rc, 0, err)
+        msg = context_of(out)
+        self.assertIn("Work home: " + d, msg)
+        self.assertIn("pinned by the launcher's --home", msg)
+        self.assertTrue(os.path.isdir(d))
+        self.assertEqual(self.read(self.pins(SID)).strip(), d)
+
+    def test_launcher_home_never_overwrites_a_pin(self):
+        self.write(self.pins(SID), "work/billing\n")
+        other = os.path.join(self.tmp, "other")
+        rc, out, _ = self.launcher_hook(other)
+        self.assertEqual(rc, 0)
+        self.assertIn("work/billing", context_of(out))
+        self.assertNotIn("launcher", context_of(out))
+        self.assertEqual(self.read(self.pins(SID)).strip(), "work/billing")
+        self.assertFalse(os.path.exists(other))
+
+    def test_launcher_home_uncreatable_leaves_the_no_pin_hint(self):
+        blocker = os.path.join(self.tmp, "file")
+        self.write(blocker, "x")
+        rc, out, _ = self.launcher_hook(os.path.join(blocker, "sub"))
+        self.assertEqual(rc, 0)
+        self.assertIn("No work home pinned", context_of(out))
+        self.assertFalse(os.path.exists(self.pins(SID)))
+
     def test_no_session_id_silent(self):
         self.assertEqual(hook("session-start", "garbage"), (0, "", ""))
 

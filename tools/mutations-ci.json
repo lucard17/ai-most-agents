@@ -8,5 +8,5 @@
  {"file": "tools/mutation_select.py", "old": "    return min(sorted(lists), key=lambda n: len(lists[n]))", "new": "    return max(sorted(lists), key=lambda n: len(lists[n]))", "why": "the smoke runs the biggest list — the wall returns on every tool change"},
  {"file": "tools/mutation_select.py", "old": "    for name in sorted(sel):", "new": "    for name in sorted(lists):", "why": "every list runs on every pull request — the wall returns"},
  {"file": "tools/mutation_select.py", "old": "        if pat is None:", "new": "        if False:", "why": "a list without a pattern runs silently over the wrong tests"},
- {"file": "tools/mutation-tests.json", "old": "  \"mutations-home.json\": \"test_home*.py\",\n", "new": "", "why": "a list can lose its pattern without the selector's test naming it"}
+ {"file": "tools/mutation-tests.json", "old": "  \"mutations-home.json\": \"test_home*.py,test_tiers_budget.py\",\n", "new": "", "why": "a list can lose its pattern without the selector's test naming it"}
 ]
