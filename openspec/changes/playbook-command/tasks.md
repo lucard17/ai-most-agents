@@ -25,9 +25,14 @@ Red — each guard first (a test that fails on the old behavior), then the chang
       mutated string whose code changed (repo rule: after a rename run the touched lists; this diff touches tool
       files, so the smoke `mutations-ci` runs locally too).
       (Done 02.12: rename, refs, re-pin of the two changed pins (offline check: every old occurs once), smoke
-      `mutations-ci` 10/10. Left: the full `mutations-playbook` run (nightly CI covers it; local run ~2.7 h).)
+      `mutations-ci` 10/10. Full `mutations-playbook` run 03.12: 67/67 KILL, nothing survived.)
 - [x] 7. Docs: README command surface; `docs/decisions.md` D19 (the rename and why: "goal" is taken by ai-plan,
       the agreed plan is a playbook, one command for the person); the capability rename note — at archive time
       `openspec/specs/plan/` becomes `openspec/specs/playbook/` with the delta applied.
-- [ ] 8. Full suite green (415 + new); `aiw public-check`; the branch live-checked: `/playbook agree` typed into a
+- [x] 8. Full suite green (415 + new); `aiw public-check`; the branch live-checked: `/playbook agree` typed into a
       real pane applies the agreement on a scratch playbook in a temp `{data}`.
+      (Done 03.12: suite 437 OK, `aiw public-check` clean. Live check 03.12: a real `claude -p --settings` run whose
+      UserPromptSubmit hook is this branch's `aia-hook prompt` applied `/playbook agree <name>` — the scratch journal
+      holds the approve; a rerun with an inert actor name adds approve + notified with no side effects. One deviation
+      from the wording: the command line was submitted by `-p`, not typed by hand — an interactive pane reaches the
+      same UserPromptSubmit hook.)
