@@ -152,7 +152,8 @@ class Remind(Base):
         run("once")
         self.assertEqual(len(self.acted()), 1)
 
-    def test_early_small_five_minute_expired_untouched(self):  # oracle 2; spec "early, small, expired"
+    def test_early_small_five_minute_expired_untouched(self):  # oracle 2; spec "early, small, expired — under threshold"
+        self.config({"idle": {"compact_tokens": 0}}, user=True)  # the oracle predates the token trigger
         cases = [(150000, 1800, "1h", "early"), (120000, 3300, "1h", "small"), (150000, 100, "5m", "5-minute cache"),
                  (150000, 3700, "1h", "expired")]
         for n, (tokens, ago, kind, why) in enumerate(cases, 2):
@@ -165,6 +166,7 @@ class Remind(Base):
         self.assertEqual(self.done(), {})
 
     def test_lead_boundary(self):
+        self.config({"idle": {"compact_tokens": 0}}, user=True)  # the lead edge alone; oracle 2
         self.tr(sid(2), 150000, 3000)  # expires in exactly 600 s
         self.agents(self.i("edge", "idle", sid(2)))
         run("once")
@@ -318,6 +320,120 @@ class Remind(Base):
         self.assertEqual(self.acted(), [])
         self.assertEqual(self.done(), {})
         self.assertEqual(self.log("idle"), "")
+
+
+class Threshold(Base):
+    """The token trigger and `check` — the same pass, threshold from CLI or config (spec "token threshold")."""
+
+    def setUp(self):
+        super().setUp()
+        self.with_aimost()
+
+    def test_boundary_is_the_threshold(self):  # spec "the threshold boundary is the threshold"
+        self.tr(sid(1), 100000, 100, "5m")  # outside the cache window, 5-minute kind
+        self.agents(self.i("at", "idle", sid(1)))
+        rc, out, _ = run("once")
+        self.assertEqual(rc, 0)
+        self.assertIn("at: remind", out)
+        text = self.acted()[0][4]
+        self.assertIn("100k tokens in context, over the idle threshold", text)
+        self.assertIn("remind at via aimost (context 50 %, 100k tokens over the threshold)", self.log("idle"))
+        self.reset_calls()
+        self.tr(sid(2), 99999, 100, "5m")
+        self.agents(self.i("below", "idle", sid(2)))
+        run("once")
+        self.assertEqual(self.acted(), [], "one token below the threshold stays untouched")
+
+    def test_far_or_expired_cache_still_acts(self):  # spec "big and idle acts regardless of the cache window"
+        for n, (tokens, ago, kind) in enumerate([(150000, 1800, "1h"), (150000, 3700, "1h"), (150000, 100, "5m")], 3):
+            self.tr(sid(n), tokens, ago, kind)
+            self.agents(self.i("x%d" % n, "idle", sid(n)))
+            self.reset_calls()
+            run("once")
+            self.assertEqual(len(self.acted()), 1, "ago %d kind %s" % (ago, kind))
+
+    def test_in_window_below_pct_untouched_even_over_threshold(self):  # the % rule alone decides inside
+        self.tr(sid(3), 130000, 3300)  # 65 % of 200k (over the 100k threshold), inside the lead window
+        self.agents(self.i("p60", "idle", sid(3)))
+        for cmd in ("once", "check"):
+            self.reset_calls()
+            rc, _, _ = run(cmd)
+            self.assertEqual(rc, 0)
+            self.assertEqual(self.acted(), [], cmd)
+
+    def test_zero_disables_the_threshold(self):
+        self.config({"idle": {"compact_tokens": 0}}, user=True)
+        self.tr(sid(3), 150000, 100, "5m")
+        self.agents(self.i("z", "idle", sid(3)))
+        run("once")
+        self.assertEqual(self.acted(), [], "threshold 0 — the cache window alone")
+        rc, _, err = run("check")
+        self.assertEqual(rc, 2, "no threshold configured and none given")
+        self.assertIn("no threshold", err)
+        self.assertEqual(run("check", "--tokens", "0")[0], 0, "--tokens 0 — the cache window alone")
+
+    def test_check_cli_threshold_overrides_the_config(self):
+        self.tr(sid(3), 150000, 100, "5m")
+        self.agents(self.i("c", "idle", sid(3)))
+        rc, _, _ = run("check", "--tokens", "200000")
+        self.assertEqual(rc, 0, "below the CLI threshold")
+        self.assertEqual(self.acted(), [])
+        rc, out, _ = run("check", "--tokens", "150000")
+        self.assertEqual(rc, 10, "crossed — exit 10 for the timer")
+        self.assertIn("c: remind", out)
+
+    def test_check_dry_run_reports_without_touching(self):  # spec "dry run answers without touching"
+        self.tr(sid(3), 150000, 100, "5m")
+        self.agents(self.i("d", "idle", sid(3)))
+        rc, out, _ = run("check", "--dry-run")
+        self.assertEqual(rc, 10)
+        self.assertIn("d: remind (context 75 %, 150k tokens over the threshold)", out)
+        self.assertEqual(self.acted(), [])
+        self.assertEqual(self.done(), {})
+        self.assertEqual(self.log("idle"), "")
+
+    def test_once_and_check_share_once_per_answer(self):  # spec "share the once-per-answer memory"
+        self.tr(sid(3), 150000, 100, "5m")
+        self.agents(self.i("s", "idle", sid(3)))
+        self.assertEqual(run("once")[0], 0)
+        self.assertEqual(len(self.acted()), 1)
+        self.reset_calls()
+        self.assertEqual(run("check")[0], 0, "the same answer was already handled")
+        self.assertEqual(self.acted(), [])
+        self.tr(sid(3), 160000, 90, "5m")  # a new answer
+        self.assertEqual(run("check")[0], 10)
+        self.assertEqual(len(self.acted()), 1)
+
+    def test_check_background_done(self):
+        os.environ.pop("AIA_AIMOST")  # the resume delivery of NoBridge, but through check
+        self.tr(sid(3), 150000, 100, "5m")
+        self.agents(self.bg("b", "idle", "done", sid(3)))
+        rc, out, _ = run("check")
+        self.assertEqual(rc, 10)
+        self.assertIn("b: remind", out)
+        res = [c for c in self.calls("claude") if "--resume" in c]
+        self.assertEqual(len(res), 1)
+        self.assertIn("150k tokens", res[0][-1])
+
+    def test_mark_off_means_off_under_the_threshold(self):  # spec "mark and role off still mean off"
+        self.tr(sid(3), 150000, 100, "5m")
+        self.agents(self.i("o", "idle", sid(3)))
+        run("set", "o", "off")
+        self.assertEqual(run("check")[0], 0)
+        self.assertEqual(self.acted(), [])
+
+    def test_no_transcript_invisible(self):
+        self.agents(self.i("ghost", "idle", sid(3)))
+        rc, out, _ = run("check")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.acted(), [])
+        _, out, _ = run("ls")  # a session the pass cannot see is marked ?, not silent
+        self.assertRegex(out, r"(?m)^ghost +remind +\(default\) +\? %")
+
+    def test_check_usage_errors(self):
+        for bad in (["--tokens"], ["--tokens", "x"], ["--tokens", "-5"], ["--tokens", "12k"], ["--tokens", "200000", "x"],
+                    ["--bogus"]):
+            self.assertEqual(run("check", *bad)[0], 2, bad)
 
 
 class NoBridge(Base):

@@ -49,6 +49,7 @@ DEFAULTS = {
         "pct": 70,
         "lead": 600,
         "window": 0,
+        "compact_tokens": 100000,
     },
     "restart": {
         "exit_timeout": 30,

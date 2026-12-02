@@ -4,14 +4,21 @@
   aia idle unset <name>                  drop the mark: role default, else remind
   aia idle ls                            live sessions: mode (source), context %, cache expiry, status
   aia idle once [--dry-run]              one pass (a timer runs it every 5 minutes)
+  aia idle check [--tokens <N>] [--dry-run]  the same pass with a token threshold; exit 10 when any session acted
 
 Modes: off — leave alone; remind — ask the session to /self-compact at a step boundary (it moves its state itself and may
 say "not now"); force — type `/compact <focus>` and `/wake-up` into its empty input line. A background session has nothing
 to type into: force acts as remind there. Role default: `idle-compact: off|remind|force` in the role file's frontmatter.
 
-A pass acts on a session only when all hold: idle (interactive — status idle; background — its turn is done); context
->= idle.pct % of the window; the last answer's cache is the 1-hour kind, expires within idle.lead seconds and has not
-expired yet; this answer was not handled before. Only sessions in that window are logged.
+A pass acts on a session only when it is idle (interactive — status idle; background — its turn is done), this answer was
+not handled before, and one trigger holds:
+  * cache window — context >= idle.pct % of the window, the last answer's cache is the 1-hour kind, expires within
+    idle.lead seconds and has not expired yet;
+  * token threshold — outside that window, the last answer's context >= idle.compact_tokens (100000; 0 turns it off).
+    It catches big idle sessions the cache window misses: a 5-minute cache, far from expiry, or already expired.
+`once` is the scheduled pass (the threshold from the config); `check [--tokens <N>]` is the same pass for an external
+timer with its own threshold — exit 0 when no session crossed it, 10 when at least one acted (or would act, --dry-run),
+2 on a usage error or no threshold at all. Sessions the pass acted on, and busy ones in a window, are logged.
 
 Marks and the once-per-answer memory are persistent (they must survive a reboot): $AIA_STATE_DIR/idle, else
 $XDG_STATE_HOME/ai-most-agents/idle (default ~/.local/state/...). The log is `idle.log` in the plugin state dir.
@@ -143,11 +150,14 @@ def hhmm(ts: float) -> str:
     return time.strftime("%H:%M", time.localtime(ts))
 
 
-def remind_text(name: str, pct: int, until: str) -> str:
-    return ("aia idle → %s: you are idle, context %d %%, prompt cache expires at %s. Do /self-compact now, at a step "
-            "boundary, while the cache is warm. If now is a bad moment (something in flight, waiting for an answer), "
-            "say so in one line \"not now: <why>\" and go on. To opt out: aia idle set %s off." % (name, pct, until,
-                                                                                                    name))
+def remind_text(name: str, pct: int, until: str, tokens: int = 0) -> str:
+    """The reminder: the cache window names the expiry, the token threshold names the context size."""
+    head = ("you are idle, context %d %%, prompt cache expires at %s — do it while the cache is warm" % (pct, until)
+            if not tokens else
+            "you are idle with %dk tokens in context, over the idle threshold" % (tokens // 1000))
+    return ("aia idle → %s: %s. Do /self-compact now, at a step boundary. If now is a bad moment (something in flight, "
+            "waiting for an answer), say so in one line \"not now: <why>\" and go on. To opt out: aia idle set %s off."
+            % (name, head, name))
 
 
 # commands -----------------------------------------------------------------------------------------------------------
@@ -161,7 +171,7 @@ def ls(cfg: dict) -> int:
     for row in _rows():
         mode, src = mode_of(cfg, row, marks)
         u = usage(cfg, row["sessionId"])
-        pct = "%3d" % u["pct"] if u else "  —"
+        pct = "%3d" % u["pct"] if u else "  ?"  # ? — no transcript: the pass cannot see this session
         until = hhmm(u["exp"]) if u else "—"
         status = row.get("status") or ""
         if row.get("kind") == "background":
@@ -181,24 +191,50 @@ def _force(cfg: dict, row: dict, log) -> bool:
 
 
 def once(cfg: dict, dry: bool) -> int:
+    """The scheduled pass, the threshold from the config; a timer's exit code is 0."""
+    _pass(cfg, dry, cfg["idle"].get("compact_tokens") or None)
+    return 0
+
+
+def check(cfg: dict, dry: bool, tokens: Optional[int]) -> int:
+    """The same pass for an external timer, with its own token threshold (default idle.compact_tokens;
+    0 — the cache window alone). Exit: 0 — no session crossed it; 10 — at least one acted (dry-run: would);
+    2 — no threshold configured and none given."""
+    if tokens is None:
+        tokens = cfg["idle"].get("compact_tokens") or None
+    if tokens is None:
+        print("aia idle check: no threshold — pass --tokens <N> or set idle.compact_tokens", file=sys.stderr)
+        return 2
+    return 10 if _pass(cfg, dry, tokens) else 0
+
+
+def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
+    """One pass over the live sessions; thr — the token threshold, None — the cache window alone.
+    Returns how many sessions were acted on (with dry: would be)."""
     ic = cfg["idle"]
     marks, done = _load("marks.json"), _load("done.json")
     now = state.now()
+    acted = 0
     for row in _rows():
         name, sid = row["name"], row["sessionId"]
         mode, _ = mode_of(cfg, row, marks)
         if mode == "off":
             continue
         u = usage(cfg, sid)
-        # first the window (silently: nearly every session, every 5 minutes), then busyness (logged)
-        if not u or u["pct"] < ic["pct"] or u["ttl"] != 3600:
+        # first the triggers (silently: nearly every session, every pass), then busyness (logged)
+        if not u:
             continue
-        if not (now < u["exp"] and u["exp"] - now <= ic["lead"]):
+        in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= ic["lead"]
+        if in_win:
+            if u["pct"] < ic["pct"]:
+                continue
+        elif not (thr and u["tokens"] >= thr):
             continue
         if done.get(name) == u["ts"]:
             continue
         until = hhmm(u["exp"])
-        what = "context %d %%, cache until %s" % (u["pct"], until)
+        what = ("context %d %%, cache until %s" % (u["pct"], until)) if in_win else (
+            "context %d %%, %dk tokens over the threshold" % (u["pct"], u["tokens"] // 1000))
         bg = row.get("kind") == "background"
         if not claude.is_idle(row):
             if not dry:
@@ -208,6 +244,7 @@ def once(cfg: dict, dry: bool) -> int:
         act = "remind" if mode == "force" and bg else mode
         if dry:
             print("%s: %s (%s)" % (name, act, what))
+            acted += 1
             continue
         log = lambda m, n=name: _log("%s: %s" % (n, m))
         if act == "force":
@@ -217,13 +254,15 @@ def once(cfg: dict, dry: bool) -> int:
                 act = "remind"
                 _log("force %s: no pane or busy input — remind" % name)
         if act == "remind":
-            how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until), log, sender="aia-idle")
+            how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until, 0 if in_win else u["tokens"]),
+                                  log, sender="aia-idle")
             _log("remind %s via %s (%s)" % (name, how, what) if how else
                  "remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
         done[name] = u["ts"]  # once per answer, delivered or not
         _save("done.json", done)
         print("%s: %s" % (name, act))
-    return 0
+        acted += 1
+    return acted
 
 
 def main(argv: list) -> int:
@@ -252,5 +291,17 @@ def main(argv: list) -> int:
         return ls(config.load())
     if cmd == "once" and rest in ([], ["--dry-run"]):
         return once(config.load(), bool(rest))
+    if cmd == "check":
+        dry, tokens = False, None
+        while rest:
+            a = rest.pop(0)
+            if a == "--dry-run":
+                dry = True
+            elif a == "--tokens" and rest and rest[0].isdigit():
+                tokens = int(rest.pop(0))
+            else:
+                print("aia idle: check [--tokens <N>] [--dry-run]", file=sys.stderr)
+                return 2
+        return check(config.load(), dry, tokens)
     print(__doc__.strip(), file=sys.stdout if not cmd else sys.stderr)
     return 0 if cmd in ("-h", "--help", "help") else 2

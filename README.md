@@ -97,7 +97,7 @@ All keys are optional; defaults in [`src/aia/config.py`](src/aia/config.py).
   "home": {"pin": "{data}/pins/{session_id}"},
   "extra_steps": {"pre-compact": ".claude/sessions/pre-compact.md", "wake-up": ".claude/sessions/wake-up.md"},
   "tab": {"launch": ["claude", "--agent", "{role}", "-n", "{name}"], "sessions": [["ops-*", "infra"]]},
-  "idle": {"pct": 70, "lead": 600},
+  "idle": {"pct": 70, "lead": 600, "compact_tokens": 100000},
   "context": {"tiers": [["review-*", 20, 35, 50]]}
 }
 ```
@@ -117,7 +117,8 @@ The plugin does the common part; a project adds to it, nothing is replaced:
 
 ## Running idle compaction on a timer
 
-`aia idle once` makes one pass: idle sessions close to losing their prompt cache are compacted first. Nothing
+`aia idle once` makes one pass: idle sessions close to losing their prompt cache are compacted first — and idle
+sessions bigger than `idle.compact_tokens` (default 100000 tokens; `0` — off) regardless of their cache. Nothing
 installs a timer for you; examples are in [`contrib/`](contrib):
 
 - Linux: [`contrib/systemd`](contrib/systemd) — a user service and a 5-minute timer (`systemctl --user enable --now
