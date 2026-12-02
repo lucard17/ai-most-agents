@@ -524,3 +524,24 @@ class NoBridge(Base):
         self.assertIn("fz: force (context 75 %", out)
         self.assertEqual(self.typed(), [])
         self.assertEqual(self.done(), {})
+
+
+class SlotWindow(Base):
+    """The window of a session whose process carries CLAUDE_CODE_MAX_CONTEXT_TOKENS (a tesla-slot budget)."""
+
+    def slot(self, env=True):
+        self.agents(self.i("slot", "idle", sid(4), pid=440))
+        self.proc(440, 1, ["claude", "-n", "slot"],
+                  {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "245760"} if env else {})
+        self.tr(sid(4), 150000, 3540)  # 1-hour cache, ending in a minute: inside the window
+
+    def test_percent_and_pass_use_the_slot_window(self):
+        self.slot()
+        self.assertIn(" 61 %", run("ls")[1])  # 150k of 245760, not 75 % of 200k
+        rc, out, err = run("once", "--dry-run")
+        self.assertNotIn("slot:", out + err)  # 61 < 70 — no trigger fires
+
+    def test_without_the_env_the_old_window_stands(self):
+        self.slot(env=False)
+        rc, out, err = run("once", "--dry-run")
+        self.assertIn("slot: remind", out + err)  # 75 % of the default 200k window

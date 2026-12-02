@@ -273,3 +273,13 @@ class Thresholds(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SlotWindow(Base):
+    def test_percent_uses_the_session_slot(self):
+        self.transcript("s20", [ans(S0 + 3600, "claude-sonnet-5", 165000)])
+        self.proc(120, 1, ["claude", "-n", "slot"], {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "245760"})
+        self.agents([{"name": "slot", "sessionId": "s20", "pid": 120, "kind": "interactive"}])
+        out = self.run_stats()
+        self.assertIn("165k 67%", out)  # of 245760, not 82 % of 200k
+        self.assertNotIn("165k 82%", out)

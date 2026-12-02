@@ -1,23 +1,140 @@
 [
- {"file": "src/aia/stats.py", "old": "    eff = window - 20000\n", "new": "    eff = window\n", "why": "autocompact threshold without the output reserve"},
- {"file": "src/aia/stats.py", "old": "min(int(eff * pct / 100), eff - 13000)", "new": "int(eff * pct / 100)", "why": "autocompact threshold without the E - 13000 cap"},
- {"file": "src/aia/stats.py", "old": "any(t >= thr for t in r[\"since_cb\"][:-1])", "new": "any(t >= thr for t in r[\"since_cb\"])", "why": "warn on an idle session after one answer above the threshold"},
- {"file": "src/aia/stats.py", "old": "                r[\"since_cb\"] = []\n", "new": "", "why": "warn ignores a compaction boundary"},
- {"file": "src/aia/stats.py", "old": "    return min(int(eff * pct / 100), eff - 13000) if pct else None", "new": "    return min(int(eff * (pct or 70) / 100), eff - 13000)", "why": "no known threshold still warns"},
- {"file": "src/aia/stats.py", "old": "    for k, v in procs.environ(pid).items():\n        if k in KEYS and k not in found:", "new": "    for k, v in procs.environ(pid).items():\n        if k in KEYS:", "why": "environ overrides --settings in cmdline"},
- {"file": "src/aia/stats.py", "old": "        if env or kind != \"background\":", "new": "        if env:", "why": "interactive session takes thresholds from the table"},
- {"file": "src/aia/stats.py", "old": "        for c in procs.children_map().get(int(pid), []):", "new": "        for c in []:", "why": "background thresholds at a child not looked up"},
- {"file": "src/aia/stats.py", "old": "ac_s = \"-\" if ac is None else str(ac) + (\"~\" if", "new": "ac_s = \"-\" if ac is None else str(ac) + (\"\" if", "why": "table threshold not marked ~"},
- {"file": "src/aia/stats.py", "old": "if t is not None and t >= since:", "new": "if t is not None:", "why": "today counts every compaction"},
- {"file": "src/aia/stats.py", "old": "        if not pid and not (show_all and os.path.getmtime(path) >= since):", "new": "        if not pid and not show_all:", "why": "--all shows old ended sessions"},
- {"file": "src/aia/stats.py", "old": "        if bridge:\n            row[\"mode\"]", "new": "        if True:\n            row[\"mode\"]", "why": "mode column without the bridge"},
- {"file": "src/aia/stats.py", "old": "        window = claude.window(tok or 0, r[\"model\"], override)", "new": "        window = 1_000_000", "why": "stats window rule"},
- {"file": "src/aia/claude.py", "old": "if any(t in (model or \"\").lower() for t in (\"opus\", \"fable\", \"mythos\")) or tokens > 200_000:", "new": "if tokens > 200_000:", "why": "1M window for opus models"},
- {"file": "src/aia/hooks.py", "old": "    if level <= prev:", "new": "    if level == 0:", "why": "budget repeats on every tool call"},
- {"file": "src/aia/hooks.py", "old": "    if level != prev:\n", "new": "    if level > prev:\n", "why": "budget does not reset when going below"},
- {"file": "src/aia/hooks.py", "old": "    if not t:\n        return\n    u = claude.last_usage", "new": "    if not t:\n        t = (20, 35, 50)\n    u = claude.last_usage", "why": "budget speaks without thresholds"},
- {"file": "src/aia/hooks.py", "old": "level = 2 if pct >= t[1] else 1 if pct >= t[0] else 0", "new": "level = 2 if pct >= t[1] else 1", "why": "budget advises under the first threshold"},
- {"file": "src/aia/hooks.py", "old": "        except Exception as e:  # a hook never fails the session", "new": "        except ZeroDivisionError as e:", "why": "hook fails on garbage input"},
- {"file": "src/aia/tiers.py", "old": "            try:\n                return int(row[1]), int(row[2]), int(row[3])", "new": "            if row is not cfg[\"context\"][\"tiers\"][-1]:\n                continue\n            try:\n                return int(row[1]), int(row[2]), int(row[3])", "why": "last match wins instead of first"},
- {"file": "src/aia/tiers.py", "old": "fnmatch.fnmatchcase(name, str(row[0]))", "new": "name == str(row[0])", "why": "tiers name is not a glob"}
+ {
+  "file": "src/aia/stats.py",
+  "old": "    eff = window - 20000\n",
+  "new": "    eff = window\n",
+  "why": "autocompact threshold without the output reserve"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "min(int(eff * pct / 100), eff - 13000)",
+  "new": "int(eff * pct / 100)",
+  "why": "autocompact threshold without the E - 13000 cap"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "any(t >= thr for t in r[\"since_cb\"][:-1])",
+  "new": "any(t >= thr for t in r[\"since_cb\"])",
+  "why": "warn on an idle session after one answer above the threshold"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "                r[\"since_cb\"] = []\n",
+  "new": "",
+  "why": "warn ignores a compaction boundary"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "    return min(int(eff * pct / 100), eff - 13000) if pct else None",
+  "new": "    return min(int(eff * (pct or 70) / 100), eff - 13000)",
+  "why": "no known threshold still warns"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "    for k, v in procs.environ(pid).items():\n        if k in KEYS and k not in found:",
+  "new": "    for k, v in procs.environ(pid).items():\n        if k in KEYS:",
+  "why": "environ overrides --settings in cmdline"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "        if env or kind != \"background\":",
+  "new": "        if env:",
+  "why": "interactive session takes thresholds from the table"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "        for c in procs.children_map().get(int(pid), []):",
+  "new": "        for c in []:",
+  "why": "background thresholds at a child not looked up"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "ac_s = \"-\" if ac is None else str(ac) + (\"~\" if",
+  "new": "ac_s = \"-\" if ac is None else str(ac) + (\"\" if",
+  "why": "table threshold not marked ~"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "if t is not None and t >= since:",
+  "new": "if t is not None:",
+  "why": "today counts every compaction"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "        if not pid and not (show_all and os.path.getmtime(path) >= since):",
+  "new": "        if not pid and not show_all:",
+  "why": "--all shows old ended sessions"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "        if bridge:\n            row[\"mode\"]",
+  "new": "        if True:\n            row[\"mode\"]",
+  "why": "mode column without the bridge"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "        window = claude.window(tok or 0, r[\"model\"], slot or override)",
+  "new": "        window = claude.window(tok or 0, r[\"model\"], 1_000_000)",
+  "why": "stats window rule"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "if any(t in (model or \"\").lower() for t in (\"opus\", \"fable\", \"mythos\")) or tokens > 200_000:",
+  "new": "if tokens > 200_000:",
+  "why": "1M window for opus models"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "    if level <= prev:",
+  "new": "    if level == 0:",
+  "why": "budget repeats on every tool call"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "    if level != prev:\n",
+  "new": "    if level > prev:\n",
+  "why": "budget does not reset when going below"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "    if not t:\n        return\n    u = claude.last_usage",
+  "new": "    if not t:\n        t = (20, 35, 50)\n    u = claude.last_usage",
+  "why": "budget speaks without thresholds"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "level = 2 if pct >= t[1] else 1 if pct >= t[0] else 0",
+  "new": "level = 2 if pct >= t[1] else 1",
+  "why": "budget advises under the first threshold"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "        except Exception as e:  # a hook never fails the session",
+  "new": "        except ZeroDivisionError as e:",
+  "why": "hook fails on garbage input"
+ },
+ {
+  "file": "src/aia/tiers.py",
+  "old": "            try:\n                return int(row[1]), int(row[2]), int(row[3])",
+  "new": "            if row is not cfg[\"context\"][\"tiers\"][-1]:\n                continue\n            try:\n                return int(row[1]), int(row[2]), int(row[3])",
+  "why": "last match wins instead of first"
+ },
+ {
+  "file": "src/aia/tiers.py",
+  "old": "fnmatch.fnmatchcase(name, str(row[0]))",
+  "new": "name == str(row[0])",
+  "why": "tiers name is not a glob"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "slot or override)",
+  "new": "override)",
+  "why": "the stats percent forgets the session slot window"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "KEYS = (\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\", tiers.ENV, \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\")",
+  "new": "KEYS = (\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\", tiers.ENV)",
+  "why": "proc_env again blind to the slot window — the whitelist filter eats it"
+ }
 ]

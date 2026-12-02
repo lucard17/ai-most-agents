@@ -214,5 +214,29 @@
   "new": "    _pass(cfg, dry, None)\n    return 0",
   "file": "src/aia/idle.py",
   "why": "once ignores the configured threshold"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "or _env_window(pid))",
+  "new": "))",
+  "why": "the slot window is dropped — a tesla session is again measured against 200k"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": ".get(\"CLAUDE_CODE_MAX_CONTEXT_TOKENS\")",
+  "new": ".get(\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\")",
+  "why": "the env read moves to the wrong key — no session ever has a slot window"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "usage(cfg, row[\"sessionId\"], row.get(\"pid\"))",
+  "new": "usage(cfg, row[\"sessionId\"])",
+  "why": "ls forgets the pid — its percent disagrees with the pass"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "usage(cfg, sid, row.get(\"pid\"))",
+  "new": "usage(cfg, sid)",
+  "why": "the pass forgets the pid — triggers fire against 200k again"
  }
 ]

@@ -24,7 +24,7 @@ from typing import Optional
 
 from . import claude, config, deliver, procs, state, tiers
 
-KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV)
+KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV, "CLAUDE_CODE_MAX_CONTEXT_TOKENS")
 FROM_PROCESS, FROM_TABLE, FROM_NONE = "process", "table", "none"
 
 
@@ -36,7 +36,8 @@ def _ts(value) -> Optional[float]:
 
 
 def proc_env(pid: int) -> dict:
-    """Thresholds of a process: --settings in its cmdline first (that is how tiers are passed), then its environ."""
+    """Thresholds and the context window of a process: --settings in its cmdline first (that is how tiers are
+    passed), then its environ."""
     found = {}
     argv = procs.cmdline(pid)
     for i, a in enumerate(argv):
@@ -160,7 +161,11 @@ def collect(cfg: dict, since: float, show_all: bool) -> list:
         except (KeyError, ValueError):
             ac = None
         tok = r["tokens"]
-        window = claude.window(tok or 0, r["model"], override)
+        try:
+            slot = int(env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS") or 0)
+        except ValueError:
+            slot = 0
+        window = claude.window(tok or 0, r["model"], slot or override)
         pct = round(100 * tok / window) if tok is not None else None
         thr = autocompact_threshold(window, ac)
         warn = bool(thr and any(t >= thr for t in r["since_cb"][:-1]))
