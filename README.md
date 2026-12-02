@@ -15,7 +15,7 @@ against the world.
 | `/wake-up` | read `context.md` first, trust it over the summary, check each line against the world, continue |
 | `/home` | pin or show the work home |
 | `/session-config` | show this session's settings or change one (inbox mode, home pin, idle compaction) — applied by a hook, by session id |
-| `/agreed-plan` | an agreed plan: the person agrees once (`/agree <plan>`), then the steps run without questions, each with a proof, and the tool hands the work over to the next actor (`aia plan`) |
+| `/playbook` | the agreed playbook: the person agrees once (`/playbook agree <playbook>`), then the steps run without questions, each with a proof, and the tool hands the work over to the next actor (`aia playbook`); `/playbook free` ends the work-without-asking mode |
 | `/self-restart` | the session restarts itself after its turn: same conversation, same pane, fresh environment and settings, then `/wake-up`; where it comes back is its return recipe (`aia recipe`) |
 | *(Stop hook)* | a turn ending with a question to the person in text is sent back once: ask it with AskUserQuestion, so the tab shows a raised hand (`ask_guard.enabled`) |
 | `aia tab` | start a named session or a role (`claude --agent`) in a zellij/tmux tab or in the background, one copy per name |
@@ -51,9 +51,9 @@ it up when it starts.
 
 - In your own terminal: `ln -s <clone>/bin/aia ~/.local/bin/aia` (the launcher follows the link to the clone).
 - In CI, or anywhere without Claude Code: `pip install git+https://github.com/lucard17/ai-most-agents@<tag>` puts `aia` on
-  the `PATH`. Plans need no session there: `aia plan render --values <case>.env --format md` prints the expanded plan of a
-  concept + values pair (the values name their concept in a `# concept: <path from the repo root>` line) — a note for the
-  merge request that reviews them; the exit code is 1 when the plan does not pass `check`.
+  the `PATH`. Playbooks need no session there: `aia playbook render --values <case>.env --format md` prints the
+  expanded playbook of a concept + values pair (the values name their concept in a `# concept: <path from the repo
+  root>` line) — a note for the merge request that reviews them; the exit code is 1 when it does not pass `check`.
 
 ### Which projects get it
 
@@ -126,7 +126,7 @@ installs a timer for you; examples are in [`contrib/`](contrib):
 - macOS: [`contrib/launchd`](contrib/launchd) — a LaunchAgent with a 300-second interval (copy it to
   `~/Library/LaunchAgents/` and `launchctl load` it).
 
-`contrib/systemd/aia-plan-watch.*` is the same for agreed plans: every 10 minutes `aia plan watch` tells the
+`contrib/systemd/aia-playbook-watch.*` is the same for playbooks: every 10 minutes `aia playbook watch` tells the
 curator about steps running longer than their `Within`.
 
 Check the path to `aia` in either file first: timers do not see the plugin's `bin/` on their `PATH`.

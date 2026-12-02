@@ -203,3 +203,17 @@ focus is kept in `compact/last-focus.json` next to the log — surviving the con
 summary. No new state machine: the focus is already in the request record; the file is a record, not a request, and
 losing it never fails a request. The companion convention — the session keeps a "Wake-up: what to do in the first
 moves" block in `context.md` — is documentation, not enforcement.
+
+## D19. The surface is `/playbook`: the agreed plan is a playbook, one command for the person — 2026-12-02
+
+"Goal" is taken in ai-plan for goal-setting; the agreed plan is, in plain words, a playbook for an llm — a worked
+procedure an actor follows without re-asking. The maintainer ruled (02.12): rename the whole surface to **playbook** —
+the person's `/playbook agree …` (a subcommand because `/plan` is Claude Code's own), the CLI `aia playbook …`, one
+skill `playbook` carrying the working mode (no step-boundary asks inside an agreed playbook; off-plan — stop and ask;
+`/playbook free` ends the mode for the conversation; no mode state is stored), the store `{data}/playbooks/`, config
+`playbook.*`. For one release the old spellings work and print a notice: `/agree …` (so `skills/agree` stays as a thin
+relay stub — without the skill the person's `/agree` would never reach the hook), `aia plan …`, `plan.*` keys (a
+`playbook.*` key set by the user wins). What does NOT change: inside a case the file names and grammar (`plan.md`, the
+```plan fence, `values.env`, `journal.jsonl`) — old agreements stay digest-valid; the store root is renamed once on
+first touch, journals untouched; the capability `openspec/specs/plan/` is renamed to `specs/playbook/` at archive
+time. The noun "plan" survives in prose for the content itself (a playbook holds steps of a plan of work).

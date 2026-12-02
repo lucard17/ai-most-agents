@@ -46,7 +46,7 @@ class Selector(unittest.TestCase):
                           "mutations-restart.json", "mutations-session-config.json", "mutations-stats.json"])
 
     def test_a_test_file_selects_the_lists_whose_pattern_it_matches(self):
-        self.assertEqual(sel(["tests/test_plan_blocks.py"]), ["mutations-plan.json"])
+        self.assertEqual(sel(["tests/test_plan_blocks.py"]), ["mutations-playbook.json"])
 
     def test_the_list_file_itself_selects_its_list(self):
         self.assertEqual(sel(["tools/mutations-idle.json"]), ["mutations-idle.json"])

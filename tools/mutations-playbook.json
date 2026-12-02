@@ -61,9 +61,9 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "PROMPT = re.compile(r\"^\\s*/(ai-most-agents:)?agree",
-  "new": "PROMPT = re.compile(r\".*/(ai-most-agents:)?agree",
-  "why": "a quoted /agree in a message agrees"
+  "old": "PROMPT = re.compile(r\"^\\s*/(?:(?P<plug>ai-most-agents:)?",
+  "new": "PROMPT = re.compile(r\".*/(?:(?P<plug>ai-most-agents:)?",
+  "why": "a quoted /playbook agree in a message agrees"
  },
  {
   "file": "src/aia/plan.py",
@@ -211,9 +211,9 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "    if (cfg.get(\"plan\") or {}).get(\"bridge\", True) is False:\n        return \"\"",
+  "old": "    if (cfg.get(\"playbook\") or {}).get(\"bridge\", True) is False:\n        return \"\"",
   "new": "    if False:\n        return \"\"",
-  "why": "plan.bridge false still uses the chat"
+  "why": "playbook.bridge false still uses the chat"
  },
  {
   "file": "src/aia/deliver.py",
@@ -221,61 +221,181 @@
   "new": "    bridge = aimost()",
   "why": "deliver ignores use_bridge"
  },
- {"file": "src/aia/plan_source.py", "old": "    problems += [\"value %s is not used by the concept\" % n for n in sorted(set(values) - used - set(builtin))]", "new": "", "why": "an unused value is accepted"},
- {"file": "src/aia/plan_source.py", "old": "    problems = [\"unexpanded ${%s} — no such value\" % n for n in sorted(used - set(values))]", "new": "    problems = []", "why": "an unexpanded placeholder is accepted (values side)"},
- {"file": "src/aia/plan_blocks.py", "old": "                out.append(\"step %s: unexpanded ${%s}\" % (s[\"num\"], m.group(1)))", "new": "                pass", "why": "an unexpanded placeholder is accepted (check side)"},
- {"file": "src/aia/plan_store.py", "old": "    return plan_source.digest(src, plan_source.files(src)) if src else plan_format.sha(text)", "new": "    return plan_format.sha(text)", "why": "an edit of the concept keeps the agreement when it expands the same"},
- {"file": "src/aia/plan_source.py", "old": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))", "new": "    return plan_format.sha(\"concept\\t%s\\t%s\\nvalues\\t%s\\t%s\\n\" % (src[\"concept\"], \"-\",", "why": "the concept's content is not in the digest"},
- {"file": "src/aia/plan.py", "old": "    if st[\"marks\"][s[\"num\"]] != \"wait\":\n        return False, \"%s was decided %s\"", "new": "    if False:\n        return False, \"%s was decided %s\"", "why": "a second decide is accepted"},
- {"file": "src/aia/plan_store.py", "old": "DONE = (\"done\", \"skip\")", "new": "DONE = (\"done\",)", "why": "a skipped step does not count as done"},
- {"file": "src/aia/plan_store.py", "old": "    marks = {n: \"off\" if s.get(\"kind\") == \"recovery\" else \"wait\" for n, s in steps.items()}", "new": "    marks = {n: \"wait\" for n, s in steps.items()}", "why": "a recovery is ready without a failure"},
- {"file": "src/aia/plan.py", "old": "        err = _actor_check(cfg, s)\n        if err:\n            return False, err.replace(\"step \", \"condition \", 1)", "new": "        err = None", "why": "anyone answers a condition"},
- {"file": "src/aia/plan.py", "old": "    if s.get(\"kind\") == \"if\":\n        return _fail(\"%s is a condition", "new": "    if False:\n        return _fail(\"%s is a condition", "why": "a condition can be started as a step"},
- {"file": "src/aia/plan.py", "old": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or group_go(plan, name, s, sha)):", "new": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or True):", "why": "a confirm step starts without the go"},
- {"file": "src/aia/plan_blocks.py", "old": "            if x != nr and steps[x][\"if_not\"][\"kind\"] == \"rollback\":", "new": "            if False:", "why": "rollback after noreturn accepted"},
- {"file": "src/aia/plan_source.py", "old": "    builtin = {\"PLAN\": name} if name else {}", "new": "    builtin = {}", "why": "${PLAN} is not built in"},
- {"file": "src/aia/plan.py", "old": "    width = max([len(str(s[\"num\"])) for s in plan[\"steps\"]] + [2])", "new": "    width = 16", "why": "show does not align long ids"},
- {"file": "src/aia/plan.py", "old": "    return 1 if problems else 0\n\n\ndef new(", "new": "    return 0\n\n\ndef new(", "why": "render passes a plan that fails check"},
- {"file": "src/aia/plan.py", "old": "        problems = errors + src_problems", "new": "        problems = errors", "why": "render drops the values problems"},
- {"file": "src/aia/plan_source.py", "old": "KEYS = (\"concept\", \"values\", \"readme\")", "new": "KEYS = (\"concept\", \"values\")", "why": "the case README is not agreed"},
- {"file": "src/aia/plan_source.py", "old": "    return CASE_PREFIX.sub(\"\", os.path.basename(", "new": "    return (\"\" or os.path.basename(", "why": "the date prefix stays in the case name"},
- {"file": "src/aia/plan_source.py", "old": "    src = {\"case\": d, \"concept\": concept or \"\", \"values\": values, \"readme\": os.path.join(d, \"README.md\")}", "new": "    src = {\"case\": d, \"concept\": concept or \"\", \"values\": values}", "why": "a case without README passes"},
- {"file": "src/aia/plan_source.py", "old": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))", "new": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in KEYS if src.get(k)))", "why": "an included fragment is not in the digest"},
- {"file": "src/aia/plan_source.py", "old": "    return INCLUDE_LINE.sub(one, text), problems", "new": "    return text, problems", "why": "the fragment is not spliced into the plan"},
- {"file": "src/aia/plan_source.py", "old": "                    problems.append(\"include %s itself has an `# include:` — depth is 1, put the rest in the concept\" % p)", "new": "                    pass", "why": "a fragment may include another"},
- {"file": "src/aia/plan_source.py", "old": "    for k in keys(src):\n        try:\n            with open(src[k], encoding=\"utf-8\", newline=\"\") as f:\n                texts[k] = f.read()", "new": "    for k in tuple(k for k in KEYS if src.get(k)):\n        try:\n            with open(src[k], encoding=\"utf-8\", newline=\"\") as f:\n                texts[k] = f.read()", "why": "a missing fragment is accepted"},
- {"file": "src/aia/plan_source.py", "old": "        if k not in was:\n            out.append(\"%s %s is new since the agreement\" % (k, src[k]))", "new": "        if False:\n            out.append(\"%s %s is new since the agreement\" % (k, src[k]))", "why": "a fragment added after the agreement is not named"},
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    problems += [\"value %s is not used by the concept\" % n for n in sorted(set(values) - used - set(builtin))]",
+  "new": "",
+  "why": "an unused value is accepted"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    problems = [\"unexpanded ${%s} — no such value\" % n for n in sorted(used - set(values))]",
+  "new": "    problems = []",
+  "why": "an unexpanded placeholder is accepted (values side)"
+ },
+ {
+  "file": "src/aia/plan_blocks.py",
+  "old": "                out.append(\"step %s: unexpanded ${%s}\" % (s[\"num\"], m.group(1)))",
+  "new": "                pass",
+  "why": "an unexpanded placeholder is accepted (check side)"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "    return plan_source.digest(src, plan_source.files(src)) if src else plan_format.sha(text)",
+  "new": "    return plan_format.sha(text)",
+  "why": "an edit of the concept keeps the agreement when it expands the same"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))",
+  "new": "    return plan_format.sha(\"concept\\t%s\\t%s\\nvalues\\t%s\\t%s\\n\" % (src[\"concept\"], \"-\",",
+  "why": "the concept's content is not in the digest"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if st[\"marks\"][s[\"num\"]] != \"wait\":\n        return False, \"%s was decided %s\"",
+  "new": "    if False:\n        return False, \"%s was decided %s\"",
+  "why": "a second decide is accepted"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "DONE = (\"done\", \"skip\")",
+  "new": "DONE = (\"done\",)",
+  "why": "a skipped step does not count as done"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "    marks = {n: \"off\" if s.get(\"kind\") == \"recovery\" else \"wait\" for n, s in steps.items()}",
+  "new": "    marks = {n: \"wait\" for n, s in steps.items()}",
+  "why": "a recovery is ready without a failure"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "        err = _actor_check(cfg, s)\n        if err:\n            return False, err.replace(\"step \", \"condition \", 1)",
+  "new": "        err = None",
+  "why": "anyone answers a condition"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if s.get(\"kind\") == \"if\":\n        return _fail(\"%s is a condition",
+  "new": "    if False:\n        return _fail(\"%s is a condition",
+  "why": "a condition can be started as a step"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or group_go(plan, name, s, sha)):",
+  "new": "    if s.get(\"confirm\") == \"yes\" and not (go_given(name, s[\"num\"], sha) or True):",
+  "why": "a confirm step starts without the go"
+ },
+ {
+  "file": "src/aia/plan_blocks.py",
+  "old": "            if x != nr and steps[x][\"if_not\"][\"kind\"] == \"rollback\":",
+  "new": "            if False:",
+  "why": "rollback after noreturn accepted"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    builtin = {\"PLAN\": name} if name else {}",
+  "new": "    builtin = {}",
+  "why": "${PLAN} is not built in"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    width = max([len(str(s[\"num\"])) for s in plan[\"steps\"]] + [2])",
+  "new": "    width = 16",
+  "why": "show does not align long ids"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    return 1 if problems else 0\n\n\ndef new(",
+  "new": "    return 0\n\n\ndef new(",
+  "why": "render passes a plan that fails check"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "        problems = errors + src_problems",
+  "new": "        problems = errors",
+  "why": "render drops the values problems"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "KEYS = (\"concept\", \"values\", \"readme\")",
+  "new": "KEYS = (\"concept\", \"values\")",
+  "why": "the case README is not agreed"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    return CASE_PREFIX.sub(\"\", os.path.basename(",
+  "new": "    return (\"\" or os.path.basename(",
+  "why": "the date prefix stays in the case name"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    src = {\"case\": d, \"concept\": concept or \"\", \"values\": values, \"readme\": os.path.join(d, \"README.md\")}",
+  "new": "    src = {\"case\": d, \"concept\": concept or \"\", \"values\": values}",
+  "why": "a case without README passes"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))",
+  "new": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in KEYS if src.get(k)))",
+  "why": "an included fragment is not in the digest"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    return INCLUDE_LINE.sub(one, text), problems",
+  "new": "    return text, problems",
+  "why": "the fragment is not spliced into the plan"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "                    problems.append(\"include %s itself has an `# include:` — depth is 1, put the rest in the concept\" % p)",
+  "new": "                    pass",
+  "why": "a fragment may include another"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    for k in keys(src):\n        try:\n            with open(src[k], encoding=\"utf-8\", newline=\"\") as f:\n                texts[k] = f.read()",
+  "new": "    for k in tuple(k for k in KEYS if src.get(k)):\n        try:\n            with open(src[k], encoding=\"utf-8\", newline=\"\") as f:\n                texts[k] = f.read()",
+  "why": "a missing fragment is accepted"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "        if k not in was:\n            out.append(\"%s %s is new since the agreement\" % (k, src[k]))",
+  "new": "        if False:\n            out.append(\"%s %s is new since the agreement\" % (k, src[k]))",
+  "why": "a fragment added after the agreement is not named"
+ },
  {
   "file": "src/aia/plan.py",
   "old": "    if s[\"who\"] not in people(cfg):\n        return _fail(\"step %s is %s's, not a person's",
   "new": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], \"-\") for k in keys(src)))",
   "why": "anyone's step is asked as the person's"
  },
-{
+ {
   "file": "src/aia/plan.py",
   "old": "    if press == \"\":\n        return _fail(\"no answer in time",
   "new": "    if False:\n        return _fail(\"no answer in time",
   "why": "an expired ask answers the condition with no"
  },
-{
+ {
   "file": "src/aia/plan.py",
   "old": "\"--timeout\", \"%d\" % timeout],",
   "new": "\"--timeout\", \"60\"],",
   "why": "the person's wait is capped at a minute"
  },
-{
+ {
   "file": "src/aia/plan.py",
   "old": "\"yes\" if press == \"yes\" else \"no\"",
   "new": "\"no\" if press == \"yes\" else \"yes\"",
   "why": "a press of yes decides the condition the other way"
  },
-{
+ {
   "file": "src/aia/plan.py",
   "old": "person_ok(cfg, name, str(s[\"num\"]), \"chat\", _person(cfg))",
   "new": "person_ok(cfg, name, str(s[\"num\"]), \"terminal\", _person(cfg))",
   "why": "a chat ok is recorded as a terminal one"
  },
-{
+ {
   "file": "src/aia/plan.py",
   "old": "    if press == \"no\" and not cond:\n        return _fail(\"step %s declined",
   "new": "    if False:\n        return _fail(\"step %s declined",

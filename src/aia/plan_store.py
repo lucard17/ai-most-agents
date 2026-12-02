@@ -1,9 +1,11 @@
-"""Plans on disk and their journal (plan spec: "The journal is the record").
+"""Playbooks on disk and their journal (playbook spec: "The journal is the record").
 
-  {data}/plans/<name>/plan.md        the plan (Markdown, see plan_format)
-  {data}/plans/<name>/journal.jsonl  append-only: {"t", "ev", "step", "by", "sid", "sha", "sfp", "via", "proof"|"why"}
+  {data}/playbooks/<name>/plan.md        the playbook (Markdown, see plan_format; the file name did not change)
+  {data}/playbooks/<name>/journal.jsonl  append-only: {"t", "ev", "step", "by", "sid", "sha", "sfp", "via", "proof"|"why"}
 
 ev: approve (the person) · start · done · fail · rolled-back · stop · notified. `fold` turns the journal into the state.
+The store root is moved once, on first touch, from the old `{data}/plans/` (the rename to playbook): the directory
+changes its name, the journals are never rewritten.
 """
 
 from __future__ import annotations
@@ -25,12 +27,25 @@ def valid(name: str) -> bool:
     return bool(NAME.match(name or ""))
 
 
+def root() -> str:
+    """`{data}/playbooks`, moved once (on first touch) from the old `{data}/plans/` root."""
+    base = state.data_dir()
+    new, old = os.path.join(base, "playbooks"), os.path.join(base, "plans")
+    if not os.path.exists(new) and os.path.isdir(old):
+        try:
+            os.rename(old, new)  # another process may have just migrated (ENOTEMPTY — nothing lost either way)
+        except OSError:
+            pass
+    os.makedirs(new, mode=0o700, exist_ok=True)
+    return new
+
+
 def path(name: str, *parts: str) -> str:
-    return os.path.join(state.data_dir("plans"), name, *parts)
+    return os.path.join(root(), name, *parts)
 
 
 def names() -> List[str]:
-    base = state.data_dir("plans")
+    base = root()
     return sorted(n for n in os.listdir(base) if valid(n) and (os.path.isfile(os.path.join(base, n, "plan.md")) or
                                                                 os.path.isfile(os.path.join(base, n, "source.json"))))
 
@@ -62,7 +77,7 @@ def read(name: str) -> Tuple[Optional[str], Optional[dict], List[str]]:
         with open(path(name, "plan.md"), encoding="utf-8", newline="") as f:
             text = f.read()
     except OSError:
-        return None, None, ["no plan %r" % name]
+        return None, None, ["no playbook %r" % name]
     plan, errors = plan_format.parse(text)
     return text, plan, errors
 

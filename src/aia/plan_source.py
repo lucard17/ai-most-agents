@@ -209,7 +209,7 @@ def digest(src: dict, shas: Dict[str, Optional[str]]) -> str:
     return plan_format.sha("".join("%s\t%s\t%s\n" % (k, src[k], shas.get(k) or "-") for k in keys(src)))
 
 
-BUILTIN = ("PLAN",)  # ${PLAN} — the name of the case (a person's step says "/agree ${PLAN} <step>")
+BUILTIN = ("PLAN",)  # ${PLAN} — the name of the case (a person's step says "/playbook agree ${PLAN} <step>")
 
 
 def build(src: dict, name: str = "") -> Tuple[Optional[str], List[str], List[str]]:

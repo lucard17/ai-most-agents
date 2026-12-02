@@ -27,7 +27,7 @@ class Handover(PlanWorld):
 
     def agree_now(self):
         from aia import plan as cli
-        cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery", "cwd": self.project})
+        cli.handle_prompt({"session_id": "human", "prompt": "/playbook agree delivery", "cwd": self.project})
 
     def step(self, who, n, proof="ok"):
         self.as_(who)
@@ -39,8 +39,8 @@ class Handover(PlanWorld):
 
     def test_agreement_announces_the_first_steps(self):
         self.agree_now()
-        self.assertIn("inbox put ai-plan plan delivery, step 1", self.sent())
-        self.assertIn("inbox put ai-most plan delivery, step 2", self.sent())
+        self.assertIn("inbox put ai-plan playbook delivery, step 1", self.sent())
+        self.assertIn("inbox put ai-most playbook delivery, step 2", self.sent())
         self.assertNotIn("step 3", self.sent())
         self.assertEqual(sorted(self.notices()), [("actor", 1), ("actor", 2)])
 
@@ -49,7 +49,7 @@ class Handover(PlanWorld):
         self.step("ai-plan", "1")
         self.assertNotIn("step 3", self.sent())
         self.step("ai-most", "2")
-        self.assertEqual(self.sent().count("inbox put devops plan delivery, step 3"), 1)
+        self.assertEqual(self.sent().count("inbox put devops playbook delivery, step 3"), 1)
         self.as_("ai-most")
         aia("show", "delivery")
         from aia import plan_handover
@@ -63,18 +63,18 @@ class Handover(PlanWorld):
         self.agree_now()
         self.step("ai-plan", "1")
         self.step("ai-most", "2")
-        self.assertIn("inbox put worker-7 plan delivery, step 3", self.sent())
+        self.assertIn("inbox put worker-7 playbook delivery, step 3", self.sent())
 
     def test_person_step_stop_and_end_go_to_the_person(self):
         self.agree_now()
         self.step("ai-plan", "1")
         self.step("ai-most", "2")
         self.step("worker-7", "3", "200")
-        self.assertIn("post --thread abcdefghijklmnopqrstuvwxyz plan delivery, step 4", self.sent())
-        self.assertIn("/agree delivery 4", self.sent())
+        self.assertIn("post --thread abcdefghijklmnopqrstuvwxyz playbook delivery, step 4", self.sent())
+        self.assertIn("/playbook agree delivery 4", self.sent())
         from aia import plan as cli
-        cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery 4", "cwd": self.project})
-        self.assertIn("plan delivery is done", self.sent())
+        cli.handle_prompt({"session_id": "human", "prompt": "/playbook agree delivery 4", "cwd": self.project})
+        self.assertIn("playbook delivery is done", self.sent())
         self.assertEqual(self.sent().count("is done"), 1)
 
     def test_a_stop_asks_the_person_once(self):
@@ -98,7 +98,7 @@ class Handover(PlanWorld):
         self.assertTrue(any("ai-plan" in c for c in bg), bg)
 
     def test_bridge_off_keeps_the_plan_off_the_chat(self):
-        self.config({"plan": {"bridge": False}}, user=True)
+        self.config({"playbook": {"bridge": False}}, user=True)
         self.world["agents"] = [{"name": "ai-plan", "sessionId": SIDS["ai-plan"], "kind": "background",
                                  "status": "idle", "state": "done", "pid": 4343, "cwd": self.project}]
         self.save_world()
@@ -127,7 +127,7 @@ CURATED = EXAMPLE.replace("Notes are free text.", "Curator: plan-cur\nActors: de
 class Curated(Handover):
     def setUp(self):
         super().setUp()
-        self.config({"plan": {"actors": ["ai-plan", "ai-most", "devops", "plan-cur"]}}, user=True)
+        self.config({"playbook": {"actors": ["ai-plan", "ai-most", "devops", "plan-cur"]}}, user=True)
         ps.write("delivery", CURATED)
 
     def test_curated_plan_parses_and_checks(self):
@@ -140,7 +140,7 @@ class Curated(Handover):
     def test_thread_and_followers_at_the_agreement(self):
         self.agree_now()
         sent = self.sent()
-        self.assertIn("post --new-thread plan delivery", sent)
+        self.assertIn("post --new-thread playbook delivery", sent)
         for who in ("ai-plan", "ai-most", "devops", "plan-cur"):
             self.assertIn("inbox follow %s abcdefghijklmnopqrstuvwxyz" % who, sent)
         self.assertNotIn("inbox follow alice", sent)
@@ -153,11 +153,11 @@ class Curated(Handover):
     def test_curator_gets_the_marks_and_the_stop(self):
         self.agree_now()
         self.step("ai-plan", "1", "ci/7")
-        self.assertIn("inbox put plan-cur [curator] plan delivery: step 1 done by ai-plan: ci/7", self.sent())
+        self.assertIn("inbox put plan-cur [curator] playbook delivery: step 1 done by ai-plan: ci/7", self.sent())
         self.as_("ai-most")
         aia("stop", "delivery", "2", "--why", "bridge repo locked")
-        self.assertIn("inbox put plan-cur [curator] plan delivery stopped at step 2", self.sent())
-        self.assertNotIn("post --thread abcdefghijklmnopqrstuvwxyz plan delivery stopped", self.sent())
+        self.assertIn("inbox put plan-cur [curator] playbook delivery stopped at step 2", self.sent())
+        self.assertNotIn("post --thread abcdefghijklmnopqrstuvwxyz playbook delivery stopped", self.sent())
 
     def test_confirm_step_needs_the_go(self):
         self.agree_now()
@@ -169,7 +169,7 @@ class Curated(Handover):
         self.assertEqual(rc, 1)
         self.assertIn("needs the person's go", err)
         from aia import plan as cli
-        out = cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery 3", "cwd": self.project})
+        out = cli.handle_prompt({"session_id": "human", "prompt": "/playbook agree delivery 3", "cwd": self.project})
         self.assertIn("go for step 3", out)
         # live 2026-11-28: after the go nobody woke the actor
         self.assertEqual([r["what"] for r in ps.journal("delivery") if r.get("ev") == "notified"].count("go"), 1)
@@ -196,15 +196,15 @@ class Curated(Handover):
         rc, _, err = aia("start", "delivery", "3")
         self.assertEqual(rc, 0, err)
         self.assertIn("confirm --spec -", self.sent())
-        self.assertIn('"do": "step 3 of plan delivery', self.sent())
+        self.assertIn('"do": "step 3 of playbook delivery', self.sent())
 
     def test_the_go_wakes_the_actor(self):
         from aia import plan as cli
         self.agree_now()
         self.step("ai-plan", "1")
         self.step("ai-most", "2")
-        cli.handle_prompt({"session_id": "human", "prompt": "/agree delivery 3", "cwd": self.project})
-        self.assertEqual(self.sent().count("the person gave the go — aia plan start delivery 3"), 1)
+        cli.handle_prompt({"session_id": "human", "prompt": "/playbook agree delivery 3", "cwd": self.project})
+        self.assertEqual(self.sent().count("the person gave the go — aia playbook start delivery 3"), 1)
 
     def test_a_declined_go_stops_the_start(self):
         self.agree_now()
@@ -229,7 +229,7 @@ class Curated(Handover):
         os.environ["AIA_NOW"] = str(1000000 + 3601)
         got = plan_handover.watch(config.load())
         self.assertEqual([(g[0], g[1], g[2]) for g in got], [("delivery", "overdue", 1)])
-        self.assertIn("[curator] plan delivery: step 1", self.sent())
+        self.assertIn("[curator] playbook delivery: step 1", self.sent())
         self.assertEqual(plan_handover.watch(config.load()), [])
 
     def test_watch_default_limit(self):
