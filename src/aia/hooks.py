@@ -37,8 +37,17 @@ def session_start(data: dict) -> None:
         return
     cfg = config.load(data.get("cwd") or None)
     h = home.home_of(cfg, sid)
+    by = ""
+    if not h and os.environ.get("AIA_HOME_PIN"):
+        # the launcher (`aia tab open|bg --home <dir>`) named a home for this session: pin it unless one exists
+        try:
+            home.set_home(cfg, sid, os.environ["AIA_HOME_PIN"])
+            h = home.home_of(cfg, sid)
+            by = " (pinned by the launcher's --home)"
+        except OSError as e:
+            state.log("home", "launcher pin %s: %r" % (sid, e))
     if h:
-        _emit("SessionStart", "Work home: " + home.describe(h) + ". Read its context.md before acting on a summary.")
+        _emit("SessionStart", "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary.")
     else:
         _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
                               "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current.")

@@ -20,12 +20,15 @@ def binary() -> str:
 
 
 def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None, env: Optional[dict] = None,
-        env_drop: Optional[List[str]] = None) -> subprocess.CompletedProcess:
+        env_drop: Optional[List[str]] = None, env_add: Optional[dict] = None) -> subprocess.CompletedProcess:
     """`claude <args>`; without `env` — this process's environment minus the calling session's markers (a session it
-    starts must not think it is a child of ours, see freshenv.without_markers)."""
+    starts must not think it is a child of ours, see freshenv.without_markers). `env_add` — variables to set in the
+    started process whatever the environment came from."""
     if env is None:
         from .freshenv import without_markers
         env = without_markers(dict(os.environ), env_drop)
+    if env_add:
+        env.update(env_add)
     return subprocess.run([binary()] + args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
 
 

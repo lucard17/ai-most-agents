@@ -195,6 +195,10 @@ def _need(argv: List[str], i: int, flag: str) -> str:
     return argv[i + 1]
 
 
+def _home_note(home_dir: str) -> str:
+    return (", --home " + home_dir) if home_dir else ""
+
+
 # open ----------------------------------------------------------------------------------------------------------------
 
 def launch_args(cfg: dict, role: str, name: str) -> List[str]:
@@ -203,7 +207,7 @@ def launch_args(cfg: dict, role: str, name: str) -> List[str]:
 
 def cmd_open(argv: List[str]) -> int:
     cfg = config.load()
-    first = name = sid = sess = cwd = ""
+    first = name = sid = sess = cwd = home_dir = ""
     mode, verify_on, extra = "auto", True, []
     i = 0
     while i < len(argv):
@@ -212,6 +216,9 @@ def cmd_open(argv: List[str]) -> int:
             mode = "new"
         elif a == "--resume":
             mode, sid = "resume", _need(argv, i, a)
+            i += 1
+        elif a == "--home":
+            home_dir = os.path.abspath(os.path.expanduser(_need(argv, i, a)))
             i += 1
         elif a == "--name":
             name = _need(argv, i, a)
@@ -235,7 +242,13 @@ def cmd_open(argv: List[str]) -> int:
             raise Fail("extra argument %s" % a, 2)
         i += 1
     if not first:
-        raise Fail("usage: aia tab open <role> [--new | --resume <uuid>] [--name <name>] [-- <claude args>]", 2)
+        raise Fail("usage: aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--home <dir>] "
+                   "[-- <claude args>]", 2)
+    if home_dir:
+        try:
+            os.makedirs(home_dir, exist_ok=True)
+        except OSError as e:
+            raise Fail("--home %s: %s" % (home_dir, e.strerror or e), 2)
     if cwd:
         if name:
             raise Fail("--name is for a copy of a role; a session without a role is named by the first argument", 2)
@@ -267,12 +280,17 @@ def cmd_open(argv: List[str]) -> int:
     args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
     args += tiers.settings_args(cfg, name) + (["--resume", sid] if sid else []) + list(extra)
     # the tab stays after the session ends: what it ended with is visible
-    command = "cd %s && %s; exec bash" % (shlex.quote(wd), " ".join(shlex.quote(a) for a in args))
+    # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
+    command = "cd %s && %s%s; exec bash" % (shlex.quote(wd),
+                                            ("AIA_HOME_PIN=%s " % shlex.quote(home_dir)) if home_dir else "",
+                                            " ".join(shlex.quote(a) for a in args))
     err = adapter.open_tab(target, name, wd, command)
     if err:
         raise Fail(err)
-    _log("open %s in %s:%s, %s" % (name, adapter.NAME, target, "--resume " + sid if sid else "--new"))
-    print("tab %s (%s:%s), %s" % (name, adapter.NAME, target, "--resume " + sid if sid else "--new"))
+    _log("open %s in %s:%s, %s%s" % (name, adapter.NAME, target, "--resume " + sid if sid else "--new",
+                                     _home_note(home_dir)))
+    print("tab %s (%s:%s), %s%s" % (name, adapter.NAME, target, "--resume " + sid if sid else "--new",
+                                    _home_note(home_dir)))
     if verify_on:
         verify(cfg, name)
     return 0
@@ -335,17 +353,19 @@ def _root_of(wd: str) -> str:
 
 def cmd_bg(argv: List[str]) -> int:
     cfg = config.load()
-    role = name = prompt = resume = model = ""
+    role = name = prompt = resume = model = home_dir = ""
     verify_on = True
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ("--name", "--resume", "--model"):
+        if a in ("--name", "--resume", "--model", "--home"):
             v = _need(argv, i, a)
             if a == "--name":
                 name = v
             elif a == "--resume":
                 resume = v
+            elif a == "--home":
+                home_dir = os.path.abspath(os.path.expanduser(v))
             else:
                 model = v
             i += 1
@@ -366,7 +386,13 @@ def cmd_bg(argv: List[str]) -> int:
     if resume and not role and name:
         role = name if role_file(cfg, name) else re.sub(r"-[0-9]+$", "", name)
     if not role or not prompt:
-        raise Fail('usage: aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] "<prompt>"', 2)
+        raise Fail('usage: aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--home <dir>] '
+                   '"<prompt>"', 2)
+    if home_dir:
+        try:
+            os.makedirs(home_dir, exist_ok=True)
+        except OSError as e:
+            raise Fail("--home %s: %s" % (home_dir, e.strerror or e), 2)
     if resume:
         _check_uuid(resume)
     if not role_file(cfg, role):
@@ -381,13 +407,16 @@ def cmd_bg(argv: List[str]) -> int:
         tiers.settings_args(cfg, name) + (["--resume", resume] if resume else []) + \
         (["--model", model] if model else []) + [prompt]
     try:
-        p = claude.run(args, timeout=60, cwd=wd, env_drop=(cfg.get("restart") or {}).get("env_drop") or [])
+        # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
+        p = claude.run(args, timeout=60, cwd=wd, env_drop=(cfg.get("restart") or {}).get("env_drop") or [],
+                       env_add={"AIA_HOME_PIN": home_dir} if home_dir else None)
     except (OSError, subprocess.SubprocessError) as e:
         raise Fail("claude --bg failed: %s" % e)
     if p.returncode != 0:
         raise Fail("claude --bg failed (code %d): %s" % (p.returncode, (p.stderr or p.stdout or "").strip()[:300]))
-    _log("bg %s (role %s)%s" % (name, role, " --resume " + resume if resume else ""))
-    print("background %s (role %s)%s" % (name, role, ", --resume " + resume if resume else ""))
+    _log("bg %s (role %s)%s%s" % (name, role, " --resume " + resume if resume else "", _home_note(home_dir)))
+    print("background %s (role %s)%s%s" % (name, role, ", --resume " + resume if resume else "",
+                                           _home_note(home_dir)))
     if resume:
         # a resumed background session gets a NEW id (a copy of the history) — the home pin follows it
         new = home.wait_sid_by_name(name, int(os.environ.get("AIA_SPAWN_TRIES") or 20),

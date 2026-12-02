@@ -177,7 +177,7 @@ class Isolated(unittest.TestCase):
                 "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME", "TMUX", "TMUX_PANE", "AIA_SYNC",
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
                 "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME",
-                "AIA_SYSTEMCTL",
+                "AIA_SYSTEMCTL", "AIA_HOME_PIN",
                 # the real window of the session running the tests (a 245K tesla slot, a 1M cloud session) would
                 # otherwise change every context percentage the tests compute
                 "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "TESLA_CTX", "TESLA_SLOT")
