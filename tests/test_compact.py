@@ -82,7 +82,7 @@ class ZellijCompact(Isolated):
     def test_stop_types_compact_then_wake_up_once(self):  # oracle 3, 4
         run(compact.request, ["focus here"])
         stop_hook(SID)
-        self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>", "/wake-up", "<ENTER>"])
+        self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>", "/wake-up focus here", "<ENTER>"])
         # live 2026-11-28: with "enter": "chat:newline" a bare Enter left /compact in the input
         self.assertEqual(self.load_world()["zellij"]["dev"]["keys"]["11"], ["submit", "submit"])
         stop_hook(SID)
@@ -108,7 +108,7 @@ class ZellijCompact(Isolated):
         self.save_world()
         rc, out, _ = run(compact.request, ["focus here"])
         self.assertEqual(rc, 3)
-        self.assertEqual(out.strip().splitlines()[-1], "/compact focus here")
+        self.assertEqual(out.strip().splitlines()[-2:], ["/compact focus here", "/wake-up focus here"])
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "compact", SID + ".json")))
 
     def test_not_in_multiplexer_gives_manual_line(self):  # oracle 7
@@ -116,7 +116,14 @@ class ZellijCompact(Isolated):
             os.environ.pop(k)
         rc, out, _ = run(compact.request, ["a\nb\tc"])
         self.assertEqual(rc, 3)
-        self.assertEqual(out.strip().splitlines()[-1], "/compact a b c")
+        self.assertEqual(out.strip().splitlines()[-2:], ["/compact a b c", "/wake-up a b c"])
+
+    def test_the_last_focus_is_kept(self):
+        # the brief for /wake-up must survive as a file: the summary is not its only carrier (l17 02.12)
+        run(compact.request, ["keep me: home, PRs, alarms"])
+        rec = json.load(open(os.path.join(self.tmp, "state", "compact", "last-focus.json"), encoding="utf-8"))
+        self.assertEqual(rec["focus"], "keep me: home, PRs, alarms")
+        self.assertEqual(rec["sid"], SID)
 
     def test_unnamed_session_gives_manual_line(self):
         os.unlink(os.path.join(self.tmp, "projects", "p", SID + ".jsonl"))
@@ -221,7 +228,7 @@ class TmuxCompact(Isolated):
         rc, out, _ = run(compact.request, ["-focus starting with dash"])
         self.assertEqual(rc, 0, out)
         stop_hook(SID)
-        self.assertEqual(self.typed(), ["/compact -focus starting with dash", "<ENTER>", "/wake-up", "<ENTER>"])
+        self.assertEqual(self.typed(), ["/compact -focus starting with dash", "<ENTER>", "/wake-up -focus starting with dash", "<ENTER>"])
         self.assertEqual(self.load_world()["tmux"]["work"]["panes"][0]["keys"], ["submit", "submit"])
         literal = [c for c in self.calls("tmux") if "send-keys" in c and "-l" in c]
         self.assertTrue(all(c[c.index("-l") + 1] == "--" for c in literal))
@@ -256,7 +263,9 @@ class Background(Isolated):
         resumes = [c for c in self.calls("claude") if "--resume" in c]
         self.assertEqual(len(resumes), 2)
         self.assertEqual(resumes[0][-1], "/compact the focus")
-        self.assertEqual(resumes[1][-1], "/wake-up")
+        self.assertEqual(resumes[1][-1], "/wake-up the focus")
+        rec = json.load(open(os.path.join(self.tmp, "state", "compact", "last-focus.json"), encoding="utf-8"))
+        self.assertEqual(rec["focus"], "the focus")
         self.assertIn("--settings", resumes[0])
         settings = json.loads(resumes[0][resumes[0].index("--settings") + 1])
         self.assertEqual(settings["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "50")
