@@ -193,3 +193,13 @@ the workflows runs only the smallest list as a smoke of the tool; running all of
 round again. A source file no list names is reported in the log, not failed — it says the source is unguarded, not
 that this change is wrong. Spec by another session (`openspec/changes/ci-mutation-on-diff`, PR #3); this is its
 implementation.
+
+## D18. /wake-up carries the focus of the request; the last focus is kept as a file — 2026-12-02
+
+The summary of a compaction is the model's own text; a bare `/wake-up` made it the only carrier of "what to do first".
+The maintainer ruled (02.12): the waking brief is the focus line the session itself wrote before compacting, so the
+typed and resumed wake-up is `/wake-up <focus>` (the manual code-3 hand-over gives the person both lines), and the last
+focus is kept in `compact/last-focus.json` next to the log — surviving the consumed request file and a badly written
+summary. No new state machine: the focus is already in the request record; the file is a record, not a request, and
+losing it never fails a request. The companion convention — the session keeps a "Wake-up: what to do in the first
+moves" block in `context.md` — is documentation, not enforcement.

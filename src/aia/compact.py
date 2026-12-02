@@ -2,8 +2,9 @@
 
 request — from the session (Bash): check the home's context.md, find the session's own pane, write the request.
 fire    — from the Stop hook: the request of this session, once, not stale → a detached child runs `type` after a delay.
-type    — check the pane again, wait for an empty input, type `/compact <focus>`⏎ and `/wake-up`⏎; a background session
-          is stopped and resumed with `/compact <focus>`, then with `/wake-up`.
+type    — check the pane again, wait for an empty input, type `/compact <focus>`⏎ and `/wake-up <focus>`⏎; a background
+          session is stopped and resumed with `/compact <focus>`, then with `/wake-up <focus>`. The focus of the last
+          request is also kept in `compact/last-focus.json` — the brief for waking up must not live only in the summary.
 Exit codes of request: 0 accepted; 2 usage; 3 nothing can type — the `/compact …` line is printed; 4 stale context.md.
 """
 
@@ -28,10 +29,24 @@ def _log(msg: str) -> None:
     state.log(C, msg)
 
 
-def _manual(why: str, focus: str) -> int:
+def _manual(why: str, focus: str, wake: bool = True) -> int:
     print("aia compact: %s — run it yourself:" % why)
     print("/compact " + focus)
+    if wake:
+        print("/wake-up " + focus)  # paste it after the compaction is done
     return 3
+
+
+def _keep_focus(sid: str, title: str, focus: str) -> None:
+    """The last focus passed, kept next to the log: the wake-up brief survives the request file and does not live
+    only in the summary (l17 02.12)."""
+    path = os.path.join(_dir(), "last-focus.json")
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"at": state.now(), "sid": sid, "title": title, "focus": focus}, f)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass  # a record, not a request: losing it must not fail the request
 
 
 def _write(sid: str, req: dict) -> None:
@@ -51,14 +66,14 @@ def request(argv: list) -> int:
         return 2
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not sid:
-        return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus)
+        return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake)
     cfg = config.load()
     cc = cfg["compact"]
     bg = os.environ.get("AIA_FORCE_BG") == "1" or procs.in_background()
     cpid = procs.claude_ancestor()
     adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""), cpid or os.getpid())
     if not bg and not adapter_name:
-        return _manual("the session is not in zellij or tmux", focus)
+        return _manual("the session is not in zellij or tmux", focus, wake)
     h = home.home_of(cfg, sid)
     if h:
         age = home.context_age(h)
@@ -73,7 +88,8 @@ def request(argv: list) -> int:
             return 4
     title = claude.session_title(sid)
     if not title:
-        return _manual("the session has no name (/rename) — its pane cannot be identified", focus)
+        return _manual("the session has no name (/rename) — its pane cannot be identified", focus, wake)
+    _keep_focus(sid, title, focus)
     if bg:
         row = claude.by_sid(sid) or {}
         cwd = row.get("cwd") or cfg["_root"]
@@ -93,7 +109,7 @@ def request(argv: list) -> int:
             if t is not None:
                 cand.append("%s: %r" % (s, t))
         return _manual("pane %s %r is not found unambiguously in any %s session (panes with this id: %s)"
-                       % (pane, title, adapter_name, "; ".join(cand) or "none"), focus)
+                       % (pane, title, adapter_name, "; ".join(cand) or "none"), focus, wake)
     env_key = "ZELLIJ_PANE_ID" if adapter_name == "zellij" else "TMUX_PANE"
     pid = procs.claude_ancestor(need_env={env_key: pane})
     req = dict(addr, sid=sid, title=title, focus=focus, wake=wake, pid=str(pid or ""),
@@ -182,7 +198,7 @@ def type_(sid: str, delay: float = 0) -> int:
         time.sleep(cc["wake_delay"])  # /compact must leave the input line first, or the two glue together
         lg = lambda m: _log("type %s: %s (/wake-up)" % (sid, m))
         if terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
-                terminal.type_line(adapter, req, "/wake-up"):
+                terminal.type_line(adapter, req, "/wake-up " + req["focus"]):
             _log("type %s: /wake-up queued" % sid)
         else:
             _log("type %s: /wake-up not typed" % sid)
@@ -268,7 +284,7 @@ def _type_bg(cfg: dict, req: dict) -> str:
         time.sleep(cc["poll"])
     log("background — compacted")
     if req.get("wake"):
-        new = relaunch_bg(cfg, cur, req["cwd"], req["title"], "/wake-up", log)
+        new = relaunch_bg(cfg, cur, req["cwd"], req["title"], "/wake-up " + req["focus"], log)
         log("/wake-up queued, id %s" % new if new else "/wake-up not sent")
     return ""
 
