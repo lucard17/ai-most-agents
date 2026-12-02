@@ -166,3 +166,16 @@ people worked around it by re-approving with the same proof, duplicating journal
 counts a record under the agreement's sha or by that fingerprint, so an unchanged step keeps ✅ with its proof and only
 the edited, added or renumbered steps fall back to ⏳. A go for a Confirm step stays bound to the exact digest — after a
 re-agreement the person gives it again. Change: `openspec/changes/plan-carry-marks`.
+
+## D16. A concept may include shared fragments, and they are agreed with the case — 2026-12-01
+
+Two host-move cases repeated the same access-and-rights check, and D14 left no place for shared text: a concept is one
+file, and copying a fragment between concepts means an edit fixes one plan and silently leaves the others. Decided with
+the maintainer (01.12) for the first customer of plan blocks: a concept may carry `# include: <path>` directives; the
+file's text is spliced in at the directive before the values are substituted, so a fragment is parameterized by the case
+and is part of what the person agrees to — its sha256 joins the digest entry after concept, values and README, in the
+order the directives appear. An edit of a fragment therefore withdraws the agreement of every case built on it, the same
+way an edit of the concept does (D13, D14). Depth is 1 (a fragment may not include), a missing fragment makes `check`
+refuse, and because the directive starts with `#`, a plugin version without includes ignores it as a comment — an agreed
+plan stays valid, only without the fragment. A concept without directives digests byte for byte as before, so no open
+plan had to be re-agreed. Change: `openspec/changes/plan-includes`.

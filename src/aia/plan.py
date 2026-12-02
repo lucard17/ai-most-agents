@@ -474,7 +474,7 @@ def render(concept: str, values: str, name: str = "", fmt: str = "text", case: s
         if not (concept and values):
             return _fail("usage: aia plan render (--case <dir> | [--concept <file>] --values <file>) [--name <case>] "
                          "[--format md]", 2)
-        src = {"concept": os.path.abspath(concept), "values": os.path.abspath(values)}
+        src = plan_source.with_includes({"concept": os.path.abspath(concept), "values": os.path.abspath(values)})
         name = name or re.sub(r"\.[^.]*$", "", os.path.basename(values))
     text, hard, src_problems = plan_source.build(src, name)
     plan = None

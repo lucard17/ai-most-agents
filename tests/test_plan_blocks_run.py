@@ -363,5 +363,155 @@ class Case(PlanWorld):
         self.assertEqual(plan_source.digest(src, shas), plan_format.sha("concept\t/c\ta\nvalues\t/v\tb\n"))
 
 
+FRAGMENT = """step preflight-access
+  who:     ai-plan
+  do       as ${WHO}: ssh ${OLD} true; ssh ${NEW} true
+  ensure   both answer ssh as ${WHO}; ${GATE} answers from ${OLD}
+  else     stop
+"""
+
+CONCEPT_INC = """# Plan: move the app
+Goal: the app runs on ${NEW}
+Curator: ai-most
+
+## Proposal
+**Why.** a
+**What changes.** b
+**What does not change.** c
+**Risks.** d
+**Rollback.** e
+
+```plan
+step preflight
+  who:     ai-plan
+  ensure   `mover verify` exits 0
+  else     stop
+
+# include: work-plans/preflight-access.md
+
+step switch
+  who:     ai-plan
+  after:   preflight-access
+  ensure   `mover check` exits 0
+  else     stop
+```
+"""
+
+VALUES_INC = "# concept: work-plans/app-move.md\nWHO=ops\nGATE=gw-1\nOLD=h1\nNEW=h2\n"
+
+
+class Include(PlanWorld):
+    """`# include:` fragments of a concept: spliced in place, agreed with the case, depth 1."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["AIA_AIMOST"] = "-"
+        self.repo = os.path.join(self.tmp, "repo")
+        import subprocess
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        self.work = os.path.join(self.repo, "work-plans")
+        self.case = os.path.join(self.work, "runs", "20261201-1200_app-move")
+        self.write(os.path.join(self.work, "app-move.md"), CONCEPT_INC)
+        self.write(os.path.join(self.work, "preflight-access.md"), FRAGMENT)
+        self.write(os.path.join(self.case, "values.env"), VALUES_INC)
+        self.write(os.path.join(self.case, "README.md"), README)
+        self.frag = os.path.join(self.work, "preflight-access.md")
+
+    def test_the_fragment_lands_in_place_of_the_directive(self):
+        self.assertEqual(aia("new", "--case", self.case)[0], 0)
+        out = aia("show", "app-move")[1]
+        self.assertLess(out.index("step preflight"), out.index("as ops: ssh h1 true"))
+        self.assertLess(out.index("ssh h1 true"), out.index("step switch"))
+        self.assertNotIn("# include:", out.split("=" * 40)[1].split("-" * 40)[0])
+        self.assertIn("| include:work-plans/preflight-access.md |", aia("render", "--case", self.case,
+                                                                        "--format", "md")[1])
+
+    def test_a_value_used_only_by_the_fragment(self):
+        aia("new", "--case", self.case)
+        rc, _, err = aia("check", "app-move")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("is not used by the concept", err)
+        self.assertIn("preflight-access", [s["num"] for s in cli.load("app-move")[1]["steps"]])
+
+    def test_an_unexpanded_placeholder_in_the_fragment(self):
+        self.write(self.frag, FRAGMENT.replace("${GATE}", "${GATEWAY}"))
+        aia("new", "--case", self.case)
+        rc, _, err = aia("check", "app-move")
+        self.assertEqual(rc, 1)
+        self.assertIn("unexpanded ${GATEWAY}", err)
+
+    def test_editing_the_fragment_withdraws_the_agreement(self):
+        aia("new", "--case", self.case)
+        self.assertIn("agreed app-move", cli.handle_prompt({"session_id": "h", "prompt": "/agree app-move",
+                                                             "cwd": self.project}))
+        self.write(self.frag, FRAGMENT + "\nstep extra\n  who:     ai-plan\n  ensure   `x` exits 0\n  else     stop\n")
+        out = aia("show", "app-move")[1]
+        self.assertIn("not agreed: include:work-plans/preflight-access.md %s changed" % self.frag, out)
+        self.as_("ai-plan")
+        self.assertEqual(aia("start", "app-move", "preflight")[0], 1)
+
+    def test_a_missing_fragment(self):
+        aia("new", "--case", self.case)
+        os.unlink(self.frag)
+        rc, _, err = aia("check", "app-move")
+        self.assertEqual(rc, 1)
+        self.assertIn("include:work-plans/preflight-access.md %s is missing" % self.frag, err)
+
+    def test_depth_is_one(self):
+        self.write(os.path.join(self.work, "more.md"), "step more\n  who:     ai-plan\n  ensure   `y` exits 0\n")
+        self.write(self.frag, "# include: work-plans/more.md\n" + FRAGMENT)
+        aia("new", "--case", self.case)
+        rc, _, err = aia("check", "app-move")
+        self.assertEqual(rc, 1)
+        self.assertIn("itself has an `# include:` — depth is 1", err)
+        self.assertNotIn("step more", aia("show", "app-move")[1])
+
+    def plain(self):
+        """The same concept with no `# include:` line (and one step less), as its own case."""
+        self.write(os.path.join(self.work, "app-move-plain.md"),
+                   CONCEPT_INC.replace("# include: work-plans/preflight-access.md\n\n", "")
+                   .replace("after:   preflight-access", "after:   preflight"))
+        case = os.path.join(self.work, "runs", "20261201-1300_app-plain")
+        self.write(os.path.join(case, "values.env"), "# concept: work-plans/app-move-plain.md\nNEW=h2\n")
+        self.write(os.path.join(case, "README.md"), README)
+        rc, _, err = aia("new", "--case", case)
+        self.assertEqual(rc, 0, err)
+        return case
+
+    def test_a_plan_without_includes_digests_exactly_as_before(self):
+        from aia import plan_format, plan_source
+        self.plain()
+        src = ps.source("app-plain")
+        self.assertEqual(plan_source.keys(src), ("concept", "values", "readme"))  # no directive — no include keys
+        shas = plan_source.files(src)
+        want = plan_format.sha("concept\t%s\t%s\nvalues\t%s\t%s\nreadme\t%s\t%s\n"
+                               % (src["concept"], shas["concept"], src["values"], shas["values"], src["readme"],
+                                  shas["readme"]))
+        self.assertEqual(cli.load("app-plain")[2], want)
+
+    def test_a_fragment_named_after_the_agreement_is_new(self):
+        self.plain()
+        self.assertIn("agreed app-plain", cli.handle_prompt({"session_id": "h", "prompt": "/agree app-plain",
+                                                               "cwd": self.project}))
+        self.write(os.path.join(self.work, "app-move-plain.md"), CONCEPT_INC)  # the directive appears afterwards
+        self.assertIn("include:work-plans/preflight-access.md %s is new since the agreement" % self.frag,
+                      aia("show", "app-plain")[1])
+
+    def test_render_resolves_a_fragment_without_git(self):
+        import shutil
+        home = os.path.join(self.tmp, "checkout")
+        shutil.copytree(self.work, os.path.join(home, "work-plans"))  # no .git here, as in a bare CI image
+        here = os.getcwd()
+        os.chdir(home)
+        try:
+            rc, out, err = aia("render", "--case", "work-plans/runs/20261201-1200_app-move", "--format", "md")
+            self.assertEqual(rc, 0, err)
+            self.assertIn("as ops: ssh h1 true", out)
+            frag = os.path.join(home, "work-plans", "preflight-access.md")
+            self.assertIn("| include:%s | `%s` |" % (frag, frag), out)
+        finally:
+            os.chdir(here)
+
+
 if __name__ == "__main__":
     unittest.main()

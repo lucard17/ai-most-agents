@@ -6,15 +6,17 @@
 JSON: [{"file": "src/...", "old": "...", "new": "...", "why": "..."}]. The suite is first run unmutated and must be green —
 otherwise every mutation would look killed. Exit 1 if the baseline is red, a pattern is not unique, or a mutation lives.
 
-Mutations are applied to a COPY of src/ and tests/ in a temp dir, never to the checkout: live sessions may run `bin/aia`
+Mutations are applied to a COPY of src/, tests/ and the version files in a temp dir, never to the checkout: live sessions may run `bin/aia`
 from this checkout (2026-11-28: a restart ran on a mutated restart.py while this tool was running in place)."""
 import atexit, json, os, shutil, subprocess, sys, tempfile
 
 repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 root = tempfile.mkdtemp(prefix="aia-mutate-")
 atexit.register(shutil.rmtree, root, True)
-for d in ("src", "tests"):
+# test_version reads the release files from the repo root — the copy must carry them, or the baseline is red
+for d in ("src", "tests", ".claude-plugin"):
     shutil.copytree(os.path.join(repo, d), os.path.join(root, d), ignore=shutil.ignore_patterns("__pycache__"))
+shutil.copy2(os.path.join(repo, "pyproject.toml"), os.path.join(root, "pyproject.toml"))
 args = sys.argv[1:]
 pattern = "test*.py"
 if "-p" in args:

@@ -31,7 +31,7 @@ def read_source(plans_dir: str) -> Optional[dict]:
             data = json.load(f)
         if isinstance(data, dict) and data.get("case"):  # a case folder: re-read, the concept line may change
             return case_source(data["case"])[0]
-        return data if isinstance(data, dict) and data.get("concept") and data.get("values") else None
+        return with_includes(data) if isinstance(data, dict) and data.get("concept") and data.get("values") else None
     except (OSError, ValueError):
         return None
 
@@ -80,21 +80,13 @@ def expand(concept: str, values: Dict[str, str], builtin=frozenset()) -> Tuple[s
 CONCEPT_LINE = re.compile(r"^#\s*concept:\s*(\S+)\s*$", re.M)
 
 
-def concept_of(values_path: str) -> Optional[str]:
-    """The concept a values file names in a `# concept: <path>` comment: relative to the root of the git repository
-    the values file is in (else to its directory). None — no such line."""
-    try:
-        with open(values_path, encoding="utf-8") as f:
-            m = CONCEPT_LINE.search(f.read())
-    except OSError:
-        return None
-    if not m:
-        return None
-    rel = m.group(1)
+def resolve(holder: str, rel: str) -> str:
+    """A path written in a directive of the file `holder`, relative to it: from the root of holder's git repository;
+    without git (a bare CI image) from the working directory when the path is there, else from holder's directory."""
     if os.path.isabs(rel):
         return rel
     import subprocess
-    here = os.path.dirname(os.path.abspath(values_path))
+    here = os.path.dirname(os.path.abspath(holder))
     try:
         top = subprocess.run(["git", "-C", here, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
                              timeout=5).stdout.strip()
@@ -102,19 +94,73 @@ def concept_of(values_path: str) -> Optional[str]:
         top = ""
     if top:
         return os.path.normpath(os.path.join(top, rel))
-    # no git here (a bare CI image): the job runs at the root of the checkout; else next to the values file
     for base in (os.getcwd(), here):
         if os.path.exists(os.path.join(base, rel)):
             return os.path.normpath(os.path.join(base, rel))
     return os.path.normpath(os.path.join(here, rel))
 
 
+def concept_of(values_path: str) -> Optional[str]:
+    """The concept a values file names in a `# concept: <path>` comment. None — no such line."""
+    try:
+        with open(values_path, encoding="utf-8") as f:
+            m = CONCEPT_LINE.search(f.read())
+    except OSError:
+        return None
+    return resolve(values_path, m.group(1)) if m else None
+
+
 KEYS = ("concept", "values", "readme")  # the order of the digest; `readme` — only in a case folder
 CASE_PREFIX = re.compile(r"^\d{8}-\d{4}_")
+INCLUDE_LINE = re.compile(r"^#\s*include:\s*(\S+)\s*$", re.M)
+INCLUDE = "include:"  # a digest key of an included file: "include:<path from the repo root>"
 
 
 def keys(src: dict) -> Tuple[str, ...]:
-    return tuple(k for k in KEYS if src.get(k))
+    """What the agreement is of, in digest order: concept, values, the case README, then the included files in the
+    order their directives appear."""
+    return tuple(k for k in KEYS if src.get(k)) + tuple(k for k in src if k.startswith(INCLUDE) and src[k])
+
+
+def with_includes(src: Optional[dict]) -> Optional[dict]:
+    """`src` plus a key per `# include:` line of the concept: "include:<path from the repo root>" = the absolute path.
+    Re-read on every read, so a directive added later joins the agreement (and withdraws it). A file that is missing is
+    still listed — `check` names it, `show` prints MISSING."""
+    concept = (src or {}).get("concept") or ""
+    if not concept:
+        return src
+    try:
+        with open(concept, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return src
+    for rel in INCLUDE_LINE.findall(text):
+        p = resolve(concept, rel)
+        src.setdefault(INCLUDE + repo_path(p), p)
+    return src
+
+
+def splice(text: str, concept: str) -> Tuple[str, List[str]]:
+    """(text with every `# include:` line replaced by that file's text, problems). Spliced before the values are
+    substituted, so a fragment is parameterized by the case; a fragment that itself includes is refused (depth 1 —
+    cycles are impossible by construction). A missing fragment needs no error here: it is one of `keys(src)`, so
+    `build`'s read loop reports it as missing and `check` refuses."""
+    problems = []
+    for rel in INCLUDE_LINE.findall(text):
+        p = resolve(concept, rel)
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                if INCLUDE_LINE.search(f.read()):
+                    problems.append("include %s itself has an `# include:` — depth is 1, put the rest in the concept" % p)
+
+    def one(m: re.Match) -> str:
+        p = resolve(concept, m.group(1))
+        if not os.path.isfile(p):
+            return m.group(0)
+        with open(p, encoding="utf-8") as f:
+            return INCLUDE_LINE.sub("", f.read()).rstrip("\n") + "\n"
+
+    return INCLUDE_LINE.sub(one, text), problems
 
 
 def case_source(case_dir: str) -> Tuple[Optional[dict], str]:
@@ -125,7 +171,8 @@ def case_source(case_dir: str) -> Tuple[Optional[dict], str]:
     if not os.path.isdir(d):
         return None, "no case folder %s" % case_dir
     concept = concept_of(values) if os.path.isfile(values) else None
-    return {"case": d, "concept": concept or "", "values": values, "readme": os.path.join(d, "README.md")}, ""
+    src = {"case": d, "concept": concept or "", "values": values, "readme": os.path.join(d, "README.md")}
+    return with_includes(src), ""
 
 
 def case_name(case_dir: str) -> str:
@@ -177,11 +224,12 @@ def build(src: dict, name: str = "") -> Tuple[Optional[str], List[str], List[str
                 texts[k] = f.read()
         except OSError:
             return None, ["%s %s is missing" % (k, src[k])], []
+    texts["concept"], iproblems = splice(texts["concept"], src["concept"])
     values, verr = parse_values(texts["values"])
     verr += ["values: %s is built in (the name of the case) — do not set it" % k for k in BUILTIN if k in values]
     builtin = {"PLAN": name} if name else {}
     text, problems = expand(texts["concept"], dict(values, **builtin), builtin=set(builtin))
-    return text, [], verr + problems
+    return text, [], verr + iproblems + problems
 
 
 def changed(src: dict, agreed: dict) -> List[str]:
@@ -190,8 +238,11 @@ def changed(src: dict, agreed: dict) -> List[str]:
     was = (agreed or {}).get("files") or {}
     out = []
     for k in keys(src):
-        if was.get(k) and was[k].get("path") != src[k]:
+        if k not in was:
+            out.append("%s %s is new since the agreement" % (k, src[k]))
+        elif was[k].get("path") != src[k]:
             out.append("%s moved: %s → %s" % (k, was[k].get("path"), src[k]))
-        elif was.get(k) and was[k].get("sha") != now[k]:
+        elif was[k].get("sha") != now[k]:
             out.append("%s %s changed" % (k, src[k]) if now[k] else "%s %s is missing" % (k, src[k]))
+    out += ["%s %s is no longer part of the plan" % (k, was[k].get("path")) for k in was if k not in now]
     return out

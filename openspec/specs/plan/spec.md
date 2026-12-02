@@ -237,7 +237,7 @@ expanded plan — the real names and addresses — while the plan is not agreed 
 source path with its sha256; a running plan shows the marks.
 
 #### Scenario: a typo in the values
-- **WHEN** the values say `NEW_IPP=10.0.0.5` and the concept uses `${NEW_IP}`
+- **WHEN** the values say `NEW_IPP=203.0.113.5` and the concept uses `${NEW_IP}`
 - **THEN** `check` says "unexpanded ${NEW_IP}" and "value NEW_IPP is not used by the concept", code 1
 NEW
 
