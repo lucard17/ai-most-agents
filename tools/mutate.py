@@ -21,6 +21,8 @@ args = sys.argv[1:]
 pattern = "test*.py"
 if "-p" in args:
     i = args.index("-p"); pattern = args[i + 1]; args = args[:i] + args[i + 2:]
+# a comma separates several discover patterns: the guards of one list may live in several feature's test files
+patterns = pattern.split(",")
 muts = json.load(open(os.path.join(repo, args[0]) if not os.path.isabs(args[0]) and not os.path.exists(args[0])
                       else args[0]))
 
