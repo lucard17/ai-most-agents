@@ -80,8 +80,9 @@ class Selector(unittest.TestCase):
 
     def test_a_pattern_matches_its_own_feature_tests(self):
         tests = [os.path.basename(p) for p in glob.glob(os.path.join(repo, "tests", "test_*.py"))]
-        for name, pat in patterns().items():
-            self.assertTrue(any(fnmatch.fnmatch(t, pat) for t in tests), "%s pattern %s matches no test" % (name, pat))
+        for name, pats in patterns().items():
+            for pat in pats.split(","):   # a value may be a comma list — each part must hit a test file
+                self.assertTrue(any(fnmatch.fnmatch(t, pat) for t in tests), "%s pattern %s matches no test" % (name, pat))
 
 
 class Workflows(unittest.TestCase):

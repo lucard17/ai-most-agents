@@ -29,8 +29,13 @@ muts = json.load(open(os.path.join(repo, args[0]) if not os.path.isabs(args[0]) 
 
 def suite():
     env = dict(os.environ, PYTHONPATH=os.path.join(root, "src"), PYTHONDONTWRITEBYTECODE="1")
-    return subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "tests", "-p", pattern],
-                          cwd=root, env=env, capture_output=True, text=True, timeout=900)
+    r = None
+    for pat in patterns:   # the first pattern that is red answers; the rest would only add the same verdict
+        r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "tests", "-p", pat],
+                           cwd=root, env=env, capture_output=True, text=True, timeout=900)
+        if r.returncode != 0:
+            return r
+    return r
 
 
 base = suite()

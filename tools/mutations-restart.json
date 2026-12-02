@@ -246,7 +246,7 @@
   "why": "self-restart unit without PATH"
  },
  {"file": "src/aia/restart.py", "old": "typed, shell=True)", "new": "typed)", "why": "the return command into the shell gets Ctrl+X Enter"},
- {"file": "src/aia/freshenv.py", "old": "    out = {k: v for k, v in env.items() if (\"_DISABLE_\" in k and k.startswith(\"CLAUDE_CODE_\")) or not _dropped(k, drop)}\n    if out.get(\"PATH\"):\n        out[\"PATH\"] = clean_path(out[\"PATH\"])", "new": "    out = {k: v for k, v in env.items() if (\"_DISABLE_\" in k and k.startswith(\"CLAUDE_CODE_\")) or not _dropped(k, drop)}\n    if False:\n        out[\"PATH\"] = clean_path(out[\"PATH\"])", "why": "the old session's plugin bin dirs stay in PATH"},
+ {"file": "src/aia/freshenv.py", "old": "    out = {k: v for k, v in base.items() if not _dropped(k, drop)}\n    if out.get(\"PATH\"):\n        out[\"PATH\"] = clean_path(out[\"PATH\"])", "new": "    out = {k: v for k, v in base.items() if not _dropped(k, drop)}\n    if False:\n        out[\"PATH\"] = clean_path(out[\"PATH\"])", "why": "the old session's plugin bin dirs stay in PATH"},
  {"file": "src/aia/tab.py", "old": "    args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role", "new": "    args = (launch_args(cfg, role, name)) if role", "why": "tab open ignores the role's launch line"},
  {"file": "src/aia/restart.py", "old": "    if launch:  # the role's own launcher", "new": "    if False:  # the role's own launcher", "why": "restart comes back as plain claude"},
  {"file": "src/aia/restart.py", "old": "    for _ in range(4):\n        if not p:", "new": "    for _ in range(1):\n        if not p:", "why": "the pane shell above a wrapper is not found"},
