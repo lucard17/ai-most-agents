@@ -133,5 +133,9 @@
  },
  {"file": "src/aia/terminal/zellij.py", "old": "\"terminal_%s\" % pane, \"24\", \"13\"]", "new": "\"terminal_%s\" % pane, \"13\"]", "why": "zellij submit is a bare Enter"},
  {"file": "src/aia/terminal/tmux.py", "old": "[\"send-keys\", \"-t\", pane, \"C-x\", \"Enter\"]", "new": "[\"send-keys\", \"-t\", pane, \"Enter\"]", "why": "tmux submit is a bare Enter"},
- {"file": "src/aia/terminal/__init__.py", "old": "    send = adapter.enter if shell else adapter.submit", "new": "    send = adapter.enter", "why": "Claude's input gets a bare Enter"}
+ {"file": "src/aia/terminal/__init__.py", "old": "    send = adapter.enter if shell else adapter.submit", "new": "    send = adapter.enter", "why": "Claude's input gets a bare Enter"},
+ {"file": "src/aia/compact.py", "old": "terminal.type_line(adapter, req, \"/wake-up \" + req[\"focus\"])", "new": "terminal.type_line(adapter, req, \"/wake-up\")", "why": "wake-up is typed bare — the summary is the only carrier again"},
+ {"file": "src/aia/compact.py", "old": "req[\"cwd\"], req[\"title\"], \"/wake-up \" + req[\"focus\"], log)", "new": "req[\"cwd\"], req[\"title\"], \"/wake-up\", log)", "why": "a background session wakes without its brief"},
+ {"file": "src/aia/compact.py", "old": "    _keep_focus(sid, title, focus)\n", "new": "", "why": "the last focus is not kept as a file"},
+ {"file": "src/aia/compact.py", "old": "\"focus\": focus}", "new": "\"focus\": \"\"}", "why": "the kept focus is emptied on the way to the file"}
 ]

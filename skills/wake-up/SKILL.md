@@ -1,11 +1,16 @@
 ---
 name: wake-up
-description: Bring the session back after compaction, a pause or a hand-over — read the work home's context.md and check it against the world (outside-git state, alarms, background tasks, inbox, git, clock), then continue. Pair to /pre-compact; /self-compact types it by itself after compacting.
+description: Bring the session back after compaction, a pause or a hand-over — read the work home's context.md and check it against the world (outside-git state, alarms, background tasks, inbox, git, clock), then continue. Pair to /pre-compact; /self-compact types it after compacting with the focus the session left — that text is the brief for the first moves.
 ---
 
 # /wake-up — the summary is a hint, the home is the anchor, the world is the truth
 
 Every line of the anchor is checked, not believed. `aia` below is this plugin's CLI (its `bin/` is on `PATH` while the plugin is enabled).
+
+**The text this command was called with (if any) is your own brief** — the focus line you wrote before the compaction
+(`/self-compact request` passes it on; `compact/last-focus.json` keeps the last one). Treat it as the task of the first
+moves; steps 1–7 check it against the files and the world, and where it disagrees with them, the files win. A bare
+`/wake-up` runs the same steps without a brief.
 
 1. **Home and `context.md`.** The home named in the summary, or the pinned one (`aia home show`). Read its
    `context.md` first and in full — the state written before the compaction. File and summary disagree — trust the file.
