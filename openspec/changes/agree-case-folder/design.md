@@ -2,7 +2,7 @@
 
 ## Context
 
-This change lands after `plan-includes` (D16) and takes it as given: `plan_source.keys(src)` lists what the agreement is
+This change builds on `plan-includes` (D16), already merged, and takes it as given: `plan_source.keys(src)` lists what the agreement is
 of: `concept`, `values`, `readme` (case only), then the `include:<path>` keys. `files()` hashes each (bytes, `newline=""`), `digest()` hashes
 `"<key>\t<path>\t<sha>\n"` per key, `changed()` compares with the `files` map kept in the approve record. Every `start`
 recomputes the digest and refuses on mismatch ("A step runs only inside the agreed plan"). The folder's files join the
@@ -78,7 +78,7 @@ Answers of the maintainer, 01.12, to the eight open questions of the first draft
 3. **Executable bit:** part of the entry.
 4. **`aia plan verify`:** yes.
 5. **Limits:** 200 files / 5 MB.
-6. **Order against `plan-includes`:** `plan-includes` (D16) lands first; this change is written against the spec *with*
+6. **Order against `plan-includes`:** `plan-includes` (D16) is already merged; this change is written against the spec *with*
    it. Entry order: concept, values, readme, `include:…`, `file:…`; a file that is both in the folder and an include is
    listed once, as the include.
 7. **Open cases that hold scripts** become "not agreed" until re-agreed — a stated consequence (see the proposal).

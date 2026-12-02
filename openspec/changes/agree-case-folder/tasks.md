@@ -3,7 +3,7 @@
 Code starts only after the maintainer's «да» on this proposal and design (step 1 of owner/agree-case-folder).
 
 ## 0. Order
-- [ ] 0.1 Waits for the merge of `plan-includes` (D16); this change is built on `main` with it.
+- [x] 0.1 `plan-includes` (D16) is merged; this change is built on `main` with it.
 Check: `plan_source.INCLUDE` exists on `origin/main`.
 
 ## 1. A red run first
