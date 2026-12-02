@@ -179,3 +179,17 @@ way an edit of the concept does (D13, D14). Depth is 1 (a fragment may not inclu
 refuse, and because the directive starts with `#`, a plugin version without includes ignores it as a comment — an agreed
 plan stays valid, only without the fragment. A concept without directives digests byte for byte as before, so no open
 plan had to be re-agreed. Change: `openspec/changes/plan-includes`.
+
+## D17. A pull request runs the mutation lists its diff touches; the full round is nightly — 2026-12-02
+
+The mutation check had stopped protecting anything: every list × the whole suite is ~11 hours against the 6-hour
+ceiling of a hosted job, so the step always ended cancelled and a surviving mutation could not be told apart from a
+slow machine. The guards of a list are held by its feature's own tests, so the pull request runs each selected list
+against exactly those (`tools/mutation_select.py` reads the source→list index from the lists themselves and takes the
+test pattern from `tools/mutation-tests.json`; a list missing from the map is the selector's own test failing, not a
+silent full-suite run). What the diff cannot see — a guard broken from outside the selected lists — is found by the
+nightly workflow, one job per list with its own limit, so a failure names the list. A change to the mutation tool or
+the workflows runs only the smallest list as a smoke of the tool; running all of them there is the never-finishing
+round again. A source file no list names is reported in the log, not failed — it says the source is unguarded, not
+that this change is wrong. Spec by another session (`openspec/changes/ci-mutation-on-diff`, PR #3); this is its
+implementation.

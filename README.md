@@ -135,7 +135,13 @@ Check the path to `aia` in either file first: timers do not see the plugin's `bi
 ```bash
 python3 -m unittest discover -s tests -t tests            # fakes for claude, zellij, tmux and /proc — no real sessions
 python3 tools/mutate.py tools/mutations-compact.json       # each guard broken on purpose must fail a test
+python3 tools/mutation_select.py --base origin/main        # which lists your change touches, and their test patterns
 ```
+
+CI runs on a pull request only the mutation lists its diff touches, each against its own feature's tests
+(`tools/mutation-tests.json` maps a list to its test pattern); a nightly workflow runs every list in full, one job per
+list — a guard broken by a change outside the selected lists surfaces there by the list's name. Locally, reproduce one
+list with the line CI runs: `python3 tools/mutate.py tools/mutations-idle.json -p 'test_idle*.py'`.
 
 Behaviour is specified in [`openspec/specs`](openspec/specs); decisions in [`docs/decisions.md`](docs/decisions.md).
 
