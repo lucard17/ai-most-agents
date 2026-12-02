@@ -8,5 +8,5 @@
       oracle kept over a disabled threshold
 - [x] 5. Mutations: new lines (trigger, boundary, exit codes, argument parsing, config default), one re-pinned;
       every line KILL
-- [ ] 6. Live check with the bridge maintainer on real idle bridge sessions at landing (invited)
-- [ ] 7. On merge: README shipped to l17's eyes via the plugin cache update (version bump is l17's word, with the merge)
+- [x] 6. Live check with the bridge maintainer on real idle bridge sessions at landing (invited) — 02.12, ai-most ran `aia idle check --tokens 100000`: rc=10, three sessions reminded, form approved
+- [x] 7. On merge: README shipped to l17's eyes via the plugin cache update (version bump 0.3.4 released with this release)
