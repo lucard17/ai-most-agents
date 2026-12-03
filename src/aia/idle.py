@@ -134,7 +134,18 @@ def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
 
 # usage --------------------------------------------------------------------------------------------------------------
 
-def usage(cfg: dict, sid: str) -> Optional[dict]:
+def _env_window(pid) -> int:
+    """The context budget of the session's own process (a wrapper running claude against another model sets
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS — e.g. a slot of a shared KV pool); 0 — the process does not say."""
+    if not pid:
+        return 0
+    try:
+        return int(procs.environ(int(pid)).get("CLAUDE_CODE_MAX_CONTEXT_TOKENS") or 0)
+    except (ValueError, OSError):
+        return 0
+
+
+def usage(cfg: dict, sid: str, pid=None) -> Optional[dict]:
     """tokens, window, pct, ts (last answer), ttl, exp (cache expiry); None — no transcript or no usage."""
     path = claude.transcript(sid)
     if not path:
@@ -142,7 +153,7 @@ def usage(cfg: dict, sid: str) -> Optional[dict]:
     u = claude.last_usage(path)
     if not u["tokens"]:
         return None
-    win = claude.window(u["tokens"], u["model"], int(cfg["idle"].get("window") or 0))
+    win = claude.window(u["tokens"], u["model"], int(cfg["idle"].get("window") or 0) or _env_window(pid))
     return dict(u, window=win, pct=u["tokens"] * 100 // win, exp=u["ts"] + u["ttl"])
 
 
@@ -170,7 +181,7 @@ def ls(cfg: dict) -> int:
     marks = _load("marks.json")
     for row in _rows():
         mode, src = mode_of(cfg, row, marks)
-        u = usage(cfg, row["sessionId"])
+        u = usage(cfg, row["sessionId"], row.get("pid"))
         pct = "%3d" % u["pct"] if u else "  ?"  # ? — no transcript: the pass cannot see this session
         until = hhmm(u["exp"]) if u else "—"
         status = row.get("status") or ""
@@ -220,7 +231,7 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         mode, _ = mode_of(cfg, row, marks)
         if mode == "off":
             continue
-        u = usage(cfg, sid)
+        u = usage(cfg, sid, row.get("pid"))
         # first the triggers (silently: nearly every session, every pass), then busyness (logged)
         if not u:
             continue
