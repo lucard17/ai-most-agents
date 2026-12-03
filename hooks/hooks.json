@@ -1,5 +1,5 @@
 {
-  "description": "ai-most-agents: ask the person with buttons, not in text (a turn ending with a text question is sent back once); run this session's self-compaction or self-restart request at the end of the turn; name the pinned work home and record the return recipe at start; tell the session its real context size at its thresholds; apply /session-config. Silent where nothing is set up.",
+  "description": "ai-most-agents: ask the person with buttons, not in text (a turn ending with a text question is sent back once); run this session's self-compaction or self-restart request at the end of the turn; name the pinned work home and record the return recipe at start; tell the session its real context size at its thresholds; apply /session-config; let a plain `rm` of a path inside the session's own home through without asking. Silent where nothing is set up.",
   "hooks": {
     "Stop": [
       {
@@ -18,6 +18,19 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/aia-hook session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/aia-hook",
+            "args": ["rm-home"],
             "timeout": 10
           }
         ]
