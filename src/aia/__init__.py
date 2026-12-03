@@ -1,3 +1,3 @@
 """ai-most-agents: long Claude Code sessions that survive compaction."""
 
-__version__ = "0.3.4"
+__version__ = "0.4.0"
