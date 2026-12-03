@@ -141,7 +141,8 @@ the plan is a Markdown file with a strict table (what is read is what is agreed 
 file, any edit withdraws it); the person agrees in the terminal (a command applied by the prompt hook) or with the
 bridge's owner button; the tool refuses a step outside the agreed plan, of another actor, before its predecessors, or
 without a checkable "done when", and marks done only with a proof; the tool wakes the next actor itself. Not in v1:
-conditions on metrics, ai-plan integration, several machines. Spec: `openspec/specs/plan`.
+conditions on metrics, ai-plan integration, several machines. Spec: `openspec/specs/playbook` (the surface was
+renamed to `/playbook` — D19).
 
 ## D14. Plan blocks: an agreed plan as pseudocode, a concept plus the values of a case — 2026-11-30
 
