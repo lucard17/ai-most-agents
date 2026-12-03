@@ -29,8 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/aia-hook",
-            "args": ["rm-home"],
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/aia-hook rm-home",
             "timeout": 10
           }
         ]
