@@ -21,8 +21,9 @@ Oracle: `agents-compact.test.sh` (5)
 ### Requirement: Only idle sessions in the compaction window
 `aia idle once` SHALL act on a session only when all hold: idle (interactive — status `idle` (busy or waiting for a
 person — never), background — state done); this answer was not handled before (once per answer); **and** one trigger
-holds: the cache window — context ≥ `idle.pct` (70) % of the window (window: 1M for opus/fable models or when usage
-> 200k, else 200k, override `idle.window`), the last answer's cache is the 1-hour kind, expires within `idle.lead`
+holds: the cache window — context ≥ `idle.pct` (70) % of the window (window: `idle.window` if set, else the budget the
+session's process declares in its `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (a wrapper running claude against another model — a
+slot of a shared KV pool), else 1M for opus/fable models or when usage > 200k, else 200k), the last answer's cache is the 1-hour kind, expires within `idle.lead`
 (600 s) and has not yet expired; **or** the token threshold, outside that window — the last answer's context ≥
 `idle.compact_tokens` (100000 tokens; 0 — the threshold off; tokens counted as the prompt side of the last answer —
 input + cache read + cache creation). A session at or over the threshold but outside the cache
@@ -46,6 +47,12 @@ NEW
 - **WHEN** at threshold exactly, and one token below it
 - **THEN** the first acts, the second does not
 NEW
+
+#### Scenario: a session in a slot declares its window
+- **WHEN** a session's process has `CLAUDE_CODE_MAX_CONTEXT_TOKENS=253952`, its last answer carried 130k tokens, its
+  model is not the 1M kind, and `idle.window` is unset
+- **THEN** its context reads 51 % of the slot, not 65 % of the 200k default, and `aia stats` measures it the same way
+Test: `tests/test_idle.py` (SlotWindow)
 
 #### Scenario: mark and role off still mean off
 - **WHEN** a session over the threshold is marked `off` (or its role says `idle-compact: off`)
