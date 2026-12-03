@@ -27,8 +27,8 @@ def tool(name, result="ok"):
 
 class Text(unittest.TestCase):
     def test_question_at_the_end(self):
-        for t in ["Сделала X.\n\nСогласен?", "Done.\n**Which one do we take?**", "Берём вариант A? ",
-                  "Итог.\nКакой берём?\n\n— A или B", "Ok.\nShould I go on? (it takes an hour)"]:
+        for t in ["I did X.\n\nAgree?", "Done.\n**Which one do we take?**", "Take option A? ",
+                  "Summary.\nWhich one do we take?\n\n- A or B", "Ok.\nShould I go on? (it takes an hour)"]:
             self.assertTrue(ask_guard.ends_with_question(t), t)
 
     def test_not_a_question_to_the_person(self):

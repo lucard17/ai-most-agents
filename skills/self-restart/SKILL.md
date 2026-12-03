@@ -1,6 +1,6 @@
 ---
 name: self-restart
-description: Restart this session itself — the same conversation comes back (--resume) in the same pane with a fresh environment and freshly read settings, hooks and plugins, then /wake-up. Use on "/self-restart", "restart yourself", "перезапустись", after a change to settings, hooks, plugins or the environment that a running session does not pick up.
+description: Restart this session itself — the same conversation comes back (--resume) in the same pane with a fresh environment and freshly read settings, hooks and plugins, then /wake-up. Use on "/self-restart", "restart yourself", after a change to settings, hooks, plugins or the environment that a running session does not pick up.
 ---
 
 # /self-restart — restart this session, keep the conversation

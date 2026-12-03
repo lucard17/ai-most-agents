@@ -1,6 +1,6 @@
 ---
 name: playbook
-description: Work by an agreed playbook — draft a playbook of an important, easily checked piece of work across sessions (steps, who, done when, if not), get the person's one agreement, then do your steps without asking, with a proof for each, and the tool hands the work over. Use on "playbook", "agreed plan", "согласованный план", "/playbook", when the tool tells you "playbook X, step N is yours", or before multi-session work where every step's success can be checked. Also the person's `/playbook agree …`: the hook has already applied it — relay its line.
+description: Work by an agreed playbook — draft a playbook of an important, easily checked piece of work across sessions (steps, who, done when, if not), get the person's one agreement, then do your steps without asking, with a proof for each, and the tool hands the work over. Use on "playbook", "agreed plan", "/playbook", when the tool tells you "playbook X, step N is yours", or before multi-session work where every step's success can be checked. Also the person's `/playbook agree …`: the hook has already applied it — relay its line.
 argument-hint: "[agree <playbook> [<step>|<if> yes|no] | free]"
 ---
 
