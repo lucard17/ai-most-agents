@@ -34,7 +34,7 @@ approved by the maintainer on 01.12.
 ## Impact
 
 - Affected: `src/aia/plan_source.py` (the folder walk, the keys, `files`/`digest`/`changed`), `src/aia/plan.py` (`show`,
-  `render`, `check`, the new `verify`), the `plan` spec, `skills/agreed-plan`.
+  `render`, `check`, the new `verify`), the `plan` spec, `skills/playbook`.
 - Depends on `plan-includes` (D16): both extend the digest keys; this change is written against the spec with it.
 - Consequence: a case that already holds scripts (open cases of the applicant) becomes "not agreed" and needs a new
   `/agree` once this ships — the scripts were never agreed to.

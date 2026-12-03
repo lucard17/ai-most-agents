@@ -210,7 +210,7 @@ SIDS = {"ai-plan": "a0000000-0000-0000-0000-000000000001", "ai-most": "a0000000-
 class PlanWorld(Isolated):
     def setUp(self):
         super().setUp()
-        self.config({"plan": {"people": ["alice"], "actors": ["ai-plan", "ai-most", "devops"]}}, user=True)
+        self.config({"playbook": {"people": ["alice"], "actors": ["ai-plan", "ai-most", "devops"]}}, user=True)
         for name, sid in SIDS.items():
             self.named(sid, name)
         ps.write("delivery", EXAMPLE)
@@ -237,7 +237,7 @@ class Cli(PlanWorld):
         self.assertIn("unknown actor", err)
         rc, out, _ = aia("check", "delivery")
         self.assertEqual(rc, 0)
-        self.assertIn("/agree delivery", out)
+        self.assertIn("/playbook agree delivery", out)
         self.assertEqual(aia("new", "../evil")[0], 2)
 
     def test_start_refused_until_agreed(self):
@@ -436,7 +436,7 @@ class Person(PlanWorld):
         self.assertEqual(self.approvals()[0]["via"], "chat")
         sent = self.read(log)
         self.assertIn("confirm --spec -", sent)
-        self.assertIn('"do": "agree to plan delivery @', sent)
+        self.assertIn('"do": "agree to playbook delivery @', sent)
         self.assertIn("anything not in the plan still asks", sent)
 
     def test_declined_in_the_chat(self):
@@ -447,7 +447,7 @@ class Person(PlanWorld):
     def test_no_bridge(self):
         rc, _, err = aia("ask", "delivery")
         self.assertEqual(rc, 1)
-        self.assertIn("/agree delivery", err)
+        self.assertIn("/playbook agree delivery", err)
 
     # ask <name> <n> — the person's ok of a person's step, and the answer of a person's condition, in the chat
 
@@ -476,7 +476,7 @@ class Person(PlanWorld):
         self.assertEqual(cli.load("delivery")[3]["status"], "done")
         sent = self.read(log)
         self.assertIn("confirm --spec - --timeout 3600", sent)
-        self.assertIn('"do": "the ok of step 4 of plan delivery', sent)
+        self.assertIn('"do": "the ok of step 4 of playbook delivery', sent)
 
     def test_a_declined_ok_marks_nothing(self):
         self.bridge(1)
@@ -507,7 +507,7 @@ class Person(PlanWorld):
         self.agree()
         rc, _, err = aia("ask", "delivery", "4")
         self.assertEqual(rc, 1)
-        self.assertIn("/agree delivery 4", err)
+        self.assertIn("/playbook agree delivery 4", err)
 
     def test_the_plan_changed_while_the_person_was_asked(self):
         # the person presses yes, but the plan was edited while the ask was open: nothing is marked
@@ -579,7 +579,7 @@ class PersonCondition(PlanWorld):
         _, _, _, st = cli.load("ifs")
         self.assertEqual((st["marks"]["carry"], st["marks"]["drop"]), ("wait", "skip"))
         self.assertIn("--timeout 3600", self.read(log))
-        self.assertIn('"do": "the answer of condition carried of plan ifs', self.read(log))
+        self.assertIn('"do": "the answer of condition carried of playbook ifs', self.read(log))
 
     def test_a_persons_condition_answered_no_in_the_chat(self):
         self.bridge(1)

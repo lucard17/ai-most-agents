@@ -60,7 +60,7 @@ DEFAULTS = {
         "env_from_pane": [],
         "env_drop": [],
     },
-    "plan": {
+    "playbook": {
         "people": [],
         "actors": [],
         "step_within": "4h",
@@ -120,10 +120,28 @@ def _read(path: str) -> dict:
         return {}
 
 
+def _fold_legacy(cfg: dict) -> None:
+    """One release: the old `plan.*` keys (before the rename to playbook) are a fallback — `playbook.*` set by the
+    user wins (a key still equal to the built-in default counts as unset); every old key prints a notice."""
+    legacy = cfg.pop("plan", None)
+    if not isinstance(legacy, dict):
+        return
+    import sys
+    pb = cfg.setdefault("playbook", {})
+    for k, v in legacy.items():
+        if k not in pb or pb[k] == DEFAULTS["playbook"].get(k):
+            pb[k] = v
+            print("aia: config key plan.%s is deprecated — use playbook.%s" % (k, k), file=sys.stderr)
+        else:
+            print("aia: config key plan.%s is ignored, playbook.%s is set — remove the old one" % (k, k),
+                  file=sys.stderr)
+
+
 def load(root: str | None = None) -> dict:
     root = root or project_root()
     cfg = _merge(DEFAULTS, _read(os.path.join(config_home(), "config.json")))
     cfg = _merge(cfg, _read(os.path.join(root, ".claude", "ai-most-agents.json")))
+    _fold_legacy(cfg)
     cfg["_root"] = root
     return cfg
 

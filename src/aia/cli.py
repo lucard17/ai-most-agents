@@ -9,8 +9,10 @@
   aia tiers settings|get|ls [<name>]   context thresholds per session
   aia steps pre-compact|wake-up       the project's extra steps for a skill, if any
   aia recipe show|set|off [...]        the return recipe of a named session
-  aia plan new|check|show|ls|start|done|fail|stop|ask   agreed plans: steps without questions
+  aia playbook new|check|show|ls|start|done|fail|stop|ask   agreed playbooks: steps without questions
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin)
+
+`aia plan` is the same as `aia playbook` for one release (deprecated; it prints a notice).
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
            "stats": "stats", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe",
-           "plan": "plan"}
+           "playbook": "plan", "plan": "plan"}  # `plan` — the old name, an alias for one release
 
 
 def main(argv=None) -> int:
@@ -38,4 +40,6 @@ def main(argv=None) -> int:
     if not mod:
         print("aia: unknown command %r\n\n%s" % (argv[0], __doc__.strip()), file=sys.stderr)
         return 2
+    if argv[0] == "plan":
+        print("aia plan is deprecated — use aia playbook (the alias goes away in the next release)", file=sys.stderr)
     return importlib.import_module("aia." + mod).main(argv[1:])

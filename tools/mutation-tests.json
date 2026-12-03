@@ -4,7 +4,7 @@
   "mutations-compact.json": "test_compact*.py",
   "mutations-home.json": "test_home*.py,test_tiers_budget.py",
   "mutations-idle.json": "test_idle*.py",
-  "mutations-plan.json": "test_plan*.py",
+  "mutations-playbook.json": "test_plan*.py",
   "mutations-recipe.json": "test_recipe*.py,test_restart*.py",
   "mutations-restart.json": "test_restart*.py,test_tab*.py,test_tiers_budget.py",
   "mutations-session-config.json": "test_session_config*.py",

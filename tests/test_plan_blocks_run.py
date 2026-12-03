@@ -1,13 +1,15 @@
 """plan spec (change plan-blocks) — running a block plan: conditions, loops, recovery; a concept + values pair."""
 
+import io
 import os
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 
-from helpers import SID  # noqa: F401
+from helpers import SID, Isolated  # noqa: F401
 
 from aia import plan as cli
 from aia import plan_store as ps
-from test_plan import PlanWorld, aia
+from test_plan import EXAMPLE, PlanWorld, aia
 from test_plan_blocks import BLOCKS
 
 # actors of the example as sessions of the test world
@@ -266,7 +268,7 @@ class Pair(PlanWorld):
         subprocess.run(["git", "init", "-q", os.path.join(self.tmp, "repo")], check=True)
         rc, out, err = aia("render", "--values", self.values, "--format", "md")
         self.assertEqual(rc, 0, err)
-        self.assertIn("### Agreed plan `app-to-b` — ✅ passes check", out)
+        self.assertIn("### Agreed playbook `app-to-b` — ✅ passes check", out)
         self.assertIn("~~~~markdown", out)
         self.assertIn("| gateway[gw-1] | ai-plan |", out)
         self.assertIn("| values | `environments/app-to-b.env` |", out)  # as the merge request names it
@@ -351,7 +353,7 @@ class Case(PlanWorld):
     def test_render_a_case(self):
         rc, out, err = aia("render", "--case", self.case, "--format", "md")
         self.assertEqual(rc, 0, err)
-        self.assertIn("### Agreed plan `app-to-b` — ✅ passes check", out)
+        self.assertIn("### Agreed playbook `app-to-b` — ✅ passes check", out)
         self.assertIn("The case (README.md — agreed too)", out)
         self.assertIn("| readme | `work-plans/runs/20261130-1900_app-to-b/README.md` |", out)
 
@@ -511,6 +513,47 @@ class Include(PlanWorld):
             self.assertIn("| include:%s | `%s` |" % (frag, frag), out)
         finally:
             os.chdir(here)
+
+
+class Alias(Isolated):
+    """For one release the old spellings work and print a notice naming the new one (change playbook-command)."""
+
+    def top(self, *argv):
+        from aia import cli as top
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = top.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_aia_plan_and_aia_playbook_agree(self):
+        rc1, out1, err1 = self.top("plan", "show", "ghost")
+        rc2, out2, err2 = self.top("playbook", "show", "ghost")
+        self.assertEqual((rc1, out1), (rc2, out2))
+        self.assertEqual(rc1, 1)
+        self.assertIn("aia playbook", err2)  # the tool's own text names the primary spelling
+        self.assertIn("deprecated", err1)
+        self.assertIn("aia playbook", err1)
+        self.assertNotIn("deprecated", err2)
+
+    def test_help_names_the_primary_spelling(self):
+        _, out, _ = self.top()
+        self.assertIn("aia playbook", out)
+
+    def test_plan_config_keys_are_a_fallback(self):
+        self.config({"plan": {"people": ["alice"], "actors": ["ai-plan", "ai-most", "devops"]}}, user=True)
+        ps.write("delivery", EXAMPLE)
+        rc, out, err = aia("check", "delivery")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("plan.people", err)  # the notice names the new key
+        self.assertIn("playbook.people", err)
+
+    def test_playbook_wins_over_plan(self):
+        self.config({"plan": {"people": ["alice"], "actors": ["ai-plan", "ai-most", "devops"]},
+                     "playbook": {"people": ["bob"], "actors": ["ai-plan", "ai-most", "devops"]}}, user=True)
+        ps.write("delivery", EXAMPLE)
+        rc, _, err = aia("check", "delivery")
+        self.assertEqual(rc, 1)
+        self.assertIn("alice", err)  # bob is the person, so alice names an unknown actor
 
 
 if __name__ == "__main__":
