@@ -56,13 +56,14 @@ def rule(text: str, s: dict) -> Optional[str]:
     return None if MARKUP.search(prose) else "no-markup"
 
 
-def _dir() -> str:
-    return state.state_dir("reply-shape")
+def _dir(create: bool = True) -> str:
+    """The state folder; a reader (`aia stats`, a prompt) must not create it."""
+    return state.state_dir("reply-shape") if create else os.path.join(state.state_dir(), "reply-shape")
 
 
 def mode_of(cfg: dict, sid: str) -> str:
     try:
-        with open(os.path.join(_dir(), sid + ".mode"), encoding="utf-8") as f:
+        with open(os.path.join(_dir(False), sid + ".mode"), encoding="utf-8") as f:
             m = f.read().strip()
         if m in MODES:
             return m
@@ -95,7 +96,7 @@ def _log(sid: str, length: int, why: Optional[str], mode: str) -> None:
 def log_rows() -> List[dict]:
     out = []
     try:
-        with open(os.path.join(_dir(), "log.jsonl"), encoding="utf-8") as f:
+        with open(os.path.join(_dir(False), "log.jsonl"), encoding="utf-8") as f:
             for line in f:
                 try:
                     out.append(json.loads(line))
@@ -133,7 +134,7 @@ def check(cfg: dict, data: dict, text: str) -> Optional[str]:
 
 def reminder(data: dict) -> str:
     """The one line for the next prompt after a wall in `remind`; the mark is spent."""
-    p = os.path.join(_dir(), (data.get("session_id") or "") + ".mark")
+    p = os.path.join(_dir(False), (data.get("session_id") or "") + ".mark")
     if not os.path.exists(p):
         return ""
     try:
