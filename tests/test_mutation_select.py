@@ -40,10 +40,10 @@ class Selector(unittest.TestCase):
         self.assertEqual(got, {"mutations-idle.json": "test_idle*.py"})
 
     def test_shared_module_selects_every_list_naming_it(self):
-        # hooks.py is held by six lists; no other may run
+        # hooks.py is held by seven lists; no other may run
         self.assertEqual(sorted(sel(["src/aia/hooks.py"])),
                          ["mutations-ask-guard.json", "mutations-home.json", "mutations-recipe.json",
-                          "mutations-restart.json", "mutations-session-config.json", "mutations-stats.json"])
+                          "mutations-reply-shape.json", "mutations-restart.json", "mutations-session-config.json", "mutations-stats.json"])
 
     def test_a_test_file_selects_the_lists_whose_pattern_it_matches(self):
         self.assertEqual(sel(["tests/test_plan_blocks.py"]), ["mutations-playbook.json"])

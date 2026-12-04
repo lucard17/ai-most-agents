@@ -26,7 +26,7 @@ from . import claude, config, deliver, home, idle, recipe, tiers
 COMMAND = re.compile(r"^\s*/(ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
 PREFIX = "⚙️ /session-config: "
 RELAY = "\n(Relay this to the person in one or two lines and do nothing else.)"
-USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default")
+USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default · reply-shape off|remind|block|default")
 
 
 def bare_name_taken(root: str, name: str = "session-config") -> bool:
@@ -103,6 +103,9 @@ def _show(cfg: dict, sid: str, name: str) -> str:
             parts.append("mode: %s · unread in the inbox: %s" % (mode or "?", count or "0"))
         else:
             parts.append("mode: none (the ai-most bridge is not installed)")
+    if sid:
+        from . import reply_shape
+        parts.append("reply shape: " + reply_shape.mode_of(cfg, sid))
     t = tiers.get(cfg, name) if name else None
     parts.append("context thresholds: %s" % ("/".join(str(x) for x in t) + " %" if t else
                                              (os.environ.get(tiers.ENV) or "Claude Code's default")))
@@ -171,4 +174,13 @@ def handle(data: dict) -> Optional[str]:
         argv = ["unset", name] if rest[0] == "default" else ["set", name, rest[0]]
         rc, out = _call(tool + argv) if tool else _aia(idle.main, argv)
         return say("idle compaction: %s" % (out or "done") if rc == 0 else "idle compaction not changed: %s" % out)
+    if what == "reply-shape":
+        from . import reply_shape
+        if not sid:
+            return say("no session id in the hook input — nothing to set.")
+        if len(rest) != 1 or rest[0] not in reply_shape.MODES + ("default",):
+            return say("reply-shape is off, remind, block or default: /session-config reply-shape <value>. Now: %s."
+                       % reply_shape.mode_of(cfg, sid))
+        reply_shape.set_mode(sid, rest[0])
+        return say("reply shape: %s." % reply_shape.mode_of(cfg, sid))
     return say("unknown %r. There is: %s." % (what, USAGE))

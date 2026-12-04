@@ -96,15 +96,8 @@ def _no_person(data: dict) -> bool:
     return any(a in ("-p", "--print") for a in args[1:])
 
 
-def check(cfg: dict, data: dict) -> Optional[str]:
-    """The reason to block the stop, or None."""
-    if not (cfg.get("ask_guard") or {}).get("enabled", True):
-        return None
-    if data.get("stop_hook_active"):
-        return None
-    if _no_person(data):
-        return None
-    text = data.get("last_assistant_message") or ""
+def turn_text(data: dict) -> tuple:
+    """(records of the turn, the last text answer): from the hook input and the transcript."""
     records: List[dict] = []
     path = data.get("transcript_path") or ""
     if path:
@@ -118,7 +111,18 @@ def check(cfg: dict, data: dict) -> Optional[str]:
         except OSError:
             records = []
     cur = turn(records)
+    return cur, (data.get("last_assistant_message") or "") or last_text(cur)
+
+
+def check(cfg: dict, data: dict) -> Optional[str]:
+    """The reason to block the stop, or None."""
+    if not (cfg.get("ask_guard") or {}).get("enabled", True):
+        return None
+    if data.get("stop_hook_active"):
+        return None
+    if _no_person(data):
+        return None
+    cur, text = turn_text(data)
     if asked_with_buttons(cur):
         return None
-    text = text or last_text(cur)
     return REASON if text and ends_with_question(text) else None

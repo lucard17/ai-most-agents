@@ -14,7 +14,7 @@ against the world.
 | `/self-compact` | the session compacts itself: after its turn `/compact <pointers-only focus>` is typed into its own pane, then `/wake-up` |
 | `/wake-up` | read `context.md` first, trust it over the summary, check each line against the world, continue |
 | `/home` | pin or show the work home |
-| `/session-config` | show this session's settings or change one (inbox mode, home pin, idle compaction) — applied by a hook, by session id |
+| `/session-config` | show this session's settings or change one (inbox mode, home pin, idle compaction, reply shape) — applied by a hook, by session id |
 | `/playbook` | the agreed playbook: the person agrees once (`/playbook agree <playbook>`), then the steps run without questions, each with a proof, and the tool hands the work over to the next actor (`aia playbook`); `/playbook free` ends the work-without-asking mode |
 | `/self-restart` | the session restarts itself after its turn: same conversation, same pane, fresh environment and settings, then `/wake-up`; where it comes back is its return recipe (`aia recipe`) |
 | *(Stop hook)* | a turn ending with a question to the person in text is sent back once: ask it with AskUserQuestion, so the tab shows a raised hand (`ask_guard.enabled`) |

@@ -1,0 +1,62 @@
+[
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "    if mode == \"block\":\n        return REASON",
+  "new": "    if mode == \"block\":\n        return None",
+  "why": "block mode never blocks"
+ },
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "or data.get(\"stop_hook_active\") or",
+  "new": "or",
+  "why": "the repeated stop of a turn is blocked again (a loop)"
+ },
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "    if len(prose.strip()) <= int(s.get(\"short\", 600)):",
+  "new": "    if len(prose.strip()) <= 0:",
+  "why": "a short answer is judged"
+ },
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "or cut / total > float(s.get(\"code_share\", 0.5))",
+  "new": "",
+  "why": "a mostly-code answer is judged"
+ },
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "        elif fenced or line.lstrip().startswith(\">\"):",
+  "new": "        elif fenced:",
+  "why": "quotes are not cut out"
+ },
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "        if not lines or BLOCK_START.match(lines[0]):\n            continue",
+  "new": "        if not lines:\n            continue",
+  "why": "a list counts as a long paragraph"
+ },
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "    return None if MARKUP.search(prose) else \"no-markup\"",
+  "new": "    return None",
+  "why": "an answer without any markup is not a wall"
+ },
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "    if mode == \"off\" or not text",
+  "new": "    if not text",
+  "why": "off mode is ignored"
+ },
+ {
+  "file": "src/aia/reply_shape.py",
+  "old": "    if not os.path.exists(p):\n        return \"\"\n    try:\n        os.unlink(p)\n    except OSError:\n        pass\n    return REMINDER",
+  "new": "    if not os.path.exists(p):\n        return \"\"\n    return REMINDER",
+  "why": "the reminder repeats on every prompt"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "        reason = reply_shape.check(cfg, data, ask_guard.turn_text(data)[1])",
+  "new": "        reason = None",
+  "why": "the shape check is not run by the stop hook"
+ }
+]

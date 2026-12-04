@@ -232,3 +232,16 @@ unreadable file, more than 200 files or 5 MB. A folder without extra files diges
 with scripts is "not agreed" until re-agreed (no grandfathering — it would stay unchecked exactly where the gap is).
 `aia playbook verify <name>` is the read-only re-check a step that runs a script calls first: `start` checks the digest
 when a step begins, `verify` at the moment the script runs. Change: `openspec/changes/agree-case-folder`.
+
+## D21. The Stop hook judges the shape of the final answer — 2026-12-04
+
+"Not a wall of text" is a rule for every agent session, and a long unstructured answer in a terminal with many tabs is
+skipped. Decided with the maintainer (04.12), next to the question check (`ask_guard`) in `aia-hook stop`: the last text
+answer of the turn, with code blocks and quotes cut out, is a wall when it is longer than 600 characters and has no
+markdown element, or has a paragraph of more than 900 characters or 6 lines (a list, heading or table is not a paragraph);
+an answer that is more than half code or quote passes. Three modes: `off`; `remind` (no block — a mark, and the next prompt
+carries one line); `block` (once per turn; the repeated stop passes, no loop). Default `remind` for sessions with a person,
+a role in a terminal tab included; background and `-p` sessions are never judged. Per session: `/session-config reply-shape
+off|remind|block|default`; thresholds are the `reply_shape` config block. Every judged answer is logged and `aia stats`
+prints the firings per 100 answers; `block` is for after a week with under 5 % false firings. Characters, not bytes.
+Change: `openspec/changes/reply-shape-guard`.
