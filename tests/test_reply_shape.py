@@ -26,7 +26,7 @@ class Rules(unittest.TestCase):
     def test_a_plain_wall_fires_and_the_same_text_with_a_list_passes(self):
         self.assertGreater(len(WALL), 800)
         self.assertEqual(self.rule(WALL), "no-markup")
-        self.assertIsNone(self.rule(WALL[:300] + "\n\n- one\n- two\n\n" + WALL[300:]) and None)  # marked up, short paras
+        self.assertIsNone(self.rule("\n\n".join(["**Point.** " + WALL[:250]] * 4)))  # short paragraphs with bold
         self.assertIsNone(self.rule(LISTED))
 
     def test_short_answers_pass(self):

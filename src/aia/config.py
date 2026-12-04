@@ -70,6 +70,13 @@ DEFAULTS = {
     "ask_guard": {
         "enabled": True,
     },
+    "reply_shape": {
+        "mode": "remind",
+        "short": 600,
+        "paragraph_chars": 900,
+        "paragraph_lines": 6,
+        "code_share": 0.5,
+    },
     "session_config": {
         "compact_tool": "",
         "pin_handled_by": "",

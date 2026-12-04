@@ -235,4 +235,9 @@ def main(argv: list) -> int:
             hour=0, minute=0, second=0, microsecond=0).timestamp()
     rows = collect(config.load(), since, show_all)
     print(json.dumps(rows, ensure_ascii=False, indent=1) if as_json else table(rows, since))
+    if not as_json:
+        from . import reply_shape
+        line = reply_shape.stats_line(since)
+        if line:
+            print(line)
     return 0

@@ -6,6 +6,7 @@
   "mutations-idle.json": "test_idle*.py",
   "mutations-playbook.json": "test_plan*.py",
   "mutations-recipe.json": "test_recipe*.py,test_restart*.py",
+  "mutations-reply-shape.json": "test_reply_shape.py",
   "mutations-restart.json": "test_restart*.py,test_tab*.py,test_tiers_budget.py",
   "mutations-session-config.json": "test_session_config*.py",
   "mutations-stats.json": "test_stats*.py,test_tiers_budget.py",

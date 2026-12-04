@@ -24,6 +24,10 @@ def stop(data: dict) -> None:
     # the question guard first: if the turn does not end, nothing that waits for its end may start
     from . import ask_guard
     reason = ask_guard.check(config.load(data.get("cwd") or None), data)
+    if not reason:
+        from . import reply_shape
+        cfg = config.load(data.get("cwd") or None)
+        reason = reply_shape.check(cfg, data, ask_guard.turn_text(data)[1])
     if reason:
         print(json.dumps({"decision": "block", "reason": reason}))
         return
@@ -67,6 +71,9 @@ def prompt(data: dict) -> None:
     if not text:
         from . import plan
         text = plan.handle_prompt(data)
+    if not text:
+        from . import reply_shape
+        text = reply_shape.reminder(data)
     if text:
         _emit("UserPromptSubmit", text)
 
