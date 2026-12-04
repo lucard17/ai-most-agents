@@ -245,3 +245,15 @@ a role in a terminal tab included; background and `-p` sessions are never judged
 off|remind|block|default`; thresholds are the `reply_shape` config block. Every judged answer is logged and `aia stats`
 prints the firings per 100 answers; `block` is for after a week with under 5 % false firings. Characters, not bytes.
 Change: `openspec/changes/reply-shape-guard`.
+
+## D22. A step may name several performers, and a started step can be taken over — 2026-12-04
+
+A playbook runs on its own after the person's one agreement, but a step had one named actor: when that session died or hung,
+the only way on was an edit of the playbook, which withdraws the agreement. Decided with the maintainer (04.12): `who: a, b`
+lets any listed performer do the step; the journal append and its check became one locked step (`flock`), the first `start`
+holds the step, and the fold ignores the marks of a non-holder and takes the first decision of a condition. `aia playbook take
+<name> <n> --why "…"` hands a started or rolling-back step to another listed performer (journal: from → to, with the step's
+`sha` / `sfp`, so it survives a re-agreement); a Confirm step needs the person's go again. A ready step is announced to the
+live performers only — a dead session is never started for a notice. `who` stays the text as written and the list is read from
+it (`plan_format.performers`), so a step with one name has the same fingerprint and behaves exactly as before. Where marks are
+kept for several machines is a separate question (`playbook-mattermost`). Change: `openspec/changes/playbook-group-actor`.

@@ -12,6 +12,7 @@
                                              after the steps it waits for
   aia playbook done <name> <n> --proof "<…>"     the step is done — a proof is required (a link, a number, an output)
   aia playbook fail <name> <n> --why "<…>" [--rolled-back]   the step failed: follows its "If not"
+  aia playbook take <name> <n> --why "<…>"       take a started step of several performers over from its holder
   aia playbook stop <name> <n> --why "<…>"       stop the playbook at this step and ask the person
   aia playbook ask <name> [n]                    ask the person in the chat (the ai-most bridge): the agreement; with
                                              n — the ok of a person's step, or the yes/no of a person's condition
@@ -198,6 +199,9 @@ def show(name: str, full: bool = False) -> int:
     for s in plan["steps"]:
         n = s["num"]
         extra = st["why"].get(n) or ""
+        h = st["holder"].get(n) if len(plan_format.performers(s["who"])) > 1 and st["marks"][n] in ("run", "rollback") else None
+        if h:
+            extra = ("held by %s" % h.get("as")) + (" · " + extra if extra else "")
         # a block step: what will count as done matters more before the agreement than how
         what = s["what"] if plan.get("format") != "blocks" else (
             "%s — ensure: %s" % (n, " ".join(s["done"].split())[:90]) if s.get("kind") != "if" else s["what"])
@@ -240,19 +244,29 @@ def ls() -> int:
     return 0
 
 
+def _matched(cfg: dict, s: dict) -> str:
+    """The listed performer the caller is (by session name first, then by role); "" — none."""
+    name, role, _ = caller()
+    for x in plan_format.performers(s["who"]):
+        if x and x in (name, role):
+            return x
+    return ""
+
+
 def _actor_check(cfg: dict, s: dict) -> Optional[str]:
-    if s["who"] in people(cfg):
+    names = plan_format.performers(s["who"])
+    if s["who"] in people(cfg) or (len(names) == 1 and names[0] in people(cfg)):
         return "step %s is %s's (a person's step — the person gives the ok: /playbook agree <plan> %s)" % (
             s["num"], s["who"], s["num"])
     name, role, _ = caller()
     if not name:
         return "call it from a named Claude Code session"
-    if s["who"] not in (name, role):
+    if not _matched(cfg, s):
         return "step %s is %s's" % (s["num"], s["who"])
     return None
 
 
-def _guard(cfg: dict, name: str, n: str, allowed: Tuple[str, ...]):
+def _guard(cfg: dict, name: str, n: str, allowed: Tuple[str, ...], holder_only: bool = False):
     """(plan, sha, state, step) when the caller may act on step n now, else raises ValueError."""
     text, plan, sha, st = load(name)
     if not st["current"]:
@@ -269,14 +283,22 @@ def _guard(cfg: dict, name: str, n: str, allowed: Tuple[str, ...]):
     if mark == "skip":
         raise ValueError("step %s is skipped — its branch was not taken" % s["num"])
     if mark not in allowed:
+        h = st["holder"].get(s["num"]) if mark in ("run", "rollback") else None
+        if h and len(plan_format.performers(s["who"])) > 1 and "wait" in allowed:
+            raise ValueError("step %s is started by %s" % (s["num"], h.get("as")))
         raise ValueError("step %s is %s (%s)" % (s["num"], mark, plan_store.MARKS[mark]))
+    h = st["holder"].get(s["num"])
+    if holder_only and h and mark in ("run", "rollback") and len(plan_format.performers(s["who"])) > 1 \
+            and _matched(cfg, s) != h.get("as"):
+        raise ValueError("step %s is now %s's" % (s["num"], h.get("as")))
     return plan, sha, st, s
 
 
 def _record(name: str, ev: str, s: dict, sha: str, **kw) -> dict:
     who, _, sid = caller()
+    extra = {"as": _matched({}, s)} if len(plan_format.performers(s["who"])) > 1 else {}
     rec = plan_store.append(name, dict({"ev": ev, "step": s["num"], "by": who, "sid": sid, "sha": sha,
-                                        "sfp": plan_store.step_fp(s), "via": "cli"}, **kw))
+                                        "sfp": plan_store.step_fp(s), "via": "cli"}, **extra, **kw))
     _log("%s %s step %s by %s%s" % (name, ev, s["num"], who,
                                    (": " + (kw.get("proof") or kw.get("why") or "")) if kw else ""))
     return rec
@@ -294,6 +316,11 @@ def _after_mark(cfg: dict, name: str) -> None:
 
 
 def start(cfg: dict, name: str, n: str) -> int:
+    with plan_store.locked(name):
+        return _start(cfg, name, n)
+
+
+def _start(cfg: dict, name: str, n: str) -> int:
     try:
         plan, sha, st, s = _guard(cfg, name, n, ("wait",))
     except ValueError as e:
@@ -325,8 +352,14 @@ def group_go(plan: dict, name: str, s: dict, sha: str) -> bool:
     if not s.get("group"):
         return False
     members = {x["num"] for x in plan["steps"] if x.get("group") == s["group"]}
-    return any(r.get("ev") == "go" and r.get("step") in members and r.get("sha") == sha
-               for r in plan_store.journal(name))
+    given = False
+    for r in plan_store.journal(name):
+        if r.get("step") in members and r.get("sha") == sha:
+            if r.get("ev") == "go":
+                given = True
+            elif r.get("ev") == "take":
+                given = False  # a take hands the step to another performer: the group's go is asked again
+    return given
 
 
 def go_given(name: str, n: int, sha: str) -> bool:
@@ -337,7 +370,7 @@ def go_given(name: str, n: int, sha: str) -> bool:
             continue
         if r.get("ev") == "go":
             given = True
-        elif r.get("ev") == "start":
+        elif r.get("ev") in ("start", "take"):
             given = False
     return given
 
@@ -372,7 +405,7 @@ def ask_go(cfg: dict, name: str, plan: dict, s: dict, sha: str) -> bool:
 def _set_mode(cfg: dict, plan: dict, s: dict) -> None:
     """The actor's inbox mode while its step runs (plan header `Actors: <name>=cli|chat|auto`)."""
     from . import deliver
-    mode = (plan.get("modes") or {}).get(s["who"])
+    mode = (plan.get("modes") or {}).get(_matched(cfg, s) or s["who"])
     bridge = chat_bridge(cfg)
     me, _, _ = caller()
     if mode and bridge and me:
@@ -387,7 +420,7 @@ def done(cfg: dict, name: str, n: str, proof: str) -> int:
     if not proof.strip():
         return _fail('a proof is required: --proof "<a link, a number, an output>"', 2)
     try:
-        plan, sha, st, s = _guard(cfg, name, n, ("run",))
+        plan, sha, st, s = _guard(cfg, name, n, ("run",), True)
     except ValueError as e:
         return _fail(str(e))
     _record(name, "done", s, sha, proof=proof.strip())
@@ -400,7 +433,7 @@ def fail(cfg: dict, name: str, n: str, why: str, rolled_back: bool) -> int:
     if not why.strip():
         return _fail('say why: --why "…"', 2)
     try:
-        plan, sha, st, s = _guard(cfg, name, n, ("rollback",) if rolled_back else ("run",))
+        plan, sha, st, s = _guard(cfg, name, n, ("rollback",) if rolled_back else ("run",), True)
     except ValueError as e:
         return _fail(str(e))
     if rolled_back:
@@ -426,11 +459,41 @@ def fail(cfg: dict, name: str, n: str, why: str, rolled_back: bool) -> int:
     return 0
 
 
+def take(cfg: dict, name: str, n: str, why: str) -> int:
+    """Another listed performer takes a started (or rolling-back) step over — the holder is gone or stuck. The journal
+    keeps from → to; the agreement is untouched (playbook spec: "A started step can be taken over")."""
+    if not why.strip():
+        return _fail('say why: --why "…"', 2)
+    with plan_store.locked(name):
+        try:
+            plan, sha, st, s = _guard(cfg, name, n, ("run", "rollback"))
+        except ValueError as e:
+            return _fail(str(e))
+        if len(plan_format.performers(s["who"])) < 2:
+            return _fail("step %s has one performer — take is for a step with several (Who: a, b)" % s["num"])
+        h = st["holder"].get(s["num"]) or {}
+        me = _matched(cfg, s)
+        if h.get("as") == me:
+            return _fail("step %s is already yours" % s["num"])
+        if s.get("confirm") == "yes" and st["marks"][s["num"]] == "run" and not ask_go(cfg, name, plan, s, sha):
+            return _fail("step %s is a Confirm step: the person's go is needed again for the new holder — the person: "
+                         "/playbook agree %s %s (or the chat button)" % (s["num"], name, s["num"]))
+        _record(name, "take", s, sha, why=why.strip(), **{"from": h.get("as") or h.get("by") or ""})
+    print("aia playbook: step %s is now yours (from %s). The previous holder must stop at once; check what was already done "
+          "(require / ensure) before you repeat anything." % (s["num"], h.get("as") or "?"))
+    try:
+        from . import plan_handover
+        plan_handover.taken(cfg, name, plan, s, h.get("as") or "", me, why.strip())
+    except Exception as e:  # a notice never undoes a take
+        _log("%s take notice: %r" % (name, e))
+    return 0
+
+
 def stop(cfg: dict, name: str, n: str, why: str) -> int:
     if not why.strip():
         return _fail('say why: --why "…"', 2)
     try:
-        plan, sha, st, s = _guard(cfg, name, n, ("wait", "run", "rollback"))
+        plan, sha, st, s = _guard(cfg, name, n, ("wait", "run", "rollback"), True)
     except ValueError as e:
         return _fail(str(e))
     _record(name, "stop", s, sha, why=why.strip())
@@ -440,6 +503,11 @@ def stop(cfg: dict, name: str, n: str, why: str) -> int:
 
 
 def decide(cfg: dict, name: str, ifid: str, value: str, proof: str, via: str = "cli", by: str = "") -> Tuple[bool, str]:
+    with plan_store.locked(name):
+        return _decide(cfg, name, ifid, value, proof, via, by)
+
+
+def _decide(cfg: dict, name: str, ifid: str, value: str, proof: str, via: str = "cli", by: str = "") -> Tuple[bool, str]:
     """The answer to a condition (`if <id>`): by its actor (`aia playbook decide`) or, for a person's `if`, by the person
     (`/playbook agree <plan> <id> yes|no`). Once per agreement."""
     if value not in ("yes", "no"):
@@ -512,7 +580,7 @@ def render(concept: str, values: str, name: str = "", fmt: str = "text", case: s
         if plan is not None:
             plan["source_problems"] = src_problems
             cfg = config.load()
-            actors = {s["who"] for s in plan["steps"]} | ({plan["curator"]} if plan.get("curator") else set())
+            actors = {x for s in plan["steps"] for x in plan_format.performers(s["who"])} | ({plan["curator"]} if plan.get("curator") else set())
             problems = plan_format.check(plan, actors, people(cfg), (cfg.get("playbook") or {}).get("check_words") or [])
     else:
         problems = hard
@@ -667,6 +735,10 @@ def main(argv: list) -> int:
         why, rest = _opt([a for a in rest if a != "--rolled-back"], "--why")
         if len(rest) == 2:
             return fail(cfg, rest[0], rest[1], why, rolled)
+    if cmd == "take":
+        why, rest = _opt(rest, "--why")
+        if len(rest) == 2:
+            return take(cfg, rest[0], rest[1], why)
     if cmd == "stop":
         why, rest = _opt(rest, "--why")
         if len(rest) == 2:
