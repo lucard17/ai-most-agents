@@ -47,6 +47,7 @@ class Rules(unittest.TestCase):
     def test_code_and_quotes_are_cut_and_mostly_code_passes(self):
         self.assertIsNone(self.rule("Output:\n```\n" + "line of output\n" * 200 + "```\n"))
         self.assertIsNone(self.rule("> " + "quoted " * 200))
+        self.assertIsNone(self.rule(WALL[:700] + "\n```\n" + "line of output\n" * 200 + "```\n"))  # prose + mostly code
         self.assertEqual(self.rule(WALL + "\n```\nx\n```\n"), "no-markup")
 
     def test_characters_not_bytes(self):
