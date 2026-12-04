@@ -120,11 +120,32 @@ class Group(PlanWorld):
         self.assertEqual(aia("take", "delivery", "1", "--why", "x")[0], 1)  # done
 
     def test_take_on_a_one_name_step_is_refused(self):
-        self.as_("ai-plan")
+        self.assertEqual(self.start("ai-most", "2")[0], 0)
+        rc, _, err = aia("take", "delivery", "2", "--why", "x")  # its own actor, a step with one performer
+        self.assertEqual(rc, 1)
+        self.assertIn("one performer", err)
+
+    def test_a_take_record_on_a_done_step_changes_nothing(self):
+        self.start("ai-most")
         text, plan, sha, st = cli.load("delivery")
-        self.start("ai-most", "2")
-        self.as_("ai-plan")
-        self.assertEqual(aia("take", "delivery", "2", "--why", "x")[0], 1)
+        self.as_("ai-most")
+        aia("done", "delivery", "1", "--proof", "CI green on the PR, PR merged")
+        ps.append("delivery", {"ev": "take", "step": 1, "by": "ai-plan", "as": "ai-plan", "from": "ai-most", "sha": sha,
+                               "sfp": ps.step_fp(plan["steps"][0])})
+        self.assertEqual(cli.load("delivery")[3]["holder"][1]["as"], "ai-most")
+
+    def test_start_waits_for_the_lock(self):
+        import threading
+        import time
+        self.as_("ai-most")
+        done = []
+        with ps.locked("delivery"):
+            t = threading.Thread(target=lambda: done.append(aia("start", "delivery", "1")[0]))
+            t.start()
+            time.sleep(0.4)
+            self.assertEqual(done, [])  # the start is waiting for the writer that holds the lock
+        t.join(5)
+        self.assertEqual(done, [0])
 
     def test_take_after_a_reagreement_still_counts(self):
         self.start("ai-most")

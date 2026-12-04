@@ -12,8 +12,8 @@ journal is appended with a plain `open("a")` — no lock — and `start` reads, 
 
 ### Representation: `who` stays a string
 `who` keeps the text as written (`ai-most, devops`), so the step fingerprint (`step_fp`), `show` and `render` of a step with
-one name do not change at all. A step with a list gets one more field, `performers` (the names, split on commas **after**
-the loop variables and `${VALUES}` are substituted); a one-name step has no such field. `check` reads `performers` where it
+one name do not change at all. The list is read from the text by one function (`plan_format.performers`, split on commas **after** the loop variables and
+`${VALUES}` are substituted) — there is no separate stored field; a one-name step is unchanged. `check` reads `performers` where it
 reads `who` today (`Actors:`, `render`'s known-actor test, the thread's followers).
 
 ### Syntax
