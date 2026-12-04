@@ -38,14 +38,13 @@ plugin's Go tests; a change to the rules is a change of the vectors first.
 - The identity is the account the Mattermost server authenticated; the plugin never trusts a name in the request body.
 
 ### Autonomy is kept
-A local playbook never talks to the server. A shared one does; if the server is unreachable `start` of a step falls back
-to the **cached agreement** (the digest is deterministic — a cached digest that matches the files is as good as the
-server's) and the journal is queued locally and sent when the server is back. The queued marks are flagged as late. A
-shared playbook that has never been fetched cannot start offline.
+A local playbook never talks to the server and works exactly as today. A shared one does: while the server is unreachable
+a step does not start (decided 04.12) — the agreement is always the current one, nothing is queued or sent late. The
+trade-off is accepted: a Mattermost outage stops shared playbooks, not local ones.
 
 ### aia side
 Stdlib only (`urllib`); the bot token and the server URL come from the config / the environment of the session, never
-printed. `aia playbook share` publishes; `sync` pushes the queue and pulls the folded state; the local files stay the
+printed. `aia playbook share` publishes; `sync` pulls the folded state; the local files stay the
 cache. `verify` stays read-only.
 
 ### Interface (phase 2)
@@ -63,9 +62,11 @@ the marks with their proofs, who waits for whom, the agreement and a button for 
 
 1. **Language and layout:** Go in `mattermost-plugin/`; the toolchain runs in a Docker container (no Go on the host).
 2. **Bots:** the same people and the same bots as in the ai-most bridge — one bot account per role.
+3. **Offline:** a step of a shared playbook does not start while the server is unreachable — the agreement is always the
+   current one; the cost (a Mattermost outage stops shared playbooks) is accepted. A local playbook is not affected.
 4. **Who agrees:** any Mattermost user for now.
 5. **The test server:** the maintainer's own local Mattermost.
 
 ## Open Questions
 
-3. **Offline** — see the question put to the maintainer: what a step does when the server is unreachable at that moment.
+None.
