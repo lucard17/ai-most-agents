@@ -218,3 +218,17 @@ relay stub — without the skill the person's `/agree` would never reach the hoo
 ```plan fence, `values.env`, `journal.jsonl`) — old agreements stay digest-valid; the store root is renamed once on
 first touch, journals untouched; the capability `openspec/specs/plan/` is renamed to `specs/playbook/` at archive
 time. The noun "plan" survives in prose for the content itself (a playbook holds steps of a plan of work).
+
+## D20. The agreement covers every file of the case folder — 2026-12-04
+
+A case folder could hold scripts that a step runs, yet only `values.env` and `README.md` were agreed: a script next to the
+README changed or appeared without withdrawing anything, and one case worked around the gap by pinning each script's
+sha256 in its README and checking it by hand. Decided with the maintainer (01.12, go to code 04.12): every regular file
+under the folder joins the digest as a `file:<path>` entry (POSIX path relative to the folder, sorted bytewise, raw bytes
+hashed, the executable bit as a `\tx` suffix), except a fixed ignore list (`result.md`, `__pycache__/`, `.git/`,
+`*.pyc`, `*.pyo`, `*.log`, `*.swp`, `*~`, `.DS_Store`) — a run's own output must not withdraw its agreement. The folder's
+own absolute path stays out of the entries, so a checkout elsewhere digests the same. `check` refuses a symlink, an
+unreadable file, more than 200 files or 5 MB. A folder without extra files digests byte for byte as before; a folder
+with scripts is "not agreed" until re-agreed (no grandfathering — it would stay unchecked exactly where the gap is).
+`aia playbook verify <name>` is the read-only re-check a step that runs a script calls first: `start` checks the digest
+when a step begins, `verify` at the moment the script runs. Change: `openspec/changes/agree-case-folder`.

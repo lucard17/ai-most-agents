@@ -400,5 +400,41 @@
   "old": "    if press == \"no\" and not cond:\n        return _fail(\"step %s declined",
   "new": "    if False:\n        return _fail(\"step %s declined",
   "why": "a declined step is marked done"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "            + tuple(sorted((k for k in src if k.startswith(FILE) and src[k]), key=lambda k: k.encode(\"utf-8\"))))",
+  "new": "            )",
+  "why": "files of the case folder are not part of the agreement"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "            or parts[-1].endswith(IGNORED_SUFFIXES) or",
+  "new": "            or",
+  "why": "the ignore list for suffixes (*.log, *.pyc) is ignored"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "if os.access(src[k], os.X_OK) else \"\")",
+  "new": "if False else \"\")",
+  "why": "the executable bit is not part of the entry"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "        if os.path.islink(p):\n            out.append(",
+  "new": "        if False:\n            out.append(",
+  "why": "a symlink in the case folder is accepted"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    out += [\"%s %s is no longer part of the plan\" % (k, was[k].get(\"path\")) for k in was if k not in now]",
+  "new": "    out += []",
+  "why": "a removed file is not noticed"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "        return 0\n    print(\"verify %s: does NOT match",
+  "new": "        return 0\n    return 0\n    print(\"verify %s: does NOT match",
+  "why": "verify always exits 0"
  }
 ]

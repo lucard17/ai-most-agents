@@ -61,7 +61,9 @@ Shared text (an access check every host move needs) lives in one file, pulled in
 concept: the text is spliced in at that line before the values are substituted, and its sha256 joins the agreement — an
 edit of the fragment withdraws the agreement of every case that includes it. Depth 1: a fragment may not include. A
 case folder (`values.env` + `README.md`, agreed together): `aia playbook new --case <dir>`, `aia playbook render
---case <dir>`.
+--case <dir>`. Every other file of the folder (a `scripts/` directory) is agreed too, as `file:<path>`: an edit, an added
+or a removed script withdraws the agreement; `result.md`, logs and bytecode are not part of it, symlinks are refused.
+A step that runs a script starts with `aia playbook verify <case>` (read-only, exit 0 only while the files match).
 `aia playbook show <name>` prints the expanded playbook before the agreement — show it to the person in full.
 
 A condition: its actor checks it and answers once — `aia playbook decide <playbook> <if> yes|no --proof "<…>"`; a

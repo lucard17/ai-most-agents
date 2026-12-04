@@ -6,6 +6,7 @@
   aia playbook render (--case <dir> | [--concept <f>] --values <f>) [--name <n>] [--format md]   no local state (CI)
   aia playbook decide <name> <if> yes|no --proof "<…>"   answer a condition (its actor; a person's: /playbook agree …)
   aia playbook check <name>                      what keeps the playbook from being agreed (code 1) — or nothing (code 0)
+  aia playbook verify <name>                     read-only: the files on disk against the agreement, per file (code 0 / 1)
   aia playbook show <name> [--full] | ls                  the table with the marks and the agreement / all playbooks
   aia playbook start <name> <n>                  start step n — only inside the agreed playbook, only its actor, only
                                              after the steps it waits for
@@ -115,6 +116,30 @@ def load(name: str):
         from . import plan_source
         st["changed_files"] = plan_source.changed(src, st["agreed"])
     return text, plan, sha, st
+
+
+def verify(name: str) -> int:
+    """Read-only: does what is on disk now match what the person agreed? One line per file; exit 0 / 1. A step that runs
+    a script calls it first — `start` checked the digest when the step began, this checks it again at the moment."""
+    try:
+        text, plan, sha, st = load(name)
+    except ValueError as e:
+        return _fail(str(e))
+    if not st["agreed"]:
+        print("aia playbook: %s is not agreed" % name, file=sys.stderr)
+        return 1
+    src = plan_store.source(name)
+    if src:
+        from . import plan_source
+        bad = {w.split(" ")[0] for w in plan_source.changed(src, st["agreed"])}
+        for k in plan_source.keys(src):
+            print("%-8s %s  %s" % ("ok" if k not in bad else "DIFFERS", k, src[k]))
+    if st["current"]:
+        print("verify %s: matches the agreement of %s" % (name, st["agreed"].get("t")))
+        return 0
+    print("verify %s: does NOT match the agreement — %s" % (name, "; ".join(st.get("changed_files") or ["changed"])),
+          file=sys.stderr)
+    return 1
 
 
 def problems(cfg: dict, name: str) -> List[str]:
@@ -613,6 +638,8 @@ def main(argv: list) -> int:
             print("aia playbook: %s can be agreed — the person: /playbook agree %s (or aia playbook ask %s)"
                   % (rest[0], rest[0], rest[0]))
         return 1 if out else 0
+    if cmd == "verify" and len(rest) == 1:
+        return verify(rest[0])
     if cmd == "show" and len([a for a in rest if a != "--full"]) == 1:
         return show([a for a in rest if a != "--full"][0], "--full" in rest)
     if cmd == "render":
