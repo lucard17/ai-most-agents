@@ -26,6 +26,8 @@ later question and is not touched here.
 ## Out of scope
 
 - Where the agreement and the marks are stored (a shared store, a chat plugin, a plan server) — later.
+- An interface for viewing playbooks and their marks (the Mattermost plugin planned for the shared store) — later,
+  together with the store; here `show` / `render` only print the list of performers.
 - A condition "not the author of the merge request" — a different rule on top of this one.
 - A person inside a group (the person's own ok stays a step of that person, as today).
 - Anything that makes a step need a person where it does not today.
