@@ -15,7 +15,7 @@ other concepts in a shared directory) owns nothing, because `<dir>` then holds o
 ### What is in
 Every regular file under `<dir>` recursively, except: `plan.md` itself (it is the concept entry), the D20 ignore list
 (`result.md`, `__pycache__/`, `.git/`, `*.pyc`, `*.pyo`, `*.log`, `*.swp`, `*~`, `.DS_Store`), the `runs/` subfolder (cases
-are agreed by their own digest), and a file that is an `include:` entry (listed once, as the include). Order: after the
+are agreed by their own digest; no other folder is taken for a case), and a file that is an `include:` entry (listed once, as the include). Order: after the
 `file:` entries of the case folder, bytewise by path. Key `concept-file:<POSIX path from <dir>>`, raw bytes, the executable
 bit as the `\tx` suffix, the absolute path of `<dir>` stays out of the entry — exactly as D20.
 
@@ -38,11 +38,13 @@ agreed again — the intended effect.
 
 ## Decisions added after the code review
 
-- A subfolder of the concept folder is a case folder (excluded entirely, at any depth) only if its `values.env` is a regular
-  file (not a symlink) AND its `# concept: <path>` line resolves, by `os.path.realpath`, to THIS concept's `plan.md`. Any
-  other `values.env` (no concept line, another concept, a symlink) is an ordinary file: the folder is walked and the file is
-  a `concept-file:` entry, so a stray `values.env` cannot hide code from the agreement.
-- A symlink to a directory is an entry and is refused by `check` before any skip or exclusion (`runs`, a case folder, ...).
+- No case-folder detection by content. An earlier rule excluded a subfolder whose `values.env` names this concept; but any
+  file can carry that line, so `scripts/values.env` with a forged `# concept: <this plan.md>` made `scripts/` drop out of
+  the agreement while the concept still ran `scripts/run.sh`. Safe by default: cases live in `runs/` (already excluded); a
+  case-like folder anywhere else is an ordinary folder and its files are `concept-file:` entries. Documented cost: editing
+  such a folder withdraws the agreement of the sibling cases.
+- A symlink to a directory is an entry and is refused by `check` before any skip, ignore or exclusion (`runs`, `lib`,
+  `__pycache__`, `.git`, ...).
 - Top level of the concept folder only: `.work/` (session homes), a `.hg/` directory and a plain file `.git` (a worktree or
   submodule marker) are skipped; `scripts/.git` (a file) and `scripts/.hg/run.sh` are entries. A `.git` directory is skipped
   at any depth, as D20 does. The case folder (D20) keeps its own list.

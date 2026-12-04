@@ -265,7 +265,7 @@ D20 agreed the case folder, but shared scripts live once beside the concept (`wo
 code nobody agreed to. Decided with the maintainer (04.12): for a concept named `plan.md` in its own folder, every regular
 file of that folder joins the digest of each of its cases as `concept-file:<path from the folder>` (after the `file:`
 entries, same hashing, executable bit and refusals as D20; the same 200 files / 5 MB limit), except `plan.md`, the D20
-ignore list, the `runs/` directory, any subfolder whose regular `values.env` names this concept (a case), at the top level `.work/`, `.hg/` and a file `.git` (a `.git` directory at any depth),
+ignore list, the `runs/` directory, at the top level `.work/`, `.hg/` and a file `.git` (a `.git` directory at any depth),
 non-regular files (FIFO, socket, device) and any path already in the agreement (values, readme, include, `file:`; compared by
 real path — listed once). `check` also refuses an unreadable directory; the walk stops after 201 entries and files are hashed
 in chunks (same digest). An edit, an addition or a removal withdraws the agreement of every case of that concept. A concept
