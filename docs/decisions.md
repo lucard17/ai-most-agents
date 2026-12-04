@@ -245,3 +245,16 @@ a role in a terminal tab included; background and `-p` sessions are never judged
 off|remind|block|default`; thresholds are the `reply_shape` config block. Every judged answer is logged and `aia stats`
 prints the firings per 100 answers; `block` is for after a week with under 5 % false firings. Characters, not bytes.
 Change: `openspec/changes/reply-shape-guard`.
+
+## D23. The agreement covers the files beside the concept — 2026-12-05
+
+D20 agreed the case folder, but shared scripts live once beside the concept (`work-plans/<plan>/scripts/`) and the cases
+(`runs/<case>/`) hold only values and a README: such a script could be edited after `/playbook agree` and the run went by
+code nobody agreed to. Decided with the maintainer (04.12): for a concept named `plan.md` in its own folder, every regular
+file of that folder joins the digest of each of its cases as `concept-file:<path from the folder>` (after the `file:`
+entries, same hashing, executable bit and refusals as D20; the same 200 files / 5 MB limit), except `plan.md`, the D20
+ignore list, `runs/` and a file that is an `# include:` entry (listed once, as the include). An edit, an addition or a
+removal withdraws the agreement of every case of that concept. A concept that is not `plan.md` in its own folder gets
+nothing from its neighbours, and `check` warns (exit 0, a refusal would break every existing case): the layout "scripts
+beside it" must not be had unnoticed without the protection. No extra files: the digest is as before. Change:
+`openspec/changes/agree-concept-folder`.
