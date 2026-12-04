@@ -24,19 +24,38 @@ repository root and no absolute path enters the line; the executable bit and new
 the checkout (`core.fileMode`, `autocrlf`). v2 replaces v1 for **all** playbooks (decided 04.12: there is nothing to
 re-agree — no agreement worth keeping is lost; an old v1 agreement reads as "not agreed", the person agrees again).
 
+Rules of v2: a file's content is its working-tree bytes normalised by git's filters (`git hash-object --path`), the executable
+bit comes from the working tree; a file outside any repository is **refused** for a shared playbook (no git, no shared mode;
+`render` in a bare CI image keeps working for local use with v1-style relative keys). Keys: concept, values, readme and includes
+by repository-root path (an include from another repository keeps its own repository-relative path prefixed by the repository
+name, so keys cannot collide); `file:<path>` stays relative to the case folder as in D20. A table playbook (`plan.md` in the
+data directory, no git) is shared by its text sha only. v2 **modifies** the digest requirements of the playbook spec
+(see the delta): the pinned reference digest of a plan without includes and of a folder without extra files is re-pinned to the
+v2 value.
+
+### A shared `start` still compares the files
+The server cannot see files, so the **local** check stays: every shared `start` (and `decide`) recomputes digest v2 from the
+checkout and refuses when it differs from the server's agreement entries, naming the file (the D20 guarantee). A modified
+client is outside that guarantee — the server cannot enforce it; the plugin says so.
+
 ### The plan text lives on the server
 The server cannot see the files (they are in git) but it must know the steps (who, order, recovery, loops, conditions) to
-fold marks and to check "this step is yours". `share` sends the **expanded plan text** and the digest entries; the person
-agrees to **that text** (its sha256 is part of the agreement, next to the entries); a second `share` after an agreement is
-refused (a new agreement needs the person again). The server parses the text itself — a port of the parser
-(`plan_format`, `plan_blocks`: loops, `if`, `after`, recovery) — which is the largest item of phase 1.
+fold marks and to check "this step is yours". `share` sends the **expanded plan text** (line ends normalised, `${PLAN}` already
+substituted) with the digest entries and the **README** (shown with the plan before the agreement, as `show` does today; the
+`file:` entries are listed by path and size); the person agrees to **that**. A `share` of a changed text for an agreed
+playbook is accepted as a **new version**: the old agreement stops counting, the person agrees again, and marks carry by the
+server-computed `sfp` exactly as D15 — a stopped plan can be fixed and re-agreed. The server parses the text itself — a port
+of the parser (`plan_format`, `plan_blocks`: loops, `if`, `after`, recovery) — the largest item of phase 1.
+`check` runs before the agreement button, on the server, with the plugin's list of actors (usernames) and persons (non-bot
+accounts).
 
 ### Tables (sketch)
 - `playbook(name, title, repo, case_path, text, text_sha, created_at, created_by)`
 - `agreement(playbook, digest_v2, entries_json, text_sha, agreed_by, agreed_at, via)` — `entries_json`: key (path from the
   repository root) → sha256, so a mismatch is named per file.
 - `event(id, playbook, step, ev, actor, via, sha, sfp, value, proof, why, ts, at)` — append-only; `ev` covers start, go,
-  done, fail, rolled-back, stop, take, decide, skip, approve; no update, no delete (the plugin has no such route; the
+  done, fail, rolled-back, stop, take, decide, approve, notified, thread (**skip is not an event**: the fold derives it from
+  `decide`, as today); no update, no delete (the plugin has no such route; the
   database grant is not a guarantee and the design says so).
 The fold (marks per step) is computed by the plugin from `event` + the current `agreement`, with the local rules.
 **`sha` and `sfp` are computed by the server** (the agreement now, the step's own fingerprint from its text); the body of a
@@ -61,16 +80,30 @@ share its name — the same as a role today.
   environment cannot agree); through the interface or the button of an interactive message. The button is not trusted: the
   post must be the plugin's own, and the content (playbook, digest, step) is read from the database by id, never from the
   button's `context`; otherwise a bot could post its own button with a forged context and a person would press it.
-- **Marks:** by the account that is the step's actor (see above); the server validates the transition itself.
+- **A person's acts** — the agreement, a Confirm step's `go`, a person's step `done` and a person's `decide` — are accepted
+  only under that rule (a non-bot account in a web or mobile session, or the plugin's own button); never from a bot or a
+  token. (Otherwise the bot that runs a Confirm step could give itself the go.) The terminal paths (`/playbook agree`,
+  `aia playbook ask` through the bridge's button) are refused for a shared playbook and point to the plugin's button; a ❌
+  press decides `no`, no press decides nothing, as today.
+- **Marks:** by the account that is the step's actor (see above), after the server validated the transition itself; for a step
+  with performers (`playbook-group-actor`): the holder, first `start`, `take`, in one database transaction instead of a file
+  lock.
 - The identity is the account the Mattermost server authenticated; the body of a request is never trusted for it.
 - Any Mattermost user may agree (decided 04.12) — for the work server, phase 3 **replaces** this with the agreeing users named
   by the playbook or the plugin settings; a work rollout is not done before that rule exists.
+
+### Handover and watching in shared mode
+The plugin owns them: it posts the notices (a ready step to its actor, a stop, the end) from the events it stores, once each
+(`notified` and `thread` are events), and runs the `within:` watch itself on a timer; clients do not post duplicates. Only for
+a shared playbook — a local one keeps its own handover.
 
 ### Autonomy is kept
 A local playbook never talks to the server and works exactly as today. A shared one does: while the server is unreachable
 a step does not start (decided 04.12) — the agreement is always the current one. The trade-off is accepted: a Mattermost
 outage stops shared playbooks, not local ones. A step that has already started and cannot report is the one exception: its
-`done` / `fail` is sent when the server is back (the time is the server's) — the work done must not be lost.
+`done` / `fail` / `rolled-back` / `stop` are sent when the server is back (the time is the server's) — the work done must not be
+lost; if another performer took the step meanwhile the late mark is refused and the work is reported to the curator. `verify`
+with the server unreachable exits 1.
 
 ### aia side
 Stdlib only (`urllib`); the bot token and the server URL come from the config / the environment of the session, never

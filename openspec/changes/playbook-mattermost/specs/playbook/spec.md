@@ -1,5 +1,12 @@
 # Playbook — delta for `playbook-mattermost`
 
+## MODIFIED Requirements
+
+### Requirement: The digest of the agreement (v2)
+The digest of every playbook SHALL be v2: keys by repository-root path, no absolute path in the line, file content as git's
+filters produce it. A plan without includes and a case folder without extra files digest to the re-pinned v2 value; an
+agreement of v1 reads as not agreed. A file outside any repository SHALL be refused for a shared playbook.
+
 ## ADDED Requirements
 
 ### Requirement: A playbook may be shared through the Mattermost plugin
@@ -26,6 +33,14 @@ Test: plugin tests against a live local Mattermost
 A mark SHALL be accepted only from the account whose username is the step's actor, after the server validated the
 transition; `sha` and `sfp` SHALL be computed by the server, never taken from the request. The journal SHALL have no update
 and no delete route.
+
+### Requirement: A shared start compares the files
+Every shared `start` and `decide` SHALL recompute the digest from the checkout and refuse naming the file when it differs from
+the server's agreement entries.
+
+### Requirement: A changed text may be re-shared as a new version
+A `share` of a changed text for an agreed playbook SHALL create a new version, end the old agreement, and carry marks by the
+server-computed `sfp`.
 
 ### Requirement: The digest is the same on every machine
 The agreement digest SHALL NOT contain an absolute path, and SHALL be computed from the repository-root path and the git
