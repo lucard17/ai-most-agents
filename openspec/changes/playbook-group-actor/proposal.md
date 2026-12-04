@@ -17,10 +17,10 @@ later question and is not touched here.
   without a list digests byte for byte as before, no agreement is withdrawn).
 - Any listed performer may `start` the step once it may start; the journal records who did. The step is then that
   performer's until it is done, failed or stopped.
-- A started step can change hands: `aia playbook take <name> <n> --why "<…>"` by another listed performer — the journal
-  records `from → to`, the previous owner and the curator are told, and the previous owner's later marks are refused.
-- The handover announcement of a ready step goes to every listed performer once; the first to `start` wins, the others
-  are told it is taken.
+- A started step can change hands: `aia playbook take <name> <n> --why "<…>"` by another listed performer, on a started or
+  rolling-back step (a Confirm step needs the person's go again) — the journal records `from → to`, the previous owner and the curator are told, and the previous owner's later marks are refused.
+- A ready step is announced to the live sessions among the listed performers; the first to `start` wins (the journal
+  append becomes a locked step), the others are told it is taken.
 - `check` knows the group: every listed name must be a known actor; `show` / `render` print the list.
 
 ## Out of scope

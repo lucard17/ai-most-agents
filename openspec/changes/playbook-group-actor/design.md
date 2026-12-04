@@ -2,43 +2,65 @@
 
 ## Context
 
-`who` of a step is one string everywhere: the parser (`plan_format`, `plan_blocks`), `check` (known actors), the guard of
-`start` / `done` / `fail` (`_actor_check`: the caller's session name or role equals `who`), the handover (`plan_handover`:
-announce to `who`), per-actor `modes`, and the condition `if` (decided by its actor). The journal already records `by`
-for every mark.
+`who` of a step is one string in many places: the parser (`plan_format`, `plan_blocks`), `check` (known actors, the `Actors:`
+modes line), the guards of `start` / `done` / `fail` (`_actor_check`: the caller's session name or role equals `who`), the
+handover (`plan_handover`: announce to `who`, the thread's followers), per-actor `modes`, the condition `if` (decided by its
+actor), `render`, `show`. The journal records `by` for every mark; the fold takes the last `start` as the owner. The
+journal is appended with a plain `open("a")` — no lock — and `start` reads, checks and then appends.
 
 ## Decisions (proposed — the maintainer approves)
 
-### Syntax
-`who: a, b` — a comma-separated list (a pipe would clash with the table form). One name is a list of one. A list comes
-out of the values too (`who: ${PERFORMERS}`). The playbook text is part of the agreement: changing the list is an edit and
-withdraws the agreement like any other edit — a playbook that never uses a list digests exactly as before.
+### Representation: `who` stays a string
+`who` keeps the text as written (`ai-most, devops`), so the step fingerprint (`step_fp`), `show` and `render` of a step with
+one name do not change at all. A step with a list gets one more field, `performers` (the names, split on commas **after**
+the loop variables and `${VALUES}` are substituted); a one-name step has no such field. `check` reads `performers` where it
+reads `who` today (`Actors:`, `render`'s known-actor test, the thread's followers).
 
-### Who may act
-- `start`: any listed performer (session name or role, as now), if the step may start. The record keeps who did.
-- `done` / `fail` / `stop`: the performer who holds the step — the one who started it, or who took it over.
-- A condition `if` with a list: any listed performer decides, once (the answer is already once-only).
-- A step already started by one performer: `start` by another is refused with who holds it.
+### Syntax
+`who: a, b` — a comma-separated list (a pipe would clash with the table form; the table form takes the same list in its
+Who column). A list comes out of the values too (`who: ${PERFORMERS}`); `Curator:` and `Actors:` take one name each, as today.
+The text is part of the agreement: changing a list is an edit of the plan and withdraws the agreement like any edit.
+
+### Who holds a step
+- A step with **one name** works exactly as today (the caller's session name or role equals `who`; any session of the role
+  may mark it). Nothing about owners changes for it, and it needs no `take`.
+- A step with a **list**: the **holder** is the session that started it, or that took it over. `done` / `fail` / `stop` are
+  accepted only from the holder (a session whose name or role is the holder's name or role as listed). `start` by another
+  listed performer while the step is started is refused naming the holder.
+- A condition `if` with a list: any listed performer decides, once.
+
+### The race between two starts
+Announcing a step to several performers makes two simultaneous `start` calls normal, so "the first start wins" has to be
+true. The journal append and the check become one step under a lock (`flock` on the playbook's journal file): read, check,
+append; the fold takes the **first** `start` since the step last returned to `wait` as the holder, and ignores a mark by a
+non-holder that slipped in before the lock existed or by another tool. The same lock covers `take` against the holder's
+`done`.
 
 ### Handing over
-`aia playbook take <name> <n> --why "<…>"`: another listed performer takes a **started** step. Journal: `{ev: take,
-step, from, by, why}`. After it, marks by the previous owner are refused ("step n is now <by>'s"). The previous owner (if
-reachable) and the curator get one line each. Any listed performer may take — that is the point (the owner may be gone);
-a take is visible and journaled, the agreement is untouched. A step that is only ready (not started) needs no take: any
-listed performer starts it.
+`aia playbook take <name> <n> --why "<…>"` by another listed performer, on a step that is **started or in rollback** (decided
+04.12 — a holder that died in the middle of a dangerous action is exactly the case). Journal: `{ev: take, step, from, by, why,
+sha, sfp}` (it carries the step digest like every mark, so it survives a re-agreement). After it the previous holder's marks are
+refused ("step n is now <by>'s"); the new holder repeats nothing blindly: the notice to the previous holder says to stop at once,
+and the new holder first checks what was already done (a step's `require` / `ensure` are the way). The watch timer restarts at
+the take. A **Confirm** step needs the person's `go` again after a take (decided 04.12): the go was given for the previous
+holder. `take` on a step that is waiting, done, stopped or skipped is refused (a waiting step is simply started).
 
 ### Announcements
-A ready step is announced once to **every** listed performer (today: to its one actor). The first `start` wins; a later
-`start` is refused as above. Per-actor `modes` (idle compaction, inbox modes) apply to the performer who runs it.
+A ready step is announced once **per listed performer, to the live sessions among them** (decided 04.12) — a performer with no
+live session is not started for it. If none is live, the first listed performer is announced and started, as for a one-name step
+today. The "already told" key includes the performer (today it is one mark per step). `start` and `take` trigger the notices
+("taken by X" to the others, "handed over" to the previous holder if reachable — never starting a dead session — and to the
+curator).
 
 ### check
-Each listed name must be a known actor (session, role). A duplicate name in a list is a problem. A person's name in a list
-with actors is a problem (a person's step is the person's own).
+Each listed name must be a known actor or session; refused: a duplicate (a session and its own role in one list included), an
+empty element (`a,`), a list of persons only or a person among actors (a person's step is the person's own: the person's ok
+is not a performer's mark).
 
-## Open questions (owners answer before the «да»)
+### `show`
+Prints the holder of a started step next to the list.
 
-1. **Announce to all or to the first live?** All is simpler and the step cannot be missed; it costs one message per
-   performer. (maintainer)
-2. **May any listed performer take a started step, or only with a reason and after the owner is silent for a time?**
-   Proposed: any, with `--why`, journaled and told to the owner. (maintainer)
-3. **A mixed group with a person** — refused by `check` as proposed, or allowed (the first to answer wins)? (maintainer)
+## Open Questions
+
+None. Answers of the maintainer, 04.12: announce to the live sessions of the list; a Confirm step needs a new go after a
+take; take is allowed on started and rollback steps.
