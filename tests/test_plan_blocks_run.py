@@ -679,9 +679,10 @@ class ConceptFolder(PlanWorld):
     def test_case_subfolders_of_the_concept_folder_are_not_entries(self):
         self.agree("app-to-b")
         for rel in ("move/case1/values.env", "move/case2/README.md", "move/case1/result.md", "move/case2/values.env"):
-            self.write(os.path.join(self.dir, rel), "# concept: x\n")
+            self.write(os.path.join(self.dir, rel), "# concept: work-plans/move/plan.md\n"
+                       if rel.endswith("values.env") else "x\n")
         self.assertEqual(self.entries(), ["concept-file:scripts/move.sh"])
-        self.write(os.path.join(self.dir, "move", "case1", "values.env"), "changed\n")
+        self.write(os.path.join(self.dir, "move", "case1", "README.md"), "changed\n")
         self.assertTrue(cli.load("app-to-b")[3]["current"])
 
     def test_nothing_is_listed_twice(self):
@@ -718,9 +719,12 @@ class ConceptFolder(PlanWorld):
         self.write(os.path.join(self.dir, ".work", "context.md"), "x\n")
         self.write(os.path.join(self.dir, ".hg", "store"), "x\n")
         self.write(os.path.join(self.dir, ".git"), "gitdir: /elsewhere\n")
-        self.write(os.path.join(self.dir, "sub", ".git"), "gitdir: /elsewhere\n")
+        self.write(os.path.join(self.dir, "sub", ".git"), "gitdir: /elsewhere\n")  # not the top level: an entry
+        self.write(os.path.join(self.dir, "scripts", ".hg", "run.sh"), "x\n")  # not the top level: an entry
+        self.write(os.path.join(self.dir, "scripts", ".git", "HEAD"), "x\n")  # a .git directory: skipped at any depth
         self.write(os.path.join(self.dir, "sub", "keep.txt"), "k\n")
-        self.assertEqual(self.listed(), ["concept-file:scripts/move.sh", "concept-file:sub/keep.txt"])
+        self.assertEqual(self.listed(), ["concept-file:scripts/.hg/run.sh", "concept-file:scripts/move.sh",
+                                         "concept-file:sub/.git", "concept-file:sub/keep.txt"])
 
     def test_runs_is_ignored_only_as_a_directory(self):
         sub = os.path.join(self.dir, "scripts", "runs")
@@ -778,7 +782,7 @@ class ConceptFolder(PlanWorld):
             seen.append(p)
             return real(p, *a, **k)
         with mock.patch("aia.plan_source.os.lstat", counting):
-            got = plan_source.folder_files(self.dir, plan_source.CONCEPT_BASE_FILES, ("runs",), concept=True)
+            got = plan_source.folder_files(self.dir, plan_source.CONCEPT_BASE_FILES, ("runs",), concept=self.concept)
         self.assertEqual(len(got), plan_source.MAX_FILES + 1)
         self.assertLess(len(seen), 2 * plan_source.MAX_FILES)
         big = os.path.join(self.tmp, "big.bin")
@@ -815,6 +819,72 @@ class ConceptFolder(PlanWorld):
         rc, _, err = aia("check", "app-to-b")
         self.assertEqual(rc, 1)
         self.assertIn("more than 5 MB", err)
+
+    # --- the second review ---
+
+    def test_a_values_env_that_is_not_a_case_does_not_hide_the_folder(self):
+        self.write(os.path.join(self.dir, "scripts", "values.env"), "FOO=1\n")  # no concept line
+        self.write(os.path.join(self.dir, "scripts", "run.sh"), "x\n")
+        self.write(os.path.join(self.dir, "scripts", "fixtures", "values.env"), "# concept: elsewhere/plan.md\n")
+        self.write(os.path.join(self.dir, "scripts", "fixtures", "gen.sh"), "x\n")
+        self.assertEqual(self.listed(), ["concept-file:scripts/fixtures/gen.sh", "concept-file:scripts/fixtures/values.env",
+                                         "concept-file:scripts/move.sh", "concept-file:scripts/run.sh",
+                                         "concept-file:scripts/values.env"])
+
+    def test_a_symlinked_values_env_is_no_case_and_is_refused(self):
+        os.symlink("/etc/hostname", os.path.join(self.dir, "scripts", "values.env"))
+        self.write(os.path.join(self.dir, "scripts", "run.sh"), "x\n")
+        self.write(os.path.join(self.tmp, "real.env"), "# concept: %s\n" % self.concept)  # names this concept
+        os.symlink(os.path.join(self.tmp, "real.env"), os.path.join(self.dir, "scripts", "evil", "values.env")
+                   if os.makedirs(os.path.join(self.dir, "scripts", "evil")) is None else "")
+        self.write(os.path.join(self.dir, "scripts", "evil", "run2.sh"), "x\n")
+        self.assertIn("concept-file:scripts/evil/run2.sh", self.listed())
+        self.assertIn("concept-file:scripts/run.sh", self.listed())
+        aia("new", "--case", self.to_b)
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("is a symlink", err)
+
+    def test_a_real_case_subfolder_is_excluded_at_any_depth(self):
+        for rel in ("move/case1", "deep/er/case2"):
+            self.write(os.path.join(self.dir, rel, "values.env"), "# concept: %s\n" % self.concept)
+            self.write(os.path.join(self.dir, rel, "note.md"), "n\n")
+        self.assertEqual(self.listed(), ["concept-file:scripts/move.sh"])
+
+    def test_a_symlinked_directory_is_refused_before_any_skip(self):
+        out = os.path.join(self.tmp, "outside")
+        self.write(os.path.join(out, "values.env"), "# concept: %s\n" % self.concept)
+        os.symlink(out, os.path.join(self.dir, "lib"))
+        os.symlink(out, os.path.join(self.dir, "runs2"))
+        shutil_rm = os.path.join(self.dir, "runs")
+        import shutil
+        shutil.rmtree(shutil_rm)
+        os.symlink(out, shutil_rm)
+        self.assertEqual(self.listed(), ["concept-file:lib", "concept-file:runs", "concept-file:runs2",
+                                         "concept-file:scripts/move.sh"])
+
+    def test_a_write_only_directory_is_refused_as_unreadable(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any directory")
+        aia("new", "--case", self.to_b)
+        d = os.path.join(self.dir, "wx")
+        self.write(os.path.join(d, "x.sh"), "x\n")
+        os.chmod(d, 0o311)
+        try:
+            rc, _, err = aia("check", "app-to-b")
+        finally:
+            os.chmod(d, 0o755)
+        self.assertEqual(rc, 1)
+        self.assertIn("wx", err)
+        self.assertIn("is unreadable", err)
+
+    def test_a_cut_walk_says_more_than_200_files_without_a_count(self):
+        for i in range(250):
+            self.write(os.path.join(self.dir, "many", "f%03d.txt" % i), "x\n")
+        aia("new", "--case", self.to_b)
+        err = aia("check", "app-to-b")[2]
+        self.assertIn("more than 200 files", err)
+        self.assertNotIn("(201)", err)
 
 
 FRAGMENT = """step preflight-access

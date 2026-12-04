@@ -148,32 +148,42 @@ def _ignored(rel: str, base_files=BASE_FILES) -> bool:
             or parts[-1].endswith(IGNORED_SUFFIXES) or (len(parts) == 1 and parts[0] in base_files))
 
 
-def _concept_ignored(rel: str) -> bool:
-    """The concept folder only: a worktree/submodule marker (a plain file `.git`); `.work/` and `.hg/` are not walked."""
-    return rel.rsplit("/", 1)[-1] == ".git"
+def _is_case(path: str, concept: str) -> bool:
+    """A subfolder is a case folder of THIS concept: its `values.env` is a regular file (not a symlink) whose
+    `# concept:` line resolves to the concept. Any other `values.env` is an ordinary file."""
+    values = os.path.join(path, "values.env")
+    try:
+        if not stat.S_ISREG(os.lstat(values).st_mode):
+            return False
+    except OSError:
+        return False
+    named = concept_of(values)
+    return bool(named) and os.path.realpath(named) == os.path.realpath(concept)
 
 
-def folder_files(case_dir: str, base_files=BASE_FILES, skip_dirs=(), concept: bool = False, exclude=frozenset(),
+def folder_files(case_dir: str, base_files=BASE_FILES, skip_dirs=(), concept: str = "", exclude=frozenset(),
                  errors: Optional[list] = None) -> List[str]:
     """Paths (POSIX, relative to the folder) of every regular file or symlink under the folder that is not on the fixed
     ignore list — the part of the agreement that is not named anywhere. `base_files` are the top-level files that
-    have their own keys; `skip_dirs` are top-level subfolders left out (directories only). `concept` — the folder of
-    a concept: a subfolder with a `values.env` is a case (agreed by its own digest), `.work/` and `.hg/` and a file
-    `.git` stay out; `exclude` — real paths already in the agreement. A FIFO, socket or device is skipped (it would
-    hang the hash). A directory that cannot be read is appended to `errors`. The walk stops after MAX_FILES + 1 entries."""
+    have their own keys; `skip_dirs` are top-level subfolders left out (directories only). `concept` — the path of the
+    concept whose folder this is: a subfolder whose regular `values.env` names that concept is a case (agreed by its own
+    digest) and stays out; at the top level `.work/`, `.hg/` and a plain file `.git` stay out (a `.git` directory
+    is skipped at any depth). `exclude` — real paths already in the agreement. A symlinked directory is always an
+    entry (refused by `check`), before any skip. A FIFO, socket or device is skipped (it would hang the hash).
+    A directory that cannot be read is appended to `errors`. The walk stops after MAX_FILES + 1 entries."""
     out = []
     for top, dirs, names in os.walk(case_dir, onerror=(errors.append if errors is not None else None)):
         dirs.sort()
         names.sort()
+        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+        names = names + [d for d in dirs if os.path.islink(os.path.join(top, d))]  # a symlinked directory: refused
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d))]
         if top == case_dir:
             dirs[:] = [d for d in dirs if d not in skip_dirs]
             if concept:
-                dirs[:] = [d for d in dirs if d != ".work"]
-        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+                dirs[:] = [d for d in dirs if d not in (".work", ".hg")]
         if concept:
-            dirs[:] = [d for d in dirs if d != ".hg" and not os.path.isfile(os.path.join(top, d, "values.env"))]
-        names = names + [d for d in dirs if os.path.islink(os.path.join(top, d))]  # a symlinked directory: refused
-        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d))]
+            dirs[:] = [d for d in dirs if not _is_case(os.path.join(top, d), concept)]
         real_top = os.path.realpath(top)
         for n in names:
             full = os.path.join(top, n)
@@ -184,7 +194,7 @@ def folder_files(case_dir: str, base_files=BASE_FILES, skip_dirs=(), concept: bo
             if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
                 continue
             rel = os.path.relpath(full, case_dir).replace(os.sep, "/")
-            if _ignored(rel, base_files) or (concept and _concept_ignored(rel)) \
+            if _ignored(rel, base_files) or (concept and rel == ".git") \
                     or os.path.join(real_top, n) in exclude:
                 continue
             out.append(rel)
@@ -219,7 +229,8 @@ def _concept_dir(src: dict) -> Optional[str]:
 
 
 def _concept_entries(src: dict, errors: Optional[list] = None) -> List[str]:
-    return folder_files(_concept_dir(src), CONCEPT_BASE_FILES, CONCEPT_SKIP_DIRS, concept=True,
+    return folder_files(_concept_dir(src), CONCEPT_BASE_FILES, CONCEPT_SKIP_DIRS,
+                        concept=src["concept"],
                         exclude=_taken(src), errors=errors)
 
 
@@ -270,8 +281,8 @@ def folder_problems(src: dict, prefix: str = FILE) -> List[str]:
     for e in errors:
         out.append("%s: directory %s is unreadable: %s" % (what, e.filename, e.strerror or e))
     if n > MAX_FILES:
-        out.append("%s has more than %d files (%d) — it is not a data store; outputs go to result.md or "
-                   "elsewhere" % (what, MAX_FILES, n))
+        out.append("%s has more than %d files — it is not a data store; outputs go to result.md or "
+                   "elsewhere" % (what, MAX_FILES))
     if total > MAX_BYTES:
         out.append("%s's files are more than %d MB in total" % (what, MAX_BYTES // (1024 * 1024)))
     return out
