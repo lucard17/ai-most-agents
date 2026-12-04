@@ -82,6 +82,21 @@ class SessionConfig(Isolated):
         self.assertIn("inbox mode probe cli", self.read(log))
         self.assertIn("unread in the inbox: 3", self.say("/session-config"))
 
+    def test_arguments_are_the_first_line_only(self):
+        self.assertEqual(session_config.parse("/session-config mode auto\nmy comment here"), ["mode", "auto"])
+        bridge, log = self.tool("aimost")
+        os.environ["AIA_AIMOST"] = bridge
+        out = self.say("/session-config mode auto\nchange it back later, please")
+        self.assertIn("mode: ", out)
+        self.assertIn("inbox mode probe auto", self.read(log))
+
+    def test_extra_words_on_the_line_are_named_not_silent(self):
+        bridge, log = self.tool("aimost")
+        os.environ["AIA_AIMOST"] = bridge
+        out = self.say("/session-config mode auto because it was cli")
+        self.assertIn("inbox mode probe auto", self.read(log))
+        self.assertIn("ignored: because it was cli", out)
+
     def test_background_session_not_set_to_cli(self):
         bridge, log = self.tool("aimost")
         os.environ["AIA_AIMOST"] = bridge
