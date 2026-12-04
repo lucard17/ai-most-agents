@@ -674,6 +674,148 @@ class ConceptFolder(PlanWorld):
         self.assertEqual(rc, 0, err)
         self.assertIn("| concept-file:scripts/move.sh |", out)
 
+    # --- after the code review ---
+
+    def test_case_subfolders_of_the_concept_folder_are_not_entries(self):
+        self.agree("app-to-b")
+        for rel in ("move/case1/values.env", "move/case2/README.md", "move/case1/result.md", "move/case2/values.env"):
+            self.write(os.path.join(self.dir, rel), "# concept: x\n")
+        self.assertEqual(self.entries(), ["concept-file:scripts/move.sh"])
+        self.write(os.path.join(self.dir, "move", "case1", "values.env"), "changed\n")
+        self.assertTrue(cli.load("app-to-b")[3]["current"])
+
+    def test_nothing_is_listed_twice(self):
+        from aia import plan_source
+        # a pair: values and concept in the concept folder
+        values = os.path.join(self.dir, "values.env")
+        self.write(values, VALUES)
+        src = plan_source.with_includes({"concept": self.concept, "values": values})
+        self.assertEqual([k for k in src if k.startswith("concept-file:")], ["concept-file:scripts/move.sh"])
+        # a case folder that is the concept folder itself
+        case = plan_source.case_source(self.dir)[0]
+        self.assertEqual([k for k in case if k.startswith("concept-file:")], [])
+        self.write(values, "# concept: %s\n" % self.concept + VALUES)
+        self.write(os.path.join(self.dir, "README.md"), README)
+        case = plan_source.case_source(self.dir)[0]
+        self.assertEqual([k for k in case if k.startswith("concept-file:")], [])
+        os.unlink(os.path.join(self.dir, "README.md"))
+        # a concept reached through a symlinked directory still dedups an include
+        link = os.path.join(self.tmp, "viaLink")
+        os.symlink(self.dir, link)
+        inc = os.path.join(self.dir, "preflight-access.md")
+        self.write(inc, FRAGMENT)
+        src = {"concept": os.path.join(link, "plan.md"), "values": values,
+               "include:work-plans/move/preflight-access.md": inc}
+        src = plan_source.with_concept_folder(src)
+        self.assertEqual([k for k in src if k.startswith("concept-file:")], ["concept-file:scripts/move.sh"])
+
+    def listed(self):
+        from aia import plan_source
+        src = plan_source.with_concept_folder({"concept": self.concept, "values": os.path.join(self.dir, "v.env")})
+        return [k for k in src if k.startswith("concept-file:")]
+
+    def test_work_hg_and_a_git_file_are_ignored(self):
+        self.write(os.path.join(self.dir, ".work", "context.md"), "x\n")
+        self.write(os.path.join(self.dir, ".hg", "store"), "x\n")
+        self.write(os.path.join(self.dir, ".git"), "gitdir: /elsewhere\n")
+        self.write(os.path.join(self.dir, "sub", ".git"), "gitdir: /elsewhere\n")
+        self.write(os.path.join(self.dir, "sub", "keep.txt"), "k\n")
+        self.assertEqual(self.listed(), ["concept-file:scripts/move.sh", "concept-file:sub/keep.txt"])
+
+    def test_runs_is_ignored_only_as_a_directory(self):
+        sub = os.path.join(self.dir, "scripts", "runs")
+        self.write(sub, "a file\n")  # not at the top: a file
+        self.assertIn("concept-file:scripts/runs", self.listed())
+        os.symlink("/etc/hostname", os.path.join(self.dir, "other"))
+        self.assertIn("concept-file:other", self.listed())
+        import shutil
+        shutil.rmtree(os.path.join(self.dir, "runs"))
+        self.write(os.path.join(self.dir, "runs"), "now a file\n")
+        self.assertIn("concept-file:runs", self.listed())
+        os.unlink(os.path.join(self.dir, "runs"))
+        os.symlink("/etc/hostname", os.path.join(self.dir, "runs"))
+        self.assertIn("concept-file:runs", self.listed())
+
+    def test_a_fifo_does_not_hang_or_enter_the_agreement(self):
+        import threading
+        from aia import plan_source
+        os.mkfifo(os.path.join(self.dir, "scripts", "pipe"))
+        self.write(os.path.join(self.dir, "v.env"), VALUES)
+        res = []
+        def work():
+            src = plan_source.with_includes({"concept": self.concept, "values": os.path.join(self.dir, "v.env")})
+            res.append((plan_source.keys(src), plan_source.files(src)))
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(10)
+        self.assertFalse(t.is_alive(), "hung on a FIFO")
+        self.assertNotIn("concept-file:scripts/pipe", res[0][0])
+
+    def test_an_unreadable_directory_is_refused_by_check(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any directory")
+        aia("new", "--case", self.to_b)
+        locked = os.path.join(self.dir, "locked")
+        self.write(os.path.join(locked, "x.sh"), "x\n")
+        os.chmod(locked, 0)
+        try:
+            rc, _, err = aia("check", "app-to-b")
+        finally:
+            os.chmod(locked, 0o755)
+        self.assertEqual(rc, 1)
+        self.assertIn("locked", err)
+        self.assertIn("is unreadable", err)
+
+    def test_the_walk_is_bounded_and_the_hash_reads_in_chunks(self):
+        import hashlib
+        from unittest import mock
+        from aia import plan_source
+        for i in range(500):
+            self.write(os.path.join(self.dir, "many", "f%03d.txt" % i), "x\n")
+        seen = []
+        real = os.lstat
+        def counting(p, *a, **k):
+            seen.append(p)
+            return real(p, *a, **k)
+        with mock.patch("aia.plan_source.os.lstat", counting):
+            got = plan_source.folder_files(self.dir, plan_source.CONCEPT_BASE_FILES, ("runs",), concept=True)
+        self.assertEqual(len(got), plan_source.MAX_FILES + 1)
+        self.assertLess(len(seen), 2 * plan_source.MAX_FILES)
+        big = os.path.join(self.tmp, "big.bin")
+        data = os.urandom(plan_source.CHUNK * 2 + 123)
+        with open(big, "wb") as f:
+            f.write(data)
+        sizes = []
+        real_open = open
+        class Spy:
+            def __init__(self, f): self.f = f
+            def __enter__(self): self.f.__enter__(); return self
+            def __exit__(self, *a): return self.f.__exit__(*a)
+            def read(self, n=-1): sizes.append(n); return self.f.read(n)
+        def fake_open(p, mode="r", *a, **k):
+            f = real_open(p, mode, *a, **k)
+            return Spy(f) if p == big else f
+        with mock.patch("aia.plan_source.open", fake_open, create=True):
+            out = plan_source.files({"file:big": big})["file:big"]
+        self.assertEqual(out.split("\t")[0], hashlib.sha256(data).hexdigest())
+        self.assertNotIn(-1, sizes)
+        self.assertTrue(all(0 < n <= plan_source.CHUNK for n in sizes))
+
+    def test_check_still_reports_more_than_200_files_and_5_mb(self):
+        for i in range(201):
+            self.write(os.path.join(self.dir, "many", "f%03d.txt" % i), "x\n")
+        aia("new", "--case", self.to_b)
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("more than 200 files", err)
+        import shutil
+        shutil.rmtree(os.path.join(self.dir, "many"))
+        with open(os.path.join(self.dir, "big.bin"), "wb") as f:
+            f.write(b"0" * (5 * 1024 * 1024 + 1))
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("more than 5 MB", err)
+
 
 FRAGMENT = """step preflight-access
   who:     ai-plan

@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from typing import Dict, List, Optional, Tuple
 
 from . import plan_format
@@ -128,6 +129,7 @@ IGNORED_SUFFIXES = (".pyc", ".pyo", ".log", ".swp", "~")
 IGNORED_NAMES = (".DS_Store",)
 BASE_FILES = ("values.env", "README.md", "result.md")  # their own keys, or written after the work (top level only)
 MAX_FILES, MAX_BYTES = 200, 5 * 1024 * 1024
+CHUNK = 1024 * 1024  # files are hashed in chunks
 
 
 def keys(src: dict) -> Tuple[str, ...]:
@@ -146,22 +148,48 @@ def _ignored(rel: str, base_files=BASE_FILES) -> bool:
             or parts[-1].endswith(IGNORED_SUFFIXES) or (len(parts) == 1 and parts[0] in base_files))
 
 
-def folder_files(case_dir: str, base_files=BASE_FILES, skip_dirs=()) -> List[str]:
-    """Paths (POSIX, relative to the folder) of every file or symlink under the folder that is not on the fixed
+def _concept_ignored(rel: str) -> bool:
+    """The concept folder only: a worktree/submodule marker (a plain file `.git`); `.work/` and `.hg/` are not walked."""
+    return rel.rsplit("/", 1)[-1] == ".git"
+
+
+def folder_files(case_dir: str, base_files=BASE_FILES, skip_dirs=(), concept: bool = False, exclude=frozenset(),
+                 errors: Optional[list] = None) -> List[str]:
+    """Paths (POSIX, relative to the folder) of every regular file or symlink under the folder that is not on the fixed
     ignore list — the part of the agreement that is not named anywhere. `base_files` are the top-level files that
-    have their own keys; `skip_dirs` are top-level subfolders left out."""
+    have their own keys; `skip_dirs` are top-level subfolders left out (directories only). `concept` — the folder of
+    a concept: a subfolder with a `values.env` is a case (agreed by its own digest), `.work/` and `.hg/` and a file
+    `.git` stay out; `exclude` — real paths already in the agreement. A FIFO, socket or device is skipped (it would
+    hang the hash). A directory that cannot be read is appended to `errors`. The walk stops after MAX_FILES + 1 entries."""
     out = []
-    for top, dirs, names in os.walk(case_dir):
+    for top, dirs, names in os.walk(case_dir, onerror=(errors.append if errors is not None else None)):
+        dirs.sort()
+        names.sort()
         if top == case_dir:
             dirs[:] = [d for d in dirs if d not in skip_dirs]
-            names = [n for n in names if n not in skip_dirs]
+            if concept:
+                dirs[:] = [d for d in dirs if d != ".work"]
         dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+        if concept:
+            dirs[:] = [d for d in dirs if d != ".hg" and not os.path.isfile(os.path.join(top, d, "values.env"))]
         names = names + [d for d in dirs if os.path.islink(os.path.join(top, d))]  # a symlinked directory: refused
         dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d))]
+        real_top = os.path.realpath(top)
         for n in names:
-            rel = os.path.relpath(os.path.join(top, n), case_dir).replace(os.sep, "/")
-            if not _ignored(rel, base_files):
-                out.append(rel)
+            full = os.path.join(top, n)
+            try:
+                mode = os.lstat(full).st_mode
+            except OSError:
+                mode = stat.S_IFREG  # `check` will say unreadable
+            if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+                continue
+            rel = os.path.relpath(full, case_dir).replace(os.sep, "/")
+            if _ignored(rel, base_files) or (concept and _concept_ignored(rel)) \
+                    or os.path.join(real_top, n) in exclude:
+                continue
+            out.append(rel)
+            if len(out) > MAX_FILES:
+                return sorted(out, key=lambda r: r.encode("utf-8"))
     return sorted(out, key=lambda r: r.encode("utf-8"))
 
 
@@ -179,18 +207,30 @@ def with_folder(src: dict) -> dict:
     return src
 
 
+def _taken(src: dict) -> set:
+    """Real paths already in the agreement (concept, values, readme, include:, file:) — never listed a second time."""
+    return {os.path.realpath(v) for k, v in src.items()
+            if v and (k in KEYS or k.startswith((INCLUDE, FILE)))}
+
+
+def _concept_dir(src: dict) -> Optional[str]:
+    concept = (src or {}).get("concept") or ""
+    return os.path.dirname(concept) if os.path.basename(concept) == CONCEPT_NAME else None
+
+
+def _concept_entries(src: dict, errors: Optional[list] = None) -> List[str]:
+    return folder_files(_concept_dir(src), CONCEPT_BASE_FILES, CONCEPT_SKIP_DIRS, concept=True,
+                        exclude=_taken(src), errors=errors)
+
+
 def with_concept_folder(src: dict) -> dict:
     """`src` plus a key per file beside a concept named plan.md: "concept-file:<path>" = the absolute path. Only a
-    concept in its own folder (<dir>/plan.md) owns <dir>; `runs/` and a file that is an include are left out."""
-    concept = (src or {}).get("concept") or ""
-    if os.path.basename(concept) != CONCEPT_NAME:
-        return src
-    here = os.path.dirname(concept)
-    taken = {v for k, v in src.items() if k.startswith(INCLUDE)}
-    for rel in folder_files(here, CONCEPT_BASE_FILES, CONCEPT_SKIP_DIRS):
-        p = os.path.join(here, rel)
-        if p not in taken:
-            src[CONCEPT_FILE + rel] = p
+    concept in its own folder (<dir>/plan.md) owns <dir>; the case folders under it (`runs/`, any subfolder with a
+    `values.env`), `.work/` and a file that is already in the agreement are left out."""
+    here = _concept_dir(src)
+    if here:
+        for rel in _concept_entries(src):
+            src[CONCEPT_FILE + rel] = os.path.join(here, rel)
     return src
 
 
@@ -222,6 +262,13 @@ def folder_problems(src: dict, prefix: str = FILE) -> List[str]:
                 pass
         except OSError as e:
             out.append("%s %s is unreadable: %s" % (k, p, e.strerror or e))
+    errors = []
+    if prefix == FILE and src.get("case"):
+        folder_files(src["case"], errors=errors)
+    elif prefix == CONCEPT_FILE and _concept_dir(src):
+        _concept_entries(src, errors)
+    for e in errors:
+        out.append("%s: directory %s is unreadable: %s" % (what, e.filename, e.strerror or e))
     if n > MAX_FILES:
         out.append("%s has more than %d files (%d) — it is not a data store; outputs go to result.md or "
                    "elsewhere" % (what, MAX_FILES, n))
@@ -230,7 +277,7 @@ def folder_problems(src: dict, prefix: str = FILE) -> List[str]:
     return out
 
 
-def with_includes(src: Optional[dict]) -> Optional[dict]:
+def with_includes(src: Optional[dict], concept_folder: bool = True) -> Optional[dict]:
     """`src` plus a key per `# include:` line of the concept: "include:<path from the repo root>" = the absolute path.
     Re-read on every read, so a directive added later joins the agreement (and withdraws it). A file that is missing is
     still listed — `check` names it, `show` prints MISSING."""
@@ -245,7 +292,7 @@ def with_includes(src: Optional[dict]) -> Optional[dict]:
     for rel in INCLUDE_LINE.findall(text):
         p = resolve(concept, rel)
         src.setdefault(INCLUDE + repo_path(p), p)
-    return with_concept_folder(src)
+    return with_concept_folder(src) if concept_folder else src
 
 
 def splice(text: str, concept: str) -> Tuple[str, List[str]]:
@@ -280,7 +327,7 @@ def case_source(case_dir: str) -> Tuple[Optional[dict], str]:
         return None, "no case folder %s" % case_dir
     concept = concept_of(values) if os.path.isfile(values) else None
     src = {"case": d, "concept": concept or "", "values": values, "readme": os.path.join(d, "README.md")}
-    return with_folder(with_includes(src)), ""
+    return with_concept_folder(with_folder(with_includes(src, False))), ""
 
 
 def case_name(case_dir: str) -> str:
@@ -306,8 +353,11 @@ def files(src: dict) -> Dict[str, Optional[str]]:
     for k in keys(src):
         if k.startswith(BYTE_KEYS):
             try:
+                h = hashlib.sha256()
                 with open(src[k], "rb") as f:
-                    out[k] = hashlib.sha256(f.read()).hexdigest() + ("\tx" if os.access(src[k], os.X_OK) else "")
+                    for chunk in iter(lambda: f.read(CHUNK), b""):
+                        h.update(chunk)
+                out[k] = h.hexdigest() + ("\tx" if os.access(src[k], os.X_OK) else "")
             except OSError:
                 out[k] = None
             continue
