@@ -265,8 +265,10 @@ D20 agreed the case folder, but shared scripts live once beside the concept (`wo
 code nobody agreed to. Decided with the maintainer (04.12): for a concept named `plan.md` in its own folder, every regular
 file of that folder joins the digest of each of its cases as `concept-file:<path from the folder>` (after the `file:`
 entries, same hashing, executable bit and refusals as D20; the same 200 files / 5 MB limit), except `plan.md`, the D20
-ignore list, `runs/` and a file that is an `# include:` entry (listed once, as the include). An edit, an addition or a
-removal withdraws the agreement of every case of that concept. A concept that is not `plan.md` in its own folder gets
-nothing from its neighbours, and `check` warns (exit 0, a refusal would break every existing case): the layout "scripts
-beside it" must not be had unnoticed without the protection. No extra files: the digest is as before. Change:
-`openspec/changes/agree-concept-folder`.
+ignore list, the `runs/` directory, any subfolder holding a `values.env` (a case), `.work/`, `.hg/`, a file `.git`,
+non-regular files (FIFO, socket, device) and any path already in the agreement (values, readme, include, `file:`; compared by
+real path — listed once). `check` also refuses an unreadable directory; the walk stops after 201 entries and files are hashed
+in chunks (same digest). An edit, an addition or a removal withdraws the agreement of every case of that concept. A concept
+that is not `plan.md` in its own folder gets nothing from its neighbours, and `check` warns (exit 0, a refusal would break
+every existing case): the layout "scripts beside it" must not be had unnoticed without the protection. No extra files: the
+digest is as before. Change: `openspec/changes/agree-concept-folder`.

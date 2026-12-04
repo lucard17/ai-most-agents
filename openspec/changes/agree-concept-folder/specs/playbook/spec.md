@@ -5,9 +5,9 @@
 ### Requirement: The files beside a concept are agreed with its cases
 For a concept named `plan.md` in its own folder, the agreement of a case SHALL contain one `concept-file:<path from the
 concept's folder>` entry for every regular file of that folder, recursively, except `plan.md`, the fixed ignore list, the
-`runs/` subfolder and the files that are `include:` entries (listed once, as the include). An edit, an addition or a removal
+`runs/` subfolder, any subfolder holding a `values.env` (a case), `.work/`, `.hg/`, a file `.git`, FIFOs, sockets and devices, and every file already in the agreement as values, readme, include or `file:` entry (listed once). An edit, an addition or a removal
 of such a file SHALL withdraw the agreement of every case of that concept. `check` SHALL refuse a symlink, an unreadable
-file, more than 200 files or 5 MB; a case whose concept folder has no extra files SHALL digest as before.
+file or directory, more than 200 files or 5 MB; a case whose concept folder has no extra files SHALL digest as before.
 
 #### Scenario: a shared script is edited
 - **WHEN** two cases of `work-plans/move/plan.md` are agreed and `work-plans/move/scripts/move.sh` is edited

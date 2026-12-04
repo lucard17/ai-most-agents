@@ -36,6 +36,26 @@ No `concept-file:` entries (a concept without a folder of its own, or one whose 
 ignored files) → the digest is byte for byte as before. A case whose concept folder holds scripts becomes "not agreed" until
 agreed again — the intended effect.
 
+## Decisions added after the code review
+
+- A subfolder of the concept folder that holds a `values.env` is a case folder (agreed by its own digest): it is excluded
+  entirely, at any depth, so a case beside `runs/` no longer withdraws every agreement when it is edited.
+- The concept folder also skips the top-level `.work/` (session homes), `.hg/` and a plain file `.git` (a worktree or
+  submodule marker). The case folder (D20) keeps its own list.
+- Nothing is listed twice: a path already in the agreement as values, readme, include or `file:` is left out of the concept
+  folder. Paths are compared by `os.path.realpath` on both sides, so a concept reached through a symlinked directory
+  still dedups an include. A pair `--concept d/plan.md --values d/values.env`, or a case folder that is the concept folder
+  itself, lists each file once.
+- `runs` is excluded as a DIRECTORY only: a regular file or symlink named `runs` is an entry (a symlink is refused).
+- A FIFO, socket or device is neither a regular file nor a symlink: the walk skips it, so nothing hangs on it and it never
+  enters the agreement (symlinks stay refused by `check`).
+- An unreadable directory does not disappear silently: `check` refuses it, in the same words as an unreadable file.
+- The work is bounded: the walk stops after 200 + 1 entries (so `show`, `verify` and `watch` stay cheap on a huge folder and
+  `check` still says "more than 200 files"), and files are hashed in 1 MiB chunks, not read whole; the digest is
+  byte for byte the same. A total of more than 5 MB is still reported by `check`.
+- A concept `plan.md` at a repository root is allowed, but then its folder is the whole repository: the 200 files / 5 MB
+  limits apply and `check` refuses it when it is bigger.
+
 ## Resolved
 
 Answers of the requester, 04.12: (1) only `<dir>/plan.md`, with the warning for the others; (2) `runs/` inside `<dir>` is
