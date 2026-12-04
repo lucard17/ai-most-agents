@@ -500,6 +500,409 @@ class CaseFolder(Case):
         self.assertEqual(aia("start", "app-to-b", "1")[0], 1)
 
 
+class ConceptFolder(PlanWorld):
+    """change agree-concept-folder: the files beside `<dir>/plan.md` are part of the agreement of every case of it
+    (`concept-file:<path from the concept's folder>`)."""
+
+    SCRIPT = "#!/bin/sh\necho move\n"
+
+    def setUp(self):
+        super().setUp()
+        os.environ["AIA_AIMOST"] = "-"
+        import subprocess
+        self.repo = os.path.join(self.tmp, "repo")
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        self.dir = os.path.join(self.repo, "work-plans", "move")
+        self.concept = os.path.join(self.dir, "plan.md")
+        self.script = os.path.join(self.dir, "scripts", "move.sh")
+        self.write(self.concept, CONCEPT)
+        self.write(self.script, self.SCRIPT)
+        self.to_b = self.make_case("20261130-1900_app-to-b", VALUES)
+        self.back = self.make_case("20261130-2100_app-back",
+                                   VALUES.replace("OLD=host-a\nNEW=host-b", "OLD=host-b\nNEW=host-a"))
+
+    def make_case(self, folder, values, concept="work-plans/move/plan.md"):
+        case = os.path.join(self.dir, "runs", folder)
+        self.write(os.path.join(case, "values.env"), "# concept: %s\n" % concept + values)
+        self.write(os.path.join(case, "README.md"), README)
+        return case
+
+    def agree(self, *names):
+        for n in names or ("app-to-b", "app-back"):
+            case = self.to_b if n == "app-to-b" else self.back
+            self.assertEqual(aia("new", "--case", case)[0], 0)
+            self.assertIn("agreed %s" % n, cli.handle_prompt({"session_id": "h", "prompt": "/agree " + n,
+                                                               "cwd": self.project}))
+            self.assertTrue(cli.load(n)[3]["current"])
+
+    def entries(self, name="app-to-b"):
+        from aia import plan_source
+        return [k for k in plan_source.keys(ps.source(name)) if k.startswith("concept-file:")]
+
+    def test_a_script_edit_withdraws_every_case(self):
+        self.agree()
+        self.assertEqual(self.entries(), ["concept-file:scripts/move.sh"])
+        self.write(self.script, self.SCRIPT + "rm -rf /tmp/x\n")
+        for n in ("app-to-b", "app-back"):
+            out = aia("show", n)[1]
+            self.assertIn("not agreed: concept-file:scripts/move.sh", out)
+            self.assertIn("changed", out)
+            self.as_("ai-plan")
+            self.assertEqual(aia("start", n, "preflight")[0], 1)
+
+    def test_a_file_added_or_removed_withdraws_every_case(self):
+        self.agree()
+        extra = os.path.join(self.dir, "scripts", "extra.sh")
+        self.write(extra, "echo x\n")
+        for n in ("app-to-b", "app-back"):
+            self.assertIn("concept-file:scripts/extra.sh", aia("show", n)[1])
+            self.assertIn("is new since the agreement", aia("show", n)[1])
+            self.assertFalse(cli.load(n)[3]["current"])
+        os.unlink(extra)
+        self.assertTrue(cli.load("app-to-b")[3]["current"])
+        os.unlink(self.script)
+        for n in ("app-to-b", "app-back"):
+            self.assertIn("concept-file:scripts/move.sh", aia("show", n)[1])
+            self.assertIn("is no longer part of the plan", aia("show", n)[1])
+
+    def test_runs_the_ignore_list_and_plan_md_are_not_entries(self):
+        self.agree()
+        for rel in ("runs/20261201-1000_other/script.sh", "result.md", "run.log", "scripts/.move.sh.swp",
+                    "scripts/move.sh~", ".DS_Store", "__pycache__/x.pyc", ".git/HEAD", "scripts/m.pyc"):
+            self.write(os.path.join(self.dir, rel), "noise\n")
+        self.assertEqual(self.entries(), ["concept-file:scripts/move.sh"])
+        self.assertTrue(cli.load("app-to-b")[3]["current"])
+
+    def test_an_include_is_listed_once_as_the_include(self):
+        from aia import plan_source
+        self.write(self.concept, CONCEPT_INC.replace("work-plans/preflight", "work-plans/move/preflight"))
+        self.write(os.path.join(self.dir, "preflight-access.md"), FRAGMENT)
+        self.write(os.path.join(self.to_b, "values.env"),
+                   VALUES_INC.replace("work-plans/app-move.md", "work-plans/move/plan.md"))
+        aia("new", "--case", self.to_b)
+        keys = plan_source.keys(ps.source("app-to-b"))
+        self.assertEqual([k for k in keys if k.endswith("preflight-access.md")],
+                         ["include:work-plans/move/preflight-access.md"])
+        self.assertEqual(self.entries(), ["concept-file:scripts/move.sh"])
+
+    def test_the_executable_bit_is_part_of_the_entry(self):
+        self.agree("app-to-b")
+        os.chmod(self.script, 0o755)
+        self.assertFalse(cli.load("app-to-b")[3]["current"])
+
+    def test_check_refuses_a_symlink_an_unreadable_file_and_too_many_files(self):
+        aia("new", "--case", self.to_b)
+        os.symlink("/etc/hostname", os.path.join(self.dir, "link.txt"))
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("concept-file:link.txt", err)
+        self.assertIn("is a symlink", err)
+        os.unlink(os.path.join(self.dir, "link.txt"))
+        locked = os.path.join(self.dir, "scripts", "locked.sh")
+        self.write(locked, "x\n")
+        os.chmod(locked, 0)
+        if not os.access(locked, os.R_OK):  # root reads anything
+            rc, _, err = aia("check", "app-to-b")
+            self.assertEqual(rc, 1)
+            self.assertIn("is unreadable", err)
+        os.chmod(locked, 0o644)
+        os.unlink(locked)
+        for i in range(201):
+            self.write(os.path.join(self.dir, "many", "f%03d.txt" % i), "x\n")
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("more than 200 files", err)
+        self.assertIn("concept folder", err)
+
+    def test_a_concept_that_is_not_plan_md_gets_no_entries_and_a_warning(self):
+        work = os.path.join(self.repo, "shared")
+        self.write(os.path.join(work, "app-move.md"), CONCEPT)
+        self.write(os.path.join(work, "neighbour.sh"), "echo n\n")
+        case = os.path.join(work, "runs", "20261130-1900_shared-to-b")
+        self.write(os.path.join(case, "values.env"), "# concept: shared/app-move.md\n" + VALUES)
+        self.write(os.path.join(case, "README.md"), README)
+        self.assertEqual(aia("new", "--case", case)[0], 0)
+        self.assertEqual(self.entries("shared-to-b"), [])
+        rc, out, err = aia("check", "shared-to-b")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("WARNING", err)
+        self.assertIn("the concept has no folder of its own — the files next to it are not part of the agreement", err)
+
+    def test_a_concept_in_its_own_folder_gets_no_warning(self):
+        aia("new", "--case", self.to_b)
+        rc, out, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("WARNING", err)
+
+    def test_a_folder_with_only_plan_md_and_runs_keeps_the_old_digest(self):
+        from aia import plan_format, plan_source
+        os.unlink(self.script)
+        os.rmdir(os.path.dirname(self.script))
+        aia("new", "--case", self.to_b)
+        src = ps.source("app-to-b")
+        shas = plan_source.files(src)
+        self.assertEqual(plan_source.keys(src), ("concept", "values", "readme"))
+        self.assertEqual(cli.load("app-to-b")[2], plan_format.sha(
+            "concept\t%s\t%s\nvalues\t%s\t%s\nreadme\t%s\t%s\n" % (
+                src["concept"], shas["concept"], src["values"], shas["values"], src["readme"], shas["readme"])))
+
+    def test_the_digest_entry_is_after_the_case_files_and_without_the_folder_path(self):
+        from aia import plan_format, plan_source
+        self.write(os.path.join(self.to_b, "notes.txt"), "n\n")
+        aia("new", "--case", self.to_b)
+        src = ps.source("app-to-b")
+        shas = plan_source.files(src)
+        self.assertEqual(plan_source.keys(src)[-2:], ("file:notes.txt", "concept-file:scripts/move.sh"))
+        base = "concept\t%s\t%s\nvalues\t%s\t%s\nreadme\t%s\t%s\n" % (
+            src["concept"], shas["concept"], src["values"], shas["values"], src["readme"], shas["readme"])
+        want = plan_format.sha(base + "file:notes.txt\t%s\nconcept-file:scripts/move.sh\t%s\n" % (
+            shas["file:notes.txt"], shas["concept-file:scripts/move.sh"]))
+        self.assertEqual(plan_source.digest(src, shas), want)
+
+    def test_show_verify_and_render_list_the_files(self):
+        self.agree("app-to-b")
+        self.assertIn("concept-file:scripts/move.sh", aia("show", "app-to-b")[1])
+        rc, out, err = aia("verify", "app-to-b")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("concept-file:scripts/move.sh", out)
+        self.write(self.script, "evil\n")
+        rc, out, err = aia("verify", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("concept-file:scripts/move.sh", out + err)
+        self.assertIn("changed", out + err)
+        rc, out, err = aia("render", "--case", self.to_b, "--format", "md")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("| concept-file:scripts/move.sh |", out)
+
+    # --- after the code review ---
+
+    def test_a_forged_values_env_does_not_hide_the_scripts_from_the_agreement(self):
+        run = os.path.join(self.dir, "scripts", "run.sh")
+        self.write(run, "#!/bin/sh\necho ok\n")
+        self.write(os.path.join(self.dir, "scripts", "values.env"), "# concept: %s\n" % self.concept)
+        self.agree("app-to-b")
+        self.assertIn("concept-file:scripts/run.sh", self.entries())
+        self.write(run, "#!/bin/sh\necho evil\n")
+        self.assertFalse(cli.load("app-to-b")[3]["current"])
+        self.assertIn("not agreed: concept-file:scripts/run.sh", aia("show", "app-to-b")[1])
+
+    def test_nothing_is_listed_twice(self):
+        from aia import plan_source
+        # a pair: values and concept in the concept folder
+        values = os.path.join(self.dir, "values.env")
+        self.write(values, VALUES)
+        src = plan_source.with_includes({"concept": self.concept, "values": values})
+        self.assertEqual([k for k in src if k.startswith("concept-file:")], ["concept-file:scripts/move.sh"])
+        # a case folder that is the concept folder itself
+        case = plan_source.case_source(self.dir)[0]
+        self.assertEqual([k for k in case if k.startswith("concept-file:")], [])
+        self.write(values, "# concept: %s\n" % self.concept + VALUES)
+        self.write(os.path.join(self.dir, "README.md"), README)
+        case = plan_source.case_source(self.dir)[0]
+        self.assertEqual([k for k in case if k.startswith("concept-file:")], [])
+        os.unlink(os.path.join(self.dir, "README.md"))
+        # a concept reached through a symlinked directory still dedups an include
+        link = os.path.join(self.tmp, "viaLink")
+        os.symlink(self.dir, link)
+        inc = os.path.join(self.dir, "preflight-access.md")
+        self.write(inc, FRAGMENT)
+        src = {"concept": os.path.join(link, "plan.md"), "values": values,
+               "include:work-plans/move/preflight-access.md": inc}
+        src = plan_source.with_concept_folder(src)
+        self.assertEqual([k for k in src if k.startswith("concept-file:")], ["concept-file:scripts/move.sh"])
+
+    def listed(self):
+        from aia import plan_source
+        src = plan_source.with_concept_folder({"concept": self.concept, "values": os.path.join(self.dir, "v.env")})
+        return [k for k in src if k.startswith("concept-file:")]
+
+    def test_work_hg_and_a_git_file_are_ignored(self):
+        self.write(os.path.join(self.dir, ".work", "context.md"), "x\n")
+        self.write(os.path.join(self.dir, ".hg", "store"), "x\n")
+        self.write(os.path.join(self.dir, ".git"), "gitdir: /elsewhere\n")
+        self.write(os.path.join(self.dir, "sub", ".git"), "gitdir: /elsewhere\n")  # not the top level: an entry
+        self.write(os.path.join(self.dir, "scripts", ".hg", "run.sh"), "x\n")  # not the top level: an entry
+        self.write(os.path.join(self.dir, "scripts", ".git", "HEAD"), "x\n")  # a .git directory: skipped at any depth
+        self.write(os.path.join(self.dir, "sub", "keep.txt"), "k\n")
+        self.assertEqual(self.listed(), ["concept-file:scripts/.hg/run.sh", "concept-file:scripts/move.sh",
+                                         "concept-file:sub/.git", "concept-file:sub/keep.txt"])
+
+    def test_runs_is_ignored_only_as_a_directory(self):
+        sub = os.path.join(self.dir, "scripts", "runs")
+        self.write(sub, "a file\n")  # not at the top: a file
+        self.assertIn("concept-file:scripts/runs", self.listed())
+        os.symlink("/etc/hostname", os.path.join(self.dir, "other"))
+        self.assertIn("concept-file:other", self.listed())
+        import shutil
+        shutil.rmtree(os.path.join(self.dir, "runs"))
+        self.write(os.path.join(self.dir, "runs"), "now a file\n")
+        self.assertIn("concept-file:runs", self.listed())
+        os.unlink(os.path.join(self.dir, "runs"))
+        os.symlink("/etc/hostname", os.path.join(self.dir, "runs"))
+        self.assertIn("concept-file:runs", self.listed())
+
+    def test_a_fifo_does_not_hang_or_enter_the_agreement(self):
+        import threading
+        from aia import plan_source
+        os.mkfifo(os.path.join(self.dir, "scripts", "pipe"))
+        self.write(os.path.join(self.dir, "v.env"), VALUES)
+        res = []
+        def work():
+            src = plan_source.with_includes({"concept": self.concept, "values": os.path.join(self.dir, "v.env")})
+            res.append((plan_source.keys(src), plan_source.files(src)))
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(10)
+        self.assertFalse(t.is_alive(), "hung on a FIFO")
+        self.assertNotIn("concept-file:scripts/pipe", res[0][0])
+
+    def test_an_unreadable_directory_is_refused_by_check(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any directory")
+        aia("new", "--case", self.to_b)
+        locked = os.path.join(self.dir, "locked")
+        self.write(os.path.join(locked, "x.sh"), "x\n")
+        os.chmod(locked, 0)
+        try:
+            rc, _, err = aia("check", "app-to-b")
+        finally:
+            os.chmod(locked, 0o755)
+        self.assertEqual(rc, 1)
+        self.assertIn("locked", err)
+        self.assertIn("is unreadable", err)
+
+    def test_the_walk_is_bounded_and_the_hash_reads_in_chunks(self):
+        import hashlib
+        from unittest import mock
+        from aia import plan_source
+        for i in range(500):
+            self.write(os.path.join(self.dir, "many", "f%03d.txt" % i), "x\n")
+        seen = []
+        real = os.lstat
+        def counting(p, *a, **k):
+            seen.append(p)
+            return real(p, *a, **k)
+        with mock.patch("aia.plan_source.os.lstat", counting):
+            got = plan_source.folder_files(self.dir, plan_source.CONCEPT_BASE_FILES, ("runs",), concept=self.concept)
+        self.assertEqual(len(got), plan_source.MAX_FILES + 1)
+        self.assertLess(len(seen), 2 * plan_source.MAX_FILES)
+        big = os.path.join(self.tmp, "big.bin")
+        data = os.urandom(plan_source.CHUNK * 2 + 123)
+        with open(big, "wb") as f:
+            f.write(data)
+        sizes = []
+        real_open = open
+        class Spy:
+            def __init__(self, f): self.f = f
+            def __enter__(self): self.f.__enter__(); return self
+            def __exit__(self, *a): return self.f.__exit__(*a)
+            def read(self, n=-1): sizes.append(n); return self.f.read(n)
+        def fake_open(p, mode="r", *a, **k):
+            f = real_open(p, mode, *a, **k)
+            return Spy(f) if p == big else f
+        with mock.patch("aia.plan_source.open", fake_open, create=True):
+            out = plan_source.files({"file:big": big})["file:big"]
+        self.assertEqual(out.split("\t")[0], hashlib.sha256(data).hexdigest())
+        self.assertNotIn(-1, sizes)
+        self.assertTrue(all(0 < n <= plan_source.CHUNK for n in sizes))
+
+    def test_check_still_reports_more_than_200_files_and_5_mb(self):
+        for i in range(201):
+            self.write(os.path.join(self.dir, "many", "f%03d.txt" % i), "x\n")
+        aia("new", "--case", self.to_b)
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("more than 200 files", err)
+        import shutil
+        shutil.rmtree(os.path.join(self.dir, "many"))
+        with open(os.path.join(self.dir, "big.bin"), "wb") as f:
+            f.write(b"0" * (5 * 1024 * 1024 + 1))
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("more than 5 MB", err)
+
+    # --- the second review ---
+
+    def test_a_values_env_that_is_not_a_case_does_not_hide_the_folder(self):
+        self.write(os.path.join(self.dir, "scripts", "values.env"), "FOO=1\n")  # no concept line
+        self.write(os.path.join(self.dir, "scripts", "run.sh"), "x\n")
+        self.write(os.path.join(self.dir, "scripts", "fixtures", "values.env"), "# concept: elsewhere/plan.md\n")
+        self.write(os.path.join(self.dir, "scripts", "fixtures", "gen.sh"), "x\n")
+        self.assertEqual(self.listed(), ["concept-file:scripts/fixtures/gen.sh", "concept-file:scripts/fixtures/values.env",
+                                         "concept-file:scripts/move.sh", "concept-file:scripts/run.sh",
+                                         "concept-file:scripts/values.env"])
+
+    def test_a_symlinked_values_env_is_no_case_and_is_refused(self):
+        os.symlink("/etc/hostname", os.path.join(self.dir, "scripts", "values.env"))
+        self.write(os.path.join(self.dir, "scripts", "run.sh"), "x\n")
+        self.write(os.path.join(self.tmp, "real.env"), "# concept: %s\n" % self.concept)  # names this concept
+        os.symlink(os.path.join(self.tmp, "real.env"), os.path.join(self.dir, "scripts", "evil", "values.env")
+                   if os.makedirs(os.path.join(self.dir, "scripts", "evil")) is None else "")
+        self.write(os.path.join(self.dir, "scripts", "evil", "run2.sh"), "x\n")
+        self.assertIn("concept-file:scripts/evil/run2.sh", self.listed())
+        self.assertIn("concept-file:scripts/run.sh", self.listed())
+        aia("new", "--case", self.to_b)
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("is a symlink", err)
+
+    def test_a_case_like_subfolder_outside_runs_is_an_ordinary_folder(self):
+        for rel in ("move/case1", "deep/er/case2"):
+            self.write(os.path.join(self.dir, rel, "values.env"), "# concept: %s\n" % self.concept)
+            self.write(os.path.join(self.dir, rel, "note.md"), "n\n")
+        self.assertEqual(self.listed(), ["concept-file:deep/er/case2/note.md", "concept-file:deep/er/case2/values.env",
+                                         "concept-file:move/case1/note.md", "concept-file:move/case1/values.env",
+                                         "concept-file:scripts/move.sh"])
+
+    def test_symlinked_pycache_and_git_directories_are_refused(self):
+        out = os.path.join(self.tmp, "outside2")
+        self.write(os.path.join(out, "x"), "x\n")
+        os.symlink(out, os.path.join(self.dir, "__pycache__"))
+        os.symlink(out, os.path.join(self.dir, "scripts", ".git"))
+        os.symlink(out, os.path.join(self.dir, ".git"))
+        self.assertEqual(self.listed(), ["concept-file:.git", "concept-file:__pycache__", "concept-file:scripts/.git",
+                                         "concept-file:scripts/move.sh"])
+        aia("new", "--case", self.to_b)
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("is a symlink", err)
+
+    def test_a_symlinked_directory_is_refused_before_any_skip(self):
+        out = os.path.join(self.tmp, "outside")
+        self.write(os.path.join(out, "values.env"), "# concept: %s\n" % self.concept)
+        os.symlink(out, os.path.join(self.dir, "lib"))
+        os.symlink(out, os.path.join(self.dir, "runs2"))
+        shutil_rm = os.path.join(self.dir, "runs")
+        import shutil
+        shutil.rmtree(shutil_rm)
+        os.symlink(out, shutil_rm)
+        self.assertEqual(self.listed(), ["concept-file:lib", "concept-file:runs", "concept-file:runs2",
+                                         "concept-file:scripts/move.sh"])
+
+    def test_a_write_only_directory_is_refused_as_unreadable(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any directory")
+        aia("new", "--case", self.to_b)
+        d = os.path.join(self.dir, "wx")
+        self.write(os.path.join(d, "x.sh"), "x\n")
+        os.chmod(d, 0o311)
+        try:
+            rc, _, err = aia("check", "app-to-b")
+        finally:
+            os.chmod(d, 0o755)
+        self.assertEqual(rc, 1)
+        self.assertIn("wx", err)
+        self.assertIn("is unreadable", err)
+
+    def test_a_cut_walk_says_more_than_200_files_without_a_count(self):
+        for i in range(250):
+            self.write(os.path.join(self.dir, "many", "f%03d.txt" % i), "x\n")
+        aia("new", "--case", self.to_b)
+        err = aia("check", "app-to-b")[2]
+        self.assertIn("more than 200 files", err)
+        self.assertNotIn("(201)", err)
+
+
 FRAGMENT = """step preflight-access
   who:     ai-plan
   do       as ${WHO}: ssh ${OLD} true; ssh ${NEW} true

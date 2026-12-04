@@ -257,3 +257,18 @@ holds the step, and the fold ignores the marks of a non-holder and takes the fir
 live performers only — a dead session is never started for a notice. `who` stays the text as written and the list is read from
 it (`plan_format.performers`), so a step with one name has the same fingerprint and behaves exactly as before. Where marks are
 kept for several machines is a separate question (`playbook-mattermost`). Change: `openspec/changes/playbook-group-actor`.
+
+## D23. The agreement covers the files beside the concept — 2026-12-05
+
+D20 agreed the case folder, but shared scripts live once beside the concept (`work-plans/<plan>/scripts/`) and the cases
+(`runs/<case>/`) hold only values and a README: such a script could be edited after `/playbook agree` and the run went by
+code nobody agreed to. Decided with the maintainer (04.12): for a concept named `plan.md` in its own folder, every regular
+file of that folder joins the digest of each of its cases as `concept-file:<path from the folder>` (after the `file:`
+entries, same hashing, executable bit and refusals as D20; the same 200 files / 5 MB limit), except `plan.md`, the D20
+ignore list, the `runs/` directory, at the top level `.work/`, `.hg/` and a file `.git` (a `.git` directory at any depth),
+non-regular files (FIFO, socket, device) and any path already in the agreement (values, readme, include, `file:`; compared by
+real path — listed once). `check` also refuses an unreadable directory; the walk stops after 201 entries and files are hashed
+in chunks (same digest). An edit, an addition or a removal withdraws the agreement of every case of that concept. A concept
+that is not `plan.md` in its own folder gets nothing from its neighbours, and `check` warns (exit 0, a refusal would break
+every existing case): the layout "scripts beside it" must not be had unnoticed without the protection. No extra files: the
+digest is as before. Change: `openspec/changes/agree-concept-folder`.
