@@ -451,18 +451,6 @@
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "        if p not in taken:\n            src[CONCEPT_FILE + rel] = p",
-  "new": "        if True:\n            src[CONCEPT_FILE + rel] = p",
-  "why": "an include is listed twice (as include: and as concept-file:)"
- },
- {
-  "file": "src/aia/plan_source.py",
-  "old": "    if os.path.basename(concept) != CONCEPT_NAME:\n        return src\n    here",
-  "new": "    if False:\n        return src\n    here",
-  "why": "a concept not named plan.md gets entries from its neighbours"
- },
- {
-  "file": "src/aia/plan_source.py",
   "old": "    if concept and os.path.basename(concept) != CONCEPT_NAME:\n        return [\"WARNING",
   "new": "    if False:\n        return [\"WARNING",
   "why": "no warning for a concept without a folder of its own"
@@ -550,5 +538,83 @@
   "old": "            and _matched(cfg, s) != h.get(\"as\"):\n        raise ValueError(\"step %s is now %s's\"",
   "new": "            and False:\n        raise ValueError(\"step %s is now %s's\"",
   "why": "the previous holder still marks"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "                        exclude=_taken(src), errors=errors)",
+  "new": "                        exclude=frozenset(), errors=errors)",
+  "why": "a path already in the agreement is listed again as a concept file"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "os.path.join(real_top, n) in exclude",
+  "new": "os.path.join(top, n) in exclude",
+  "why": "dedup compares unresolved paths (a symlinked concept directory lists the include twice)"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "os.path.dirname(concept) if os.path.basename(concept) == CONCEPT_NAME else None",
+  "new": "os.path.dirname(concept) if concept else None",
+  "why": "a concept not named plan.md gets entries from its neighbours"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "d != \".hg\" and not os.path.isfile(os.path.join(top, d, \"values.env\"))",
+  "new": "d != \".hg\"",
+  "why": "a case subfolder of the concept folder is walked"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "d != \".hg\" and not",
+  "new": "not",
+  "why": "a .hg directory of the concept folder is walked"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "                dirs[:] = [d for d in dirs if d != \".work\"]",
+  "new": "                pass",
+  "why": "the top-level .work/ is walked"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    return rel.rsplit(\"/\", 1)[-1] == \".git\"",
+  "new": "    return False",
+  "why": "a plain file .git is an entry"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "            dirs[:] = [d for d in dirs if d not in skip_dirs]\n",
+  "new": "            dirs[:] = [d for d in dirs if d not in skip_dirs]\n            names = [n for n in names if n not in skip_dirs]\n",
+  "why": "a file named runs is skipped too"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):",
+  "new": "if False:",
+  "why": "a FIFO enters the walk"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "onerror=(errors.append if errors is not None else None)",
+  "new": "onerror=None",
+  "why": "an unreadable directory disappears silently"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    for e in errors:\n",
+  "new": "    for e in []:\n",
+  "why": "check does not refuse an unreadable directory"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "            if len(out) > MAX_FILES:\n                return",
+  "new": "            if False:\n                return",
+  "why": "the walk is not bounded"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "for chunk in iter(lambda: f.read(CHUNK), b\"\"):",
+  "new": "for chunk in [f.read()]:",
+  "why": "a file is read whole for the hash"
  }
 ]
