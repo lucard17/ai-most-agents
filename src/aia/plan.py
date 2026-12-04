@@ -818,7 +818,7 @@ def ask(cfg: dict, name: str) -> int:
         return _fail("the bridge did not answer: %s" % e)
     if p.returncode != 0:
         return _fail("not agreed (%s)" % ((p.stdout or p.stderr).strip() or "declined"))
-    if plan_format.sha(plan_store.read(name)[0] or "") != sha:
+    if plan_store.digest(name, plan_store.read(name)[0] or "") != sha:  # the agreement's own digest (a case: its files)
         return _fail("the plan changed while the person was asked — not agreed; ask again")
     ok, msg = approve(cfg, name, "chat", os.environ.get("CLAUDE_CODE_SESSION_ID", ""), _person(cfg))
     print("aia playbook: " + msg)
