@@ -40,13 +40,18 @@ when false firings are under 5 %.
 `ask_guard` first (a question in text blocks first), then the shape check — a single block per stop; a turn blocked by
 either is not blocked again by the other on the repeated stop.
 
-## Open questions (owners answer before the «да»)
+## Resolved
 
-1. **Thresholds** — 600 / 900 / 6 lines / one half as the starting numbers? (maintainer)
-2. **Default mode** — `remind` for sessions with a person, `off` for background sessions and roles, `remind` for a role
-   only by the maintainer's word? (maintainer)
-3. **Roles in interactive tabs** (a role session in a zellij tab has a person at the other end) — treat as interactive?
-   (maintainer; today `_no_person` looks at background / `-p` only)
-4. **Threshold of false firings** to move to `block` — 5 %? (maintainer)
-5. **Language** — the markup test is language-free; a long answer in Russian counts by characters, not bytes. Confirm
-   characters. (harness owner)
+Answers of the maintainer, 04.12 (buttons in the harness thread, all the recommended options):
+
+1. **Thresholds:** 600 characters / a paragraph of 900 characters or 6 lines / code or quote over one half passes. Confirmed.
+2. **Default mode:** `remind` for sessions with a person, `off` for background sessions and roles; `remind` for a role only
+   by the maintainer's word.
+3. **Roles in interactive tabs:** a role session in a terminal tab has a person at the other end — it is interactive
+   (`remind`). Only background sessions and `-p` count as "no person".
+4. **False firings:** the move to `block` waits for less than 5 % false firings over a week.
+5. **Language:** characters, not bytes (confirmed by the harness owner).
+
+## Open Questions
+
+None.
