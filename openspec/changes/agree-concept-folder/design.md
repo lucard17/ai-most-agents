@@ -38,10 +38,14 @@ agreed again — the intended effect.
 
 ## Decisions added after the code review
 
-- A subfolder of the concept folder that holds a `values.env` is a case folder (agreed by its own digest): it is excluded
-  entirely, at any depth, so a case beside `runs/` no longer withdraws every agreement when it is edited.
-- The concept folder also skips the top-level `.work/` (session homes), `.hg/` and a plain file `.git` (a worktree or
-  submodule marker). The case folder (D20) keeps its own list.
+- A subfolder of the concept folder is a case folder (excluded entirely, at any depth) only if its `values.env` is a regular
+  file (not a symlink) AND its `# concept: <path>` line resolves, by `os.path.realpath`, to THIS concept's `plan.md`. Any
+  other `values.env` (no concept line, another concept, a symlink) is an ordinary file: the folder is walked and the file is
+  a `concept-file:` entry, so a stray `values.env` cannot hide code from the agreement.
+- A symlink to a directory is an entry and is refused by `check` before any skip or exclusion (`runs`, a case folder, ...).
+- Top level of the concept folder only: `.work/` (session homes), a `.hg/` directory and a plain file `.git` (a worktree or
+  submodule marker) are skipped; `scripts/.git` (a file) and `scripts/.hg/run.sh` are entries. A `.git` directory is skipped
+  at any depth, as D20 does. The case folder (D20) keeps its own list.
 - Nothing is listed twice: a path already in the agreement as values, readme, include or `file:` is left out of the concept
   folder. Paths are compared by `os.path.realpath` on both sides, so a concept reached through a symlinked directory
   still dedups an include. A pair `--concept d/plan.md --values d/values.env`, or a case folder that is the concept folder
@@ -51,7 +55,7 @@ agreed again — the intended effect.
   enters the agreement (symlinks stay refused by `check`).
 - An unreadable directory does not disappear silently: `check` refuses it, in the same words as an unreadable file.
 - The work is bounded: the walk stops after 200 + 1 entries (so `show`, `verify` and `watch` stay cheap on a huge folder and
-  `check` still says "more than 200 files"), and files are hashed in 1 MiB chunks, not read whole; the digest is
+  `check` says "more than 200 files", without a count; `show` of such a cut walk still lists its at most 201 entries), and files are hashed in 1 MiB chunks, not read whole; the digest is
   byte for byte the same. A total of more than 5 MB is still reported by `check`.
 - A concept `plan.md` at a repository root is allowed, but then its folder is the whole repository: the 200 files / 5 MB
   limits apply and `check` refuses it when it is bigger.
