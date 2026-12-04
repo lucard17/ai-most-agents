@@ -328,6 +328,19 @@ class Case(PlanWorld):
         self.assertLess(out.index("Decided by alice on 30.11 14:24"), out.index("```plan"))
         self.assertIn("readme   %s  sha256 " % os.path.join(self.case, "README.md"), out)
 
+    def test_ask_works_for_a_case_folder(self):
+        # the digest of a case is the digest of its files, not the sha of the expanded text: ask must compare like with like
+        path = os.path.join(self.tmp, "aimost-yes")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\ncat > /dev/null\nexit 0\n")
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        aia("new", "--case", self.case)
+        self.as_("ai-plan")
+        rc, _, err = aia("ask", "app-to-b")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(cli.load("app-to-b")[3]["current"])
+
     def test_the_readme_is_agreed_too_and_result_is_not(self):
         aia("new", "--case", self.case)
         self.assertIn("agreed app-to-b", cli.handle_prompt({"session_id": "h", "prompt": "/agree app-to-b",

@@ -35,6 +35,28 @@ def _row_of(actor: str) -> Optional[dict]:
     return None
 
 
+def announce(cfg: dict, once, what: str, step, who: str, text: str) -> None:
+    """A ready step goes to its actor; with several performers — to each of the live ones once (a dead session is not
+    started for a notice); none live — to the first listed, who is started for it as for a one-name step."""
+    names = plan_format.performers(who)
+    if len(names) == 1:
+        once(what, step, lambda: to_actor(cfg, who, text))
+        return
+    for x in [n for n in names if _row_of(n)] or names[:1]:
+        once("%s:%s" % (what, x), step, lambda x=x: to_actor(cfg, x, text))
+
+
+def taken(cfg: dict, name: str, plan_: dict, s: dict, previous: str, now: str, why: str) -> None:
+    """After a take: the previous holder (only if its session is alive — never start a dead one) and the curator."""
+    msg = "playbook %s: step %s «%s» was taken over by %s (%s). Stop at once — it is not yours any more." % (
+        name, s["num"], s["what"], now, why)
+    if previous and _row_of(previous):
+        to_actor(cfg, previous, msg)
+    cur = plan_.get("curator")
+    if cur:
+        to_actor(cfg, cur, "[curator] " + msg)
+
+
 def to_actor(cfg: dict, actor: str, text: str) -> str:
     """How the text reached the actor: aimost | pane | resume | started | ""."""
     log = lambda m: _log("handover %s: %s" % (actor, m))
@@ -92,7 +114,7 @@ def ensure_thread(cfg: dict, name: str) -> str:
         return ""
     root = ids[-1]
     plan_store.append(name, {"ev": "thread", "root": root, "sha": sha})
-    for who in sorted({s["who"] for s in p["steps"]} - plan.people(cfg) | ({p["curator"]} if p.get("curator")
+    for who in sorted({x for s in p["steps"] for x in plan_format.performers(s["who"])} - plan.people(cfg) | ({p["curator"]} if p.get("curator")
                                                                            else set())):
         try:
             subprocess.run([bridge, "inbox", "follow", who, root], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
@@ -150,7 +172,7 @@ def notify(cfg: dict, name: str) -> list:
             else:
                 msg = ("playbook %s, condition %s is yours: %s. Check it and answer once — aia playbook decide %s %s yes|no "
                        "--proof \"<what the answer rests on>\"." % (name, n, s["done"], name, n))
-                once("actor", n, lambda: to_actor(cfg, s["who"], msg))
+                announce(cfg, once, "actor", n, s["who"], msg)
             continue
         if s["who"] in people:
             msg = ("playbook %s, step %s «%s» is yours: %s. When it is so — type /playbook agree %s %s"
@@ -162,13 +184,13 @@ def notify(cfg: dict, name: str) -> list:
                                                                                  s["done"]))
             if s.get("confirm") == "yes":
                 msg += " This step is marked Confirm: `aia playbook start` asks the person for the go first."
-            once("actor", n, lambda: to_actor(cfg, s["who"], msg))
+            announce(cfg, once, "actor", n, s["who"], msg)
             go = [r for r in recs if r.get("ev") == "go" and r.get("step") == n and r.get("sha") == sha]
             if s.get("confirm") == "yes" and go and plan.go_given(name, n, sha):
                 key = "%s:%s" % (n, go[-1].get("ts") or go[-1].get("t"))
                 gmsg = ("playbook %s, step %s «%s»: the person gave the go — aia playbook start %s %s now, and do it without "
                         "asking." % (name, n, s["what"], name, n))
-                once("go", key, lambda: to_actor(cfg, s["who"], gmsg))
+                announce(cfg, once, "go", key, s["who"], gmsg)
     for s in p["steps"]:
         n = s["num"]
         if s.get("kind") == "recovery" and st["marks"][n] == "done":  # rolled back by a recovery step

@@ -55,6 +55,22 @@ def source(name: str) -> Optional[dict]:
     return plan_source.read_source(path(name))
 
 
+import contextlib
+
+
+@contextlib.contextmanager
+def locked(name: str):
+    """One writer at a time for a playbook: read, check and append are one step (two performers start at once)."""
+    import fcntl
+    os.makedirs(path(name), mode=0o700, exist_ok=True)
+    with open(os.path.join(path(name), ".lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def digest(name: str, text: str) -> str:
     """What the agreement is of: sha256 of plan.md, or for a concept + values pair the digest of both files."""
     from . import plan_source
@@ -132,6 +148,7 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
     rounds = {n: 0 for n in steps}
     why = {n: "" for n in steps}
     started = {n: 0.0 for n in steps}
+    holder = {}  # step with several performers → {"by", "as"} of the session that started or took it
     agreed = None
     for r in recs:
         if r.get("ev") == "approve":
@@ -144,9 +161,23 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
                 continue
             if r.get("sha") != agreed.get("sha") and r.get("sfp") != fps.get(n):
                 continue  # edited and re-agreed: only a step of the same text keeps its marks
+            listed = len(plan_format.performers(steps[n]["who"])) > 1
+            if listed and ev in ("done", "fail", "stop", "rolled-back") and n in holder and marks[n] in ("run", "rollback") \
+                    and r.get("as") != holder[n].get("as"):
+                continue  # a step with several performers: only its holder marks it
+            if ev == "start" and marks[n] == "run":
+                continue  # the first start holds the step
+            if ev == "take":
+                if listed and marks[n] in ("run", "rollback"):
+                    holder[n] = {"by": r.get("by"), "as": r.get("as")}
+                    started[n] = float(r.get("ts") or 0)
+                continue
+            if ev == "decide" and n in decided:
+                continue  # the first decision of a condition stands
             if ev == "start":
                 marks[n] = "run"
                 started[n] = float(r.get("ts") or 0)
+                holder[n] = {"by": r.get("by"), "as": r.get("as")}
             elif ev == "done":
                 marks[n], why[n] = "done", r.get("proof") or ""
             elif ev == "stop":
@@ -194,4 +225,4 @@ def fold(plan: dict, recs: List[dict], current_sha: str) -> dict:
     else:
         status = "agreed"
     return {"agreed": agreed, "current": current, "marks": marks, "rounds": rounds, "why": why, "started": started,
-            "status": status, "decided": decided}
+            "status": status, "decided": decided, "holder": holder}

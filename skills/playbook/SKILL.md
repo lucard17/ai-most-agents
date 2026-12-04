@@ -69,6 +69,10 @@ A concept with another name owns no folder — `check` warns, and the neighbours
 A step that runs a script starts with `aia playbook verify <case>` (read-only, exit 0 only while the files match).
 `aia playbook show <name>` prints the expanded playbook before the agreement — show it to the person in full.
 
+A step may name several performers (`Who: a, b` — any of them may do it): the first to `start` holds it, only the holder
+marks it; if the holder is gone another listed performer runs `aia playbook take <playbook> <n> --why "<…>"` (check what
+was already done before repeating anything; a Confirm step asks the person's go again).
+
 A condition: its actor checks it and answers once — `aia playbook decide <playbook> <if> yes|no --proof "<…>"`; a
 person's condition — the person types `/playbook agree <playbook> <if> yes|no`, or the waiting session runs
 `aia playbook ask <playbook> <if>` and the person presses ✅/❌ (no press decides `no`; no answer marks nothing). The

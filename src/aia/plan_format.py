@@ -159,6 +159,11 @@ def checkable(done: str, words: Iterable[str]) -> bool:
     return bool(CHECKABLE.search(done)) or any(w.lower() in low for w in words)
 
 
+def performers(who: str) -> List[str]:
+    """The names of a step's `who`: one name — as it is; `a, b` — the listed performers (any of them may do the step)."""
+    return [x.strip() for x in (who or "").split(",")] if "," in (who or "") else [who or ""]
+
+
 def check(plan: dict, known: Iterable[str], people: Iterable[str], words: Iterable[str]) -> List[str]:
     """Problems that keep the plan from being agreed (plan spec: "A plan is checked before it can be agreed")."""
     known, people, words = set(known), set(people), list(words)
@@ -170,8 +175,19 @@ def check(plan: dict, known: Iterable[str], people: Iterable[str], words: Iterab
         n = s["num"]
         if not s["who"]:
             out.append("step %s: no actor (Who)" % n)
-        elif s["who"] not in known and s["who"] not in people:
-            out.append("step %s: unknown actor %r — not a session, role or person of plan.people" % (n, s["who"]))
+        else:
+            names = performers(s["who"])
+            if len(names) > 1:
+                if any(not x for x in names):
+                    out.append("step %s: Who %r has an empty element" % (n, s["who"]))
+                if len(set(names)) != len(names):
+                    out.append("step %s: Who %r names a performer twice" % (n, s["who"]))
+                if any(x in people for x in names):
+                    out.append("step %s: Who %r — a person cannot be one of several performers (a person's step is the "
+                               "person's own)" % (n, s["who"]))
+            for x in names:
+                if x and x not in known and x not in people:
+                    out.append("step %s: unknown actor %r — not a session, role or person of plan.people" % (n, x))
         for a in s["after"]:
             if a not in nums:
                 out.append("step %s: After %s — no such step" % (n, a))
@@ -190,7 +206,7 @@ def check(plan: dict, known: Iterable[str], people: Iterable[str], words: Iterab
             out.append("step %s: Within %r — use 30m, 2h or 1d" % (n, s["within"]))
         if s.get("confirm") not in ("", "yes", "no"):
             out.append("step %s: Confirm %r — use yes or leave it empty" % (n, s["confirm"]))
-    actors = {s["who"] for s in plan["steps"]} | ({plan["curator"]} if plan.get("curator") else set())
+    actors = {x for s in plan["steps"] for x in performers(s["who"])} | ({plan["curator"]} if plan.get("curator") else set())
     for k, v in (plan.get("modes") or {}).items():
         if v not in MODES:
             out.append("Actors: %s=%s — the mode is cli, chat or auto" % (k, v))

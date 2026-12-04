@@ -45,10 +45,11 @@ def parse(prompt: str, root: str = "") -> Optional[List[str]]:
         return None
     if not m.group(1) and root and bare_name_taken(root):
         return None
+    first = (m.group(2) or "").split("\n", 1)[0]  # the arguments are the first line; the rest is the person's comment
     try:
-        return shlex.split(m.group(2) or "")
+        return shlex.split(first)
     except ValueError:
-        return (m.group(2) or "").split()
+        return first.split()
 
 
 def _call(argv: List[str], timeout: float = 20) -> tuple:
@@ -127,6 +128,12 @@ def handle(data: dict) -> Optional[str]:
     if not args:
         return say(_show(cfg, sid, name))
     what, rest = args[0], args[1:]
+    ignored = ""
+    if what in ("mode", "compact", "reply-shape") and len(rest) > 1:
+        rest, ignored = rest[:1], " (ignored: %s)" % " ".join(rest[1:])
+    if ignored:
+        say0 = say
+        say = lambda text: say0(text + ignored)
     if what == "mode":
         if not name:
             return say(need_name)
