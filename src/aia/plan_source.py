@@ -9,6 +9,7 @@ either file withdraws it, and an edit of a concept withdraws it from every case 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -116,10 +117,79 @@ INCLUDE_LINE = re.compile(r"^#\s*include:\s*(\S+)\s*$", re.M)
 INCLUDE = "include:"  # a digest key of an included file: "include:<path from the repo root>"
 
 
+FILE = "file:"  # a digest key of a file of the case folder: "file:<POSIX path in the folder>"
+IGNORED_DIRS = ("__pycache__", ".git")
+IGNORED_SUFFIXES = (".pyc", ".pyo", ".log", ".swp", "~")
+IGNORED_NAMES = (".DS_Store",)
+BASE_FILES = ("values.env", "README.md", "result.md")  # their own keys, or written after the work (top level only)
+MAX_FILES, MAX_BYTES = 200, 5 * 1024 * 1024
+
+
 def keys(src: dict) -> Tuple[str, ...]:
     """What the agreement is of, in digest order: concept, values, the case README, then the included files in the
-    order their directives appear."""
-    return tuple(k for k in KEYS if src.get(k)) + tuple(k for k in src if k.startswith(INCLUDE) and src[k])
+    order their directives appear, then the other files of the case folder (sorted bytewise by path)."""
+    return (tuple(k for k in KEYS if src.get(k)) + tuple(k for k in src if k.startswith(INCLUDE) and src[k])
+            + tuple(sorted((k for k in src if k.startswith(FILE) and src[k]), key=lambda k: k.encode("utf-8"))))
+
+
+def _ignored(rel: str) -> bool:
+    parts = rel.split("/")
+    return (any(d in IGNORED_DIRS for d in parts[:-1]) or parts[-1] in IGNORED_NAMES
+            or parts[-1].endswith(IGNORED_SUFFIXES) or (len(parts) == 1 and parts[0] in BASE_FILES))
+
+
+def folder_files(case_dir: str) -> List[str]:
+    """Paths (POSIX, relative to the folder) of every file or symlink under the case folder that is not on the fixed
+    ignore list — the part of the agreement that is not named anywhere."""
+    out = []
+    for top, dirs, names in os.walk(case_dir):
+        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+        names = names + [d for d in dirs if os.path.islink(os.path.join(top, d))]  # a symlinked directory: refused
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d))]
+        for n in names:
+            rel = os.path.relpath(os.path.join(top, n), case_dir).replace(os.sep, "/")
+            if not _ignored(rel):
+                out.append(rel)
+    return sorted(out, key=lambda r: r.encode("utf-8"))
+
+
+def with_folder(src: dict) -> dict:
+    """`src` of a case plus a key per file of the folder: "file:<path>" = the absolute path. A file that is also an
+    include is listed once, as the include."""
+    case = src.get("case")
+    if not case:
+        return src
+    taken = {v for k, v in src.items() if k.startswith(INCLUDE)}
+    for rel in folder_files(case):
+        p = os.path.join(case, rel)
+        if p not in taken:
+            src[FILE + rel] = p
+    return src
+
+
+def folder_problems(src: dict) -> List[str]:
+    """What keeps a case folder from being agreed: a symlink, an unreadable file, more than 200 files or 5 MB."""
+    out, total, n = [], 0, 0
+    for k in keys(src):
+        if not k.startswith(FILE):
+            continue
+        n += 1
+        p = src[k]
+        if os.path.islink(p):
+            out.append("%s %s is a symlink — it can point outside the folder or change on its own; copy the file" % (k, p))
+            continue
+        try:
+            total += os.stat(p).st_size
+            with open(p, "rb"):
+                pass
+        except OSError as e:
+            out.append("%s %s is unreadable: %s" % (k, p, e.strerror or e))
+    if n > MAX_FILES:
+        out.append("the case folder has more than %d files (%d) — it is not a data store; outputs go to result.md or "
+                   "elsewhere" % (MAX_FILES, n))
+    if total > MAX_BYTES:
+        out.append("the case folder's files are more than %d MB in total" % (MAX_BYTES // (1024 * 1024)))
+    return out
 
 
 def with_includes(src: Optional[dict]) -> Optional[dict]:
@@ -172,7 +242,7 @@ def case_source(case_dir: str) -> Tuple[Optional[dict], str]:
         return None, "no case folder %s" % case_dir
     concept = concept_of(values) if os.path.isfile(values) else None
     src = {"case": d, "concept": concept or "", "values": values, "readme": os.path.join(d, "README.md")}
-    return with_includes(src), ""
+    return with_folder(with_includes(src)), ""
 
 
 def case_name(case_dir: str) -> str:
@@ -192,9 +262,17 @@ def repo_path(p: str) -> str:
 
 
 def files(src: dict) -> Dict[str, Optional[str]]:
-    """{"concept"|"values"|"readme": sha256 | None} of the files now (None — missing)."""
+    """{key: sha256 | None} of the files now (None — missing or unreadable). A file of the case folder is hashed as
+    bytes, and an executable one carries a `\tx` suffix after the hash."""
     out = {}
     for k in keys(src):
+        if k.startswith(FILE):
+            try:
+                with open(src[k], "rb") as f:
+                    out[k] = hashlib.sha256(f.read()).hexdigest() + ("\tx" if os.access(src[k], os.X_OK) else "")
+            except OSError:
+                out[k] = None
+            continue
         try:
             with open(src[k], encoding="utf-8", newline="") as f:
                 out[k] = plan_format.sha(f.read())
@@ -206,7 +284,9 @@ def files(src: dict) -> Dict[str, Optional[str]]:
 def digest(src: dict, shas: Dict[str, Optional[str]]) -> str:
     """sha256 of "<key>\t<path>\t<sha256>\n" for concept, values (and the case README) in this order; a pair without a
     README digests exactly as before."""
-    return plan_format.sha("".join("%s\t%s\t%s\n" % (k, src[k], shas.get(k) or "-") for k in keys(src)))
+    return plan_format.sha("".join(
+        ("%s\t%s\n" % (k, shas.get(k) or "-")) if k.startswith(FILE)  # the folder's own path stays out of the entry
+        else "%s\t%s\t%s\n" % (k, src[k], shas.get(k) or "-") for k in keys(src)))
 
 
 BUILTIN = ("PLAN",)  # ${PLAN} — the name of the case (a person's step says "/playbook agree ${PLAN} <step>")
@@ -219,6 +299,8 @@ def build(src: dict, name: str = "") -> Tuple[Optional[str], List[str], List[str
         return None, ["case %s: no concept — values.env needs a '# concept: <path>' line (or values.env is missing)"
                       % src["case"]], []
     for k in keys(src):
+        if k.startswith(FILE):  # bytes, not text: `check` reads the problems from folder_problems
+            continue
         try:
             with open(src[k], encoding="utf-8", newline="") as f:
                 texts[k] = f.read()
@@ -229,7 +311,7 @@ def build(src: dict, name: str = "") -> Tuple[Optional[str], List[str], List[str
     verr += ["values: %s is built in (the name of the case) — do not set it" % k for k in BUILTIN if k in values]
     builtin = {"PLAN": name} if name else {}
     text, problems = expand(texts["concept"], dict(values, **builtin), builtin=set(builtin))
-    return text, [], verr + iproblems + problems
+    return text, [], verr + iproblems + folder_problems(src) + problems
 
 
 def changed(src: dict, agreed: dict) -> List[str]:
@@ -240,7 +322,7 @@ def changed(src: dict, agreed: dict) -> List[str]:
     for k in keys(src):
         if k not in was:
             out.append("%s %s is new since the agreement" % (k, src[k]))
-        elif was[k].get("path") != src[k]:
+        elif was[k].get("path") != src[k] and not k.startswith(FILE):
             out.append("%s moved: %s → %s" % (k, was[k].get("path"), src[k]))
         elif was[k].get("sha") != now[k]:
             out.append("%s %s changed" % (k, src[k]) if now[k] else "%s %s is missing" % (k, src[k]))

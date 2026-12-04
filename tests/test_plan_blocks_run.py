@@ -365,6 +365,128 @@ class Case(PlanWorld):
         self.assertEqual(plan_source.digest(src, shas), plan_format.sha("concept\t/c\ta\nvalues\t/v\tb\n"))
 
 
+class CaseFolder(Case):
+    """change agree-case-folder: every file under the case folder is part of the agreement (`file:<path>`)."""
+
+    SCRIPT = "#!/bin/sh\necho move\n"
+
+    def setUp(self):
+        super().setUp()
+        self.script = os.path.join(self.case, "scripts", "move.sh")
+        self.write(self.script, self.SCRIPT)
+
+    def agree(self):
+        aia("new", "--case", self.case)
+        self.assertIn("agreed app-to-b", cli.handle_prompt({"session_id": "h", "prompt": "/agree app-to-b",
+                                                             "cwd": self.project}))
+
+    def test_a_folder_file_is_a_key_and_an_edit_withdraws_the_agreement(self):
+        from aia import plan_source
+        self.agree()
+        self.assertIn("file:scripts/move.sh", plan_source.keys(ps.source("app-to-b")))
+        self.assertTrue(cli.load("app-to-b")[3]["current"])
+        self.write(self.script, self.SCRIPT + "echo more\n")
+        out = aia("show", "app-to-b")[1]
+        self.assertIn("not agreed: file:scripts/move.sh", out)
+        self.assertIn("changed", out)
+
+    def test_a_file_added_or_removed_after_the_agreement(self):
+        self.agree()
+        self.write(os.path.join(self.case, "scripts", "extra.sh"), "echo x\n")
+        self.assertIn("file:scripts/extra.sh", aia("show", "app-to-b")[1])
+        self.assertIn("is new since the agreement", aia("show", "app-to-b")[1])
+        os.unlink(os.path.join(self.case, "scripts", "extra.sh"))
+        self.assertTrue(cli.load("app-to-b")[3]["current"])
+        os.unlink(self.script)
+        self.assertIn("is no longer part of the plan", aia("show", "app-to-b")[1])
+
+    def test_the_ignore_list_and_result_stay_out(self):
+        from aia import plan_source
+        self.agree()
+        for rel in ("result.md", "run.log", "scripts/.move.sh.swp", "scripts/move.sh~", ".DS_Store",
+                    "__pycache__/x.pyc", ".git/HEAD", "scripts/m.pyc"):
+            self.write(os.path.join(self.case, rel), "noise\n")
+        self.assertEqual([k for k in plan_source.keys(ps.source("app-to-b")) if k.startswith("file:")],
+                         ["file:scripts/move.sh"])
+        self.assertTrue(cli.load("app-to-b")[3]["current"])
+
+    def test_the_executable_bit_is_part_of_the_entry(self):
+        self.agree()
+        os.chmod(self.script, 0o755)
+        self.assertFalse(cli.load("app-to-b")[3]["current"])
+
+    def test_bytes_are_hashed_as_they_are(self):
+        self.write(self.script, "echo a\r\n")
+        self.agree()
+        with open(self.script, "wb") as f:
+            f.write(b"echo a\n")
+        self.assertFalse(cli.load("app-to-b")[3]["current"])
+        with open(self.script, "wb") as f:
+            f.write(b"\xff\xfe\x00bin")
+        self.assertEqual(aia("show", "app-to-b")[0], 0)  # a binary file is hashed, not a decode error
+
+    def test_the_folder_path_stays_out_of_the_entries(self):
+        from aia import plan_format, plan_source
+        aia("new", "--case", self.case)
+        src = ps.source("app-to-b")
+        shas = plan_source.files(src)
+        base = "concept\t%s\t%s\nvalues\t%s\t%s\nreadme\t%s\t%s\n" % (
+            src["concept"], shas["concept"], src["values"], shas["values"], src["readme"], shas["readme"])
+        want = plan_format.sha(base + "file:scripts/move.sh\t%s\n" % shas["file:scripts/move.sh"])
+        self.assertEqual(plan_source.digest(src, shas), want)
+
+    def test_a_folder_without_extra_files_keeps_the_old_digest(self):
+        from aia import plan_format, plan_source
+        os.unlink(self.script)
+        os.rmdir(os.path.dirname(self.script))
+        aia("new", "--case", self.case)
+        src = ps.source("app-to-b")
+        shas = plan_source.files(src)
+        self.assertEqual(plan_source.keys(src), ("concept", "values", "readme"))
+        self.assertEqual(cli.load("app-to-b")[2], plan_format.sha(
+            "concept\t%s\t%s\nvalues\t%s\t%s\nreadme\t%s\t%s\n" % (
+                src["concept"], shas["concept"], src["values"], shas["values"], src["readme"], shas["readme"])))
+
+    def test_check_refuses_a_symlink_and_too_many_files(self):
+        aia("new", "--case", self.case)
+        os.symlink("/etc/hostname", os.path.join(self.case, "link.txt"))
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("link.txt is a symlink", err)
+        os.unlink(os.path.join(self.case, "link.txt"))
+        for i in range(201):
+            self.write(os.path.join(self.case, "many", "f%03d.txt" % i), "x\n")
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("more than 200 files", err)
+
+    def test_show_lists_the_agreed_files_and_render_too(self):
+        aia("new", "--case", self.case)
+        out = aia("show", "app-to-b")[1]
+        self.assertIn("file:scripts/move.sh", out)
+        self.assertIn("sha256 ", out)
+        rc, out, err = aia("render", "--case", self.case, "--format", "md")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("| file:scripts/move.sh |", out)
+
+    def test_verify_is_read_only_and_exits_by_the_match(self):
+        self.agree()
+        rc, out, err = aia("verify", "app-to-b")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("file:scripts/move.sh", out)
+        self.write(self.script, self.SCRIPT + "rm -rf /tmp/x\n")
+        rc, out, err = aia("verify", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("file:scripts/move.sh", out + err)
+        self.assertIn("changed", out + err)
+
+    def test_start_refuses_after_a_script_edit(self):
+        self.agree()
+        self.write(self.script, "evil\n")
+        self.as_("ai-plan")
+        self.assertEqual(aia("start", "app-to-b", "1")[0], 1)
+
+
 FRAGMENT = """step preflight-access
   who:     ai-plan
   do       as ${WHO}: ssh ${OLD} true; ssh ${NEW} true
