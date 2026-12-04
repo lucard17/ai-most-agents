@@ -403,8 +403,8 @@
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "            + tuple(sorted((k for k in src if k.startswith(FILE) and src[k]), key=lambda k: k.encode(\"utf-8\"))))",
-  "new": "            )",
+  "old": "            + group(FILE) + group(CONCEPT_FILE))",
+  "new": "            + group(CONCEPT_FILE))",
   "why": "files of the case folder are not part of the agreement"
  },
  {
@@ -436,5 +436,53 @@
   "old": "        return 0\n    print(\"verify %s: does NOT match",
   "new": "        return 0\n    return 0\n    print(\"verify %s: does NOT match",
   "why": "verify always exits 0"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "            + group(FILE) + group(CONCEPT_FILE))",
+  "new": "            + group(FILE))",
+  "why": "files beside the concept are not part of the agreement"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "CONCEPT_SKIP_DIRS = (\"runs\",)",
+  "new": "CONCEPT_SKIP_DIRS = ()",
+  "why": "runs/ of the concept folder is not excluded"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "        if p not in taken:\n            src[CONCEPT_FILE + rel] = p",
+  "new": "        if True:\n            src[CONCEPT_FILE + rel] = p",
+  "why": "an include is listed twice (as include: and as concept-file:)"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    if os.path.basename(concept) != CONCEPT_NAME:\n        return src\n    here",
+  "new": "    if False:\n        return src\n    here",
+  "why": "a concept not named plan.md gets entries from its neighbours"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    if concept and os.path.basename(concept) != CONCEPT_NAME:\n        return [\"WARNING",
+  "new": "    if False:\n        return [\"WARNING",
+  "why": "no warning for a concept without a folder of its own"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "        if os.path.islink(p):\n            out.append(",
+  "new": "        if prefix == FILE and os.path.islink(p):\n            out.append(",
+  "why": "a symlink in the concept folder is accepted"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "folder_problems(src) + folder_problems(src, CONCEPT_FILE) + problems",
+  "new": "folder_problems(src) + problems",
+  "why": "check does not refuse a concept folder (limits, unreadable)"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "BYTE_KEYS = (FILE, CONCEPT_FILE)",
+  "new": "BYTE_KEYS = (FILE,)",
+  "why": "concept files are hashed as text, not bytes"
  }
 ]

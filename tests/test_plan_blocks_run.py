@@ -562,7 +562,7 @@ class ConceptFolder(PlanWorld):
 
     def test_an_include_is_listed_once_as_the_include(self):
         from aia import plan_source
-        self.write(self.concept, CONCEPT_INC)
+        self.write(self.concept, CONCEPT_INC.replace("work-plans/preflight", "work-plans/move/preflight"))
         self.write(os.path.join(self.dir, "preflight-access.md"), FRAGMENT)
         self.write(os.path.join(self.to_b, "values.env"),
                    VALUES_INC.replace("work-plans/app-move.md", "work-plans/move/plan.md"))
