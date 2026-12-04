@@ -148,42 +148,27 @@ def _ignored(rel: str, base_files=BASE_FILES) -> bool:
             or parts[-1].endswith(IGNORED_SUFFIXES) or (len(parts) == 1 and parts[0] in base_files))
 
 
-def _is_case(path: str, concept: str) -> bool:
-    """A subfolder is a case folder of THIS concept: its `values.env` is a regular file (not a symlink) whose
-    `# concept:` line resolves to the concept. Any other `values.env` is an ordinary file."""
-    values = os.path.join(path, "values.env")
-    try:
-        if not stat.S_ISREG(os.lstat(values).st_mode):
-            return False
-    except OSError:
-        return False
-    named = concept_of(values)
-    return bool(named) and os.path.realpath(named) == os.path.realpath(concept)
-
-
 def folder_files(case_dir: str, base_files=BASE_FILES, skip_dirs=(), concept: str = "", exclude=frozenset(),
                  errors: Optional[list] = None) -> List[str]:
     """Paths (POSIX, relative to the folder) of every regular file or symlink under the folder that is not on the fixed
     ignore list — the part of the agreement that is not named anywhere. `base_files` are the top-level files that
     have their own keys; `skip_dirs` are top-level subfolders left out (directories only). `concept` — the path of the
-    concept whose folder this is: a subfolder whose regular `values.env` names that concept is a case (agreed by its own
-    digest) and stays out; at the top level `.work/`, `.hg/` and a plain file `.git` stay out (a `.git` directory
-    is skipped at any depth). `exclude` — real paths already in the agreement. A symlinked directory is always an
+    concept whose folder this is. A case folder is NOT recognised by its content (a forged `values.env` would
+    hide scripts): cases live in `skip_dirs` (`runs/`). At the top level `.work/`, `.hg/` and a plain file `.git`
+    stay out (a `.git` directory is skipped at any depth). `exclude` — real paths already in the agreement. A symlinked directory is always an
     entry (refused by `check`), before any skip. A FIFO, socket or device is skipped (it would hang the hash).
     A directory that cannot be read is appended to `errors`. The walk stops after MAX_FILES + 1 entries."""
     out = []
     for top, dirs, names in os.walk(case_dir, onerror=(errors.append if errors is not None else None)):
         dirs.sort()
         names.sort()
+        names = names + [d for d in dirs if os.path.islink(os.path.join(top, d))]  # a symlinked directory: refused,
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d))]  # before any skip or ignore
         dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
-        names = names + [d for d in dirs if os.path.islink(os.path.join(top, d))]  # a symlinked directory: refused
-        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d))]
         if top == case_dir:
             dirs[:] = [d for d in dirs if d not in skip_dirs]
             if concept:
                 dirs[:] = [d for d in dirs if d not in (".work", ".hg")]
-        if concept:
-            dirs[:] = [d for d in dirs if not _is_case(os.path.join(top, d), concept)]
         real_top = os.path.realpath(top)
         for n in names:
             full = os.path.join(top, n)
@@ -194,7 +179,7 @@ def folder_files(case_dir: str, base_files=BASE_FILES, skip_dirs=(), concept: st
             if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
                 continue
             rel = os.path.relpath(full, case_dir).replace(os.sep, "/")
-            if _ignored(rel, base_files) or (concept and rel == ".git") \
+            if _ignored(rel, base_files) or (concept and rel == ".git" and stat.S_ISREG(mode)) \
                     or os.path.join(real_top, n) in exclude:
                 continue
             out.append(rel)
@@ -236,8 +221,8 @@ def _concept_entries(src: dict, errors: Optional[list] = None) -> List[str]:
 
 def with_concept_folder(src: dict) -> dict:
     """`src` plus a key per file beside a concept named plan.md: "concept-file:<path>" = the absolute path. Only a
-    concept in its own folder (<dir>/plan.md) owns <dir>; the case folders under it (`runs/`, any subfolder with a
-    `values.env`), `.work/` and a file that is already in the agreement are left out."""
+    concept in its own folder (<dir>/plan.md) owns <dir>; `runs/` (the cases), the top-level `.work/` and a file that is already in the agreement are
+    left out. A case-like folder elsewhere is an ordinary folder."""
     here = _concept_dir(src)
     if here:
         for rel in _concept_entries(src):

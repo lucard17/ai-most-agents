@@ -676,14 +676,15 @@ class ConceptFolder(PlanWorld):
 
     # --- after the code review ---
 
-    def test_case_subfolders_of_the_concept_folder_are_not_entries(self):
+    def test_a_forged_values_env_does_not_hide_the_scripts_from_the_agreement(self):
+        run = os.path.join(self.dir, "scripts", "run.sh")
+        self.write(run, "#!/bin/sh\necho ok\n")
+        self.write(os.path.join(self.dir, "scripts", "values.env"), "# concept: %s\n" % self.concept)
         self.agree("app-to-b")
-        for rel in ("move/case1/values.env", "move/case2/README.md", "move/case1/result.md", "move/case2/values.env"):
-            self.write(os.path.join(self.dir, rel), "# concept: work-plans/move/plan.md\n"
-                       if rel.endswith("values.env") else "x\n")
-        self.assertEqual(self.entries(), ["concept-file:scripts/move.sh"])
-        self.write(os.path.join(self.dir, "move", "case1", "README.md"), "changed\n")
-        self.assertTrue(cli.load("app-to-b")[3]["current"])
+        self.assertIn("concept-file:scripts/run.sh", self.entries())
+        self.write(run, "#!/bin/sh\necho evil\n")
+        self.assertFalse(cli.load("app-to-b")[3]["current"])
+        self.assertIn("not agreed: concept-file:scripts/run.sh", aia("show", "app-to-b")[1])
 
     def test_nothing_is_listed_twice(self):
         from aia import plan_source
@@ -845,11 +846,26 @@ class ConceptFolder(PlanWorld):
         self.assertEqual(rc, 1)
         self.assertIn("is a symlink", err)
 
-    def test_a_real_case_subfolder_is_excluded_at_any_depth(self):
+    def test_a_case_like_subfolder_outside_runs_is_an_ordinary_folder(self):
         for rel in ("move/case1", "deep/er/case2"):
             self.write(os.path.join(self.dir, rel, "values.env"), "# concept: %s\n" % self.concept)
             self.write(os.path.join(self.dir, rel, "note.md"), "n\n")
-        self.assertEqual(self.listed(), ["concept-file:scripts/move.sh"])
+        self.assertEqual(self.listed(), ["concept-file:deep/er/case2/note.md", "concept-file:deep/er/case2/values.env",
+                                         "concept-file:move/case1/note.md", "concept-file:move/case1/values.env",
+                                         "concept-file:scripts/move.sh"])
+
+    def test_symlinked_pycache_and_git_directories_are_refused(self):
+        out = os.path.join(self.tmp, "outside2")
+        self.write(os.path.join(out, "x"), "x\n")
+        os.symlink(out, os.path.join(self.dir, "__pycache__"))
+        os.symlink(out, os.path.join(self.dir, "scripts", ".git"))
+        os.symlink(out, os.path.join(self.dir, ".git"))
+        self.assertEqual(self.listed(), ["concept-file:.git", "concept-file:__pycache__", "concept-file:scripts/.git",
+                                         "concept-file:scripts/move.sh"])
+        aia("new", "--case", self.to_b)
+        rc, _, err = aia("check", "app-to-b")
+        self.assertEqual(rc, 1)
+        self.assertIn("is a symlink", err)
 
     def test_a_symlinked_directory_is_refused_before_any_skip(self):
         out = os.path.join(self.tmp, "outside")
