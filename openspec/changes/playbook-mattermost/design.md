@@ -113,10 +113,40 @@ Stdlib only (`urllib`); the bot token and the server URL come from the config / 
 printed. `aia playbook share` publishes; `sync` pulls the folded state; the local files stay the
 cache. `verify` stays read-only.
 
-### Interface (phase 2)
-A page of the plugin in the Mattermost web app: the list of shared playbooks, one playbook with its steps, the performers,
-the marks with their proofs, who waits for whom, the agreement and a button for the person's steps. Interactive messages
-(buttons in a post) for the person's ok and the agreement come in phase 1.
+### How people and bots use it (interactive, the same surface for both)
+The model is the one of the maintainer's other Mattermost plugin, `ai-plan` (a Go server plugin + a plain-JS webapp, no React
+build; a gateway in the server part; the theme and the right-hand panel in the webapp). We follow it, so one person sees two
+plugins that look and behave alike.
+
+**One API, two kinds of client.** The plugin exposes `/plugins/<id>/api/…`. A **person** reaches it from the web app (the
+browser session — the plugin trusts the `Mattermost-User-Id` the server sets), a **bot** (an `aia` session) with its
+bot access token. The same routes, the same rules of who may write what — only the person's acts (agreement, `go`, a person's
+step, a person's `decide`) are closed to bots.
+
+**What a person sees and does**
+- *App Bar icon → a right-hand panel and a full page:* the list of shared playbooks (name, status ▶ ⏳ ✅ ⏭, who waits for
+  whom), one playbook with its steps, performers, holder, marks with their proofs, the agreement (who, when, the digest and
+  the files with their hashes), the README next to the plan, the journal as a timeline; a branch not taken is shown skipped.
+- *Buttons:* in the page and in the post the plugin makes — **Agree** (shows the expanded plan and README first), the
+  person's **ok** of a step, **go** of a Confirm step, **yes / no** of a person's condition, **stop**. A press writes as the
+  presser. On a phone the plugin's web code does not run, so the **post** carries the same buttons (interactive message).
+- *Slash command* `/playbook`: `list`, `show <name>`, `agree <name>` (opens the post with the buttons), `ok <name> <step>`.
+- *Notifications:* the plugin's bot posts to the playbook's thread (a ready step to its actor, a stop, the end), the thread
+  follows the people and bots of the playbook.
+- *Theme:* the Mattermost theme's CSS variables (`--center-channel-bg`, `--center-channel-color`, `--button-bg`,
+  `--link-color`, …) are mapped to the page's own variables and repainted when the theme changes, light or dark — as `ai-plan`
+  does. A personal setting may switch to the plugin's own dark theme.
+
+**What a bot does (all through the same API, from `aia`)**
+- `aia playbook share` publishes; `aia playbook start | done | fail | stop | take | decide` write the events of its own steps;
+  `aia playbook show | verify` read the folded state and compare the digest.
+- A bot **reads what is waiting for it** (`GET …/inbox` — the steps ready for this account) and the plugin **wakes** it the
+  way the ai-most bridge does today (an inbox event for the role), so a bot does not poll.
+- A bot never presses a person's button, never agrees; if its step needs a person it posts nothing itself — the plugin asks
+  the person (the step's `ask`).
+
+**Phases:** the API, the rules and the interactive messages first (a bot and a person can already work with no page); then the
+page and panel in the `ai-plan` style; then the work server.
 
 ### Phases
 1. The server plugin: tables, migrations, API, the rules of who may write what, interactive messages; the `aia` client;
