@@ -559,26 +559,26 @@
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "d != \".hg\" and not os.path.isfile(os.path.join(top, d, \"values.env\"))",
-  "new": "d != \".hg\"",
+  "old": "not _is_case(os.path.join(top, d), concept)",
+  "new": "True",
   "why": "a case subfolder of the concept folder is walked"
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "d != \".hg\" and not",
-  "new": "not",
+  "old": "d not in (\".work\", \".hg\")",
+  "new": "d not in (\".work\",)",
   "why": "a .hg directory of the concept folder is walked"
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "                dirs[:] = [d for d in dirs if d != \".work\"]",
-  "new": "                pass",
+  "old": "d not in (\".work\", \".hg\")",
+  "new": "d not in (\".hg\",)",
   "why": "the top-level .work/ is walked"
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "    return rel.rsplit(\"/\", 1)[-1] == \".git\"",
-  "new": "    return False",
+  "old": "(concept and rel == \".git\")",
+  "new": "False",
   "why": "a plain file .git is an entry"
  },
  {
@@ -616,5 +616,47 @@
   "old": "for chunk in iter(lambda: f.read(CHUNK), b\"\"):",
   "new": "for chunk in [f.read()]:",
   "why": "a file is read whole for the hash"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    named = concept_of(values)\n    return bool(named) and os.path.realpath(named) == os.path.realpath(concept)",
+  "new": "    return True",
+  "why": "case detection by the bare presence of a values.env"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "os.path.realpath(named) == os.path.realpath(concept)",
+  "new": "True",
+  "why": "a case whose concept line names another concept is excluded"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "        if not stat.S_ISREG(os.lstat(values).st_mode):",
+  "new": "        if not os.path.exists(values):",
+  "why": "a symlinked values.env is a case"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "        names = names + [d for d in dirs if os.path.islink(os.path.join(top, d))]  # a symlinked directory: refused\n        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d))]\n        if top == case_dir:\n            dirs[:] = [d for d in dirs if d not in skip_dirs]\n            if concept:\n                dirs[:] = [d for d in dirs if d not in (\".work\", \".hg\")]\n        if concept:\n            dirs[:] = [d for d in dirs if not _is_case(os.path.join(top, d), concept)]\n",
+  "new": "        if top == case_dir:\n            dirs[:] = [d for d in dirs if d not in skip_dirs]\n            if concept:\n                dirs[:] = [d for d in dirs if d not in (\".work\", \".hg\")]\n        if concept:\n            dirs[:] = [d for d in dirs if not _is_case(os.path.join(top, d), concept)]\n        names = names + [d for d in dirs if os.path.islink(os.path.join(top, d))]  # a symlinked directory: refused\n        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(top, d))]\n",
+  "why": "the symlink refusal comes after the skip filters"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "        if top == case_dir:\n            dirs[:] = [d for d in dirs if d not in skip_dirs]\n            if concept:\n                dirs[:] = [d for d in dirs if d not in (\".work\", \".hg\")]",
+  "new": "        if top == case_dir:\n            dirs[:] = [d for d in dirs if d not in skip_dirs]\n        if concept:\n            dirs[:] = [d for d in dirs if d not in (\".work\", \".hg\")]",
+  "why": "a .hg/.work skip applies at any depth"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "(concept and rel == \".git\")",
+  "new": "(concept and rel.endswith(\".git\"))",
+  "why": "a .git file is skipped at any depth"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "files — it is not a data store; outputs go to result.md or \"\n                   \"elsewhere\" % (what, MAX_FILES))",
+  "new": "files (%d) — it is not a data store; outputs go to result.md or \"\n                   \"elsewhere\" % (what, MAX_FILES, n))",
+  "why": "the cut walk prints a count"
  }
 ]
