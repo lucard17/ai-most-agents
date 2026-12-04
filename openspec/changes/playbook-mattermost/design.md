@@ -16,31 +16,61 @@ database host. The plugin's key-value store is rejected for the journal: no quer
 now: one more host to run and back up; the storage sits behind an interface in the plugin so it can be replaced.
 The personal and the work Mattermost have separate databases — separate states, no sharing between them.
 
-### Tables (sketch)
-- `playbook(name, title, repo, case_path, created_at, created_by)`
-- `agreement(playbook, digest, entries_json, agreed_by, agreed_at, via)` — `entries_json` is the list of entries of the
-  digest (key → sha256), so a mismatch can be said per file.
-- `event(id, playbook, step, ev, actor, via, sha, proof, why, at)` — append-only; no update, no delete.
-The fold (marks per step) is computed by the plugin from `event` + the current `agreement`, with the same rules as the
-local fold.
+### Digest v2 — the same on every machine
+Today the digest line of `concept`, `values`, `readme` and each include holds the **absolute path** of the file, so the same
+files on another machine digest differently (verified by the review: two identical copies of a repository under different
+paths gave different digests). The shared mode needs a machine-independent digest: **v2** — the key is the path from the
+repository root and no absolute path enters the line; the executable bit and newlines are read from the git blob, not from
+the checkout (`core.fileMode`, `autocrlf`). v2 replaces v1 for **all** playbooks (decided 04.12: there is nothing to
+re-agree — no agreement worth keeping is lost; an old v1 agreement reads as "not agreed", the person agrees again).
 
-### One fold, two languages — the shared test vectors
-The local fold is Python; a plugin is Go. Two implementations of the same rules drift. The rules live as **JSON test
-vectors** in the repository (`tests/vectors/fold/*.json`: events in, marks out), run by both the Python tests and the
-plugin's Go tests; a change to the rules is a change of the vectors first.
+### The plan text lives on the server
+The server cannot see the files (they are in git) but it must know the steps (who, order, recovery, loops, conditions) to
+fold marks and to check "this step is yours". `share` sends the **expanded plan text** and the digest entries; the person
+agrees to **that text** (its sha256 is part of the agreement, next to the entries); a second `share` after an agreement is
+refused (a new agreement needs the person again). The server parses the text itself — a port of the parser
+(`plan_format`, `plan_blocks`: loops, `if`, `after`, recovery) — which is the largest item of phase 1.
+
+### Tables (sketch)
+- `playbook(name, title, repo, case_path, text, text_sha, created_at, created_by)`
+- `agreement(playbook, digest_v2, entries_json, text_sha, agreed_by, agreed_at, via)` — `entries_json`: key (path from the
+  repository root) → sha256, so a mismatch is named per file.
+- `event(id, playbook, step, ev, actor, via, sha, sfp, value, proof, why, ts, at)` — append-only; `ev` covers start, go,
+  done, fail, rolled-back, stop, take, decide, skip, approve; no update, no delete (the plugin has no such route; the
+  database grant is not a guarantee and the design says so).
+The fold (marks per step) is computed by the plugin from `event` + the current `agreement`, with the local rules.
+**`sha` and `sfp` are computed by the server** (the agreement now, the step's own fingerprint from its text); the body of a
+request never carries them — otherwise a forged mark could ride on an old digest.
+
+### One fold, two languages — vectors for everything that must match
+The rules live as **JSON vectors** (`tests/vectors/…`), run by the Python tests and the plugin's Go tests, and cover not only
+the fold (events in, marks out) but the **parser** (plan text in, steps out), the **step fingerprint** (Python's
+`json.dumps(sort_keys=True, ensure_ascii=False)` has other separators and escaping than Go's `encoding/json` — the byte
+output must be reproduced and has its own vectors), the **digest**, and the **guards** (which transitions are allowed, the
+Confirm step's `go`, `after`). A change of the rules is a change of the vectors first.
+
+### Who is an actor
+An actor is a Mattermost account: a person or a bot (every person has their own bots, as in the ai-most bridge — decided
+04.12). The **username** of the authenticated account is the actor name in `who:`; there is no mapping table. A step is
+marked only by the account whose username is its `who` (a person's step — by that person). Two sessions that share one bot
+share its name — the same as a role today.
 
 ### Who may write what (the part that makes it safe)
-- **Agreement:** only a **person** (a Mattermost user who is not a bot) — through the interface or the button of an
-  interactive message. The API refuses an agreement from a bot account or from an access token of an agent. This is what
-  keeps an agent from agreeing to its own plan.
-- **Marks** (start, done, fail, stop, take, decide): by the bot account of the actor, and only for a step whose `who`
-  includes that actor; a person's step — only by that person (the press of the button).
-- The identity is the account the Mattermost server authenticated; the plugin never trusts a name in the request body.
+- **Agreement:** only a **person** — an account that is not a bot, in a **web or mobile client session**, never a personal
+  access token or an agent's credential (the plugin checks the session type, so a person's token left in an agent's
+  environment cannot agree); through the interface or the button of an interactive message. The button is not trusted: the
+  post must be the plugin's own, and the content (playbook, digest, step) is read from the database by id, never from the
+  button's `context`; otherwise a bot could post its own button with a forged context and a person would press it.
+- **Marks:** by the account that is the step's actor (see above); the server validates the transition itself.
+- The identity is the account the Mattermost server authenticated; the body of a request is never trusted for it.
+- Any Mattermost user may agree (decided 04.12) — for the work server, phase 3 **replaces** this with the agreeing users named
+  by the playbook or the plugin settings; a work rollout is not done before that rule exists.
 
 ### Autonomy is kept
 A local playbook never talks to the server and works exactly as today. A shared one does: while the server is unreachable
-a step does not start (decided 04.12) — the agreement is always the current one, nothing is queued or sent late. The
-trade-off is accepted: a Mattermost outage stops shared playbooks, not local ones.
+a step does not start (decided 04.12) — the agreement is always the current one. The trade-off is accepted: a Mattermost
+outage stops shared playbooks, not local ones. A step that has already started and cannot report is the one exception: its
+`done` / `fail` is sent when the server is back (the time is the server's) — the work done must not be lost.
 
 ### aia side
 Stdlib only (`urllib`); the bot token and the server URL come from the config / the environment of the session, never
@@ -61,11 +91,13 @@ the marks with their proofs, who waits for whom, the agreement and a button for 
 ## Resolved (the maintainer, 04.12)
 
 1. **Language and layout:** Go in `mattermost-plugin/`; the toolchain runs in a Docker container (no Go on the host).
-2. **Bots:** the same people and the same bots as in the ai-most bridge — one bot account per role.
-3. **Offline:** a step of a shared playbook does not start while the server is unreachable — the agreement is always the
-   current one; the cost (a Mattermost outage stops shared playbooks) is accepted. A local playbook is not affected.
-4. **Who agrees:** any Mattermost user for now.
+2. **Bots and people:** actors are people and their bots, each person has their own — the same as the ai-most bridge; the
+   username is the actor name (no mapping table).
+3. **Offline:** a step of a shared playbook does not start while the server is unreachable.
+4. **Who agrees:** any Mattermost user for now (phase 3 replaces it).
 5. **The test server:** the maintainer's own local Mattermost.
+6. **Digest v2** for all playbooks, nothing to re-agree; **the server stores the expanded plan text**, its sha is part of the
+   agreement.
 
 ## Open Questions
 
