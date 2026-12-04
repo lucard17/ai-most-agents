@@ -27,7 +27,13 @@ The text is part of the agreement: changing a list is an edit of the plan and wi
 - A step with a **list**: the **holder** is the session that started it, or that took it over. `done` / `fail` / `stop` are
   accepted only from the holder (a session whose name or role is the holder's name or role as listed). `start` by another
   listed performer while the step is started is refused naming the holder.
-- A condition `if` with a list: any listed performer decides, once.
+- A condition `if` with a list: any listed performer decides, **once**: `decide` takes the same lock as `start`, and the
+  fold takes the **first** `decide` of an `if` and ignores later ones (today the last wins — two simultaneous decides would flip
+  the branch afterwards). A condition with a list is announced to the live performers like a step.
+- `stop` of a step that is only waiting (no holder yet) may be made by any listed performer.
+- Journal: `start` and `take` record `as: <the listed name that matched>` besides `by` (the session name), and the holder
+  test compares against `as` — a session whose recipe is gone is still recognised. Per-actor `modes` are looked up by the
+  holder's listed name.
 
 ### The race between two starts
 Announcing a step to several performers makes two simultaneous `start` calls normal, so "the first start wins" has to be
@@ -43,7 +49,9 @@ sha, sfp}` (it carries the step digest like every mark, so it survives a re-agre
 refused ("step n is now <by>'s"); the new holder repeats nothing blindly: the notice to the previous holder says to stop at once,
 and the new holder first checks what was already done (a step's `require` / `ensure` are the way). The watch timer restarts at
 the take. A **Confirm** step needs the person's `go` again after a take (decided 04.12): the go was given for the previous
-holder. `take` on a step that is waiting, done, stopped or skipped is refused (a waiting step is simply started).
+holder — checked at the holder's next mark, and `go_given` is reset by the take like by a start; for a `for … confirm` loop
+the group's one go is reset too. A take of a step that is **rolling back** does not need a new go: the rollback undoes an
+action the person already agreed to, and holding it for a person at night would leave the damage in place. `take` on a step that is waiting, done, stopped or skipped is refused (a waiting step is simply started).
 
 ### Announcements
 A ready step is announced once **per listed performer, to the live sessions among them** (decided 04.12) — a performer with no
