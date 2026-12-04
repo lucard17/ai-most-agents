@@ -59,14 +59,13 @@ the marks with their proofs, who waits for whom, the agreement and a button for 
 2. The web interface.
 3. The work Mattermost — a rollout, by the maintainer's word.
 
-## Open questions (the maintainer answers before the «да»)
+## Resolved (the maintainer, 04.12)
 
-1. **Language and layout.** A Mattermost server plugin must be Go (the webapp part — React). The repository was «Python
-   without dependencies»: it gets a `mattermost-plugin/` directory with its own toolchain, built and released separately.
-   Accept? (needs a Go toolchain on this machine)
-2. **Bots.** One bot account per role (as the ai-most bridge already has) writes the marks of that role; the plugin
-   learns the bot-to-actor mapping from the bot's username. Accept, or a token per `aia` session?
-3. **Offline.** Start from a cached agreement and queue the marks — as proposed — or refuse to start without the server?
-4. **Who agrees.** Any Mattermost user, or only the users named by the playbook / a list in the plugin settings?
-5. **The test server.** The local Mattermost team edition (the maintainer's own) as the test target — confirmed? The
-   plugin upload needs the system admin.
+1. **Language and layout:** Go in `mattermost-plugin/`; the toolchain runs in a Docker container (no Go on the host).
+2. **Bots:** the same people and the same bots as in the ai-most bridge — one bot account per role.
+4. **Who agrees:** any Mattermost user for now.
+5. **The test server:** the maintainer's own local Mattermost.
+
+## Open Questions
+
+3. **Offline** — see the question put to the maintainer: what a step does when the server is unreachable at that moment.
