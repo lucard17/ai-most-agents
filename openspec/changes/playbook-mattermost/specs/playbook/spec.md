@@ -30,7 +30,7 @@ It SHALL refuse a second `share` of a playbook that has an agreement.
 Test: plugin tests against a live local Mattermost
 
 ### Requirement: Marks are written by the step's actor, with server-computed digests
-A mark SHALL be accepted only from the account whose username is the step's actor, after the server validated the
+A mark SHALL be accepted only from the account whose username is the step's actor, or from the person who owns that bot, after the server validated the
 transition; `sha` and `sfp` SHALL be computed by the server, never taken from the request. The journal SHALL have no update
 and no delete route.
 

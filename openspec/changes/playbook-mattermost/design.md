@@ -69,10 +69,13 @@ output must be reproduced and has its own vectors), the **digest**, and the **gu
 Confirm step's `go`, `after`). A change of the rules is a change of the vectors first.
 
 ### Who is an actor
-An actor is a Mattermost account: a person or a bot (every person has their own bots, as in the ai-most bridge — decided
-04.12). The **username** of the authenticated account is the actor name in `who:`; there is no mapping table. A step is
-marked only by the account whose username is its `who` (a person's step — by that person). Two sessions that share one bot
-share its name — the same as a role today.
+An actor is a **Mattermost account** — a person or one of their bots; each person has their own bots, as in the ai-most
+bridge. The **username** is the actor name in `who:`; there is no mapping table. Example: `l17`, `l17-devops`,
+`eugenepasternak`, `ep-devops`, `adarenko` are five actors; a plan names any of them in any step (a plan may use only
+`l17` and `l17-devops`), and each account marks its own steps. **A person may also mark the steps of the bots she owns**
+(a Mattermost bot has an owner; `l17` may mark for `l17` and for `l17-devops`); a bot never marks a person's step, and
+never another person's bot's step. A list in `who:` (`playbook-group-actor`) means any of the listed accounts may take the
+step, the same rules apply to each.
 
 ### Who may write what (the part that makes it safe)
 - **Agreement:** only a **person** — an account that is not a bot, in a **web or mobile client session**, never a personal
@@ -85,7 +88,7 @@ share its name — the same as a role today.
   token. (Otherwise the bot that runs a Confirm step could give itself the go.) The terminal paths (`/playbook agree`,
   `aia playbook ask` through the bridge's button) are refused for a shared playbook and point to the plugin's button; a ❌
   press decides `no`, no press decides nothing, as today.
-- **Marks:** by the account that is the step's actor (see above), after the server validated the transition itself; for a step
+- **Marks:** by the account that is the step's actor, or by the person who owns that bot (see above), after the server validated the transition itself; for a step
   with performers (`playbook-group-actor`): the holder, first `start`, `take`, in one database transaction instead of a file
   lock.
 - The identity is the account the Mattermost server authenticated; the body of a request is never trusted for it.
@@ -124,8 +127,9 @@ the marks with their proofs, who waits for whom, the agreement and a button for 
 ## Resolved (the maintainer, 04.12)
 
 1. **Language and layout:** Go in `mattermost-plugin/`; the toolchain runs in a Docker container (no Go on the host).
-2. **Bots and people:** actors are people and their bots, each person has their own — the same as the ai-most bridge; the
-   username is the actor name (no mapping table).
+2. **Bots and people:** actors are Mattermost accounts — people and their own bots (as in the ai-most bridge); the username is
+   the actor name, no mapping table; each account marks its own steps and a person also marks her own bots' steps, never
+   the reverse; any listed account may mark a step with a list.
 3. **Offline:** a step of a shared playbook does not start while the server is unreachable.
 4. **Who agrees:** any Mattermost user for now (phase 3 replaces it).
 5. **The test server:** the maintainer's own local Mattermost.
