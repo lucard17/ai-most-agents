@@ -48,6 +48,10 @@ class Selector(unittest.TestCase):
     def test_a_test_file_selects_the_lists_whose_pattern_it_matches(self):
         self.assertEqual(sel(["tests/test_plan_blocks.py"]), ["mutations-playbook.json"])
 
+    def test_the_autorun_list_is_selected_by_its_module_and_its_tests(self):
+        self.assertEqual(sel(["src/aia/plan_autorun.py"]), ["mutations-autorun.json"])
+        self.assertIn("mutations-autorun.json", sel(["tests/test_plan_autorun.py"]))
+
     def test_the_list_file_itself_selects_its_list(self):
         self.assertEqual(sel(["tools/mutations-idle.json"]), ["mutations-idle.json"])
 

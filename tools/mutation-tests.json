@@ -1,5 +1,6 @@
 {
   "mutations-ask-guard.json": "test_ask_guard.py",
+  "mutations-autorun.json": "test_plan_autorun.py",
   "mutations-ci.json": "test_mutation_select.py",
   "mutations-compact.json": "test_compact*.py",
   "mutations-home.json": "test_home*.py,test_tiers_budget.py",

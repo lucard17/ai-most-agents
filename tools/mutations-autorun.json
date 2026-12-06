@@ -1,0 +1,284 @@
+[
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "SAFE = re.compile(r\"[A-Za-z0-9._:/@,=+ -]*\")",
+  "new": "SAFE = re.compile(r\"[A-Za-z0-9._:/@,=+ ;$|`#'\\\"&<>()*\\\\-]*\")",
+  "why": "bounds: the safe alphabet admits shell and markup characters"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if not SAFE.fullmatch(value):\n        return \"out of bounds: %s has",
+  "new": "    if False:\n        return \"out of bounds: %s has",
+  "why": "bounds: the alphabet is not checked"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if kind == \"in\" and value not in arg:",
+  "new": "    if False:",
+  "why": "bounds: `in (…)` lets any value through"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if kind == \"matches\" and not re.fullmatch(arg, value):",
+  "new": "    if kind == \"matches\" and not re.match(arg, value):",
+  "why": "bounds: `matches` is a prefix match, not a full match"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "        return \"out of bounds: %s=%s is not in (%s)\" % (name, value, \", \".join(arg))\n",
+  "new": "        return \"\"\n",
+  "why": "bounds: an out-of-bounds value has no reason"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "        r = (\"out of bounds: %s is not bounded by the concept's autorun values\" % k) if bound is None else check_value(k, v, bound)",
+  "new": "        r = \"\" if bound is None else check_value(k, v, bound)",
+  "why": "bounds: a value the block does not name passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if bad:\n        return no(\"; \".join(bad))",
+  "new": "    if False:\n        return no(\"; \".join(bad))",
+  "why": "bounds: the collected violations are ignored"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if not role or role not in block[\"by\"]:",
+  "new": "    if False:",
+  "why": "by-role: any named session may start a run"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "if not role or role not in block[\"by\"]:",
+  "new": "if not (role in block[\"by\"] or cname in block[\"by\"]):",
+  "why": "by-role: a session title counts as the role"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if not cname:\n        return no(\"no named session",
+  "new": "    if False:\n        return no(\"no named session",
+  "why": "by-role: a bare script has an identity"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if not std:\n        return no(\"no standing agreement",
+  "new": "    if False:\n        return no(\"no standing agreement",
+  "why": "standing: a run without a standing agreement"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if not std.get(\"active\"):\n        return no(",
+  "new": "    if False:\n        return no(",
+  "why": "standing: `off` does not stop new runs"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if std.get(\"digest\") != plan_source.digest(sub, {k: shas[k] for k in sub}):",
+  "new": "    if False:",
+  "why": "ABA: the standing digest is not compared with the concept now"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if {k: shas[k] for k in sub} != {k: (v or {}).get(\"sha\") for k, v in (std.get(\"files\") or {}).items()}:",
+  "new": "    if False:",
+  "why": "same bytes: the run's concept files are not compared with the standing record"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    return bool(rec and rec.get(\"active\") and rec.get(\"digest\") == digest)",
+  "new": "    return bool(rec and rec.get(\"active\"))",
+  "why": "standing: an edit of the concept does not withdraw it"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if entries != [\"values.env\"]:",
+  "new": "    if False:",
+  "why": "folder-only-values: a README or a file in the run folder is accepted"
+ },
+ {
+  "file": "src/aia/plan_source.py",
+  "old": "    if autorun and not os.path.isfile(src[\"readme\"]):\n        del src[\"readme\"]",
+  "new": "    if False:\n        del src[\"readme\"]",
+  "why": "folder-only-values: an autorun run needs a README"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "        if ch != \"\\n\" and unicodedata.category(ch) in (\"Cc\", \"Zl\", \"Zp\"):",
+  "new": "        if False:",
+  "why": "values: control characters and line separators pass"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if verr:\n        return no(\"values.env: \"",
+  "new": "    if False:\n        return no(\"values.env: \"",
+  "why": "values: duplicates and parse errors pass"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    sk = skeleton_problems(spliced, plan)\n    if sk:",
+  "new": "    sk = skeleton_problems(spliced, plan)\n    if False:",
+  "why": "skeleton: the structure of the run is not compared with the concept's"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    out += position_problems(spliced)\n    return out",
+  "new": "    return out",
+  "why": "positions: placeholders may stand anywhere"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "                if i != 4 and PLACEHOLDER.search(c):",
+  "new": "                if i != 3 and PLACEHOLDER.search(c):",
+  "why": "positions: a table cell other than Done-when passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "(\"who\" if blocks else \"the Who cell\", s[\"who\"]),",
+  "new": "(\"who\" if blocks else \"the Who cell\", \"\"),",
+  "why": "positions: a value in who passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "(\"after\" if blocks else \"the After cell\", \",\".join(str(a) for a in s[\"after\"])),",
+  "new": "(\"after\" if blocks else \"the After cell\", \"\"),",
+  "why": "positions: a value in after passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "(\"within\" if blocks else \"the Within cell\", s[\"within\"]),",
+  "new": "(\"within\" if blocks else \"the Within cell\", \"\"),",
+  "why": "positions: a value in within passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "\" \".join(str(s[\"if_not\"].get(k) or \"\") for k in (\"text\", \"run\")))]",
+  "new": "\"\")]",
+  "why": "positions: a value in else passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "(\"the step id (a for header, the step line)\", str(s[\"num\"])),",
+  "new": "(\"the step id (a for header, the step line)\", \"\"),",
+  "why": "positions: a value in a for header passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "            fields.append((\"the if condition\", s[\"done\"]))",
+  "new": "            pass",
+  "why": "positions: a value in an if condition passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "        elif re.match(r\"^#\\s+Plan:\", line):",
+  "new": "        elif False:",
+  "why": "positions: a value in the title is reported as a generic line"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "            if b in people:\n                out.append(\"autorun by:",
+  "new": "            if False:\n                out.append(\"autorun by:",
+  "why": "by-role: a person in by: is not refused"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "            if n not in block[\"values\"]:\n                out.append(\"value ${%s} is not bounded",
+  "new": "            if False:\n                out.append(\"value ${%s} is not bounded",
+  "why": "bounds: a value the concept uses but the block does not name is accepted"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "int(m.group(1)) < 1 or int(m.group(2)) < 1",
+  "new": "int(m.group(1)) < 0 or int(m.group(2)) < 0",
+  "why": "limit: zero is a valid limit"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if len(started) >= n:",
+  "new": "    if False:",
+  "why": "limit: never reached"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    window = state.now() - period\n",
+  "new": "    window = 0\n",
+  "why": "limit: the window never slides"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "{\"ev\": \"started\", \"run\": name",
+  "new": "{\"ev\": \"started-x\", \"run\": name",
+  "why": "limit: the concept's journal does not count a started run"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    with concept_lock(concept):\n        if plan_store.read(name)[0] is not None",
+  "new": "    with contextlib.nullcontext():\n        if plan_store.read(name)[0] is not None",
+  "why": "limit lock: no lock around count and record"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": " > state.now() - period]) >= n:",
+  "new": " > state.now() - period]) >= n + 1000:",
+  "why": "limit: drafts are not limited"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "                if state.now() - last >= period:",
+  "new": "                if True:",
+  "why": "drafts: one summary line per period becomes one per draft"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "{\"ev\": \"approve\", \"by\": who[0], \"via\": \"autorun\"",
+  "new": "{\"ev\": \"approve\", \"by\": std.get(\"by\"), \"via\": \"autorun\"",
+  "why": "approve.by: the record names the person, not the bot"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "\"sha\": ev[\"digest\"],\n                                         \"files\": ev[\"files\"],",
+  "new": "\"sha\": plan_source.digest(ev[\"src\"], plan_source.files(ev[\"src\"])),\n                                         \"files\": {k: {\"path\": ev[\"src\"][k], \"sha\": v} for k, v in plan_source.files(ev[\"src\"]).items()},",
+  "why": "ABA / same bytes: the record is computed from the disk after the check"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "        write_standing(path, std)\n            _jappend(path, \".history.jsonl\", {\"ev\": \"off\"",
+  "new": "        write_standing(path, dict(std, active=True))\n            _jappend(path, \".history.jsonl\", {\"ev\": \"off\"",
+  "why": "ABA: off does not stick"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if _linked(paths[0]):",
+  "new": "    if False:",
+  "why": "concept: a concept through a symlink is accepted"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if len(paths) > 1:\n        return None, \"two concepts",
+  "new": "    if False:\n        return None, \"two concepts",
+  "why": "concept: two concepts with one name are accepted"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if cmd == \"concepts\" and not rest:",
+  "new": "    if cmd == \"autorun\" and len(rest) in (1, 2):\n        from . import plan_autorun\n        return 0 if plan_autorun.person_verb(cfg, rest[0], len(rest) == 2, \"\", \"cli\")[0] else 1\n    if cmd == \"concepts\" and not rest:",
+  "why": "verb person-only: `aia playbook autorun` is a command"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    code = {\"agreed\": 0, \"draft\": 3}.get(res[\"outcome\"], 1)",
+  "new": "    code = {\"agreed\": 0, \"draft\": 0}.get(res[\"outcome\"], 1)",
+  "why": "exit codes: a draft exits 0"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if a.get(\"via\") == \"autorun\":\n        return \"agreed by autorun",
+  "new": "    if False:\n        return \"agreed by autorun",
+  "why": "show: the agreement line does not say autorun"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "text = _one_line(\"playbook %s started by autorun (%s; %s)",
+  "new": "text = _one_line(\"playbook %s STARTED (%s; %s)",
+  "why": "notice: the person is not told that the run started by autorun"
+ }
+]

@@ -13,6 +13,7 @@ jobs:
       matrix:
         include:
           - {list: tools/mutations-ask-guard.json, pattern: test_ask_guard.py}
+          - {list: tools/mutations-autorun.json, pattern: test_plan_autorun.py}
           - {list: tools/mutations-ci.json, pattern: test_mutation_select.py}
           - {list: tools/mutations-compact.json, pattern: "test_compact*.py"}
           - {list: tools/mutations-home.json, pattern: "test_home*.py,test_tiers_budget.py"}

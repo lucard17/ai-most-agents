@@ -356,7 +356,7 @@ class Standing(Autorun):
         self.agree_concept()
         self.set_concept(v1)  # revert to v1: it was agreed once, but it is not the latest
         name, err = self.drafted(self.case())
-        self.assertIn("standing agreement", err)
+        self.assertIn("changed after the standing agreement", err)
         self.assertEqual(self.approvals(name), [])
 
     def test_two_concepts_with_one_name_are_refused(self):
@@ -459,7 +459,14 @@ class Runs(Autorun):
 
     def test_a_value_the_block_does_not_name(self):
         name, err = self.drafted(self.case(VALUES + "EXTRA=1\n"))
-        self.assertIn("EXTRA", err)
+        self.assertIn("out of bounds: EXTRA is not bounded by the concept's autorun values", err)
+
+    def test_matches_is_a_full_match(self):
+        self.set_concept(CONCEPT.replace("SERVICE in (api, worker)", "SERVICE matches /[a-z]+/"))
+        self.agree_concept()
+        self.assertEqual(self.new(self.case(VALUES.replace("SERVICE=api", "SERVICE=db")))[0], 0)
+        name, err = self.drafted(self.case(VALUES.replace("SERVICE=api", "SERVICE=db-1")))
+        self.assertIn("does not match /[a-z]+/", err)
 
     def test_a_caller_not_listed_makes_a_draft(self):
         rc, out, err = self.new(self.case(), who="ai-most")
@@ -589,9 +596,9 @@ class Attacks(Autorun):
 
     def test_duplicate_names_and_parse_errors_in_values_env(self):
         name, err = self.drafted(self.case(VALUES + "HOST=host-b\n"))
-        self.assertIn("given twice", err)
+        self.assertIn("values.env: values line 5: HOST given twice", err)
         name, err = self.drafted(self.case(VALUES + "not a line\n"))
-        self.assertIn("not NAME=value", err)
+        self.assertIn("values.env: values line 5: not NAME=value", err)
 
     def test_a_value_may_be_quoted_and_the_bounds_see_what_is_substituted(self):
         case = self.case(VALUES.replace("SERVICE=api", 'SERVICE="db"'))
