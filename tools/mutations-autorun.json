@@ -328,5 +328,23 @@
   "old": "    if not (SAFE if kind == \"in\" else SAFE_NOSPACE).fullmatch(value):\n        return (\"out of bounds: %s has",
   "new": "    if not SAFE.fullmatch(value):\n        return (\"out of bounds: %s has",
   "why": "space allowed in an any / matches value (argument injection)"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    for p in procs.ancestors(os.getpid()):\n        if procs.is_claude(p):",
+  "new": "    for p in [next((q for q in procs.ancestors(os.getpid()) if procs.is_claude(q)), 0)]:\n        if procs.is_claude(p):",
+  "why": "verb: only the nearest claude is looked at, a nested -p session under a role session passes"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    want = os.path.realpath(_abs(ref, cwd)) if is_path(ref) else \"\"",
+  "new": "    want = os.path.realpath(_abs(ref, \"\")) if is_path(ref) else \"\"",
+  "why": "off: a relative path is resolved against the hook process, not the session"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "                if r.get(\"active\") and not os.path.isfile(r[\"path\"])]",
+  "new": "                if False]",
+  "why": "off: the answer for a moved concept does not list the orphaned agreements"
  }
 ]
