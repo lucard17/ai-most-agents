@@ -23,14 +23,14 @@ autorun:
 - Being in the concept, the block is part of what the person reads and agrees to; editing it withdraws the standing agreement.
 
 ### The standing agreement
-- `/playbook agree concept <name>` — typed by the person (the prompt hook applies it, as every agreement; no command writes it).
+- `/playbook autorun <name>` — typed by the person (the prompt hook applies it, as every agreement; no command writes it).
   `<name>` — the concept's folder name for `<dir>/plan.md`, else the file name without `.md`; `aia playbook concepts` lists
   the known ones with their status.
 - Before agreeing, `aia playbook show concept <name>` prints the concept expanded with placeholders, the `autorun:` block, the
   includes and the files beside it; `check` must pass (the block valid, every value bounded).
 - Its digest: the concept file, its includes, its `concept-file:` entries (D23) — the same keys and v2 rules as a run, minus
   values / README / case files. Stored per concept in the data dir (`concepts/<sha of realpath>.json`: path, digest, by, t).
-- Withdrawn when the digest changes (an edit of the concept, an include, a script beside it) or by `/playbook agree concept
+- Withdrawn when the digest changes (an edit of the concept, an include, a script beside it) or by `/playbook autorun
   <name> off`.
 
 ### A run started by autorun

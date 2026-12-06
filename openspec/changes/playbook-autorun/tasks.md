@@ -3,7 +3,7 @@
 Code starts only after the maintainer's «да» on this proposal and design and the answers to the open questions.
 
 - [ ] 1.1 Tests that fail on the current code: the `autorun:` block parses; `check` refuses an unbounded value, a bad limit, an
-  unknown `by:`; `/playbook agree concept <name>` writes the standing agreement (a command cannot); an edit of the concept, an
+  unknown `by:`; `/playbook autorun <name>` writes the standing agreement (a command cannot); an edit of the concept, an
   include or a script beside it withdraws it; a run by a listed bot within bounds is agreed with `via: autorun` and starts; a
   value out of bounds / a non-listed caller / the limit reached / no standing agreement → draft with the reason; two runs at
   once cannot both pass a limit of one; a person's step inside an autorun run still waits; the notice; show/ls wording.
