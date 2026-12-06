@@ -628,7 +628,7 @@ def render(concept: str, values: str, name: str = "", fmt: str = "text", case: s
         width = max([len(r[0]) for r in rows] + [2])
         for sid, who, ens, kind in rows:
             print((" %%-%ds  %%-14s %%s" % width) % (sid, who, " ".join(ens.split())[:100]))
-    for p in problems:
+    for p in problems + plan_source.warnings(src):
         print("aia playbook: " + p, file=sys.stderr)
     return 1 if problems else 0
 
@@ -702,6 +702,10 @@ def main(argv: list) -> int:
         out = problems(cfg, rest[0])
         for p in out:
             print("aia playbook: " + p, file=sys.stderr)
+        if plan_store.valid(rest[0]):
+            from . import plan_source
+            for w in plan_source.warnings(plan_store.source(rest[0])):
+                print("aia playbook: " + w, file=sys.stderr)
         if not out:
             print("aia playbook: %s can be agreed — the person: /playbook agree %s (or aia playbook ask %s)"
                   % (rest[0], rest[0], rest[0]))
