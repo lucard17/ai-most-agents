@@ -133,6 +133,8 @@ had none and the freshness check silently did nothing.
 
 ## D13. Agreed plans: one agreement, no questions between steps — 2026-11-28
 
+> Moved to ai-playbooks (github.com/lucard17/ai-playbooks): kept here as history.
+
 The maintainer's idea: for important, easily checked work across several sessions (a delivery of one project into
 another, infrastructure work) the person agrees to the plan once — steps, who does each, how each step's success is
 checked, what happens when it fails — and agents then do every step written in it without asking, a merge, a rollout or a
@@ -145,6 +147,8 @@ conditions on metrics, ai-plan integration, several machines. Spec: `openspec/sp
 renamed to `/playbook` — D19).
 
 ## D14. Plan blocks: an agreed plan as pseudocode, a concept plus the values of a case — 2026-11-30
+
+> Moved to ai-playbooks (github.com/lucard17/ai-playbooks): kept here as history.
 
 The first customer of agreed plans (host work: an application and a database moved between hosts) could not fit a step
 into a table row — preconditions, actions on several hosts, the result and the way back ran together — and plans are now
@@ -160,6 +164,8 @@ the step. Table plans are unchanged. Change: `openspec/changes/archive/2026-11-3
 
 ## D15. Re-agreeing an edited plan keeps the marks of the steps the edit did not touch — 2026-12-01
 
+> Moved to ai-playbooks (github.com/lucard17/ai-playbooks): kept here as history.
+
 An edit of an agreed plan always asks a new `/agree` (D13 stands); what the new agreement forgot until now was every
 mark, even on steps the edit never touched — a reworded late step reset a running plan to paper-zero, and in a live plan
 people worked around it by re-approving with the same proof, duplicating journal entries. Decided with the maintainer
@@ -169,6 +175,8 @@ the edited, added or renumbered steps fall back to ⏳. A go for a Confirm step 
 re-agreement the person gives it again. Change: `openspec/changes/plan-carry-marks`.
 
 ## D16. A concept may include shared fragments, and they are agreed with the case — 2026-12-01
+
+> Moved to ai-playbooks (github.com/lucard17/ai-playbooks): kept here as history.
 
 Two host-move cases repeated the same access-and-rights check, and D14 left no place for shared text: a concept is one
 file, and copying a fragment between concepts means an edit fixes one plan and silently leaves the others. Decided with
@@ -207,6 +215,8 @@ moves" block in `context.md` — is documentation, not enforcement.
 
 ## D19. The surface is `/playbook`: the agreed plan is a playbook, one command for the person — 2026-12-02
 
+> Moved to ai-playbooks (github.com/lucard17/ai-playbooks): kept here as history.
+
 "Goal" is taken in ai-plan for goal-setting; the agreed plan is, in plain words, a playbook for an llm — a worked
 procedure an actor follows without re-asking. The maintainer ruled (02.12): rename the whole surface to **playbook** —
 the person's `/playbook agree …` (a subcommand because `/plan` is Claude Code's own), the CLI `aia playbook …`, one
@@ -220,6 +230,8 @@ first touch, journals untouched; the capability `openspec/specs/plan/` is rename
 time. The noun "plan" survives in prose for the content itself (a playbook holds steps of a plan of work).
 
 ## D20. The agreement covers every file of the case folder — 2026-12-04
+
+> Moved to ai-playbooks (github.com/lucard17/ai-playbooks): kept here as history.
 
 A case folder could hold scripts that a step runs, yet only `values.env` and `README.md` were agreed: a script next to the
 README changed or appeared without withdrawing anything, and one case worked around the gap by pinning each script's
@@ -248,6 +260,8 @@ Change: `openspec/changes/reply-shape-guard`.
 
 ## D22. A step may name several performers, and a started step can be taken over — 2026-12-04
 
+> Moved to ai-playbooks (github.com/lucard17/ai-playbooks): kept here as history.
+
 A playbook runs on its own after the person's one agreement, but a step had one named actor: when that session died or hung,
 the only way on was an edit of the playbook, which withdraws the agreement. Decided with the maintainer (04.12): `who: a, b`
 lets any listed performer do the step; the journal append and its check became one locked step (`flock`), the first `start`
@@ -259,6 +273,8 @@ it (`plan_format.performers`), so a step with one name has the same fingerprint 
 kept for several machines is a separate question (`playbook-mattermost`). Change: `openspec/changes/playbook-group-actor`.
 
 ## D23. The agreement covers the files beside the concept — 2026-12-05
+
+> Moved to ai-playbooks (github.com/lucard17/ai-playbooks): kept here as history.
 
 D20 agreed the case folder, but shared scripts live once beside the concept (`work-plans/<plan>/scripts/`) and the cases
 (`runs/<case>/`) hold only values and a README: such a script could be edited after `/playbook agree` and the run went by

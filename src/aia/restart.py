@@ -186,8 +186,8 @@ def tell_person(cfg: dict, name: str, sid: str, text: str) -> None:
             with open(entry, "w", encoding="utf-8") as f:
                 json.dump({"name": name, "sid": sid, "text": text, "at": state.now()}, f)
         told = os.path.join(_refused_dir(), sid + ".told")
-        from . import plan
-        bridge = plan.chat_bridge(cfg)
+        from . import deliver
+        bridge = deliver.aimost()
         if bridge and not os.path.exists(told):
             msg = "aia: session %s was not resumed. %s" % (name, text)
             if subprocess.run([bridge, "post", "--channel", "dm", msg], stdin=subprocess.DEVNULL, capture_output=True,

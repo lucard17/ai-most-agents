@@ -79,9 +79,6 @@ def prompt(data: dict) -> None:
         state.log("recipe", "refresh: %r" % e)
     text = session_config.handle(data)
     if not text:
-        from . import plan
-        text = plan.handle_prompt(data)
-    if not text:
         from . import reply_shape
         text = reply_shape.reminder(data)
     if text:

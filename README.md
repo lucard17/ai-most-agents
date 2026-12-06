@@ -15,13 +15,14 @@ against the world.
 | `/wake-up` | read `context.md` first, trust it over the summary, check each line against the world, continue |
 | `/home` | pin or show the work home |
 | `/session-config` | show this session's settings or change one (inbox mode, home pin, idle compaction, reply shape, context window) — applied by a hook, by session id |
-| `/playbook` | the agreed playbook: the person agrees once (`/playbook agree <playbook>`), then the steps run without questions, each with a proof, and the tool hands the work over to the next actor (`aia playbook`); `/playbook free` ends the work-without-asking mode |
 | `/self-restart` | the session restarts itself after its turn: same conversation, same pane, fresh environment and settings, then `/wake-up`; where it comes back is its return recipe (`aia recipe`) |
 | *(Stop hook)* | a turn ending with a question to the person in text is sent back once: ask it with AskUserQuestion, so the tab shows a raised hand (`ask_guard.enabled`) |
 | `aia tab` | start a named session or a role (`claude --agent`) in a zellij/tmux tab or in the background, one copy per name |
 | `aia idle` | compact idle sessions a few minutes before their prompt cache expires (cheap while warm) |
 | `aia restart` | restart sessions one by one with `--resume` — only idle, only after the session agreed |
 | `aia stats`, `aia tiers` | context size and compactions per session; per-session context thresholds and a hook that tells the session when to compact |
+
+Agreed playbooks moved to [ai-playbooks](https://github.com/lucard17/ai-playbooks).
 
 No chat server needed. If the [ai-most](https://github.com/lucard17/ai-most) bridge is installed, `/wake-up` also
 reads the session's inbox and reminders go through it.
@@ -51,9 +52,7 @@ it up when it starts.
 
 - In your own terminal: `ln -s <clone>/bin/aia ~/.local/bin/aia` (the launcher follows the link to the clone).
 - In CI, or anywhere without Claude Code: `pip install git+https://github.com/lucard17/ai-most-agents@<tag>` puts `aia` on
-  the `PATH`. Playbooks need no session there: `aia playbook render --values <case>.env --format md` prints the
-  expanded playbook of a concept + values pair (the values name their concept in a `# concept: <path from the repo
-  root>` line) — a note for the merge request that reviews them; the exit code is 1 when it does not pass `check`.
+  the `PATH`.
 
 ### Which projects get it
 
@@ -132,9 +131,6 @@ installs a timer for you; examples are in [`contrib/`](contrib):
   aia-idle.timer` after copying both files to `~/.config/systemd/user/`).
 - macOS: [`contrib/launchd`](contrib/launchd) — a LaunchAgent with a 300-second interval (copy it to
   `~/Library/LaunchAgents/` and `launchctl load` it).
-
-`contrib/systemd/aia-playbook-watch.*` is the same for playbooks: every 10 minutes `aia playbook watch` tells the
-curator about steps running longer than their `Within`.
 
 Check the path to `aia` in either file first: timers do not see the plugin's `bin/` on their `PATH`.
 

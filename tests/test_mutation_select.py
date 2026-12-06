@@ -48,7 +48,8 @@ class Selector(unittest.TestCase):
                           "mutations-restart.json", "mutations-session-config.json", "mutations-stats.json"])
 
     def test_a_test_file_selects_the_lists_whose_pattern_it_matches(self):
-        self.assertEqual(sel(["tests/test_plan_blocks.py"]), ["mutations-playbook-model.json"])
+        self.assertEqual(sel(["tests/test_restart_deliver.py"]),
+                         ["mutations-recipe.json", "mutations-restart.json"])
         # a pattern may be a comma list: a file named second or later in it selects the list too
         self.assertEqual(sel(["tests/test_tiers_budget.py"]),
                          ["mutations-home.json", "mutations-restart.json", "mutations-stats.json"])

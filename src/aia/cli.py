@@ -9,10 +9,9 @@
   aia tiers settings|get|ls [<name>]   context thresholds per session
   aia steps pre-compact|wake-up       the project's extra steps for a skill, if any
   aia recipe show|set|off [...]        the return recipe of a named session
-  aia playbook new|check|show|ls|start|done|fail|stop|ask   agreed playbooks: steps without questions
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin)
 
-`aia plan` is the same as `aia playbook` for one release (deprecated; it prints a notice).
+`aia playbook` / `aia plan` moved to ai-playbooks (`aipb playbook …`); here they only print a notice (one release).
 """
 
 from __future__ import annotations
@@ -24,8 +23,9 @@ import sys
 from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
-           "stats": "stats", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe",
-           "playbook": "plan", "plan": "plan"}  # `plan` — the old name, an alias for one release
+           "stats": "stats", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe"}
+MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
+         "(github.com/lucard17/ai-playbooks)")
 
 
 def main(argv=None) -> int:
@@ -36,10 +36,11 @@ def main(argv=None) -> int:
     if argv[0] in ("--version", "version"):
         print("aia " + __version__)
         return 0
+    if argv[0] in ("playbook", "plan"):  # one-release stub
+        print(MOVED, file=sys.stderr)
+        return 3
     mod = MODULES.get(argv[0])
     if not mod:
         print("aia: unknown command %r\n\n%s" % (argv[0], __doc__.strip()), file=sys.stderr)
         return 2
-    if argv[0] == "plan":
-        print("aia plan is deprecated — use aia playbook (the alias goes away in the next release)", file=sys.stderr)
     return importlib.import_module("aia." + mod).main(argv[1:])
