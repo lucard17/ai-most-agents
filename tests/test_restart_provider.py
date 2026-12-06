@@ -139,6 +139,7 @@ class ReturnProgram(Provider):
         self.live({"ANTHROPIC_BASE_URL": SECRET_URL})
         self.proc(os.getpid(), 100, ["python3", "-m", "aia", "restart", "self"])
         os.environ["CLAUDE_CODE_SESSION_ID"] = OLD
+        os.environ["ANTHROPIC_BASE_URL"] = SECRET_URL  # the session's own environment: what the command runs in
         self.named(OLD, "probe")
         rc, out, err = run("self")
         self.assertEqual(rc, 1)
@@ -221,7 +222,7 @@ class UnknownEnvironment(Provider):
     def test_a_bg_spare_process_is_not_read(self):
         # the spare's environment is the daemon's: neither its provider variables nor its AIA_LAUNCHER mean anything
         self.proc(200, 1, ["claude bg-spare"], {"ANTHROPIC_BASE_URL": SECRET_URL, "AIA_LAUNCHER": "wrapper-go"})
-        rec = {"name": "worker-1", "user_set": []}
+        rec = {"name": "worker-1", "user_set": [], "env_read": True}
         self.assertEqual(restart.return_program(config.load(), 200, rec, "worker-1"), "claude")
         with self.assertRaises(restart.Refused):
             restart.return_program(config.load(), 200, {"name": "worker-1", "launcher_unknown": True}, "worker-1")
@@ -234,6 +235,104 @@ class UnknownEnvironment(Provider):
         rec = recipe.read("probe")
         self.assertTrue(rec["launcher_unknown"])
         self.assertTrue(rec["command"].startswith("# launcher unknown"), rec["command"])
+
+
+class OlderRecipes(Provider):
+    """A recipe written before the hook read the environment (origin/main format: no `env_read`, and `launcher`, when
+    present, was the role file's) is not "verified plain claude" — 11 live background recipes look like this."""
+
+    OLD_FORMAT = {"name": "worker-1", "session_id": BG, "cwd": "/w", "agent": "worker", "kind": "background",
+                  "args": ["--origin", "--spawned-by"], "user_set": []}
+
+    def test_a_recipe_without_the_mark_refuses_when_the_environment_is_unknown(self):
+        recipe._write(dict(self.OLD_FORMAT))
+        with self.assertRaises(restart.Refused):
+            restart.return_program(config.load(), None, recipe.read("worker-1"), "worker-1")
+        with self.assertRaises(restart.Refused):  # a bg row's pid: the spare
+            self.proc(200, 1, ["claude bg-spare"])
+            restart.return_program(config.load(), 200, recipe.read("worker-1"), "worker-1")
+
+    def test_an_old_role_file_launcher_is_not_trusted_either(self):
+        recipe._write(dict(self.OLD_FORMAT, launcher="wrapper-x"))
+        with self.assertRaises(restart.Refused):
+            restart.return_program(config.load(), None, recipe.read("worker-1"), "worker-1")
+
+    def test_the_next_session_start_makes_it_answer(self):
+        recipe._write(dict(self.OLD_FORMAT))
+        self.named(BG, "worker-1")
+        rec = recipe.record(config.load(), BG, self.wd, None, "background", {})
+        rec = recipe.read("worker-1")
+        self.assertTrue(rec["env_read"])
+        self.assertEqual(restart.return_program(config.load(), None, rec, "worker-1"), "claude")
+
+    def test_a_record_without_any_environment_does_not_vouch(self):
+        self.named(BG, "worker-1")
+        recipe.record(config.load(), BG, self.wd, None, "background")  # no pid, no environment
+        rec = recipe.read("worker-1")
+        self.assertTrue(rec["launcher_unknown"])
+        self.assertNotIn("env_read", rec)
+
+    def test_the_unknown_mark_beats_the_env_read_mark(self):
+        recipe._write(dict(self.OLD_FORMAT, env_read=True, launcher_unknown=True))
+        with self.assertRaises(restart.Refused):
+            restart.return_program(config.load(), None, recipe.read("worker-1"), "worker-1")
+
+    def test_a_persons_launcher_is_not_a_read_environment(self):
+        self.named(BG, "worker-1")
+        recipe.record(config.load(), BG, self.wd, None, "background", {})
+        recipe.set_field("worker-1", "launcher", os.path.join(self.bin, "wrapper-chosen"))
+        rec = recipe.read("worker-1")
+        rec.pop("env_read", None)
+        recipe._write(rec)
+        recipe.record(config.load(), BG, self.wd, None, "background")  # nothing seen this time
+        self.assertNotIn("env_read", recipe.read("worker-1"))
+
+    def test_a_person_set_launcher_missing_from_the_hooks_path_stays(self):
+        self.named(BG, "worker-1")
+        recipe.record(config.load(), BG, self.wd, None, "background", {})
+        recipe.set_field("worker-1", "launcher", os.path.join(self.bin, "wrapper-chosen"))
+        os.unlink(os.path.join(self.bin, "wrapper-chosen"))  # gone from where the hook runs
+        recipe.record(config.load(), BG, self.wd, None, "background", {})
+        rec = recipe.read("worker-1")
+        self.assertEqual(rec["launcher"], os.path.join(self.bin, "wrapper-chosen"))
+        self.assertNotIn("launcher_unknown", rec)
+        self.assertTrue(rec["command"].startswith("cd "), rec["command"])
+        with self.assertRaises(restart.Refused):  # checked when it matters: at the return
+            restart.return_program(config.load(), None, rec, "worker-1")
+
+
+class DaemonIsNotTheSession(Provider):
+    def test_the_background_daemon_is_not_claude_and_its_environment_is_not_read(self):
+        from aia import procs
+        self.proc(300, 1, ["/x/claude.exe", "daemon", "run"], {"ANTHROPIC_BASE_URL": SECRET_URL})
+        self.proc(301, 300, ["bash"])
+        self.proc(302, 301, ["python3"])
+        self.assertFalse(procs.is_claude(300))
+        self.assertIsNone(procs.claude_ancestor(302))
+        self.assertIsNone(restart.known_env(300))
+        self.assertTrue(procs.is_claude(100))
+
+    def test_self_restart_uses_the_sessions_own_environment(self):
+        # inside a background session: the nearest claude-looking ancestor is the daemon; its environment is not read
+        self.proc(300, 1, ["/x/claude.exe", "daemon", "run"], {"ANTHROPIC_BASE_URL": SECRET_URL})
+        self.proc(os.getpid(), 300, ["python3", "-m", "aia", "restart", "self"])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = BG
+        self.named(BG, "worker-1")
+        recipe.record(config.load(), BG, self.wd, None, "background", {})  # a plain-claude session, read by its hook
+        rc, _, err = run("self")
+        self.assertEqual(rc, 0, err)
+
+    def test_self_restart_in_a_session_on_an_unnamed_provider_refuses_whatever_the_recipe_says(self):
+        self.proc(300, 1, ["/x/claude.exe", "daemon", "run"])
+        self.proc(os.getpid(), 300, ["python3", "-m", "aia", "restart", "self"])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = BG
+        os.environ["ANTHROPIC_BASE_URL"] = SECRET_URL
+        self.named(BG, "worker-1")
+        recipe._write({"name": "worker-1", "session_id": BG, "cwd": "/w", "agent": None, "kind": "background",
+                       "args": [], "user_set": [], "env_read": True})
+        rc, _, err = run("self")
+        self.assertEqual(rc, 1)
+        self.assertIn("ANTHROPIC_BASE_URL", err)
 
 
 class ProgramMustExist(Provider):
@@ -280,7 +379,8 @@ class PlainClaudeEnvironment(Provider):
                    % (shlex.quote(seen), shlex.quote(real)))
         os.chmod(os.path.join(self.tmp, "claude-spy"), 0o755)
         os.environ["AIA_CLAUDE"] = os.path.join(self.tmp, "claude-spy")
-        os.environ.update({"ANTHROPIC_AUTH_TOKEN": SECRET_KEY, "ANTHROPIC_MODEL": "m", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "245000"})
+        os.environ.update({"ANTHROPIC_BASE_URL": SECRET_URL, "ANTHROPIC_AUTH_TOKEN": SECRET_KEY, "ANTHROPIC_MODEL": "m",
+                           "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "245000"})
         self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL")])
         self.proc(200, 1, ["claude bg-spare"])
         self.named(BG, "worker-1")
@@ -312,11 +412,21 @@ class PlainClaudeEnvironment(Provider):
     def test_an_interactive_plain_return_script_has_no_provider_variables(self):
         self.live()
         self.edit(lambda w: w.update(manager_env={"HOME": "/home/u", "PATH": "/usr/bin:/bin",
-                                                  "ANTHROPIC_AUTH_TOKEN": SECRET_KEY}))
+                                                  "ANTHROPIC_AUTH_TOKEN": SECRET_KEY, "ANTHROPIC_BASE_URL": SECRET_URL}))
         self.config({"restart": {"up_timeout": 1, "fresh_env": True}, "context": {"tiers": [["probe", 20, 35, 50]]}})
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
         self.assertNotIn("ANTHROPIC_", self.load_world()["scripts"][0]["body"])
+
+
+    def test_an_api_key_without_a_base_url_is_the_users_own_and_stays(self):
+        os.environ.pop("ANTHROPIC_BASE_URL")
+        self.config({"restart": {"fresh_env": False}})
+        rc, _, err = run("run", "worker-1")
+        self.assertEqual(rc, 0, err)
+        seen = self.read(self.seen)
+        self.assertIn("ANTHROPIC_AUTH_TOKEN=" + SECRET_KEY, seen)
+        self.assertNotIn("CLAUDE_CODE_MAX_CONTEXT_TOKENS", seen)  # only this one is dropped
 
 
 class RecipeLauncher(Isolated):

@@ -81,7 +81,9 @@ def without_markers(env: Dict[str, str], extra: Optional[Iterable[str]] = None) 
 def without_provider(env: Dict[str, str]) -> Dict[str, str]:
     """`env` of a session that comes back as plain claude: the provider variables of whoever starts it (a restart run
     from a session on another provider) are not its own. A launcher (a wrapper) sets its own — left to it."""
-    return {k: v for k, v in env.items() if not k.startswith("ANTHROPIC_") and k != "CLAUDE_CODE_MAX_CONTEXT_TOKENS"}
+    provider = bool(env.get("ANTHROPIC_BASE_URL"))  # a base URL makes the ANTHROPIC_* set a provider's; else it is the user's key
+    return {k: v for k, v in env.items() if not (provider and k.startswith("ANTHROPIC_"))
+            and k != "CLAUDE_CODE_MAX_CONTEXT_TOKENS"}
 
 
 def plugin_dirs() -> List[str]:

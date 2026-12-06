@@ -84,7 +84,8 @@ def ancestors(pid: int, depth: int = 12):
 
 def is_claude(pid: int) -> bool:
     args = cmdline(pid)
-    return bool(args) and os.path.basename(args[0]) in ("claude", "claude.exe")
+    # `claude.exe daemon run` is the background daemon, not a session: its environment is not any session's
+    return bool(args) and os.path.basename(args[0]) in ("claude", "claude.exe") and args[1:2] != ["daemon"]
 
 
 def claude_ancestor(pid: Optional[int] = None, need_env: Optional[Dict[str, str]] = None) -> Optional[int]:

@@ -55,7 +55,7 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        return_program(config.load(), procs.claude_ancestor(), recipe.read(name), name)\n",
+  "old": "        return_program(config.load(), procs.claude_ancestor(), recipe.read(name), name, env=dict(os.environ))\n",
   "new": "        pass\n",
   "why": "/self-restart: an unnamed provider is accepted"
  },
@@ -169,25 +169,25 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        elif rec.get(\"launcher\") and not rec.get(\"launcher_unknown\"):",
-  "new": "        elif False:",
+  "old": "            program = rec.get(\"launcher\") or \"claude\"\n        else:\n            raise Refused(\"the environment",
+  "new": "            program = \"claude\"\n        else:\n            raise Refused(\"the environment",
   "why": "return: unreadable environment, the recorded launcher ignored"
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        elif rec and not rec.get(\"launcher_unknown\"):",
+  "old": "        elif rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
   "new": "        elif False:",
   "why": "return: unreadable environment, a recorded plain claude ignored"
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        elif rec and not rec.get(\"launcher_unknown\"):",
-  "new": "        elif rec:",
+  "old": "        elif rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "new": "        elif rec.get(\"env_read\"):",
   "why": "return: unreadable environment, launcher_unknown taken as plain claude"
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        elif rec and not rec.get(\"launcher_unknown\"):",
+  "old": "        elif rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
   "new": "        elif True:",
   "why": "return: unreadable environment and no recipe taken as plain claude"
  },
@@ -241,8 +241,8 @@
  },
  {
   "file": "src/aia/freshenv.py",
-  "old": "if not k.startswith(\"ANTHROPIC_\") and",
-  "new": "if True and",
+  "old": "if not (provider and k.startswith(\"ANTHROPIC_\"))",
+  "new": "if True",
   "why": "plain return: ANTHROPIC_* kept"
  },
  {
@@ -256,5 +256,41 @@
   "old": "    if plain:  # plain claude must not",
   "new": "    if False:  # plain claude must not",
   "why": "interactive plain return: the provider variables not dropped"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        elif rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "new": "        elif rec and not rec.get(\"launcher_unknown\"):",
+  "why": "return: a recipe without the env_read mark taken as verified"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if not unknown and (saw or old.get(\"env_read\")):",
+  "new": "    if not unknown:",
+  "why": "recipe: a record vouches for an environment it did not see"
+ },
+ {
+  "file": "src/aia/procs.py",
+  "old": " and args[1:2] != [\"daemon\"]",
+  "new": "",
+  "why": "the background daemon taken for the session"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "recipe.read(name), name, env=dict(os.environ))",
+  "new": "recipe.read(name), name)",
+  "why": "/self-restart: the session's own environment not used"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "    provider = bool(env.get(\"ANTHROPIC_BASE_URL\"))",
+  "new": "    provider = True",
+  "why": "plain return: the user's own API key dropped"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        if \"launcher\" in (old.get(\"user_set\") or []):  # the person's word",
+  "new": "        if False:  # the person's word",
+  "why": "recipe hook: a person's launcher missing from the hook's PATH marked unknown"
  }
 ]

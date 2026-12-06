@@ -48,3 +48,13 @@ answers as claude-sonnet-5-5). Its role file says `launch: …/wrapper-x …`. `
 14. **Plain claude does not inherit a provider**: when the program is `claude`, `ANTHROPIC_*` and
     `CLAUDE_CODE_MAX_CONTEXT_TOKENS` are dropped from the launch environment (background resume, the fresh-environment
     script); a launcher is left to set its own.
+15. **Only a recipe the new hook wrote answers for an unknown environment**: it carries `"env_read": true` (the decision was made
+    from the session's real environment). A recipe written by older code has no such mark — its `launcher` was the role
+    file's and "no launcher" never meant "verified plain claude" — so it is refused until the next SessionStart rewrites it.
+    A person-set `launcher` is kept by the hook as it is (never marked unknown); its existence is checked at return time.
+16. **The daemon is not a session**: `claude … daemon run` is not taken for a claude session by `procs.is_claude`;
+    `aia restart self` takes the session's environment from its own `os.environ`, as the hook does.
+17. **A notice that reached nobody is not "done"**: the handover does not record `notified` when nothing was delivered, and an
+    idle reminder to a background session whose wake was refused is not marked done - both try again at the next round.
+18. **Plain claude drops `ANTHROPIC_*` only when the environment has `ANTHROPIC_BASE_URL`** (a provider's set); a user's own
+    API key stays. `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is always dropped.

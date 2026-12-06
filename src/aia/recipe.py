@@ -6,7 +6,8 @@ the hook. `aia restart run` and `/self-restart` follow it; an outside restorer (
 File: `{data}/recipes/<name>.json`, schema version 1:
   {"version": 1, "name", "session_id", "cwd", "agent" (or null), "kind" ("interactive" | "background"),
    "args" (other launch flags), "launcher" (only when not plain claude: the program the live process came through —
-   the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "launcher_unknown" (true: the process runs
+   the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
+   trusted when that environment is unknown), "launcher_unknown" (true: the process runs
    on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
    "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time)}
 """
@@ -99,8 +100,12 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     own = _value(argv, "-n") or _value(argv, "--name")
     old = read(title) or read(own) or {}
     unknown = False
+    saw = env is not None or restart.known_env(pid) is not None  # this record saw the session's real environment
     try:
-        program = restart.return_program(cfg, pid, old, title, env)
+        if "launcher" in (old.get("user_set") or []):  # the person's word: kept, checked at return time, never "unknown"
+            program = old.get("launcher") or "claude"
+        else:
+            program = restart.return_program(cfg, pid, old, title, env)
         launch = restart.return_command(cfg, pid, sid, title, old, program=program) if pid else [program]
     except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
         launch = restart.return_command(cfg, pid, sid, title, old, program="claude") if pid else ["claude"]
@@ -113,6 +118,8 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
     rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
            "user_set": user_set}
+    if not unknown and (saw or old.get("env_read")):
+        rec["env_read"] = True  # the program above was decided from a read environment (see restart.return_program)
     if unknown:
         rec["launcher_unknown"] = True
     elif launch and launch[0] != "claude":  # the program the live process came through, not claude itself

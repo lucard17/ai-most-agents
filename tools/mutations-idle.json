@@ -238,5 +238,11 @@
   "old": "usage(cfg, sid, row.get(\"pid\"))",
   "new": "usage(cfg, sid)",
   "why": "the pass forgets the pid — triggers fire against 200k again"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "        if act == \"remind\" and not how and row.get(\"kind\") == \"background\":",
+  "new": "        if False:",
+  "why": "idle: a refused background wake marked done"
  }
 ]

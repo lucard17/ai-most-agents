@@ -91,7 +91,7 @@ class Base(Isolated):
         """The recipe the session's own SessionStart hook wrote: a resume repeats it (the pid of a bg session is the daemon's)."""
         from aia import recipe
         recipe._write({"name": name, "session_id": s, "cwd": self.tmp, "agent": None, "kind": "background", "args": [],
-                       "user_set": []})
+                       "user_set": [], "env_read": True})
 
     def with_aimost(self):
         path = os.path.join(self.tmp, "aimost")
@@ -486,6 +486,24 @@ class NoBridge(Base):
         self.assertEqual(res[0][res[0].index("--resume") + 1], sid(11))
         self.assertIn("/self-compact", res[0][-1])
         self.assertIn("remind bg via resume", self.log("idle"))
+
+    def test_a_refused_background_wake_is_retried_not_lost(self):
+        # no recipe → the resume is refused (the daemon's pid says nothing about the session); the reminder must not be
+        # marked done, or the message is lost silently
+        self.tr(sid(11), 150000, 3300)
+        self.agents(self.bg("bg", "idle", "done", sid(11)))
+        run("once")
+        self.assertFalse([c for c in self.calls("claude") if "--resume" in c])
+        self.assertIn("retried at the next tick", self.log("idle"))
+        run("once")  # the next tick tries again (at most once per tick)
+        self.assertIn("remind bg", self.log("idle").replace("remind bg: the wake", "remind bg:"))
+        self.assertEqual(self.log("idle").count("retried at the next tick"), 2)
+        self.recipe_for("bg", sid(11))
+        run("once")
+        res = [c for c in self.calls("claude") if "--resume" in c]
+        self.assertEqual(len(res), 1)
+        run("once")
+        self.assertEqual(len([c for c in self.calls("claude") if "--resume" in c]), 1, "done once delivered")
 
     def test_force_types_compact_then_wake_up(self):  # oracle 6
         self.pane_proc()

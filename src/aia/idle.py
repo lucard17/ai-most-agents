@@ -258,8 +258,11 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
                                   log, sender="aia-idle")
             _log("remind %s via %s (%s)" % (name, how, what) if how else
                  "remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
-        done[name] = u["ts"]  # once per answer, delivered or not
-        _save("done.json", done)
+        if act == "remind" and not how and row.get("kind") == "background":
+            _log("remind %s: the wake was refused or failed — retried at the next tick" % name)
+        else:
+            done[name] = u["ts"]  # once per answer, delivered or not
+            _save("done.json", done)
         print("%s: %s" % (name, act))
         acted += 1
     return acted

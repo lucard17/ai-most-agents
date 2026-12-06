@@ -159,6 +159,9 @@ def notify(cfg: dict, name: str) -> list:
         if (what, step) in done_before:
             return
         how = how_fn()
+        if not how:  # nowhere to say it (a refused wake, no bridge): not recorded, so the next round tries again
+            _log("%s step %s %s: not delivered — will retry" % (name, step, what))
+            return
         plan_store.append(name, {"ev": "notified", "what": what, "step": step, "sha": sha, "how": how})
         out.append((what, step, how))
 

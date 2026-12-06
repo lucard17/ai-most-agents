@@ -187,7 +187,8 @@ def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str
     only. `env`: the session's own environment when the caller is inside it (the hook); else it is read from `pid`.
     An environment that is NOT known is never "no provider": the recipe's recorded `launcher` answers (the hook wrote it
     from the real environment), a recipe that recorded plain claude from a read environment answers plain claude;
-    no recipe or `launcher_unknown` — Refused. The program must exist (PATH or an absolute executable) — checked
+    no recipe, a recipe without the `env_read` mark (written before the hook read the environment — the next SessionStart
+    rewrites it) or `launcher_unknown` — Refused. The program must exist (PATH or an absolute executable) — checked
     here, before anything is stopped."""
     rec = rec or {}
     who = name or rec.get("name") or "<name>"
@@ -207,10 +208,10 @@ def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str
                               "only; values are secrets and are never typed) and no AIA_LAUNCHER. Not restarting it "
                               "blindly. Tell the plugin which program starts it: %s."
                               % (", ".join(_provider_names(env)), fix))
-        elif rec.get("launcher") and not rec.get("launcher_unknown"):
-            program = rec["launcher"]  # recorded by the hook from the session's real environment
-        elif rec and not rec.get("launcher_unknown"):
-            program = "claude"  # recorded as plain claude from a read environment
+        elif rec.get("env_read") and not rec.get("launcher_unknown"):
+            # only a recipe the new hook wrote from the session's real environment (`env_read`) answers: an older recipe
+            # has no such mark — its `launcher` was the role file's, and "no launcher" never meant "verified plain"
+            program = rec.get("launcher") or "claude"
         else:
             raise Refused("the environment of this session's process cannot be read, and the recipe does not say which "
                           "program started it — not guessing a provider. Tell the plugin which program starts it: %s."
@@ -523,7 +524,7 @@ def self_request(argv: list) -> int:
         print(__doc__)
         return 2
     try:  # refuse now, in the session's own turn where the message is read — not in the detached run after it
-        return_program(config.load(), procs.claude_ancestor(), recipe.read(name), name)
+        return_program(config.load(), procs.claude_ancestor(), recipe.read(name), name, env=dict(os.environ))
     except Refused as e:
         _log("self %s (%s): refused: %s" % (name, sid, e))
         return _fail(str(e))

@@ -172,7 +172,9 @@ class Curated(Handover):
         out = cli.handle_prompt({"session_id": "human", "prompt": "/playbook agree delivery 3", "cwd": self.project})
         self.assertIn("go for step 3", out)
         # live 2026-11-28: after the go nobody woke the actor
-        self.assertEqual([r["what"] for r in ps.journal("delivery") if r.get("ev") == "notified"].count("go"), 1)
+        # nobody to tell (no bridge, the actor is not live): not recorded as notified, so a later round tries again
+        self.assertEqual([r["what"] for r in ps.journal("delivery") if r.get("ev") == "notified"].count("go"), 0)
+        self.assertIn(" go: not delivered", self.read(os.path.join(self.tmp, "state", "plan.log")))
         self.assertEqual(aia("start", "delivery", "3")[0], 0)
         aia("fail", "delivery", "3", "--why", "500")
         aia("fail", "delivery", "3", "--why", "undone", "--rolled-back")
