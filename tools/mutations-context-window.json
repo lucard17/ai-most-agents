@@ -1,0 +1,146 @@
+[
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if n:\n        return n, \"session\"",
+  "new": "    if n and not pid:\n        return n, \"session\"",
+  "why": "order swapped: a known process (a slot) beats the person's setting"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    n = _positive(env.get(SLOT_KEY))\n",
+  "new": "    n = _positive(procs.environ(int(pid)).get(\"AIA_CONTEXT_WINDOW\")) or _positive(env.get(SLOT_KEY)) if pid else 0\n",
+  "why": "order swapped: legacy AIA_CONTEXT_WINDOW before the slot"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    n = _positive(env.get(SLOT_KEY))\n",
+  "new": "    n = 0 if (model and (cfg.get(\"context\") or {}).get(\"windows\")) else _positive(env.get(SLOT_KEY))\n",
+  "why": "order swapped: the model table before the slot"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if pid and (procs.model_arg",
+  "new": "    if pid and not (cfg.get(\"context\") or {}).get(\"windows\") and (procs.model_arg",
+  "why": "order swapped: the model table before the [1m] mark"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    rows = (cfg.get(\"context\") or {}).get(\"windows\") or []\n",
+  "new": "    rows = [] if (cfg.get(\"idle\") or {}).get(\"window\") else (cfg.get(\"context\") or {}).get(\"windows\") or []\n",
+  "why": "order swapped: legacy idle.window before the model table"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": ".endswith(\"[1m]\")",
+  "new": ".endswith(\"[1mm]\")",
+  "why": "[1m] ignored"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "or env.get(MODEL_KEY, \"\")).strip()",
+  "new": "or \"\").strip()",
+  "why": "[1m] ignored in ANTHROPIC_MODEL"
+ },
+ {
+  "file": "src/aia/procs.py",
+  "old": "            return a[8:]",
+  "new": "            return \"\"",
+  "why": "[1m] ignored in --model=<x>"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "fnmatch.fnmatchcase(model, str(row[0]))",
+  "new": "model == str(row[0])",
+  "why": "model table glob ignored"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "        for row in rows:\n",
+  "new": "        for row in reversed(rows):\n",
+  "why": "model table: last match wins instead of first"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "            os.unlink(p)\n",
+  "new": "            pass\n",
+  "why": "window default does not remove the setting"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "os.path.join(_window_dir(), sid)",
+  "new": "os.path.join(_window_dir(), \"x\")",
+  "why": "window setting not kept by session id"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    return n if n > 0 else 0\n",
+  "new": "    return n\n",
+  "why": "non-positive values do not skip to the next source"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "if own_env else 0)",
+  "new": "if True else 0)",
+  "why": "a daemon reads its own AIA_CONTEXT_WINDOW as the session's"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "SLOT_KEY, MODEL_KEY = \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\"",
+  "new": "SLOT_KEY, MODEL_KEY = \"CLAUDE_CODE_MAX_TOKENS\"",
+  "why": "the process slot key is misspelled"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "            if not lo <= n <= hi:",
+  "new": "            if not n:",
+  "why": "window range not checked"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "            if not lo <= n <= hi:",
+  "new": "            if not lo <= n:",
+  "why": "window upper bound not checked"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "            if not lo <= n <= hi:",
+  "new": "            if not n <= hi:",
+  "why": "window lower bound not checked"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        parts.append(\"context window: %d (from %s)\" % _window_of(cfg, sid))\n",
+  "new": "",
+  "why": "the show line has no context window"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "window, _ = claude.session_window(cfg, sid, procs.claude_ancestor(), u[\"tokens\"], u[\"model\"], own_env=True)",
+  "new": "window = claude.window(u[\"tokens\"], u[\"model\"])",
+  "why": "one caller bypassing the function: the budget hook"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "win, src = claude.session_window(cfg, sid, pid, u[\"tokens\"], u[\"model\"])",
+  "new": "win, src = claude.window(u[\"tokens\"], u[\"model\"]), \"model\"",
+  "why": "one caller bypassing the function: idle"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "window, wsrc = claude.session_window(cfg, sid, pid, tok or 0, r[\"model\"])",
+  "new": "window, wsrc = claude.window(tok or 0, r[\"model\"]), \"model\"",
+  "why": "one caller bypassing the function: stats"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "ctx, x[\"window_source\"], today,",
+  "new": "ctx, \"-\", today,",
+  "why": "stats has no source column"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "x[\"window_source\"] == \"legacy\"",
+  "new": "x[\"window_source\"] == \"none\"",
+  "why": "stats says nothing about the deprecated legacy source"
+ }
+]

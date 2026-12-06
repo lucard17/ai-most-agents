@@ -35,14 +35,15 @@ def sel(changed):
 
 class Selector(unittest.TestCase):
     def test_one_module_selects_its_list(self):
-        # WHEN a diff names only src/aia/idle.py  THEN only the idle list, with its pattern
+        # WHEN a diff names only src/aia/idle.py  THEN the lists naming it, with their patterns
         got = dict((os.path.basename(p), pat) for p, pat in ms.select(["src/aia/idle.py"], lists(), patterns())[0])
-        self.assertEqual(got, {"mutations-idle.json": "test_idle*.py"})
+        self.assertEqual(got, {"mutations-context-window.json": "test_session_window.py",
+                               "mutations-idle.json": "test_idle*.py"})
 
     def test_shared_module_selects_every_list_naming_it(self):
-        # hooks.py is held by seven lists; no other may run
+        # hooks.py is held by eight lists; no other may run
         self.assertEqual(sorted(sel(["src/aia/hooks.py"])),
-                         ["mutations-ask-guard.json", "mutations-home.json", "mutations-recipe.json",
+                         ["mutations-ask-guard.json", "mutations-context-window.json", "mutations-home.json", "mutations-recipe.json",
                           "mutations-reply-shape.json", "mutations-restart.json", "mutations-session-config.json", "mutations-stats.json"])
 
     def test_a_test_file_selects_the_lists_whose_pattern_it_matches(self):
@@ -74,7 +75,7 @@ class Selector(unittest.TestCase):
         ls, pats = lists(), dict(patterns())
         pats.pop("mutations-idle.json")
         got, warns = ms.select(["src/aia/idle.py"], ls, pats)
-        self.assertEqual(got, [("tools/mutations-idle.json", "test*.py")])
+        self.assertIn(("tools/mutations-idle.json", "test*.py"), got)
         self.assertIn("::warning::", "\n".join(warns))
 
     def test_every_list_has_its_pattern(self):

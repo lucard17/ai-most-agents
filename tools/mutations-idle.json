@@ -217,14 +217,14 @@
  },
  {
   "file": "src/aia/idle.py",
-  "old": "or _env_window(pid))",
-  "new": "))",
+  "old": "claude.session_window(cfg, sid, pid, u[\"tokens\"], u[\"model\"])",
+  "new": "claude.session_window(cfg, sid, None, u[\"tokens\"], u[\"model\"])",
   "why": "the slot window is dropped — a tesla session is again measured against 200k"
  },
  {
-  "file": "src/aia/idle.py",
-  "old": ".get(\"CLAUDE_CODE_MAX_CONTEXT_TOKENS\")",
-  "new": ".get(\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\")",
+  "file": "src/aia/claude.py",
+  "old": "n = _positive(env.get(SLOT_KEY))",
+  "new": "n = _positive(env.get(MODEL_KEY))",
   "why": "the env read moves to the wrong key — no session ever has a slot window"
  },
  {

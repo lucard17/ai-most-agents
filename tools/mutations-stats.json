@@ -30,9 +30,9 @@
   "why": "no known threshold still warns"
  },
  {
-  "file": "src/aia/stats.py",
-  "old": "    for k, v in procs.environ(pid).items():\n        if k in KEYS and k not in found:",
-  "new": "    for k, v in procs.environ(pid).items():\n        if k in KEYS:",
+  "file": "src/aia/procs.py",
+  "old": "    for k, v in environ(pid).items():\n        if k in keys and k not in found:",
+  "new": "    for k, v in environ(pid).items():\n        if k in keys:",
   "why": "environ overrides --settings in cmdline"
  },
  {
@@ -73,8 +73,8 @@
  },
  {
   "file": "src/aia/stats.py",
-  "old": "        window = claude.window(tok or 0, r[\"model\"], slot or override)",
-  "new": "        window = claude.window(tok or 0, r[\"model\"], 1_000_000)",
+  "old": "        window, wsrc = claude.session_window(cfg, sid, pid, tok or 0, r[\"model\"])",
+  "new": "        window, wsrc = 1_000_000, \"model\"",
   "why": "stats window rule"
  },
  {
@@ -127,14 +127,14 @@
  },
  {
   "file": "src/aia/stats.py",
-  "old": "slot or override)",
-  "new": "override)",
+  "old": "claude.session_window(cfg, sid, pid, tok or 0,",
+  "new": "claude.session_window(cfg, sid, None, tok or 0,",
   "why": "the stats percent forgets the session slot window"
  },
  {
-  "file": "src/aia/stats.py",
-  "old": "KEYS = (\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\", tiers.ENV, \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\")",
-  "new": "KEYS = (\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\", tiers.ENV)",
-  "why": "proc_env again blind to the slot window — the whitelist filter eats it"
+  "file": "src/aia/claude.py",
+  "old": "SLOT_KEY, MODEL_KEY = \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\", \"ANTHROPIC_MODEL\"",
+  "new": "SLOT_KEY, MODEL_KEY = \"CLAUDE_CODE_MAX_TOKENS\", \"ANTHROPIC_MODEL\"",
+  "why": "the process slot key is misspelled — stats is blind to the slot window"
  }
 ]
