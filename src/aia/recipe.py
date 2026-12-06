@@ -89,14 +89,16 @@ def split_launch(argv: List[str]) -> Tuple[Optional[str], Optional[str], List[st
     return agent, name, out
 
 
-def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Optional[dict] = None) -> str:
+def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Optional[dict] = None,
+           title: Optional[str] = None) -> str:
     """Write/refresh the recipe of the session running as `pid` (hook). `env`: the session's own environment (the
     hook's — the pid of a background session is the daemon's spare process). Returns the file, or "" (no name, `-p`)."""
     from . import claude, procs, restart
     argv = procs.cmdline(pid) if pid else []
     if any(a in ("-p", "--print") for a in argv[1:]):
         return ""
-    title = claude.session_title(sid) or ""
+    if title is None:
+        title = claude.session_title(sid) or ""
     own = _value(argv, "-n") or _value(argv, "--name")
     old = read(title) or read(own) or {}
     unknown = False
@@ -129,7 +131,9 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
         rec["launcher"] = launch[0]
     for f in user_set:
         rec[f] = old.get(f)
-    return _write(rec)
+    out = _write(rec)
+    _dedupe(sid, name)
+    return out
 
 
 def _value(argv: List[str], flag: str) -> str:
@@ -165,12 +169,40 @@ def find_by_sid(sid: str) -> Optional[dict]:
         names = sorted(os.listdir(d))
     except OSError:
         return None
+    found = []
     for fn in names:
         if fn.endswith(".json"):
             rec = read(fn[:-5])
             if rec and rec.get("session_id") == sid:
-                return rec
-    return None
+                found.append(rec)
+    # several files may carry one id (a rename, an old `<name>-NNNN`): the newest write carries the truth
+    return max(found, key=lambda r: str(r.get("updated") or "")) if found else None
+
+
+def _dedupe(sid: str, keep: str) -> None:
+    """After `keep` was written for session `sid`: the other recipes of the same session are stale (a rename, an old
+    `<name>-NNNN`) and would be found instead of it. They are removed; what the person set in them (`user_set`
+    fields) moves into the kept one unless it has its own."""
+    d = state.data_dir("recipes")
+    kept = read(keep)
+    if not kept:
+        return
+    changed = False
+    for fn in sorted(os.listdir(d)):
+        name = fn[:-5]
+        if not fn.endswith(".json") or name == keep:
+            continue
+        other = read(name)
+        if not other or other.get("session_id") != sid:
+            continue
+        for f in other.get("user_set") or []:
+            if f in EDITABLE and f not in (kept.get("user_set") or []):
+                kept[f] = other.get(f)
+                kept["user_set"] = sorted(set(kept.get("user_set") or []) | {f})
+                changed = True
+        remove(name)
+    if changed:
+        _write(kept)
 
 
 def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False) -> bool:
@@ -220,6 +252,7 @@ def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False)
         if names:
             new["provider_vars"] = names
     _write(new)
+    _dedupe(sid, title)
     return True
 
 

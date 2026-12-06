@@ -473,6 +473,45 @@ class InTheSession(Provider):
         relaunch()  # told: not again
         self.assertEqual(self.read(log).count("not resumed"), 2)
 
+    def stale_and_current(self, stale_newer=False):
+        """Two recipe files for one session id (a rename, an old `<name>-NNNN`): the stale one sorts first."""
+        a, b = ("2026-01-01T00:00:00+0000", "2026-02-01T00:00:00+0000")
+        for name, upd in (("worker-1-1719", b if stale_newer else a), ("worker-1", a if stale_newer else b)):
+            rec = dict(self.OLD_FORMAT, name=name, updated=upd, version=1)
+            self.write(recipe.path(name), json.dumps(rec))
+
+    def test_two_recipes_for_one_session_the_second_prompt_does_nothing(self):
+        self.bg_session()
+        self.stale_and_current()
+        self.prompt()
+        self.assertEqual(sorted(os.listdir(os.path.dirname(recipe.path("worker-1")))), ["worker-1.json"])
+        self.assertTrue(recipe.read("worker-1")["env_read"])
+        with mock.patch("aia.claude.session_title", side_effect=AssertionError("transcript parsed")), \
+                mock.patch("aia.recipe.record", side_effect=AssertionError("record again")):
+            self.prompt()
+
+    def test_the_same_with_a_process_of_its_own_and_the_stale_one_newer(self):
+        self.proc(100, 1, ["/usr/bin/claude", "-n", "worker-1"], {})
+        self.proc(os.getpid(), 100, ["python3"])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = BG
+        self.named(BG, "worker-1")
+        self.stale_and_current(stale_newer=True)
+        self.prompt()  # record writes under the session's current name and the stale file goes
+        self.assertEqual(sorted(os.listdir(os.path.dirname(recipe.path("worker-1")))), ["worker-1.json"])
+        with mock.patch("aia.claude.session_title", side_effect=AssertionError("transcript parsed")), \
+                mock.patch("aia.recipe.record", side_effect=AssertionError("record again")):
+            self.prompt()
+
+    def test_what_the_person_set_in_a_stale_duplicate_is_kept(self):
+        self.bg_session()
+        self.stale_and_current()
+        stale = recipe.read("worker-1-1719")
+        stale.update(user_set=["cwd"], cwd="/elsewhere")
+        self.write(recipe.path("worker-1-1719"), json.dumps(stale))
+        self.prompt()
+        rec = recipe.read("worker-1")
+        self.assertEqual((rec["cwd"], rec["user_set"]), ("/elsewhere", ["cwd"]))
+
     def test_a_stuck_background_session_is_told_once_to_the_person(self):
         from aia import compact
         log = os.path.join(self.tmp, "bridge.log")
@@ -685,6 +724,12 @@ class Warning(Isolated):
         self.assertIn("runs on an unnamed provider (ANTHROPIC_BASE_URL)", text)
         self.assertNotIn("runs on claude", text)
         self.assertNotIn(SECRET_URL, text)
+
+    def test_the_session_title_is_read_once_by_the_hook(self):
+        from aia import claude
+        with mock.patch("aia.claude.session_title", wraps=claude.session_title) as m:
+            self.start()
+        self.assertEqual(m.call_count, 1)
 
     def test_a_renamed_session_finds_its_recipe(self):
         # the process was started with -n old-name; /rename made the transcript title `probe`, whose recipe has the choice

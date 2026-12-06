@@ -211,20 +211,20 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        title = claude.session_title(sid) or _value(argv, \"-n\")",
-  "new": "        title = _value(argv, \"-n\")",
+  "old": "        if title is None:\n            title = claude.session_title(sid)\n        title = title or _value(argv, \"-n\") or _value(argv, \"--name\")",
+  "new": "        title = _value(argv, \"-n\") or _value(argv, \"--name\")",
   "why": "warning: a renamed session does not find its recipe"
  },
  {
   "file": "src/aia/hooks.py",
-  "old": "restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ))",
-  "new": "restart.provider_note(cfg, sid, procs.claude_ancestor())",
+  "old": "procs.claude_ancestor(), dict(os.environ), title)",
+  "new": "procs.claude_ancestor(), None, title)",
   "why": "warning: the process environment read instead of the hook's"
  },
  {
   "file": "src/aia/hooks.py",
-  "old": "\"background\" if procs.in_background() else \"interactive\", dict(os.environ))",
-  "new": "\"background\" if procs.in_background() else \"interactive\")",
+  "old": "\"interactive\", dict(os.environ), title)",
+  "new": "\"interactive\", None, title)",
   "why": "recipe: the process environment read instead of the hook's"
  },
  {
@@ -376,5 +376,35 @@
   "old": "capture_output=True,\n                              timeout=30).returncode == 0:",
   "new": "capture_output=True,\n                              timeout=30).returncode >= 0:",
   "why": "stuck session: told although the bridge did not take it"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    return max(found, key=lambda r: str(r.get(\"updated\") or \"\")) if found else None",
+  "new": "    return found[0] if found else None",
+  "why": "recipe by session id: the first file (alphabetically) taken, not the newest"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        remove(name)\n    if changed:",
+  "new": "        pass\n    if changed:",
+  "why": "recipe: a stale duplicate of the same session stays and is found again"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "            if f in EDITABLE and f not in (kept.get(\"user_set\") or []):",
+  "new": "            if False:",
+  "why": "recipe: what the person set in a stale duplicate is lost"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ), title)",
+  "new": "restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ))",
+  "why": "SessionStart: the transcript is parsed again for the note"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "dict(os.environ), title)\n    except Exception as e:  # a hook must never break the session",
+  "new": "dict(os.environ))\n    except Exception as e:  # a hook must never break the session",
+  "why": "SessionStart: the transcript is parsed again for the recipe"
  }
 ]

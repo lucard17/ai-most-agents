@@ -345,7 +345,8 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     return out + fresh + ["--resume", sid]
 
 
-def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] = None) -> str:
+def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] = None,
+                  title: Optional[str] = None) -> str:
     """SessionStart: one context line, once per session id, when the role's `launch:` program differs from the program
     the session runs through (AIA_LAUNCHER, an unnamed provider, else plain claude) and the person has not set a
     `launcher`. `env` — the session's own environment (the hook's). Never raises."""
@@ -354,7 +355,9 @@ def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] =
         agent = _value(argv, "--agent")
         if not agent or not sid:
             return ""
-        title = claude.session_title(sid) or _value(argv, "-n") or _value(argv, "--name")
+        if title is None:
+            title = claude.session_title(sid)
+        title = title or _value(argv, "-n") or _value(argv, "--name")
         from . import tab
         want = (tab.role_launch(cfg, agent, title) or [""])[0]
         if not want:
