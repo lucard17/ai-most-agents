@@ -828,6 +828,44 @@ class Review(Autorun):
         self.assertIn("background", out)
         self.assertTrue(plan_autorun.read_standing(self.concept)["active"])
 
+    def test_a_nested_print_session_under_a_role_session_is_refused(self):
+        # a bot in `claude --agent devops` runs `claude -p "/playbook autorun X"`: the nearest claude has no --agent
+        self.proc(os.getpid(), 500, ["python"])
+        self.proc(500, 600, ["claude", "-p", "/playbook autorun " + NAME + " off"])
+        self.proc(600, 1, ["bash"])
+        self.proc(1, 0, ["claude", "--agent", "devops"])
+        out = self.person("/playbook autorun %s off" % NAME)
+        self.assertIn("refused", out)
+        self.assertTrue(plan_autorun.read_standing(self.concept)["active"])
+        for flag in ("-p", "--print", "--bg"):  # any claude up the chain, whatever its flag
+            self.proc(1, 0, ["claude", flag])
+            self.proc(500, 600, ["claude"])
+            self.assertIn("refused", self.person("/playbook autorun %s off" % NAME), flag)
+        self.proc(1, 0, ["claude"])  # a plain interactive chain is the person's
+        self.assertIn("autorun is off", self.person("/playbook autorun %s off" % NAME))
+
+    def test_off_by_a_relative_path_resolves_against_the_session_cwd(self):
+        elsewhere = os.path.join(self.tmp, "elsewhere-cwd")
+        os.makedirs(elsewhere)
+        old = os.getcwd()
+        os.chdir(elsewhere)
+        self.addCleanup(os.chdir, old)
+        out = cli.handle_prompt({"session_id": "human-sid", "cwd": self.repo,
+                                 "prompt": "/playbook autorun work-plans/%s/plan.md off" % NAME})
+        self.assertIn("autorun is off", out)
+        self.assertFalse(plan_autorun.read_standing(self.concept)["active"])
+
+    def test_off_after_a_move_lists_the_orphaned_records(self):
+        moved = os.path.join(self.repo, "work-plans", "restart-svc")
+        os.rename(self.dir, moved)
+        out = self.person("/playbook autorun restart-svc off")
+        self.assertIn("never agreed", out)
+        self.assertIn(NAME, out)
+        self.assertIn(os.path.realpath(self.concept), out)  # the old path
+        self.assertTrue(plan_autorun.read_standing(self.concept)["active"])
+        self.assertIn("autorun is off", self.person("/playbook autorun %s off" % NAME))
+        self.assertFalse(plan_autorun.read_standing(self.concept)["active"])
+
     def test_a_space_is_allowed_only_in_an_explicit_list(self):
         for bad in ("x --force -H root@evil",):
             name, err = self.drafted(self.case(VALUES.replace("health-check-red", bad)))
