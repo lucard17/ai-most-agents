@@ -55,8 +55,8 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        return_program(config.load(), procs.claude_ancestor(), recipe.read(name), name, env=dict(os.environ))\n",
-  "new": "        pass\n",
+  "old": "        return_program(cfg, procs.claude_ancestor(), recipe.read(name), name)\n    except Refused as e:",
+  "new": "        pass\n    except Refused as e:",
   "why": "/self-restart: an unnamed provider is accepted"
  },
  {
@@ -97,8 +97,8 @@
  },
  {
   "file": "src/aia/compact.py",
-  "old": "    except restart.Refused as e:\n        log(\"refused: %s\" % e)\n        return \"\"",
-  "new": "    except restart.Refused as e:\n        log(\"refused: %s\" % e)\n        program = \"claude\"",
+  "old": "        restart.tell_person(cfg, name, sid, str(e))\n        return \"\"",
+  "new": "        restart.tell_person(cfg, name, sid, str(e))\n        program = \"claude\"",
   "why": "background resume (compaction): an unnamed provider resumed as plain claude"
  },
  {
@@ -145,8 +145,8 @@
  },
  {
   "file": "src/aia/recipe.py",
-  "old": "    except restart.Refused:",
-  "new": "    except ZeroDivisionError:",
+  "old": "    except restart.Refused:  # the hook never refuses a session",
+  "new": "    except ZeroDivisionError:  # the hook never refuses a session",
   "why": "recipe hook: a refusal breaks the recipe"
  },
  {
@@ -169,8 +169,8 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "            program = rec.get(\"launcher\") or \"claude\"\n        else:\n            raise Refused(\"the environment",
-  "new": "            program = \"claude\"\n        else:\n            raise Refused(\"the environment",
+  "old": "            program = rec.get(\"launcher\") or \"claude\"\n        elif rec.get(\"launcher_unknown\") and rec.get(\"provider_vars\"):",
+  "new": "            program = \"claude\"\n        elif rec.get(\"launcher_unknown\") and rec.get(\"provider_vars\"):",
   "why": "return: unreadable environment, the recorded launcher ignored"
  },
  {
@@ -277,9 +277,9 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "recipe.read(name), name, env=dict(os.environ))",
-  "new": "recipe.read(name), name)",
-  "why": "/self-restart: the session's own environment not used"
+  "old": "        recipe.refresh(cfg, sid, force=True)\n        return_program(",
+  "new": "        return_program(",
+  "why": "/self-restart: the recipe is not rewritten from the session's own environment before the decision"
  },
  {
   "file": "src/aia/freshenv.py",
@@ -292,5 +292,59 @@
   "old": "        if \"launcher\" in (old.get(\"user_set\") or []):  # the person's word",
   "new": "        if False:  # the person's word",
   "why": "recipe hook: a person's launcher missing from the hook's PATH marked unknown"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "            recipe.refresh(cfg, sid, force=True)\n",
+  "new": "",
+  "why": "compact request: the recipe is not rewritten from the session's own environment"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "            restart.return_program(cfg, procs.claude_ancestor(), recipe.read(title), title)\n",
+  "new": "            pass\n",
+  "why": "compact request: a background resume that would be refused is accepted"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "            recipe.refresh(config.load(data.get(\"cwd\") or None), data[\"session_id\"])",
+  "new": "            pass",
+  "why": "migration: no recipe rewrite on a prompt"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if rec and not force and rec.get(\"env_read\") and not rec.get(\"launcher_unknown\") and _decision_holds(cfg, rec, env, title):",
+  "new": "    if rec and not force and rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "why": "migration: a prompt does not follow a changed environment"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if rec and not force and rec.get(\"env_read\") and not rec.get(\"launcher_unknown\") and _decision_holds(cfg, rec, env, title):",
+  "new": "    if False:",
+  "why": "migration: a prompt rewrites the recipe every time"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "            rec[\"provider_vars\"] = names",
+  "new": "            pass",
+  "why": "refusal of a recorded unnamed provider does not name the variables"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        if os.path.exists(mark):\n            return\n        with open(mark, \"w\", encoding=\"utf-8\") as f:\n            json.dump({\"name\"",
+  "new": "        if False:\n            return\n        with open(mark, \"w\", encoding=\"utf-8\") as f:\n            json.dump({\"name\"",
+  "why": "stuck session: the person is told every time"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "        restart.tell_person(cfg, name, sid, str(e))\n",
+  "new": "",
+  "why": "stuck session: the person is never told"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            os.unlink(p)\n        except Refused:",
+  "new": "            pass\n        except Refused:",
+  "why": "stuck session: an answered refusal stays on the list"
  }
 ]

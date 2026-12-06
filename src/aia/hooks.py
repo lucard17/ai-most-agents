@@ -71,6 +71,11 @@ def session_start(data: dict) -> None:
 def prompt(data: dict) -> None:
     """UserPromptSubmit: `/session-config …` is applied here, by the session id of the hook input."""
     from . import session_config
+    try:  # the recipe of an older version, or one that disagrees with the environment: rewritten from the session itself
+        if data.get("session_id"):
+            recipe.refresh(config.load(data.get("cwd") or None), data["session_id"])
+    except Exception as e:  # a hook never breaks the prompt
+        state.log("recipe", "refresh: %r" % e)
     text = session_config.handle(data)
     if not text:
         from . import plan

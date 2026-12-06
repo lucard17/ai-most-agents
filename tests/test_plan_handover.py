@@ -234,6 +234,34 @@ class Curated(Handover):
         self.assertIn("[curator] playbook delivery: step 1", self.sent())
         self.assertEqual(plan_handover.watch(config.load()), [])
 
+    def test_watch_hands_over_what_an_earlier_round_could_not(self):
+        from aia import config, plan_handover
+        real = os.environ["AIA_AIMOST"]
+        os.environ["AIA_AIMOST"] = "-"
+        self.agree_now()
+        self.assertEqual(self.notices(), [])  # nowhere to say it: not recorded
+        os.environ["AIA_AIMOST"] = real  # the bridge is back; no mark will ever come from the undelivered actor
+        plan_handover.watch(config.load())
+        self.assertIn("inbox put ai-plan playbook delivery, step 1", self.sent())
+        self.assertEqual(sorted(w for w in self.notices() if w[0] == "actor"), [("actor", 1), ("actor", 2)])
+        before = self.sent()
+        plan_handover.watch(config.load())
+        self.assertEqual(self.sent(), before, "once delivered, not again")
+
+    def test_watch_does_not_record_an_overdue_notice_nobody_got(self):
+        from aia import config, plan_handover
+        os.environ["AIA_NOW"] = "1000000"
+        self.agree_now()
+        self.as_("ai-plan")
+        aia("start", "delivery", "1")
+        real = os.environ["AIA_AIMOST"]
+        os.environ["AIA_AIMOST"] = "-"
+        os.environ["AIA_NOW"] = str(1000000 + 3601)
+        self.assertEqual(plan_handover.watch(config.load()), [])
+        self.assertNotIn("overdue", [w for w, _ in self.notices()])
+        os.environ["AIA_AIMOST"] = real
+        self.assertEqual([(g[1], g[2]) for g in plan_handover.watch(config.load())], [("overdue", 1)])
+
     def test_watch_default_limit(self):
         from aia import config, plan_handover
         os.environ["AIA_NOW"] = "1000000"

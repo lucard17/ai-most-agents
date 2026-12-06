@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import subprocess
 import sys
 import time
 from typing import Optional, Tuple
@@ -170,6 +171,47 @@ def _provider_names(env: dict) -> list:
     return (["ANTHROPIC_BASE_URL"] if env.get("ANTHROPIC_BASE_URL") else []) + names
 
 
+def _refused_dir() -> str:
+    return state.state_dir(C, "refused")
+
+
+def tell_person(cfg: dict, name: str, sid: str, text: str) -> None:
+    """A refusal that will not pass by itself (an unattended resume was refused): shown by `aia idle ls` until it is
+    answered, and — with the bridge — told once per session id. Never raises."""
+    try:
+        mark = os.path.join(_refused_dir(), sid + ".json")
+        if os.path.exists(mark):
+            return
+        with open(mark, "w", encoding="utf-8") as f:
+            json.dump({"name": name, "sid": sid, "text": text, "at": state.now()}, f)
+        from . import plan
+        bridge = plan.chat_bridge(cfg)
+        if bridge:
+            subprocess.run([bridge, "post", "--channel", "dm", "aia: session %s was not resumed. %s" % (name, text)],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        _log("told the person once: %s: %s" % (name, text))
+    except Exception as e:
+        _log("tell_person %s: %r" % (name, e))
+
+
+def pending_refusals(cfg: dict) -> list:
+    """[(name, text)] of refusals still standing; an answered one (the recipe now decides) is dropped."""
+    out = []
+    d = _refused_dir()
+    for fn in sorted(os.listdir(d)):
+        p = os.path.join(d, fn)
+        try:
+            with open(p, encoding="utf-8") as f:
+                r = json.load(f)
+            return_program(cfg, None, recipe.read(r["name"]), r["name"])
+            os.unlink(p)
+        except Refused:
+            out.append((r["name"], r["text"]))
+        except (OSError, ValueError, KeyError):
+            continue
+    return out
+
+
 def known_env(pid: Optional[int]) -> Optional[dict]:
     """The environment of the session's own process, or None when it is not known: no pid, unreadable, or a process that
     is not claude itself (a background session's pid in `claude agents` is a pre-spawned `claude bg-spare` of the
@@ -212,6 +254,10 @@ def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str
             # only a recipe the new hook wrote from the session's real environment (`env_read`) answers: an older recipe
             # has no such mark — its `launcher` was the role file's, and "no launcher" never meant "verified plain"
             program = rec.get("launcher") or "claude"
+        elif rec.get("launcher_unknown") and rec.get("provider_vars"):
+            raise Refused("this session runs on a provider the plugin cannot name: its environment had %s (names only; "
+                          "values are secrets and are never typed) and no AIA_LAUNCHER. Not resuming it blindly. Tell "
+                          "the plugin which program starts it: %s." % (", ".join(rec["provider_vars"]), fix))
         else:
             raise Refused("the environment of this session's process cannot be read, and the recipe does not say which "
                           "program started it — not guessing a provider. Tell the plugin which program starts it: %s."
@@ -523,8 +569,12 @@ def self_request(argv: list) -> int:
     if any(a not in ("--no-wake",) for a in argv):
         print(__doc__)
         return 2
+    cfg = config.load()
     try:  # refuse now, in the session's own turn where the message is read — not in the detached run after it
-        return_program(config.load(), procs.claude_ancestor(), recipe.read(name), name, env=dict(os.environ))
+        # this command runs inside the session: its environment is the session's — write it to the recipe first, then
+        # decide by the same recipe the deferred run will use
+        recipe.refresh(cfg, sid, force=True)
+        return_program(cfg, procs.claude_ancestor(), recipe.read(name), name)
     except Refused as e:
         _log("self %s (%s): refused: %s" % (name, sid, e))
         return _fail(str(e))

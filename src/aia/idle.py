@@ -177,6 +177,9 @@ def ls(cfg: dict) -> int:
         if row.get("kind") == "background":
             status = "background %s/%s" % (status, row.get("state") or "?")
         print("%-26s %-7s (%s)  %s %%  cache until %s  %s" % (row["name"], mode, src, pct, until, status))
+    from . import restart
+    for name, text in restart.pending_refusals(cfg):
+        print("! %s: not resumed — %s" % (name, text))
     return 0
 
 
@@ -256,13 +259,21 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         if act == "remind":
             how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until, 0 if in_win else u["tokens"]),
                                   log, sender="aia-idle")
-            _log("remind %s via %s (%s)" % (name, how, what) if how else
-                 "remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
-        if act == "remind" and not how and row.get("kind") == "background":
-            _log("remind %s: the wake was refused or failed — retried at the next tick" % name)
-        else:
-            done[name] = u["ts"]  # once per answer, delivered or not
-            _save("done.json", done)
+            if how:
+                _log("remind %s via %s (%s)" % (name, how, what))
+            elif bg:
+                # a refused or failed background wake: not done, not an action — tried again at every tick, logged once
+                # per answer
+                tried = _load("retry.json")
+                if tried.get(name) != u["ts"]:
+                    _log("remind %s: the background wake did not go through — retried at every tick (%s)" % (name, what))
+                    tried[name] = u["ts"]
+                    _save("retry.json", tried)
+                continue
+            else:
+                _log("remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
+        done[name] = u["ts"]  # once per answer, delivered or not
+        _save("done.json", done)
         print("%s: %s" % (name, act))
         acted += 1
     return acted

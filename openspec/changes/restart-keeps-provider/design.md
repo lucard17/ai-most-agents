@@ -58,3 +58,14 @@ answers as claude-sonnet-5-5). Its role file says `launch: …/wrapper-x …`. `
     idle reminder to a background session whose wake was refused is not marked done - both try again at the next round.
 18. **Plain claude drops `ANTHROPIC_*` only when the environment has `ANTHROPIC_BASE_URL`** (a provider's set); a user's own
     API key stays. `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is always dropped.
+19. **A handover is retried by the timer, not only by a mark**: `aia playbook watch` calls the handover for every current
+    playbook (idempotent), so a notice that reached nobody does not wait for a mark the unreached actor would make.
+20. **Judged in the turn**: `aia restart self` and a background `aia compact request` first rewrite the session's own recipe
+    from its own environment (they run inside it), then decide by that same recipe, and refuse in the turn what the
+    deferred run would refuse.
+21. **Migration**: every prompt (UserPromptSubmit) rewrites the session's recipe from its own environment when it lacks
+    `env_read` or disagrees with the environment (one file read otherwise), so recipes of older versions mend themselves
+    without a resume. A background resume that is refused and will not pass by itself is told once per session id: a line in
+    `aia idle ls` until the recipe answers, and one message through the bridge, with the `aia recipe set` command.
+22. **Known limit**: delivery and the `notified` record are two steps; a crash between them, or two timers racing, can deliver
+    a notice twice. Not guarded: rare, harmless (the notice is idempotent for its reader).

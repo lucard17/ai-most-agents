@@ -91,6 +91,13 @@ def request(argv: list) -> int:
         return _manual("the session has no name (/rename) — its pane cannot be identified", focus, wake)
     _keep_focus(sid, title, focus)
     if bg:
+        from . import recipe, restart
+        try:  # in the turn: the session's own environment goes to the recipe, and a resume that would be refused is too
+            recipe.refresh(cfg, sid, force=True)
+            restart.return_program(cfg, procs.claude_ancestor(), recipe.read(title), title)
+        except restart.Refused as e:
+            print("aia compact: not accepted — the background resume would be refused. %s" % e, file=sys.stderr)
+            return 1
         row = claude.by_sid(sid) or {}
         cwd = row.get("cwd") or cfg["_root"]
         _write(sid, {"sid": sid, "bg": True, "cwd": cwd, "title": title, "focus": focus, "wake": wake})
@@ -233,6 +240,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
         program = restart.return_program(cfg, (claude.by_sid(sid) or {}).get("pid"), recipe.read(name), name)
     except restart.Refused as e:
         log("refused: %s" % e)
+        restart.tell_person(cfg, name, sid, str(e))
         return ""
     for attempt in (1, 2):
         if not _bg_wait(sid, "idle", cc["bg_idle_timeout"], cc["poll"]):

@@ -235,8 +235,8 @@ def notify(cfg: dict, name: str) -> list:
 
 
 def watch(cfg: dict) -> list:
-    """One pass over all plans: a step running longer than its Within (or plan.step_within) is told once to the
-    curator, else to the person. Returns [(plan, "overdue", step, how)]."""
+    """One pass over all plans: a handover that could not be delivered earlier is tried again; a step running longer than its Within (or plan.step_within) is told once to the
+    curator, else to the person. Returns [(plan, what, step, how)]."""
     out = []
     default = plan_format.seconds((cfg.get("playbook") or {}).get("step_within") or "4h") or 4 * 3600
     for name in plan_store.names():
@@ -246,6 +246,10 @@ def watch(cfg: dict) -> list:
             continue
         if not st["current"]:
             continue
+        try:  # what an earlier round could not deliver is tried again (notify is idempotent: done_before)
+            notify(cfg, name)
+        except Exception as e:
+            _log("%s watch: handover failed: %r" % (name, e))
         recs = plan_store.journal(name)
         seen = _notified(recs, sha)
         root = thread_of(name)
@@ -265,6 +269,9 @@ def watch(cfg: dict) -> list:
                 how = to_actor(cfg, p["curator"], "[curator] " + msg)
             else:
                 how = to_person(cfg, msg, st["agreed"], root)
+            if not how:  # nowhere to say it: not recorded, the next pass tries again
+                _log("%s step %s overdue: not delivered — will retry" % (name, n))
+                continue
             plan_store.append(name, {"ev": "notified", "what": "overdue", "step": key, "sha": sha, "how": how})
             out.append((name, "overdue", n, how))
     return out

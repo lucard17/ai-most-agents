@@ -7,7 +7,7 @@ File: `{data}/recipes/<name>.json`, schema version 1:
   {"version": 1, "name", "session_id", "cwd", "agent" (or null), "kind" ("interactive" | "background"),
    "args" (other launch flags), "launcher" (only when not plain claude: the program the live process came through —
    the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
-   trusted when that environment is unknown), "launcher_unknown" (true: the process runs
+   trusted when that environment is unknown), "provider_vars" (names of the provider variables the unknown launcher had), "launcher_unknown" (true: the process runs
    on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
    "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time)}
 """
@@ -122,6 +122,9 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
         rec["env_read"] = True  # the program above was decided from a read environment (see restart.return_program)
     if unknown:
         rec["launcher_unknown"] = True
+        names = restart._provider_names(env if env is not None else (restart.known_env(pid) or {}))
+        if names:
+            rec["provider_vars"] = names  # names only, so a later refusal can say what the session had
     elif launch and launch[0] != "claude":  # the program the live process came through, not claude itself
         rec["launcher"] = launch[0]
     for f in user_set:
@@ -141,6 +144,37 @@ def program_ok(program: str) -> bool:
     if os.path.isabs(program):
         return os.path.isfile(program) and os.access(program, os.X_OK)
     return "/" not in program and shutil.which(program) is not None
+
+
+def _decision_holds(cfg: dict, rec: dict, env: dict, title: str) -> bool:
+    """The recipe already says what this environment says."""
+    from . import restart
+    if "launcher" in (rec.get("user_set") or []):
+        return True
+    try:
+        program = restart.return_program(cfg, None, rec, title, env)
+    except restart.Refused:
+        return bool(rec.get("launcher_unknown"))
+    return not rec.get("launcher_unknown") and (rec.get("launcher") or "claude") == program
+
+
+def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False) -> bool:
+    """Rewrite the recipe of THE CALLING session from its own environment (hooks and commands run inside it): when the
+    recipe lacks `env_read` (older code, or a session that was never resumed since) or its decision differs from the
+    environment, or `force`. Cheap otherwise: one file read. True — rewritten."""
+    from . import claude, procs
+    title = claude.session_title(sid) or ""
+    if not sid or not title or not NAME_OK.match(title):
+        return False
+    rec = read(title)
+    env = dict(os.environ)
+    if rec and not force and rec.get("env_read") and not rec.get("launcher_unknown") and _decision_holds(cfg, rec, env, title):
+        return False
+    if rec and not force and rec.get("launcher_unknown") and _decision_holds(cfg, rec, env, title):
+        return False
+    record(cfg, sid, cwd or (rec or {}).get("cwd") or os.getcwd(), procs.claude_ancestor(),
+           "background" if procs.in_background() else "interactive", env)
+    return True
 
 
 def set_field(name: str, field: str, value: Optional[str]) -> str:

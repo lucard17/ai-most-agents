@@ -335,6 +335,117 @@ class DaemonIsNotTheSession(Provider):
         self.assertIn("ANTHROPIC_BASE_URL", err)
 
 
+class InTheSession(Provider):
+    """/self-restart and /self-compact of a session whose process the plugin cannot read (background): the request is
+    judged in the turn, by the recipe rewritten from the session's own environment; and a recipe of older code mends
+    itself on the next prompt."""
+
+    OLD_FORMAT = {"name": "worker-1", "session_id": BG, "cwd": "/w", "agent": None, "kind": "background",
+                  "args": ["--origin", "--spawned-by"], "user_set": []}
+
+    def bg_session(self, env=None):
+        self.proc(300, 1, ["/x/claude.exe", "daemon", "run"])
+        self.proc(os.getpid(), 300, ["python3", "-m", "aia"])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = BG
+        os.environ["AIA_FORCE_BG"] = "1"
+        self.named(BG, "worker-1")
+        for k, v in (env or {}).items():
+            os.environ[k] = v
+            self.addCleanup(os.environ.pop, k, None)
+
+    def test_self_restart_of_a_session_with_an_old_recipe_is_accepted_after_the_rewrite(self):
+        self.bg_session()
+        recipe._write(dict(self.OLD_FORMAT))  # without env_read: the deferred run would refuse it
+        rc, out, err = run("self")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(recipe.read("worker-1")["env_read"])
+
+    def test_self_restart_of_a_session_on_an_unnamed_provider_is_refused_in_the_turn(self):
+        self.bg_session({"ANTHROPIC_BASE_URL": SECRET_URL})
+        recipe._write(dict(self.OLD_FORMAT, env_read=True))
+        rc, out, err = run("self")
+        self.assertEqual(rc, 1)
+        self.assertIn("ANTHROPIC_BASE_URL", err)
+        self.assertNotIn("accepted", out)
+        self.assertNotIn(SECRET_URL, out + err)
+
+    def with_home(self):
+        os.makedirs(self.pins(), exist_ok=True)
+        self.write(self.pins(BG), "work/x\n")
+        self.write(os.path.join(self.project, "work", "x", "context.md"), "s")
+
+    def test_compact_request_of_a_background_session_is_judged_in_the_turn(self):
+        from aia import compact
+        self.bg_session({"ANTHROPIC_BASE_URL": SECRET_URL})
+        self.with_home()
+        rc_out, rc_err = io.StringIO(), io.StringIO()
+        with redirect_stdout(rc_out), redirect_stderr(rc_err):
+            rc = compact.request(["the focus"])
+        self.assertEqual(rc, 1)
+        self.assertIn("ANTHROPIC_BASE_URL", rc_err.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "compact", BG + ".json")))
+
+    def test_compact_request_of_a_healthy_background_session_is_accepted(self):
+        from aia import compact
+        self.bg_session()
+        self.with_home()
+        self.world["agents"] = [{"id": BG[:8], "sessionId": BG, "name": "worker-1", "kind": "background",
+                                 "status": "idle", "state": "done", "cwd": self.wd}]
+        self.save_world()
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            rc = compact.request(["the focus"])
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertTrue(recipe.read("worker-1")["env_read"])
+
+    def prompt(self, sid=BG):
+        with redirect_stdout(io.StringIO()):
+            hooks.prompt({"session_id": sid, "prompt": "hello", "cwd": self.wd})
+
+    def test_every_prompt_mends_an_old_recipe_from_the_sessions_own_environment(self):
+        self.bg_session()
+        recipe._write(dict(self.OLD_FORMAT))
+        self.prompt()
+        rec = recipe.read("worker-1")
+        self.assertTrue(rec["env_read"])
+        self.assertEqual(restart.return_program(config.load(), None, rec, "worker-1"), "claude")
+
+    def test_a_prompt_is_cheap_when_the_recipe_already_says_so(self):
+        self.bg_session()
+        recipe.record(config.load(), BG, self.wd, None, "background", dict(os.environ))
+        before = os.stat(recipe.path("worker-1")).st_mtime_ns
+        self.prompt()
+        self.assertEqual(os.stat(recipe.path("worker-1")).st_mtime_ns, before)
+
+    def test_a_prompt_follows_a_changed_environment(self):
+        self.bg_session()
+        recipe.record(config.load(), BG, self.wd, None, "background", dict(os.environ))
+        os.environ["AIA_LAUNCHER"] = "wrapper-go"
+        self.addCleanup(os.environ.pop, "AIA_LAUNCHER", None)
+        self.prompt()
+        self.assertEqual(recipe.read("worker-1")["launcher"], "wrapper-go")
+
+    def test_a_stuck_background_session_is_told_once_to_the_person(self):
+        from aia import compact
+        log = os.path.join(self.tmp, "bridge.log")
+        bridge = os.path.join(self.tmp, "aimost-fake")
+        self.write(bridge, "#!/bin/sh\necho \"$@\" >> %s\n" % shlex.quote(log))
+        os.chmod(bridge, 0o755)
+        os.environ["AIA_AIMOST"] = bridge
+        self.proc(200, 1, ["claude bg-spare"])
+        msgs = []
+        for _ in range(2):
+            self.assertEqual(compact.relaunch_bg(config.load(), BG, self.wd, "worker-1", "/wake-up", msgs.append), "")
+        sent = self.read(log)
+        self.assertEqual(sent.count("not resumed"), 1)  # once per session id
+        self.assertIn("aia recipe set worker-1 launcher", sent)
+        self.assertEqual([n for n, _ in restart.pending_refusals(config.load())], ["worker-1"])
+        recipe._write({"name": "worker-1", "session_id": BG, "cwd": "/w", "agent": None, "kind": "background",
+                       "args": [], "user_set": [], "env_read": True})
+        self.assertEqual(restart.pending_refusals(config.load()), [])  # answered: gone
+        self.assertEqual(os.listdir(restart._refused_dir()), [])  # and its file with it
+
+
 class ProgramMustExist(Provider):
     def test_a_missing_program_is_refused_before_anything_is_stopped(self):
         self.live({"AIA_LAUNCHER": "wrapper-not-installed"})

@@ -494,11 +494,18 @@ class NoBridge(Base):
         self.agents(self.bg("bg", "idle", "done", sid(11)))
         run("once")
         self.assertFalse([c for c in self.calls("claude") if "--resume" in c])
-        self.assertIn("retried at the next tick", self.log("idle"))
-        run("once")  # the next tick tries again (at most once per tick)
-        self.assertIn("remind bg", self.log("idle").replace("remind bg: the wake", "remind bg:"))
-        self.assertEqual(self.log("idle").count("retried at the next tick"), 2)
+        self.assertIn("retried at every tick", self.log("idle"))
+        rc, _, _ = run("check", "--tokens", "100000")  # a retry is not an action: the timer's exit code says "nothing acted"
+        self.assertEqual(rc, 0)
+        run("once")
+        run("once")  # tried at every tick, told once per answer
+        self.assertEqual(self.log("idle").count("retried at every tick"), 1)
+        self.assertNotIn("not retried", self.log("idle"))
+        rc, out, _ = run("ls")  # told to the person: the line stays until the recipe answers
+        self.assertIn("! bg: not resumed", out)
+        self.assertIn("aia recipe set bg launcher", out)
         self.recipe_for("bg", sid(11))
+        self.assertNotIn("! bg", run("ls")[1])
         run("once")
         res = [c for c in self.calls("claude") if "--resume" in c]
         self.assertEqual(len(res), 1)
