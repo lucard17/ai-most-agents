@@ -162,21 +162,35 @@ def _decision_holds(cfg: dict, rec: dict, env: dict, title: str) -> bool:
     return not rec.get("launcher_unknown") and (rec.get("launcher") or "claude") == program
 
 
-def find_by_sid(sid: str) -> Optional[dict]:
-    """The recipe whose `session_id` is `sid` (a scan of the few small files in recipes/ — no transcript is read)."""
+def _matches(sid: str) -> List[dict]:
     d = state.data_dir("recipes")
     try:
         names = sorted(os.listdir(d))
     except OSError:
-        return None
+        return []
     found = []
     for fn in names:
         if fn.endswith(".json"):
             rec = read(fn[:-5])
             if rec and rec.get("session_id") == sid:
                 found.append(rec)
-    # several files may carry one id (a rename, an old `<name>-NNNN`): the newest write carries the truth
-    return max(found, key=lambda r: str(r.get("updated") or "")) if found else None
+    return found
+
+
+def _pick(found: List[dict], current: str = "") -> Optional[dict]:
+    """Among the recipes of one session id (a rename, an old `<name>-NNNN`): the one named as the session is now; else
+    the newest write; on equal times the shorter name (never just the alphabetical first)."""
+    if not found:
+        return None
+    exact = [r for r in found if current and r.get("name") == current]
+    pool = exact or found
+    return sorted(pool, key=lambda r: (str(r.get("updated") or ""), -len(str(r.get("name") or ""))))[-1]
+
+
+def find_by_sid(sid: str, current: str = "") -> Optional[dict]:
+    """The recipe of session `sid` (a scan of the few small files in recipes/ — no transcript is read); `current` — the
+    session's name now, when the caller knows it."""
+    return _pick(_matches(sid), current)
 
 
 def _dedupe(sid: str, keep: str) -> None:
@@ -214,11 +228,15 @@ def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False)
     from . import claude, procs, restart
     if not sid:
         return False
-    rec = find_by_sid(sid)
+    cands = _matches(sid)
+    current = ""
+    if force or len(cands) > 1:  # a command asked, or the files disagree: the transcript is read, once
+        current = claude.session_title(sid) or ""
+    rec = _pick(cands, current)
     if rec:
         title = rec["name"]
-    elif force:  # a command asked: the transcript may be read, once
-        title = claude.session_title(sid) or ""
+    elif force:
+        title = current
         rec = read(title) if NAME_OK.match(title or "") else None
         if rec and rec.get("session_id") != sid:
             return False  # another session of this name owns the recipe

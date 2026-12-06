@@ -502,6 +502,26 @@ class InTheSession(Provider):
                 mock.patch("aia.recipe.record", side_effect=AssertionError("record again")):
             self.prompt()
 
+    def test_a_forced_refresh_without_a_process_keeps_the_real_name_when_the_stale_one_is_newer(self):
+        self.bg_session()
+        self.stale_and_current(stale_newer=True)
+        self.assertTrue(recipe.refresh(config.load(), BG, force=True))
+        self.assertEqual(os.listdir(os.path.dirname(recipe.path("worker-1"))), ["worker-1.json"])
+        self.assertTrue(recipe.read("worker-1")["env_read"])
+
+    def test_a_prompt_without_a_process_does_the_same_when_the_files_disagree(self):
+        self.bg_session()
+        self.stale_and_current(stale_newer=True)
+        self.prompt()
+        self.assertEqual(os.listdir(os.path.dirname(recipe.path("worker-1"))), ["worker-1.json"])
+        self.assertTrue(recipe.read("worker-1")["env_read"])
+
+    def test_on_equal_times_the_shorter_name_wins_not_the_alphabetical_first(self):
+        same = "2026-02-01T00:00:00+0000"
+        found = [dict(self.OLD_FORMAT, name="worker-1-1719", updated=same), dict(self.OLD_FORMAT, name="worker-1", updated=same)]
+        self.assertEqual(recipe._pick(found)["name"], "worker-1")
+        self.assertEqual(recipe._pick(found, "worker-1-1719")["name"], "worker-1-1719")  # the exact name beats all
+
     def test_what_the_person_set_in_a_stale_duplicate_is_kept(self):
         self.bg_session()
         self.stale_and_current()

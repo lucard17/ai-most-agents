@@ -349,8 +349,8 @@
  },
  {
   "file": "src/aia/recipe.py",
-  "old": "    elif force:  # a command asked",
-  "new": "    elif True:  # a command asked",
+  "old": "    if force or len(cands) > 1:  # a command asked",
+  "new": "    if True:  # a command asked",
   "why": "migration: a prompt parses the transcript"
  },
  {
@@ -379,8 +379,8 @@
  },
  {
   "file": "src/aia/recipe.py",
-  "old": "    return max(found, key=lambda r: str(r.get(\"updated\") or \"\")) if found else None",
-  "new": "    return found[0] if found else None",
+  "old": "    return sorted(pool, key=lambda r: (str(r.get(\"updated\") or \"\"), -len(str(r.get(\"name\") or \"\"))))[-1]",
+  "new": "    return pool[0]",
   "why": "recipe by session id: the first file (alphabetically) taken, not the newest"
  },
  {
@@ -406,5 +406,23 @@
   "old": "dict(os.environ), title)\n    except Exception as e:  # a hook must never break the session",
   "new": "dict(os.environ))\n    except Exception as e:  # a hook must never break the session",
   "why": "SessionStart: the transcript is parsed again for the recipe"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    exact = [r for r in found if current and r.get(\"name\") == current]",
+  "new": "    exact = []",
+  "why": "recipe pick: the session's current name does not win over a newer stale file"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "-len(str(r.get(\"name\") or \"\"))",
+  "new": "len(str(r.get(\"name\") or \"\"))",
+  "why": "recipe pick: on equal times the longer name wins"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if force or len(cands) > 1:",
+  "new": "    if force:",
+  "why": "refresh: files that disagree on one session are not told apart by its name"
  }
 ]
