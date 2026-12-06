@@ -441,12 +441,17 @@ def is_path(ref: str) -> bool:
     return "/" in ref or ref.startswith("~") or ref.endswith(".md")
 
 
+def _abs(ref: str, cwd: str = "") -> str:
+    """A path given to the verb: `~` expanded, a relative one against the SESSION's directory (not the hook process's)."""
+    ref = os.path.expanduser(ref)
+    return os.path.abspath(ref if os.path.isabs(ref) else os.path.join(cwd or os.getcwd(), ref))
+
+
 def resolve_concept(cfg: dict, name: str, cwd: str = "") -> Tuple[Optional[str], str]:
     """(path, error): the concept of that name (only the folders of `playbook.concept_dirs` and the person's own records
     are searched), or the file at that path; not reached through a symlink."""
     if is_path(name):
-        p = os.path.abspath(os.path.expanduser(name if os.path.isabs(os.path.expanduser(name)) else
-                                                os.path.join(cwd or os.getcwd(), name)))
+        p = _abs(name, cwd)
         text = _read(p)
         if text is None or not has_block(text):
             return None, "no concept with an autorun: block at %s" % p
@@ -525,7 +530,7 @@ def show_concept(cfg: dict, name: str, cwd: str = "") -> int:
 def _off(ref: str, by: str, sid: str, cwd: str) -> Tuple[bool, str]:
     """`off` by name withdraws EVERY active record of that name (a decoy of the same name cannot keep one alive); by path —
     the record of that file."""
-    want = os.path.realpath(os.path.abspath(os.path.expanduser(ref))) if is_path(ref) else ""
+    want = os.path.realpath(_abs(ref, cwd)) if is_path(ref) else ""
     hit, done = [], []
     for rec in standing_records():
         if (os.path.realpath(rec["path"]) == want) if want else ((rec.get("name") or concept_name(rec["path"])) == ref):
@@ -539,7 +544,11 @@ def _off(ref: str, by: str, sid: str, cwd: str) -> Tuple[bool, str]:
                 _jappend(rec["path"], ".history.jsonl", {"ev": "off", "by": by, "sid": sid, "digest": cur.get("digest")})
                 done.append("%s @%s" % (rec["path"], (cur.get("digest") or "")[:8]))
     if not hit:
-        return True, "autorun was never agreed for concept %s — nothing to withdraw" % ref
+        gone = ["%s (%s)" % (r.get("name") or concept_name(r["path"]), r["path"]) for r in standing_records()
+                if r.get("active") and not os.path.isfile(r["path"])]
+        return True, ("autorun was never agreed for concept %s — nothing to withdraw%s" % (ref, (
+            ". Active agreements whose concept file is no longer at its path (a move or a rename) — `off` them by name: %s"
+            % "; ".join(gone)) if gone else ""))
     if not done:
         return True, "autorun is already off for concept %s" % ref
     return True, ("autorun is off for concept %s: %s. A bot can start no more runs of it; runs already started go on — stop "
@@ -586,6 +595,13 @@ def not_a_person_session(sid: str) -> str:
     role = rec["agent"] if rec and rec.get("agent") and rec.get("session_id") == sid else plan_cli.cmdline_role()
     if role:
         return "this session runs the role %s — only a person's own session may give or withdraw a standing agreement" % role
+    # the WHOLE chain: a bot in `claude --agent devops` can run `claude -p "/playbook autorun X"` — the nearest claude is plain
+    for p in procs.ancestors(os.getpid()):
+        if procs.is_claude(p):
+            flags = [a for a in procs.cmdline(p)[1:] if a in ("--agent", "--bg", "--bg-spare", "-p", "--print")]
+            if flags:
+                return ("a Claude process above this one runs with %s (a role, a background or a print session) — only a "
+                        "person's own interactive session may give or withdraw a standing agreement" % flags[0])
     if procs.in_background():
         return "this is a background session — only a person's own interactive session may give or withdraw a standing agreement"
     return ""
