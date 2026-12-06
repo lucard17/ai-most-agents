@@ -102,7 +102,7 @@ def ensure_thread(cfg: dict, name: str) -> str:
     if root or not bridge:
         return root
     text, p, sha, st = plan.load(name)
-    head = "playbook %s — %s\nGoal: %s\n%s" % (name, p["title"], p["goal"], "\n".join(
+    head = "playbook %s — %s%s\nGoal: %s\n%s" % (name, p["title"], plan.origin(st), p["goal"], "\n".join(
         "%s. %s — %s" % (s["num"], s["what"], s["who"]) for s in p["steps"]))
     try:
         out = subprocess.run([bridge, "post", "--new-thread", head], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
@@ -153,7 +153,7 @@ def notify(cfg: dict, name: str) -> list:
     root = thread_of(name)
     curator = p.get("curator") or ""
     out = []
-    person = lambda msg: (lambda: to_person(cfg, msg, st["agreed"], root))
+    person = lambda msg: (lambda: to_person(cfg, msg + plan.origin(st), st["agreed"], root))
 
     def once(what, step, how_fn):
         if (what, step) in done_before:
@@ -229,6 +229,31 @@ def notify(cfg: dict, name: str) -> list:
     if st["status"] == "done":
         once("done", 0, person("playbook %s is done: %s" % (name, p["goal"])))
     return out
+
+
+def _one_line(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+def autorun_started(cfg: dict, name: str, caller: str, values: dict, std: dict) -> str:
+    """A run was agreed by the standing agreement: its first steps go to their actors, the person gets one line after the
+    fact (the plan's thread, else the bridge's DM, else the session where the standing agreement was given)."""
+    root = ensure_thread(cfg, name)
+    plan._after_mark(cfg, name)
+    st = plan.load(name)[3]
+    text = _one_line("playbook %s started by autorun (%s; %s) — standing agreement of %s @%s; stop it: aia playbook stop %s "
+                     "<step> --why \"…\"" % (name, caller, ", ".join("%s=%s" % kv for kv in values.items()),
+                                              std.get("by"), (std.get("digest") or "")[:8], name))
+    how = to_person(cfg, text, {"sid": std.get("sid")}, root)
+    plan_store.append(name, {"ev": "notified", "what": "autorun", "step": 0, "sha": (st["agreed"] or {}).get("sha"), "how": how})
+    return how
+
+
+def autorun_draft_notice(cfg: dict, name: str, concept: str, caller: str, reason: str, std: dict, period: int) -> str:
+    """One line per period for the drafts of a concept (not one per draft)."""
+    text = _one_line("autorun draft of concept %s: %s, created by %s, waits for you — %s. Further drafts of this concept are not "
+                     "announced for %ds; aia playbook ls lists them." % (concept, name, caller, reason, period))
+    return to_person(cfg, text, {"sid": (std or {}).get("sid")}, "")
 
 
 def watch(cfg: dict) -> list:

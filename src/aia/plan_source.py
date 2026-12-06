@@ -32,7 +32,7 @@ def read_source(plans_dir: str) -> Optional[dict]:
         with open(path(plans_dir), encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict) and data.get("case"):  # a case folder: re-read, the concept line may change
-            return case_source(data["case"])[0]
+            return case_source(data["case"], bool(data.get("autorun")))[0]
         return with_includes(data) if isinstance(data, dict) and data.get("concept") and data.get("values") else None
     except (OSError, ValueError):
         return None
@@ -291,38 +291,49 @@ def with_includes(src: Optional[dict], concept_folder: bool = True) -> Optional[
     return with_concept_folder(src) if concept_folder else src
 
 
-def splice(text: str, concept: str) -> Tuple[str, List[str]]:
+def splice(text: str, concept: str, read=None) -> Tuple[str, List[str]]:
     """(text with every `# include:` line replaced by that file's text, problems). Spliced before the values are
     substituted, so a fragment is parameterized by the case; a fragment that itself includes is refused (depth 1 —
     cycles are impossible by construction). A missing fragment needs no error here: it is one of `keys(src)`, so
-    `build`'s read loop reports it as missing and `check` refuses."""
+    `build`'s read loop reports it as missing and `check` refuses. `read(path)` — the text of a fragment from bytes
+    already read (the autorun path checks and records the same bytes), None — missing; default: the file."""
     problems = []
+
+    def fragment(p: str) -> Optional[str]:
+        if read is not None:
+            return read(p)
+        if not os.path.isfile(p):
+            return None
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+
     for rel in INCLUDE_LINE.findall(text):
         p = resolve(concept, rel)
-        if os.path.isfile(p):
-            with open(p, encoding="utf-8") as f:
-                if INCLUDE_LINE.search(f.read()):
-                    problems.append("include %s itself has an `# include:` — depth is 1, put the rest in the concept" % p)
+        body = fragment(p)
+        if body is not None and INCLUDE_LINE.search(body):
+            problems.append("include %s itself has an `# include:` — depth is 1, put the rest in the concept" % p)
 
     def one(m: re.Match) -> str:
-        p = resolve(concept, m.group(1))
-        if not os.path.isfile(p):
+        body = fragment(resolve(concept, m.group(1)))
+        if body is None:
             return m.group(0)
-        with open(p, encoding="utf-8") as f:
-            return INCLUDE_LINE.sub("", f.read()).rstrip("\n") + "\n"
+        return INCLUDE_LINE.sub("", body).rstrip("\n") + "\n"
 
     return INCLUDE_LINE.sub(one, text), problems
 
 
-def case_source(case_dir: str) -> Tuple[Optional[dict], str]:
+def case_source(case_dir: str, autorun: bool = False) -> Tuple[Optional[dict], str]:
     """A case folder: <dir>/values.env (naming its concept), <dir>/README.md (why, decisions, window — agreed too);
-    `result.md` written after the work is not part of it. (source, error)."""
+    `result.md` written after the work is not part of it. (source, error). A run started by autorun (playbook-autorun)
+    needs no README: it is part of the agreement only when the file exists (one added later withdraws it)."""
     d = os.path.abspath(case_dir)
     values = os.path.join(d, "values.env")
     if not os.path.isdir(d):
         return None, "no case folder %s" % case_dir
     concept = concept_of(values) if os.path.isfile(values) else None
     src = {"case": d, "concept": concept or "", "values": values, "readme": os.path.join(d, "README.md")}
+    if autorun and not os.path.isfile(src["readme"]):
+        del src["readme"]
     return with_concept_folder(with_folder(with_includes(src, False))), ""
 
 
@@ -373,11 +384,61 @@ def digest(src: dict, shas: Dict[str, Optional[str]]) -> str:
         else "%s\t%s\t%s\n" % (k, src[k], shas.get(k) or "-") for k in keys(src)))
 
 
+def snapshot(src: dict) -> Tuple[Dict[str, Optional[bytes]], Dict[str, bool]]:
+    """The bytes of every key of the agreement, read once: ({key: bytes | None}, {key: executable}). The autorun path
+    checks the bounds on these bytes and records the digest of these same bytes (a file swapped in between is then
+    simply not agreed)."""
+    blobs, xbits = {}, {}
+    for k in keys(src):
+        try:
+            with open(src[k], "rb") as f:
+                blobs[k] = f.read()
+            xbits[k] = os.access(src[k], os.X_OK)
+        except OSError:
+            blobs[k], xbits[k] = None, False
+    return blobs, xbits
+
+
+def text_of(blob: Optional[bytes]) -> Optional[str]:
+    try:
+        return None if blob is None else blob.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def files_of(src: dict, blobs: Dict[str, Optional[bytes]], xbits: Dict[str, bool]) -> Dict[str, Optional[str]]:
+    """What `files(src)` returns, computed from a snapshot."""
+    out = {}
+    for k in keys(src):
+        b = blobs.get(k)
+        if b is None:
+            out[k] = None
+        elif k.startswith(BYTE_KEYS):
+            out[k] = hashlib.sha256(b).hexdigest() + ("\tx" if xbits.get(k) else "")
+        else:
+            t = text_of(b)
+            out[k] = None if t is None else plan_format.sha(t)
+    return out
+
+
+def concept_src(concept: str) -> dict:
+    """The part of an agreement that belongs to the concept alone: the file, its includes and the files beside it."""
+    return with_includes({"concept": os.path.abspath(concept)})
+
+
+def concept_digest(concept: str) -> str:
+    """The digest of a concept on its own (concept, includes, `concept-file:` entries — the same keys and rules as a run's,
+    minus values / README / case files): the standing agreement of playbook-autorun is of this."""
+    src = concept_src(concept)
+    return digest(src, files(src))
+
+
 BUILTIN = ("PLAN",)  # ${PLAN} — the name of the case (a person's step says "/playbook agree ${PLAN} <step>")
 
 
-def build(src: dict, name: str = "") -> Tuple[Optional[str], List[str], List[str]]:
-    """(expanded text or None, parse errors that stop reading, problems for check)."""
+def build(src: dict, name: str = "", preloaded: Optional[Dict[str, str]] = None) -> Tuple[Optional[str], List[str], List[str]]:
+    """(expanded text or None, parse errors that stop reading, problems for check). `preloaded` — {key: text} already
+    read (the autorun path: the bytes that were checked are the bytes that are expanded)."""
     texts = {}
     if src.get("case") and not src.get("concept"):
         return None, ["case %s: no concept — values.env needs a '# concept: <path>' line (or values.env is missing)"
@@ -385,17 +446,30 @@ def build(src: dict, name: str = "") -> Tuple[Optional[str], List[str], List[str
     for k in keys(src):
         if k.startswith(BYTE_KEYS):  # bytes, not text: `check` reads the problems from folder_problems
             continue
+        if preloaded is not None:
+            if preloaded.get(k) is None:
+                return None, ["%s %s is missing" % (k, src[k])], []
+            texts[k] = preloaded[k]
+            continue
         try:
             with open(src[k], encoding="utf-8", newline="") as f:
                 texts[k] = f.read()
         except OSError:
             return None, ["%s %s is missing" % (k, src[k])], []
-    texts["concept"], iproblems = splice(texts["concept"], src["concept"])
+    texts["concept"], iproblems = splice(texts["concept"], src["concept"], reader(src, preloaded))
     values, verr = parse_values(texts["values"])
     verr += ["values: %s is built in (the name of the case) — do not set it" % k for k in BUILTIN if k in values]
     builtin = {"PLAN": name} if name else {}
     text, problems = expand(texts["concept"], dict(values, **builtin), builtin=set(builtin))
     return text, [], verr + iproblems + folder_problems(src) + folder_problems(src, CONCEPT_FILE) + problems
+
+
+def reader(src: dict, preloaded: Optional[Dict[str, str]]):
+    """A fragment reader over preloaded texts for `splice`; None — read the disk."""
+    if preloaded is None:
+        return None
+    by_path = {src[k]: preloaded.get(k) for k in keys(src) if k.startswith(INCLUDE)}
+    return lambda p: by_path.get(p)
 
 
 def changed(src: dict, agreed: dict) -> List[str]:
