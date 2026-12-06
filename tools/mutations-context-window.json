@@ -1,0 +1,272 @@
+[
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if n:\n        return n, \"session\"",
+  "new": "    if n and not pid:\n        return n, \"session\"",
+  "why": "order swapped: a known process (a slot) beats the person's setting"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    slot = slot or kept[\"slot\"]\n",
+  "new": "    slot = 0 if legacy else slot or kept[\"slot\"]\n",
+  "why": "order swapped: legacy AIA_CONTEXT_WINDOW before the slot"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    slot = slot or kept[\"slot\"]\n",
+  "new": "    slot = 0 if (model and (cfg.get(\"context\") or {}).get(\"windows\")) else slot or kept[\"slot\"]\n",
+  "why": "order swapped: the model table before the slot"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if _ends_1m(chosen) or (",
+  "new": "    if not (cfg.get(\"context\") or {}).get(\"windows\") and _ends_1m(chosen) or (",
+  "why": "order swapped: the model table before the [1m] mark"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    rows = (cfg.get(\"context\") or {}).get(\"windows\") or []\n",
+  "new": "    rows = [] if (cfg.get(\"idle\") or {}).get(\"window\") else (cfg.get(\"context\") or {}).get(\"windows\") or []\n",
+  "why": "order swapped: legacy idle.window before the model table"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": ".endswith(\"[1m]\")",
+  "new": ".endswith(\"[1mm]\")",
+  "why": "[1m] ignored"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "chosen = argv_model or env.get(MODEL_KEY, \"\")",
+  "new": "chosen = argv_model",
+  "why": "[1m] ignored in ANTHROPIC_MODEL"
+ },
+ {
+  "file": "src/aia/procs.py",
+  "old": "            return a[8:]",
+  "new": "            return \"\"",
+  "why": "[1m] ignored in --model=<x>"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "fnmatch.fnmatchcase(model, str(row[0]))",
+  "new": "model == str(row[0])",
+  "why": "model table glob ignored"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "        for row in rows:\n",
+  "new": "        for row in reversed(rows):\n",
+  "why": "model table: last match wins instead of first"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "            os.unlink(p)\n",
+  "new": "            pass\n",
+  "why": "window default does not remove the setting"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "os.path.join(_window_dir(), sid)",
+  "new": "os.path.join(_window_dir(), \"x\")",
+  "why": "window setting not kept by session id"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    return n if n > 0 else 0\n",
+  "new": "    return n\n",
+  "why": "non-positive values do not skip to the next source"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if own_env:\n        remember_env(sid, pid)",
+  "new": "    if True:\n        remember_env(sid, pid)",
+  "why": "a daemon reads its own AIA_CONTEXT_WINDOW as the session's"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "SLOT_KEY, MODEL_KEY, LEGACY_KEY = \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\"",
+  "new": "SLOT_KEY, MODEL_KEY, LEGACY_KEY = \"CLAUDE_CODE_MAX_TOKENS\"",
+  "why": "the process slot key is misspelled"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "            if not lo <= n <= hi:",
+  "new": "            if not n:",
+  "why": "window range not checked"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "            if not lo <= n <= hi:",
+  "new": "            if not lo <= n:",
+  "why": "window upper bound not checked"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "            if not lo <= n <= hi:",
+  "new": "            if not n <= hi:",
+  "why": "window lower bound not checked"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "        parts.append(_window_line(cfg, sid))\n",
+  "new": "",
+  "why": "the show line has no context window"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "window, _ = claude.session_window(cfg, sid, pid, u[\"tokens\"], u[\"model\"], own_env=True)",
+  "new": "window = claude.window(u[\"tokens\"], u[\"model\"])",
+  "why": "one caller bypassing the function: the budget hook"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "win, src = claude.session_window(cfg, sid, pid, u[\"tokens\"], u[\"model\"])",
+  "new": "win, src = claude.window(u[\"tokens\"], u[\"model\"]), \"model\"",
+  "why": "one caller bypassing the function: idle"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "window, wsrc = claude.session_window(cfg, sid, pid, tok or 0, r[\"model\"])",
+  "new": "window, wsrc = claude.window(tok or 0, r[\"model\"]), \"model\"",
+  "why": "one caller bypassing the function: stats"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "ctx, x[\"window_source\"], today,",
+  "new": "ctx, \"-\", today,",
+  "why": "stats has no source column"
+ },
+ {
+  "file": "src/aia/stats.py",
+  "old": "x[\"window_source\"] == \"legacy\"",
+  "new": "x[\"window_source\"] == \"none\"",
+  "why": "stats says nothing about the deprecated legacy source"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "        own = _own_values()\n",
+  "new": "        own = {\"slot\": 0, \"model_1m\": False, \"legacy\": 0}\n",
+  "why": "the hook's own environment is ignored"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    data = dict(_own_values(), pid=",
+  "new": "    return\n    data = dict(_own_values(), pid=",
+  "why": "the in-session hook does not keep what it saw"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "        kept = _recall(sid, pid)\n",
+  "new": "        kept = {\"slot\": 0, \"model_1m\": False, \"legacy\": 0}\n",
+  "why": "idle and stats do not read what the hook kept"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if not UUID.match(sid or \"\"):\n        return\n    p = os.path.join(state.state_dir(\"window\"), sid)",
+  "new": "    p = os.path.join(state.state_dir(\"window\"), sid)",
+  "why": "a session id that escapes the folder is written"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if not UUID.match(sid or \"\"):\n        return 0\n    try:\n        with open(os.path.join(_window_dir(), sid),",
+  "new": "    try:\n        with open(os.path.join(_window_dir(), sid),",
+  "why": "a session id that escapes the folder is read"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if not UUID.match(sid or \"\"):\n        return\n    data = dict(",
+  "new": "    data = dict(",
+  "why": "the hook's cache is written under an unchecked session id"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    return n if WINDOW_MIN <= n <= WINDOW_MAX else 0\n",
+  "new": "    return n\n",
+  "why": "a hand-written out-of-range value is used"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "\"\" if u[\"model\"] else \" (no answer yet)\"",
+  "new": "\"\"",
+  "why": "no note when there was no answer yet"
+ },
+ {
+  "file": "src/aia/session_config.py",
+  "old": "u[\"tokens\"], u[\"model\"], own_env=True)",
+  "new": "u[\"tokens\"], u[\"model\"], own_env=False)",
+  "why": "the /session-config handler is not treated as inside the session"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if pid and not procs.is_bg_daemon(int(pid)) and d.get(\"pid\") and (",
+  "new": "    if False and (",
+  "why": "a cache of another process instance is used (stale after a restart)"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": " or d.get(\"start\") != procs.start(int(pid))",
+  "new": "",
+  "why": "the cache ignores the process start time (a reused pid)"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    if pid and not procs.is_bg_daemon(int(pid)) and d.get(\"pid\") and (",
+  "new": "    if pid and d.get(\"pid\") and (",
+  "why": "a background pid is compared with the hook's pid, the cache is dropped"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "    daemon = bool(pid) and procs.is_bg_daemon(int(pid))",
+  "new": "    daemon = False",
+  "why": "the background daemon's environment is read as the session's"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "argv_model or os.environ.get(MODEL_KEY) or env",
+  "new": "argv_model or env",
+  "why": "the hook's own model is ignored"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "        slot, legacy = own[\"slot\"] or _positive(env.get(SLOT_KEY)), own[\"legacy\"] or _positive(env.get(LEGACY_KEY))",
+  "new": "        slot, legacy = _positive(env.get(SLOT_KEY)) or own[\"slot\"], own[\"legacy\"] or _positive(env.get(LEGACY_KEY))",
+  "why": "/proc before the hook's own environment"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "                if json.load(f) == data:",
+  "new": "                if False:",
+  "why": "the cache is rewritten on every call"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "        with open(p + \".tmp\", \"w\", encoding=\"utf-8\") as f:\n            json.dump(data, f)\n        os.replace(p + \".tmp\", p)",
+  "new": "        with open(p, \"w\", encoding=\"utf-8\") as f:\n            json.dump(data, f)",
+  "why": "the cache is written in place, not atomically"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "        os.replace(p + \".tmp\", p)\n    except OSError:",
+  "new": "        os.replace(p + \".tmp\", p)\n    except ZeroDivisionError:",
+  "why": "a failed cache write breaks the caller"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "    claude.remember_env(sid, pid)\n    t = thresholds(cfg)\n    if not t:\n        return\n",
+  "new": "    t = thresholds(cfg)\n    if not t:\n        return\n    claude.remember_env(sid, pid)\n",
+  "why": "the cache is not written when no thresholds are configured"
+ },
+ {
+  "file": "src/aia/procs.py",
+  "old": "a == \"daemon\" and b == \"run\"",
+  "new": "a == \"nope\" and b == \"run\"",
+  "why": "the daemon run process is taken for a session"
+ },
+ {
+  "file": "src/aia/procs.py",
+  "old": "(\"bg-spare\", \"--bg-spare\")",
+  "new": "(\"--bg-spare\",)",
+  "why": "bg-spare is taken for a session"
+ }
+]

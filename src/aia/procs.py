@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import json
 import os
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 
 def root() -> str:
@@ -92,6 +93,14 @@ def claude_ancestor(pid: Optional[int] = None, need_env: Optional[Dict[str, str]
     return None
 
 
+def is_bg_daemon(pid: int) -> bool:
+    """`claude bg-spare` or the background daemon (`… daemon run`): `claude agents` may name it as a session's pid, but
+    its environment is the daemon's, not the session's."""
+    args = cmdline(pid)[1:]
+    return any(a in ("bg-spare", "--bg-spare") for a in args) or any(
+        a == "daemon" and b == "run" for a, b in zip(args, args[1:]))
+
+
 def in_background(pid: Optional[int] = None) -> bool:
     """The calling Claude session runs in the background (claude --bg / its spare process)."""
     for p in ancestors(pid or os.getpid(), 10):
@@ -127,3 +136,43 @@ def descendants(pid: int, kids: Optional[Dict[int, List[int]]] = None) -> List[i
 
 def alive(pid: int) -> bool:
     return _read(pid, "stat") is not None
+
+
+def proc_env(pid: int, keys: Iterable[str]) -> Dict[str, str]:
+    """The named variables of a process: `--settings` in its cmdline first (that is how tiers and a slot's window are
+    passed — they never reach /proc/<pid>/environ), then its environ."""
+    keys = tuple(keys)
+    found: Dict[str, str] = {}
+    argv = cmdline(pid)
+    for i, a in enumerate(argv):
+        v = argv[i + 1] if a == "--settings" and i + 1 < len(argv) else a[11:] if a.startswith("--settings=") else None
+        if not v:
+            continue
+        try:
+            env = (json.loads(v) or {}).get("env") or {}
+        except (ValueError, AttributeError):
+            try:  # --settings <file>
+                with open(v, encoding="utf-8") as f:
+                    env = (json.load(f) or {}).get("env") or {}
+            except Exception:
+                env = {}
+        if not isinstance(env, dict):
+            continue
+        for k in keys:
+            if k in env and k not in found:
+                found[k] = str(env[k])
+    for k, v in environ(pid).items():
+        if k in keys and k not in found:
+            found[k] = v
+    return found
+
+
+def model_arg(pid: int) -> str:
+    """The `--model <x>` / `--model=<x>` the process was started with ("" — none)."""
+    argv = cmdline(pid)
+    for i, a in enumerate(argv):
+        if a == "--model" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--model="):
+            return a[8:]
+    return ""

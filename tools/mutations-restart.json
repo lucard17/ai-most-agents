@@ -251,5 +251,5 @@
  {"file": "src/aia/restart.py", "old": "    if launch:  # the role's own launcher", "new": "    if False:  # the role's own launcher", "why": "restart comes back as plain claude"},
  {"file": "src/aia/restart.py", "old": "    for _ in range(4):\n        if not p:", "new": "    for _ in range(1):\n        if not p:", "why": "the pane shell above a wrapper is not found"},
  {"file": "src/aia/recipe.py", "old": "        rec[\"launcher\"] = launch[0]", "new": "        pass", "why": "the recipe forgets the launcher"},
- {"file": "src/aia/hooks.py", "old": "(\"AIA_CONTEXT_WINDOW\", \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\")", "new": "(\"AIA_CONTEXT_WINDOW\",)", "why": "the wrapper's context window is ignored"}
+ {"file": "src/aia/hooks.py", "old": "    pid = procs.claude_ancestor()\n    claude.remember_env", "new": "    pid = None\n    claude.remember_env", "why": "the hook does not find its claude process, so the wrapper's context window is ignored"}
 ]

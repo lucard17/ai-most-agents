@@ -138,7 +138,8 @@ class Budget(Isolated):
 
     def test_window_of_a_wrapper_model(self):
         # a wrapper that runs claude against another model sets the window; 60k of 172k is 34 %, not 30 % of 200k
-        os.environ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = "172000"
+        self.proc(os.getpid(), 500, ["python3"])  # the hook runs inside the session: its claude process
+        self.proc(500, 1, ["claude"], {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "172000"})
         self.answer(60000, model="local-model")
         self.assertIn("34 %", self.fire())
 

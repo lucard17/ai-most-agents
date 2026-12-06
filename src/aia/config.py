@@ -84,6 +84,7 @@ DEFAULTS = {
     "context": {
         "tiers": [],
         "default_tiers": None,
+        "windows": [],  # [[model glob, tokens]] — the context window by model, first match
     },
 }
 
