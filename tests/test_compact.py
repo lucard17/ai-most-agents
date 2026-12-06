@@ -250,6 +250,9 @@ class Background(Isolated):
         self.save_world()
         os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "AIA_FORCE_BG": "1"})
         self.config({"context": {"tiers": [["worker-*", 20, 35, 50]]}})
+        # a resume repeats the program the session's own hook recorded (the pid of a background session is the daemon's)
+        from aia import config as aia_config, recipe
+        recipe.record(aia_config.load(), SID, self.project, None, "background", {})
 
     def test_background_is_resumed_with_compact_then_wake_up(self):
         os.makedirs(self.pins())

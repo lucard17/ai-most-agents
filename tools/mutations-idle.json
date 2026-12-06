@@ -238,5 +238,29 @@
   "old": "usage(cfg, sid, row.get(\"pid\"))",
   "new": "usage(cfg, sid)",
   "why": "the pass forgets the pid — triggers fire against 200k again"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "            elif bg:\n                # a refused or failed",
+  "new": "            elif False:\n                # a refused or failed",
+  "why": "idle: a refused background wake marked done"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "        print(\"! %s: not resumed — %s\" % (name, text))",
+  "new": "        pass",
+  "why": "idle ls: a stuck background session is not shown"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "                if tried.get(name) != u[\"ts\"]:",
+  "new": "                if True:",
+  "why": "idle: the retry is logged at every tick"
+ },
+ {
+  "file": "src/aia/idle.py",
+  "old": "                    _save(\"retry.json\", tried)\n                continue",
+  "new": "                    _save(\"retry.json\", tried)",
+  "why": "idle: a refused background wake is marked done and counted as an action"
  }
 ]

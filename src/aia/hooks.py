@@ -51,15 +51,20 @@ def session_start(data: dict) -> None:
             by = " (pinned by the launcher's --home)"
         except OSError as e:
             state.log("home", "launcher pin %s: %r" % (sid, e))
+    from . import restart
+    title = claude.session_title(sid) or ""  # read once for the note and the recipe
+    note = restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ), title)
+    note = " " + note if note else ""
     if h:
-        _emit("SessionStart", "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary.")
+        _emit("SessionStart", "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary."
+              + note)
     else:
         _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
-                              "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current.")
+                              "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current." + note)
     try:
         pid = procs.claude_ancestor()
         recipe.record(cfg, sid, data.get("cwd") or os.getcwd(), pid,
-                      "background" if procs.in_background() else "interactive")
+                      "background" if procs.in_background() else "interactive", dict(os.environ), title)
     except Exception as e:  # a hook must never break the session
         state.log("recipe", "record %s: %r" % (sid, e))
 
@@ -67,6 +72,11 @@ def session_start(data: dict) -> None:
 def prompt(data: dict) -> None:
     """UserPromptSubmit: `/session-config …` is applied here, by the session id of the hook input."""
     from . import session_config
+    try:  # the recipe of an older version, or one that disagrees with the environment: rewritten from the session itself
+        if data.get("session_id"):
+            recipe.refresh(config.load(data.get("cwd") or None), data["session_id"])
+    except Exception as e:  # a hook never breaks the prompt
+        state.log("recipe", "refresh: %r" % e)
     text = session_config.handle(data)
     if not text:
         from . import plan

@@ -6,6 +6,8 @@ the plan go to the person once. Once = a `notified` record per (what, step, sha)
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 from typing import Optional
@@ -15,6 +17,24 @@ from . import claude, deliver, plan, plan_format, plan_store, recipe, state
 
 def _log(msg: str) -> None:
     state.log("plan", msg)
+
+
+def _told_once(msg: str, key: str) -> None:
+    """Log a notice that could not be delivered once, not at every retry (the timer comes every few minutes)."""
+    path = os.path.join(state.state_dir("plan"), "undelivered.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            seen = json.load(f)
+    except (OSError, ValueError):
+        seen = []
+    if key in seen:
+        return
+    _log(msg)
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(seen[-500:] + [key], f)
+    except OSError:
+        pass
 
 
 def _notified(recs: list, sha: str) -> set:
@@ -159,6 +179,9 @@ def notify(cfg: dict, name: str) -> list:
         if (what, step) in done_before:
             return
         how = how_fn()
+        if not how:  # nowhere to say it (a refused wake, no bridge): not recorded, so the next round tries again
+            _told_once("%s step %s %s: not delivered — will retry" % (name, step, what), "%s|%s|%s|%s" % (name, what, step, sha))
+            return
         plan_store.append(name, {"ev": "notified", "what": what, "step": step, "sha": sha, "how": how})
         out.append((what, step, how))
 
@@ -232,8 +255,8 @@ def notify(cfg: dict, name: str) -> list:
 
 
 def watch(cfg: dict) -> list:
-    """One pass over all plans: a step running longer than its Within (or plan.step_within) is told once to the
-    curator, else to the person. Returns [(plan, "overdue", step, how)]."""
+    """One pass over all plans: a handover that could not be delivered earlier is tried again; a step running longer than its Within (or plan.step_within) is told once to the
+    curator, else to the person. Returns [(plan, what, step, how)]."""
     out = []
     default = plan_format.seconds((cfg.get("playbook") or {}).get("step_within") or "4h") or 4 * 3600
     for name in plan_store.names():
@@ -243,6 +266,10 @@ def watch(cfg: dict) -> list:
             continue
         if not st["current"]:
             continue
+        try:  # what an earlier round could not deliver is tried again (notify is idempotent: done_before)
+            out.extend((name,) + tuple(x) for x in notify(cfg, name))
+        except Exception as e:
+            _log("%s watch: handover failed: %r" % (name, e))
         recs = plan_store.journal(name)
         seen = _notified(recs, sha)
         root = thread_of(name)
@@ -262,6 +289,9 @@ def watch(cfg: dict) -> list:
                 how = to_actor(cfg, p["curator"], "[curator] " + msg)
             else:
                 how = to_person(cfg, msg, st["agreed"], root)
+            if not how:  # nowhere to say it: not recorded, the next pass tries again
+                _told_once("%s step %s overdue: not delivered — will retry" % (name, n), "%s|overdue|%s|%s" % (name, key, sha))
+                continue
             plan_store.append(name, {"ev": "notified", "what": "overdue", "step": key, "sha": sha, "how": how})
             out.append((name, "overdue", n, how))
     return out

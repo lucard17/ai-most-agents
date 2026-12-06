@@ -44,6 +44,13 @@ def cmdline(pid: int) -> List[str]:
     return [a.decode("utf-8", "replace") for a in data.split(b"\0")[:-1]] if data else []
 
 
+def environ_known(pid: int) -> Optional[Dict[str, str]]:
+    """The environment of `pid`, or None when it cannot be read (no such process, no /proc, no permission): an empty
+    dict is a process that really has no variables, None is "unknown" — callers must not treat it as "no provider"."""
+    data = _read(pid, "environ") if pid else None
+    return None if data is None else environ(pid)
+
+
 def environ(pid: int) -> Dict[str, str]:
     data = _read(pid, "environ")
     out = {}
@@ -77,7 +84,8 @@ def ancestors(pid: int, depth: int = 12):
 
 def is_claude(pid: int) -> bool:
     args = cmdline(pid)
-    return bool(args) and os.path.basename(args[0]) in ("claude", "claude.exe")
+    # `claude.exe daemon run` is the background daemon, not a session: its environment is not any session's
+    return bool(args) and os.path.basename(args[0]) in ("claude", "claude.exe") and args[1:2] != ["daemon"]
 
 
 def claude_ancestor(pid: Optional[int] = None, need_env: Optional[Dict[str, str]] = None) -> Optional[int]:

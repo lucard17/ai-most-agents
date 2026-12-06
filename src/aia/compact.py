@@ -91,6 +91,13 @@ def request(argv: list) -> int:
         return _manual("the session has no name (/rename) — its pane cannot be identified", focus, wake)
     _keep_focus(sid, title, focus)
     if bg:
+        from . import recipe, restart
+        try:  # in the turn: the session's own environment goes to the recipe, and a resume that would be refused is too
+            recipe.refresh(cfg, sid, force=True)
+            restart.return_program(cfg, procs.claude_ancestor(), recipe.read(title), title)
+        except restart.Refused as e:
+            print("aia compact: not accepted — the background resume would be refused. %s" % e, file=sys.stderr)
+            return 1
         row = claude.by_sid(sid) or {}
         cwd = row.get("cwd") or cfg["_root"]
         _write(sid, {"sid": sid, "bg": True, "cwd": cwd, "title": title, "focus": focus, "wake": wake})
@@ -228,6 +235,13 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
     failure); the home pin follows it."""
     cc = cfg["compact"]
     orig = sid
+    from . import recipe, restart
+    try:  # the program of the return is decided once, from the live process, before it is stopped
+        program = restart.return_program(cfg, (claude.by_sid(sid) or {}).get("pid"), recipe.read(name), name)
+    except restart.Refused as e:
+        log("refused: %s" % e)
+        restart.tell_person(cfg, name, sid, str(e))
+        return ""
     for attempt in (1, 2):
         if not _bg_wait(sid, "idle", cc["bg_idle_timeout"], cc["poll"]):
             log("background session did not become idle — not touching it")
@@ -250,7 +264,10 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
                 for k in ("AIA_CLAUDE", "AIA_TEST_DIR", "AIA_PROC"):  # the plugin's own overrides (tests, opt-in)
                     if k in os.environ:
                         env[k] = os.environ[k]
-            ok = claude.run(args, timeout=60, cwd=cwd, env=env).returncode == 0
+            if program == "claude":  # plain claude must not inherit the provider of whoever runs this
+                from . import freshenv
+                env = freshenv.without_provider(env if env is not None else freshenv.without_markers(dict(os.environ)))
+            ok = claude.run(args, timeout=60, cwd=cwd, env=env, program=program).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
         if ok:

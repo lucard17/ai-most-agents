@@ -70,5 +70,35 @@
   "old": "    bridge = aimost() if use_bridge else \"\"",
   "new": "    bridge = aimost()",
   "why": "deliver ignores use_bridge"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "        if not how:  # nowhere to say it (a refused wake",
+  "new": "        if False:  # nowhere to say it (a refused wake",
+  "why": "handover: an undelivered notice recorded as notified"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            out.extend((name,) + tuple(x) for x in notify(cfg, name))\n        except Exception as e:\n            _log(\"%s watch: handover failed",
+  "new": "            pass\n        except Exception as e:\n            _log(\"%s watch: handover failed",
+  "why": "watch: an undelivered handover is never retried"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if not how:  # nowhere to say it: not recorded, the next pass tries again",
+  "new": "            if False:  # nowhere to say it",
+  "why": "watch: an overdue notice nobody got is recorded"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            out.extend((name,) + tuple(x) for x in notify(cfg, name))",
+  "new": "            notify(cfg, name)",
+  "why": "watch: redelivered handovers not reported"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    if key in seen:\n        return\n    _log(msg)",
+  "new": "    if False:\n        return\n    _log(msg)",
+  "why": "watch: an undelivered notice is logged at every pass"
  }
 ]

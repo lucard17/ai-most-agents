@@ -1,0 +1,428 @@
+[
+ {
+  "file": "src/aia/restart.py",
+  "old": "    if launch and os.path.basename(launch[0]) == os.path.basename(program):",
+  "new": "    if launch:",
+  "why": "return: the role's launcher strips flags of another program"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        out = [program] + launch[1:] + rest",
+  "new": "        out = launch + rest",
+  "why": "return: the role's program replaces the one the process came through"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            if env.get(\"AIA_LAUNCHER\"):\n                program",
+  "new": "            if False:\n                program",
+  "why": "return: AIA_LAUNCHER ignored"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            elif not env.get(\"ANTHROPIC_BASE_URL\"):\n                program = \"claude\"",
+  "new": "            elif True:\n                program = \"claude\"",
+  "why": "return: ANTHROPIC_BASE_URL ignored (plain claude on a provider)"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "if k.startswith(\"ANTHROPIC_\") and k != \"ANTHROPIC_BASE_URL\" and v)",
+  "new": "if k.startswith(\"NO_SUCH_\") and k != \"ANTHROPIC_BASE_URL\" and v)",
+  "why": "refusal: other provider variables not named"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    return ([\"ANTHROPIC_BASE_URL\"] if env.get(\"ANTHROPIC_BASE_URL\") else []) + names",
+  "new": "    return ([\"ANTHROPIC_BASE_URL=\" + env[\"ANTHROPIC_BASE_URL\"]] if env.get(\"ANTHROPIC_BASE_URL\") else []) + names",
+  "why": "refusal: prints the value of the base URL"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    names = sorted(k for k, v in env.items()",
+  "new": "    names = sorted(\"%s=%s\" % (k, v) for k, v in env.items()",
+  "why": "refusal: prints the values of the other variables"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    if \"launcher\" in (rec.get(\"user_set\") or []):\n        program = rec.get(\"launcher\") or \"claude\"",
+  "new": "    if False:\n        program = rec.get(\"launcher\") or \"claude\"",
+  "why": "return: the person's launcher ignored"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        program = rec.get(\"launcher\") or \"claude\"\n    else:",
+  "new": "        program = rec.get(\"launcher\")\n    else:",
+  "why": "return: the person's plain claude is not claude"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        return_program(cfg, procs.claude_ancestor(), recipe.read(name), name)\n    except Refused as e:",
+  "new": "        pass\n    except Refused as e:",
+  "why": "/self-restart: an unnamed provider is accepted"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            return_program(cfg, row.get(\"pid\"), recipe.read(name), name)\n        except Refused as e:",
+  "new": "            pass\n        except Refused as e:",
+  "why": "restart run: a background session on an unnamed provider is touched"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        if os.path.exists(mark):\n            return \"\"",
+  "new": "        if False:\n            return \"\"",
+  "why": "warning: every SessionStart"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        if \"launcher\" in (rec.get(\"user_set\") or []) or os.path.basename(want) == have:",
+  "new": "        if os.path.basename(want) == have:",
+  "why": "warning: shown although the person chose"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        if \"launcher\" in (rec.get(\"user_set\") or []) or os.path.basename(want) == have:",
+  "new": "        if \"launcher\" in (rec.get(\"user_set\") or []):",
+  "why": "warning: shown although the role and the process agree"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            have = os.path.basename(env[\"AIA_LAUNCHER\"])",
+  "new": "            have = \"claude\"",
+  "why": "warning: AIA_LAUNCHER of the process not compared"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "    note = \" \" + note if note else \"\"",
+  "new": "    note = \"\"",
+  "why": "warning: not added to the SessionStart context"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "        restart.tell_person(cfg, name, sid, str(e))\n        return \"\"",
+  "new": "        restart.tell_person(cfg, name, sid, str(e))\n        program = \"claude\"",
+  "why": "background resume (compaction): an unnamed provider resumed as plain claude"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "env=env, program=program).returncode",
+  "new": "env=env).returncode",
+  "why": "background resume: the launcher not used"
+ },
+ {
+  "file": "src/aia/claude.py",
+  "old": "[program if program and program != \"claude\" else binary()] + args",
+  "new": "[binary()] + args",
+  "why": "claude.run: program argument ignored"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "EDITABLE = (\"cwd\", \"agent\", \"launcher\")",
+  "new": "EDITABLE = (\"cwd\", \"agent\")",
+  "why": "recipe: launcher not editable"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        elif not program_ok(value):",
+  "new": "        elif False:",
+  "why": "recipe set launcher: a program not on PATH accepted"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if \"launcher\" in fixed and argv:",
+  "new": "    if False:",
+  "why": "recipe apply: the launcher ignored"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if rec.get(\"launcher_unknown\") and \"launcher\" not in",
+  "new": "    if False and \"launcher\" not in",
+  "why": "recipe command: an unknown launcher claimed as plain claude"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        rec.pop(\"launcher_unknown\", None)",
+  "new": "        pass",
+  "why": "recipe set launcher: the unknown mark stays"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    except restart.Refused:  # the hook never refuses a session",
+  "new": "    except ZeroDivisionError:  # the hook never refuses a session",
+  "why": "recipe hook: a refusal breaks the recipe"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        unknown = True",
+  "new": "        unknown = False",
+  "why": "recipe hook: an unnamed provider recorded as plain claude"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    return procs.environ_known(int(pid))",
+  "new": "    return procs.environ(int(pid))",
+  "why": "return: an unreadable environment taken as no provider"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    if not pid or not procs.is_claude(int(pid)):",
+  "new": "    if not pid:",
+  "why": "return: the environment of a bg-spare process read"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            program = rec.get(\"launcher\") or \"claude\"\n        elif rec.get(\"launcher_unknown\") and rec.get(\"provider_vars\"):",
+  "new": "            program = \"claude\"\n        elif rec.get(\"launcher_unknown\") and rec.get(\"provider_vars\"):",
+  "why": "return: unreadable environment, the recorded launcher ignored"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        elif rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "new": "        elif False:",
+  "why": "return: unreadable environment, a recorded plain claude ignored"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        elif rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "new": "        elif rec.get(\"env_read\"):",
+  "why": "return: unreadable environment, launcher_unknown taken as plain claude"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        elif rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "new": "        elif True:",
+  "why": "return: unreadable environment and no recipe taken as plain claude"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    if program != \"claude\" and not recipe.program_ok(program):",
+  "new": "    if False:",
+  "why": "return: a program that does not exist is not refused before the stop"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    return \"/\" not in program and shutil.which(program) is not None",
+  "new": "    return shutil.which(program) is not None",
+  "why": "launcher: a relative path accepted"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        elif env.get(\"ANTHROPIC_BASE_URL\"):\n            have =",
+  "new": "        elif False:\n            have =",
+  "why": "warning: an unnamed provider called claude"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        if title is None:\n            title = claude.session_title(sid)\n        title = title or _value(argv, \"-n\") or _value(argv, \"--name\")",
+  "new": "        title = _value(argv, \"-n\") or _value(argv, \"--name\")",
+  "why": "warning: a renamed session does not find its recipe"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "procs.claude_ancestor(), dict(os.environ), title)",
+  "new": "procs.claude_ancestor(), None, title)",
+  "why": "warning: the process environment read instead of the hook's"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "\"interactive\", dict(os.environ), title)",
+  "new": "\"interactive\", None, title)",
+  "why": "recipe: the process environment read instead of the hook's"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "            if program == \"claude\":  # plain claude must not",
+  "new": "            if False:  # plain claude must not",
+  "why": "plain return: the caller's provider variables inherited"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "            if program == \"claude\":  # plain claude must not",
+  "new": "            if True:  # plain claude must not",
+  "why": "launcher return: provider variables dropped from the launcher's environment"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "if not (provider and k.startswith(\"ANTHROPIC_\"))",
+  "new": "if True",
+  "why": "plain return: ANTHROPIC_* kept"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "plain=launch[0] == \"claude\")",
+  "new": "plain=False)",
+  "why": "interactive plain return: the manager's provider variables kept"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "    if plain:  # plain claude must not",
+  "new": "    if False:  # plain claude must not",
+  "why": "interactive plain return: the provider variables not dropped"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        elif rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "new": "        elif rec and not rec.get(\"launcher_unknown\"):",
+  "why": "return: a recipe without the env_read mark taken as verified"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if not unknown and (saw or old.get(\"env_read\")):",
+  "new": "    if not unknown:",
+  "why": "recipe: a record vouches for an environment it did not see"
+ },
+ {
+  "file": "src/aia/procs.py",
+  "old": " and args[1:2] != [\"daemon\"]",
+  "new": "",
+  "why": "the background daemon taken for the session"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        recipe.refresh(cfg, sid, force=True)\n        return_program(",
+  "new": "        return_program(",
+  "why": "/self-restart: the recipe is not rewritten from the session's own environment before the decision"
+ },
+ {
+  "file": "src/aia/freshenv.py",
+  "old": "    provider = bool(env.get(\"ANTHROPIC_BASE_URL\"))",
+  "new": "    provider = True",
+  "why": "plain return: the user's own API key dropped"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        if \"launcher\" in (old.get(\"user_set\") or []):  # the person's word",
+  "new": "        if False:  # the person's word",
+  "why": "recipe hook: a person's launcher missing from the hook's PATH marked unknown"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "            recipe.refresh(cfg, sid, force=True)\n",
+  "new": "",
+  "why": "compact request: the recipe is not rewritten from the session's own environment"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "            restart.return_program(cfg, procs.claude_ancestor(), recipe.read(title), title)\n",
+  "new": "            pass\n",
+  "why": "compact request: a background resume that would be refused is accepted"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "            recipe.refresh(config.load(data.get(\"cwd\") or None), data[\"session_id\"])",
+  "new": "            pass",
+  "why": "migration: no recipe rewrite on a prompt"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        if rec.get(\"env_read\") and not rec.get(\"launcher_unknown\") and _decision_holds(cfg, rec, env, title):",
+  "new": "        if rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "why": "migration: a prompt does not follow a changed environment"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        if rec.get(\"env_read\") and not rec.get(\"launcher_unknown\") and _decision_holds(cfg, rec, env, title):",
+  "new": "        if False:",
+  "why": "migration: a prompt rewrites the recipe every time"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "            rec[\"provider_vars\"] = names",
+  "new": "            pass",
+  "why": "refusal of a recorded unnamed provider does not name the variables"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "        if bridge and not os.path.exists(told):",
+  "new": "        if bridge:",
+  "why": "stuck session: the person is told every time"
+ },
+ {
+  "file": "src/aia/compact.py",
+  "old": "        restart.tell_person(cfg, name, sid, str(e))\n",
+  "new": "",
+  "why": "stuck session: the person is never told"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "            os.unlink(p)\n            if os.path.exists(p[:-5] + \".told\"):",
+  "new": "            pass\n            if os.path.exists(p[:-5] + \".told\"):",
+  "why": "stuck session: an answered refusal stays on the list"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if force or len(cands) > 1:  # a command asked",
+  "new": "    if True:  # a command asked",
+  "why": "migration: a prompt parses the transcript"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "            if rec and rec.get(\"session_id\") == sid:",
+  "new": "            if rec:",
+  "why": "recipe by session id: the first recipe taken for any session"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        if rec and rec.get(\"session_id\") != sid:\n            return False  # another",
+  "new": "        if False:\n            return False  # another",
+  "why": "refresh: a recipe of another session of the same name rewritten"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if not rec:  # no recipe and no process",
+  "new": "    if True:  # no recipe and no process",
+  "why": "refresh without a process wipes agent, args and cwd"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "capture_output=True,\n                              timeout=30).returncode == 0:",
+  "new": "capture_output=True,\n                              timeout=30).returncode >= 0:",
+  "why": "stuck session: told although the bridge did not take it"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    return sorted(pool, key=lambda r: (str(r.get(\"updated\") or \"\"), -len(str(r.get(\"name\") or \"\"))))[-1]",
+  "new": "    return pool[0]",
+  "why": "recipe by session id: the first file (alphabetically) taken, not the newest"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        remove(name)\n    if changed:",
+  "new": "        pass\n    if changed:",
+  "why": "recipe: a stale duplicate of the same session stays and is found again"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "            if f in EDITABLE and f not in (kept.get(\"user_set\") or []):",
+  "new": "            if False:",
+  "why": "recipe: what the person set in a stale duplicate is lost"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ), title)",
+  "new": "restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ))",
+  "why": "SessionStart: the transcript is parsed again for the note"
+ },
+ {
+  "file": "src/aia/hooks.py",
+  "old": "dict(os.environ), title)\n    except Exception as e:  # a hook must never break the session",
+  "new": "dict(os.environ))\n    except Exception as e:  # a hook must never break the session",
+  "why": "SessionStart: the transcript is parsed again for the recipe"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    exact = [r for r in found if current and r.get(\"name\") == current]",
+  "new": "    exact = []",
+  "why": "recipe pick: the session's current name does not win over a newer stale file"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "-len(str(r.get(\"name\") or \"\"))",
+  "new": "len(str(r.get(\"name\") or \"\"))",
+  "why": "recipe pick: on equal times the longer name wins"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if force or len(cands) > 1:",
+  "new": "    if force:",
+  "why": "refresh: files that disagree on one session are not told apart by its name"
+ }
+]

@@ -108,8 +108,10 @@ class Run(PlanWorld):
         st = cli.load("move")[3]
         self.assertEqual(st["status"], "stopped")
         self.assertEqual(st["why"]["switch"], "failed → recovery switch-back: check red")
+        # no bridge and no live actor: nowhere to say it — not recorded as notified (the next round retries), but logged
         notes = [(r["what"], r["step"]) for r in ps.journal("move") if r.get("ev") == "notified"]
-        self.assertIn(("recovered", "switch-back"), notes)
+        self.assertNotIn(("recovered", "switch-back"), notes)
+        self.assertIn("move step switch-back recovered: not delivered", self.read(os.path.join(self.tmp, "state", "plan.log")))
 
     def test_loop_steps_each_and_after_waits_for_all(self):
         self.agree()

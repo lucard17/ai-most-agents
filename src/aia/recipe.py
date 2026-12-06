@@ -5,8 +5,11 @@ the hook. `aia restart run` and `/self-restart` follow it; an outside restorer (
 
 File: `{data}/recipes/<name>.json`, schema version 1:
   {"version": 1, "name", "session_id", "cwd", "agent" (or null), "kind" ("interactive" | "background"),
-   "args" (other launch flags), "launcher" (only when not claude: the role's `launch:` program), "command" (the same as one shell line, without environment), "user_set" ([fields]),
-   "updated" (ISO time)}
+   "args" (other launch flags), "launcher" (only when not plain claude: the program the live process came through —
+   the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
+   trusted when that environment is unknown), "provider_vars" (names of the provider variables the unknown launcher had), "launcher_unknown" (true: the process runs
+   on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
+   "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time)}
 """
 
 from __future__ import annotations
@@ -15,13 +18,14 @@ import json
 import os
 import re
 import shlex
+import shutil
 import time
 from typing import List, Optional, Tuple
 
 from . import state
 
 VERSION = 1
-EDITABLE = ("cwd", "agent")
+EDITABLE = ("cwd", "agent", "launcher")
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -41,6 +45,10 @@ def read(name: str) -> Optional[dict]:
 
 
 def command(rec: dict) -> str:
+    if rec.get("launcher_unknown") and "launcher" not in (rec.get("user_set") or []):
+        # a shell comment: pasted, it does nothing and says why; never a plain `claude` on a provider it cannot repeat
+        return "# launcher unknown (the session runs on a provider nothing names): " \
+               "aia recipe set %s launcher <program>|claude" % rec.get("name")
     argv = [rec.get("launcher") or "claude"] + list(rec.get("args") or [])
     if rec.get("agent"):
         argv += ["--agent", rec["agent"]]
@@ -81,14 +89,29 @@ def split_launch(argv: List[str]) -> Tuple[Optional[str], Optional[str], List[st
     return agent, name, out
 
 
-def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str) -> str:
-    """Write/refresh the recipe of the session running as `pid` (hook). Returns the file, or "" (no name, `-p`)."""
+def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Optional[dict] = None,
+           title: Optional[str] = None) -> str:
+    """Write/refresh the recipe of the session running as `pid` (hook). `env`: the session's own environment (the
+    hook's — the pid of a background session is the daemon's spare process). Returns the file, or "" (no name, `-p`)."""
     from . import claude, procs, restart
     argv = procs.cmdline(pid) if pid else []
     if any(a in ("-p", "--print") for a in argv[1:]):
         return ""
-    title = claude.session_title(sid) or ""
-    launch = restart.return_command(cfg, pid, sid, title) if pid else ["claude"]
+    if title is None:
+        title = claude.session_title(sid) or ""
+    own = _value(argv, "-n") or _value(argv, "--name")
+    old = read(title) or read(own) or {}
+    unknown = False
+    saw = env is not None or restart.known_env(pid) is not None  # this record saw the session's real environment
+    try:
+        if "launcher" in (old.get("user_set") or []):  # the person's word: kept, checked at return time, never "unknown"
+            program = old.get("launcher") or "claude"
+        else:
+            program = restart.return_program(cfg, pid, old, title, env)
+        launch = restart.return_command(cfg, pid, sid, title, old, program=program) if pid else [program]
+    except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
+        launch = restart.return_command(cfg, pid, sid, title, old, program="claude") if pid else ["claude"]
+        unknown = True
     agent, name, args = split_launch(launch)
     name = name or title
     if not name or not NAME_OK.match(name) or not sid:
@@ -97,11 +120,158 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str) -> str:
     user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
     rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
            "user_set": user_set}
-    if launch and launch[0] != "claude":  # the role's own launcher (`launch:`), not claude itself
+    if not unknown and (saw or old.get("env_read")):
+        rec["env_read"] = True  # the program above was decided from a read environment (see restart.return_program)
+    if unknown:
+        rec["launcher_unknown"] = True
+        names = restart._provider_names(env if env is not None else (restart.known_env(pid) or {}))
+        if names:
+            rec["provider_vars"] = names  # names only, so a later refusal can say what the session had
+    elif launch and launch[0] != "claude":  # the program the live process came through, not claude itself
         rec["launcher"] = launch[0]
     for f in user_set:
         rec[f] = old.get(f)
-    return _write(rec)
+    out = _write(rec)
+    _dedupe(sid, name)
+    return out
+
+
+def _value(argv: List[str], flag: str) -> str:
+    return argv[argv.index(flag) + 1] if flag in argv[:-1] else ""
+
+
+class NotOnPath(Exception):
+    """A launcher program that is not an executable file and not on PATH."""
+
+
+def program_ok(program: str) -> bool:
+    if os.path.isabs(program):
+        return os.path.isfile(program) and os.access(program, os.X_OK)
+    return "/" not in program and shutil.which(program) is not None
+
+
+def _decision_holds(cfg: dict, rec: dict, env: dict, title: str) -> bool:
+    """The recipe already says what this environment says."""
+    from . import restart
+    if "launcher" in (rec.get("user_set") or []):
+        return True
+    try:
+        program = restart.return_program(cfg, None, rec, title, env)
+    except restart.Refused:
+        return bool(rec.get("launcher_unknown"))
+    return not rec.get("launcher_unknown") and (rec.get("launcher") or "claude") == program
+
+
+def _matches(sid: str) -> List[dict]:
+    d = state.data_dir("recipes")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return []
+    found = []
+    for fn in names:
+        if fn.endswith(".json"):
+            rec = read(fn[:-5])
+            if rec and rec.get("session_id") == sid:
+                found.append(rec)
+    return found
+
+
+def _pick(found: List[dict], current: str = "") -> Optional[dict]:
+    """Among the recipes of one session id (a rename, an old `<name>-NNNN`): the one named as the session is now; else
+    the newest write; on equal times the shorter name (never just the alphabetical first)."""
+    if not found:
+        return None
+    exact = [r for r in found if current and r.get("name") == current]
+    pool = exact or found
+    return sorted(pool, key=lambda r: (str(r.get("updated") or ""), -len(str(r.get("name") or ""))))[-1]
+
+
+def find_by_sid(sid: str, current: str = "") -> Optional[dict]:
+    """The recipe of session `sid` (a scan of the few small files in recipes/ — no transcript is read); `current` — the
+    session's name now, when the caller knows it."""
+    return _pick(_matches(sid), current)
+
+
+def _dedupe(sid: str, keep: str) -> None:
+    """After `keep` was written for session `sid`: the other recipes of the same session are stale (a rename, an old
+    `<name>-NNNN`) and would be found instead of it. They are removed; what the person set in them (`user_set`
+    fields) moves into the kept one unless it has its own."""
+    d = state.data_dir("recipes")
+    kept = read(keep)
+    if not kept:
+        return
+    changed = False
+    for fn in sorted(os.listdir(d)):
+        name = fn[:-5]
+        if not fn.endswith(".json") or name == keep:
+            continue
+        other = read(name)
+        if not other or other.get("session_id") != sid:
+            continue
+        for f in other.get("user_set") or []:
+            if f in EDITABLE and f not in (kept.get("user_set") or []):
+                kept[f] = other.get(f)
+                kept["user_set"] = sorted(set(kept.get("user_set") or []) | {f})
+                changed = True
+        remove(name)
+    if changed:
+        _write(kept)
+
+
+def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False) -> bool:
+    """Rewrite the recipe of THE CALLING session from its own environment (hooks and commands run inside it): when the
+    recipe lacks `env_read` (older code, or a session that was never resumed since) or its decision differs from the
+    environment, or `force`. Cheap otherwise: a scan of the small recipe files, no transcript. A recipe of another
+    session (same name, other id) is never rewritten. Without a claude process of its own (a background session) only
+    the launcher decision is updated — agent, args and cwd stay. True — rewritten."""
+    from . import claude, procs, restart
+    if not sid:
+        return False
+    cands = _matches(sid)
+    current = ""
+    if force or len(cands) > 1:  # a command asked, or the files disagree: the transcript is read, once
+        current = claude.session_title(sid) or ""
+    rec = _pick(cands, current)
+    if rec:
+        title = rec["name"]
+    elif force:
+        title = current
+        rec = read(title) if NAME_OK.match(title or "") else None
+        if rec and rec.get("session_id") != sid:
+            return False  # another session of this name owns the recipe
+    else:
+        return False  # SessionStart writes it
+    if not title or not NAME_OK.match(title) or "launcher" in (rec or {}).get("user_set", []):
+        return False
+    env = dict(os.environ)
+    if rec and not force:
+        if rec.get("env_read") and not rec.get("launcher_unknown") and _decision_holds(cfg, rec, env, title):
+            return False
+        if rec.get("launcher_unknown") and _decision_holds(cfg, rec, env, title):
+            return False
+    pid = procs.claude_ancestor()
+    if pid:
+        record(cfg, sid, cwd or (rec or {}).get("cwd") or os.getcwd(), pid,
+               "background" if procs.in_background() else "interactive", env)
+        return True
+    if not rec:  # no recipe and no process to read launch flags from: the minimal one (name, id, launcher decision)
+        record(cfg, sid, cwd or os.getcwd(), None, "background" if procs.in_background() else "interactive", env)
+        return True
+    new = {k: v for k, v in rec.items() if k not in ("launcher", "launcher_unknown", "provider_vars", "env_read")}
+    try:
+        program = restart.return_program(cfg, None, rec, title, env)
+        if program != "claude":
+            new["launcher"] = program
+        new["env_read"] = True
+    except restart.Refused:
+        new["launcher_unknown"] = True
+        names = restart._provider_names(env)
+        if names:
+            new["provider_vars"] = names
+    _write(new)
+    _dedupe(sid, title)
+    return True
 
 
 def set_field(name: str, field: str, value: Optional[str]) -> str:
@@ -114,6 +284,13 @@ def set_field(name: str, field: str, value: Optional[str]) -> str:
         value = os.path.abspath(os.path.expanduser(value or ""))
         if not os.path.isdir(value):
             raise FileNotFoundError(value)
+    if field == "launcher":
+        value = (value or "claude").strip()
+        if value == "claude":
+            value = None  # plain claude: kept in user_set, so the process cannot say otherwise
+        elif not program_ok(value):
+            raise NotOnPath(value)
+        rec.pop("launcher_unknown", None)
     rec[field] = value or None
     rec["user_set"] = sorted(set(rec.get("user_set") or []) | {field})
     return _write(rec)
@@ -134,6 +311,8 @@ def apply(rec: Optional[dict], argv: List[str], cwd: str) -> Tuple[List[str], st
     fixed = set(rec.get("user_set") or [])
     if "cwd" in fixed and rec.get("cwd"):
         cwd = rec["cwd"]
+    if "launcher" in fixed and argv:
+        argv = [rec.get("launcher") or "claude"] + list(argv[1:])
     if "agent" in fixed:
         agent, name, args = split_launch(argv)
         tail = argv[-2:] if len(argv) >= 2 and argv[-2] == "--resume" else []

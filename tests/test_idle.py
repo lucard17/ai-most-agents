@@ -87,6 +87,12 @@ class Base(Isolated):
     def bg(name, status, st, s):
         return {"kind": "background", "name": name, "status": status, "state": st, "sessionId": s, "id": s[:8]}
 
+    def recipe_for(self, name, s):
+        """The recipe the session's own SessionStart hook wrote: a resume repeats it (the pid of a bg session is the daemon's)."""
+        from aia import recipe
+        recipe._write({"name": name, "session_id": s, "cwd": self.tmp, "agent": None, "kind": "background", "args": [],
+                       "user_set": [], "env_read": True})
+
     def with_aimost(self):
         path = os.path.join(self.tmp, "aimost")
         with open(path, "w") as f:
@@ -408,6 +414,7 @@ class Threshold(Base):
         os.environ.pop("AIA_AIMOST")  # the resume delivery of NoBridge, but through check
         self.tr(sid(3), 150000, 100, "5m")
         self.agents(self.bg("b", "idle", "done", sid(3)))
+        self.recipe_for("b", sid(3))
         rc, out, _ = run("check")
         self.assertEqual(rc, 10)
         self.assertIn("b: remind", out)
@@ -472,12 +479,38 @@ class NoBridge(Base):
     def test_background_remind_via_resume(self):
         self.tr(sid(11), 150000, 3300)
         self.agents(self.bg("bg", "idle", "done", sid(11)))
+        self.recipe_for("bg", sid(11))
         run("once")
         res = [c for c in self.calls("claude") if "--resume" in c]
         self.assertEqual(len(res), 1, self.calls("claude"))
         self.assertEqual(res[0][res[0].index("--resume") + 1], sid(11))
         self.assertIn("/self-compact", res[0][-1])
         self.assertIn("remind bg via resume", self.log("idle"))
+
+    def test_a_refused_background_wake_is_retried_not_lost(self):
+        # no recipe → the resume is refused (the daemon's pid says nothing about the session); the reminder must not be
+        # marked done, or the message is lost silently
+        self.tr(sid(11), 150000, 3300)
+        self.agents(self.bg("bg", "idle", "done", sid(11)))
+        run("once")
+        self.assertFalse([c for c in self.calls("claude") if "--resume" in c])
+        self.assertIn("retried at every tick", self.log("idle"))
+        rc, _, _ = run("check", "--tokens", "100000")  # a retry is not an action: the timer's exit code says "nothing acted"
+        self.assertEqual(rc, 0)
+        run("once")
+        run("once")  # tried at every tick, told once per answer
+        self.assertEqual(self.log("idle").count("retried at every tick"), 1)
+        self.assertNotIn("not retried", self.log("idle"))
+        rc, out, _ = run("ls")  # told to the person: the line stays until the recipe answers
+        self.assertIn("! bg: not resumed", out)
+        self.assertIn("aia recipe set bg launcher", out)
+        self.recipe_for("bg", sid(11))
+        self.assertNotIn("! bg", run("ls")[1])
+        run("once")
+        res = [c for c in self.calls("claude") if "--resume" in c]
+        self.assertEqual(len(res), 1)
+        run("once")
+        self.assertEqual(len([c for c in self.calls("claude") if "--resume" in c]), 1, "done once delivered")
 
     def test_force_types_compact_then_wake_up(self):  # oracle 6
         self.pane_proc()

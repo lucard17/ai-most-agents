@@ -25,6 +25,7 @@ jobs:
           - {list: tools/mutations-recipe.json, pattern: "test_recipe*.py,test_restart*.py"}
           - {list: tools/mutations-reply-shape.json, pattern: test_reply_shape.py}
           - {list: tools/mutations-restart.json, pattern: "test_restart*.py,test_tab*.py,test_tiers_budget.py"}
+          - {list: tools/mutations-restart-provider.json, pattern: test_restart_provider.py}
           - {list: tools/mutations-session-config.json, pattern: "test_session_config*.py"}
           - {list: tools/mutations-stats.json, pattern: "test_stats*.py,test_tiers_budget.py"}
           - {list: tools/mutations-tab.json, pattern: "test_tab*.py"}
