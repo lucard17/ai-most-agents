@@ -251,5 +251,9 @@
  {"file": "src/aia/restart.py", "old": "    if launch and os.path.basename(launch[0]) == os.path.basename(program):", "new": "    if False:", "why": "restart through a launcher repeats the flags the launcher adds itself"},
  {"file": "src/aia/restart.py", "old": "    for _ in range(4):\n        if not p:", "new": "    for _ in range(1):\n        if not p:", "why": "the pane shell above a wrapper is not found"},
  {"file": "src/aia/recipe.py", "old": "        rec[\"launcher\"] = launch[0]", "new": "        pass", "why": "the recipe forgets the launcher"},
- {"file": "src/aia/hooks.py", "old": "    pid = procs.claude_ancestor()\n    claude.remember_env", "new": "    pid = None\n    claude.remember_env", "why": "the hook does not find its claude process, so the wrapper's context window is ignored"}
+ {"file": "src/aia/hooks.py", "old": "    pid = procs.claude_ancestor()\n    claude.remember_env", "new": "    pid = None\n    claude.remember_env", "why": "the hook does not find its claude process, so the wrapper's context window is ignored"},
+ {"file": "src/aia/deliver.py", "old": "    bridge = aimost() if use_bridge else \"\"", "new": "    bridge = aimost()", "why": "deliver ignores use_bridge"},
+ {"file": "src/aia/deliver.py", "old": "    if bridge and name:", "new": "    if False:", "why": "deliver never uses the bridge"},
+ {"file": "src/aia/restart.py", "old": "        bridge = deliver.aimost()", "new": "        bridge = \"\"", "why": "tell_person never uses the bridge"},
+ {"file": "src/aia/restart.py", "old": "        if bridge and not os.path.exists(told):", "new": "        if bridge:", "why": "tell_person tells every refusal again"}
 ]
