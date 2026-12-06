@@ -26,7 +26,9 @@ is opt-in per playbook.
   interactive message (buttons).
 - `aia playbook share <name>` publishes a local playbook to the server; `start` / `done` / `fail` / `take` of a shared
   playbook go through the server; `aia playbook verify` compares the recomputed digest with the agreed one on the server.
-- An **interface** inside Mattermost (a view of playbooks, steps, marks, who waits for whom) — a later phase.
+- The **whole playbook is readable in Mattermost**: the plan with every step, the README, and a copy of every agreed file
+  (scripts included), with a diff when a file changed; a person agrees after reading it there. The full page and panel come in
+  phase 2; phase 1 already shows it in the post and a plain page.
 - Tested on the maintainer's own Mattermost first; the work Mattermost gets it after it is ready, by a separate word.
 
 ## Out of scope

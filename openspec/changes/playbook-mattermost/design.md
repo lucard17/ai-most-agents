@@ -33,24 +33,42 @@ data directory, no git) is shared by its text sha only. v2 **modifies** the dige
 (see the delta): the pinned reference digest of a plan without includes and of a folder without extra files is re-pinned to the
 v2 value.
 
-### A shared `start` still compares the files
-The server cannot see files, so the **local** check stays: every shared `start` (and `decide`) recomputes digest v2 from the
-checkout and refuses when it differs from the server's agreement entries, naming the file (the D20 guarantee). A modified
-client is outside that guarantee — the server cannot enforce it; the plugin says so.
+### The whole playbook is readable in Mattermost
+Confirmed with the maintainer on 06.12 (three predictions, all "right"): a person opens a shared playbook in Mattermost and
+reads **everything there**, without git or a terminal, and agrees by a button after reading it; a bot sees the same through
+the API.
+- **The plan:** the README of the case (why, the window, the decisions), then every step with `do`, `ensure`, `else`, the
+  conditions with their branches, `after`, loops, recovery — the expanded text and the parsed structure; next to each step its
+  status, its holder, who marked it when, with the proof.
+- **The files:** `share` uploads a **copy** of every agreed file — the concept, the values, the README, each include, each
+  `file:` and `concept-file:` entry — the exact bytes the digest is of. The server keeps them per version (content-addressed by
+  sha256, so the same script shared by many cases is stored once) and shows them in the page: a script is readable in full.
+  The D20/D23 limits (200 files, 5 MB per folder) bound what is stored.
+- **A changed file:** the next `share` of changed content (or `verify` that finds a difference and reports it) uploads the
+  new bytes; the page shows the agreed version, that the current one differs, and the line diff between them — the person sees
+  exactly what changed before agreeing again.
+- The agreement is of what the server holds: the person agrees to the copies shown, and the digest of those copies is the
+  agreement digest.
 
-### The plan text lives on the server
-The server cannot see the files (they are in git) but it must know the steps (who, order, recovery, loops, conditions) to
-fold marks and to check "this step is yours". `share` sends the **expanded plan text** (line ends normalised, `${PLAN}` already
-substituted) with the digest entries and the **README** (shown with the plan before the agreement, as `show` does today; the
-`file:` entries are listed by path and size); the person agrees to **that**. A `share` of a changed text for an agreed
-playbook is accepted as a **new version**: the old agreement stops counting, the person agrees again, and marks carry by the
-server-computed `sfp` exactly as D15 — a stopped plan can be fixed and re-agreed. The server parses the text itself — a port
-of the parser (`plan_format`, `plan_blocks`: loops, `if`, `after`, recovery) — the largest item of phase 1.
-`check` runs before the agreement button, on the server, with the plugin's list of actors (usernames) and persons (non-bot
-accounts).
+### A shared `start` still compares the files
+The server holds the agreed copies, but a step runs on the executor's checkout, so the **local** check stays: every shared
+`start` (and `decide`) recomputes digest v2 from the checkout and refuses when it differs from the agreement, naming the file
+(the D20 guarantee). A modified client is outside that guarantee — the server cannot see what a machine actually executes;
+the plugin says so.
+
+### The plan text and structure on the server
+The server parses the uploaded text itself — a port of the parser (`plan_format`, `plan_blocks`: loops, `if`, `after`,
+recovery) — to show the steps, fold the marks and check "this step is yours"; this is the largest item of phase 1. `share`
+uploads the expanded text (line ends normalised, `${PLAN}` already substituted) and the files above; the person agrees to
+**that**. A `share` of changed content for an agreed playbook is accepted as a **new version**: the old agreement stops
+counting, the person agrees again, and marks carry by the server-computed `sfp` exactly as D15 — a stopped plan can be fixed
+and re-agreed. `check` runs before the agreement button, on the server, with the plugin's list of actors (usernames) and
+persons (non-bot accounts).
 
 ### Tables (sketch)
-- `playbook(name, title, repo, case_path, text, text_sha, created_at, created_by)`
+- `playbook(name, title, repo, case_path, created_at, created_by)`, `version(playbook, n, text, text_sha, shared_by, shared_at)`
+- `blob(sha256, bytes)` — the content of a file, stored once; `version_file(version, key, path, sha256, exec)` — which files a
+  version consists of
 - `agreement(playbook, digest_v2, entries_json, text_sha, agreed_by, agreed_at, via)` — `entries_json`: key (path from the
   repository root) → sha256, so a mismatch is named per file.
 - `event(id, playbook, step, ev, actor, via, sha, sfp, value, proof, why, ts, at)` — append-only; `ev` covers start, go,
@@ -126,7 +144,7 @@ step, a person's `decide`) are closed to bots.
 **What a person sees and does**
 - *App Bar icon → a right-hand panel and a full page:* the list of shared playbooks (name, status ▶ ⏳ ✅ ⏭, who waits for
   whom), one playbook with its steps, performers, holder, marks with their proofs, the agreement (who, when, the digest and
-  the files with their hashes), the README next to the plan, the journal as a timeline; a branch not taken is shown skipped.
+  every file readable in full, a changed file with its diff to the agreed one), the README next to the plan, the journal as a timeline; a branch not taken is shown skipped.
 - *Buttons:* in the page and in the post the plugin makes — **Agree** (shows the expanded plan and README first), the
   person's **ok** of a step, **go** of a Confirm step, **yes / no** of a person's condition, **stop**. A press writes as the
   presser. On a phone the plugin's web code does not run, so the **post** carries the same buttons (interactive message).

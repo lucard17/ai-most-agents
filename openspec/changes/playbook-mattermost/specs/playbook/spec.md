@@ -19,6 +19,17 @@ of a step that had already started SHALL be sent when the server is back.
 - **THEN** `start` is refused saying the server is unreachable, and a local playbook on the same machine still starts
 Test: `tests/test_plan_shared.py`
 
+### Requirement: The whole playbook is readable in Mattermost
+The plugin SHALL store a copy of every agreed file (concept, values, README, includes, `file:` and `concept-file:` entries) per
+version and SHALL show the expanded plan with every step, the README and each file in full; a changed file SHALL be shown next
+to the agreed version with the difference. The agreement digest SHALL be the digest of the stored copies.
+
+#### Scenario: a script changed after the agreement
+- **WHEN** `scripts/move.sh` of an agreed shared playbook is edited and shared again
+- **THEN** the page shows the agreed `move.sh`, marks the new one as different with the line diff, and the playbook is not
+  agreed until the person agrees again
+Test: plugin tests against a live local Mattermost
+
 ### Requirement: The agreement is the person's, and only a person's
 The plugin SHALL accept an agreement only from a Mattermost account that is not a bot, in a web or mobile client session
 (not a personal access token), or from the button of its own interactive message whose content it reads from its database.
