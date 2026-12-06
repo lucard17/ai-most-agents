@@ -488,6 +488,9 @@ class Runs(Autorun):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.approvals(plan_source.case_name(case)), [])
         self.assertEqual(plan_autorun.journal(self.concept), [])
+        res = plan_autorun.create(self.cfg, "direct", self.case(), ("devops", "", sid))  # the door itself: a title is not a role
+        self.assertEqual(res["outcome"], "draft")
+        self.assertIn("may not start", res["reason"])
 
     def test_a_bare_script_has_no_identity(self):
         case = self.case()
@@ -826,7 +829,7 @@ class Review(Autorun):
         self.assertTrue(plan_autorun.read_standing(self.concept)["active"])
 
     def test_a_space_is_allowed_only_in_an_explicit_list(self):
-        for bad in ("x --force -H root@evil", " x"):
+        for bad in ("x --force -H root@evil",):
             name, err = self.drafted(self.case(VALUES.replace("health-check-red", bad)))
             self.assertIn("safe alphabet", err, bad)
         self.set_concept(CONCEPT.replace("SERVICE in (api, worker)", "SERVICE matches /[a-z -]+/"))

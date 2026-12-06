@@ -1,14 +1,14 @@
 [
  {
   "file": "src/aia/plan_autorun.py",
-  "old": "SAFE = re.compile(r\"[A-Za-z0-9._:/@,=+ -]*\")",
-  "new": "SAFE = re.compile(r\"[A-Za-z0-9._:/@,=+ ;$|`#'\\\"&<>()*\\\\-]*\")",
+  "old": "SAFE_NOSPACE = re.compile(r\"[A-Za-z0-9._:/@,=+-]*\")",
+  "new": "SAFE_NOSPACE = re.compile(r\"[A-Za-z0-9._:/@,=+;$|`#'\\\"&<>()*\\\\-]*\")",
   "why": "bounds: the safe alphabet admits shell and markup characters"
  },
  {
   "file": "src/aia/plan_autorun.py",
-  "old": "    if not SAFE.fullmatch(value):\n        return \"out of bounds: %s has",
-  "new": "    if False:\n        return \"out of bounds: %s has",
+  "old": "    if not (SAFE if kind == \"in\" else SAFE_NOSPACE).fullmatch(value):\n        return (\"out of bounds: %s has",
+  "new": "    if False:\n        return (\"out of bounds: %s has",
   "why": "bounds: the alphabet is not checked"
  },
  {
@@ -241,8 +241,8 @@
  },
  {
   "file": "src/aia/plan_autorun.py",
-  "old": "        write_standing(path, std)\n            _jappend(path, \".history.jsonl\", {\"ev\": \"off\"",
-  "new": "        write_standing(path, dict(std, active=True))\n            _jappend(path, \".history.jsonl\", {\"ev\": \"off\"",
+  "old": "write_standing(rec[\"path\"], dict(cur, active=False, off_by=by,",
+  "new": "write_standing(rec[\"path\"], dict(cur, active=True, off_by=by,",
   "why": "ABA: off does not stick"
  },
  {
@@ -280,5 +280,53 @@
   "old": "text = _one_line(\"playbook %s started by autorun (%s; %s)",
   "new": "text = _one_line(\"playbook %s STARTED (%s; %s)",
   "why": "notice: the person is not told that the run started by autorun"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    for rec in standing_records():  # the person's own records — never the concepts of runs (a bot writes those)\n        add(rec[\"path\"])\n",
+  "new": "    for n in plan_store.names():\n        src = plan_store.source(n)\n        if src and src.get(\"concept\"):\n            add(src[\"concept\"])\n    for rec in standing_records():\n        add(rec[\"path\"])\n",
+  "why": "decoy: the concepts of existing runs are searched by name again"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    for rec in hit:\n        with concept_lock(rec[\"path\"]):",
+  "new": "    for rec in hit[:1]:\n        with concept_lock(rec[\"path\"]):",
+  "why": "decoy: off by name withdraws only one record of that name"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if path and os.path.basename(path) != plan_source.CONCEPT_NAME:",
+  "new": "    if False:",
+  "why": "flat concept: an autorun block in a concept that is not plan.md is accepted"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    return bool(block and who[0] and who[1] in block[\"by\"])",
+  "new": "    return bool(block)",
+  "why": "non-by caller: anyone takes the autorun path"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "    if rec and rec.get(\"agent\") and not (strict and rec.get(\"session_id\") != sid):",
+  "new": "    if rec and rec.get(\"agent\"):",
+  "why": "recipe sid: a foreign session titled like the bot gets its role"
+ },
+ {
+  "file": "src/aia/plan.py",
+  "old": "        if why:\n            return PREFIX_AUTORUN",
+  "new": "        if False:\n            return PREFIX_AUTORUN",
+  "why": "verb from a role session: accepted"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if procs.in_background():\n        return \"this is a background",
+  "new": "    if False:\n        return \"this is a background",
+  "why": "verb from a background session: accepted"
+ },
+ {
+  "file": "src/aia/plan_autorun.py",
+  "old": "    if not (SAFE if kind == \"in\" else SAFE_NOSPACE).fullmatch(value):\n        return (\"out of bounds: %s has",
+  "new": "    if not SAFE.fullmatch(value):\n        return (\"out of bounds: %s has",
+  "why": "space allowed in an any / matches value (argument injection)"
  }
 ]
