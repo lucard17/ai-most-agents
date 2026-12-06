@@ -8,7 +8,7 @@
  {"file": "src/aia/ask_guard.py", "old": "        if FENCE.match(line):\n            fenced = not fenced\n            continue", "new": "        if False:\n            fenced = not fenced\n            continue", "why": "code blocks count"},
  {"file": "src/aia/ask_guard.py", "old": "        if l.startswith((\"#\", \"|\", \">\")):  # a heading, a table row, a quote", "new": "        if False:  # a heading, a table row, a quote", "why": "headings and tables count"},
  {"file": "src/aia/ask_guard.py", "old": "re.sub(r\"`[^`]*`|https?://\\S+\", \"\", l)", "new": "l", "why": "inline code and URLs count"},
- {"file": "src/aia/ask_guard.py", "old": "    text = text or last_text(cur)", "new": "    text = last_text(cur)", "why": "last_assistant_message of the input ignored"},
+ {"file": "src/aia/ask_guard.py", "old": "    return cur, (data.get(\"last_assistant_message\") or \"\") or last_text(cur)", "new": "    return cur, last_text(cur)", "why": "last_assistant_message of the input ignored"},
  {"file": "src/aia/ask_guard.py", "old": "    if not (cfg.get(\"ask_guard\") or {}).get(\"enabled\", True):", "new": "    if False:", "why": "cannot be switched off"},
  {"file": "src/aia/hooks.py", "old": "        print(json.dumps({\"decision\": \"block\", \"reason\": reason}))\n        return", "new": "        print(json.dumps({\"decision\": \"block\", \"reason\": reason}))", "why": "compaction fires on a blocked stop"}
 ]
