@@ -57,6 +57,52 @@ values …)". `show` / `ls` mark the run `autorun by <caller>`; the agreement li
 The plugin (`playbook-mattermost`) shows concepts with their standing agreement and the autorun runs; the standing agreement
 there is a person's act like any agreement (non-bot, web session). One paragraph added to that spec.
 
+## Decisions after the design review (06.12; the three marked * confirmed by the maintainer)
+
+The review of this design found ways for a bot to leave the bounds. They are closed as follows; these rules **override**
+anything above that says otherwise.
+
+1. **Values change parameters, never the structure (*).** In a concept with `autorun:`, a placeholder may stand only in `do`,
+   `ensure` and `require`; one in `who`, `after`, `within`, `for`, `if`, `else`, `confirm`, a table cell other than Done-when,
+   the title or the `autorun:` block makes `check` refuse. A bounded value (`in`, `matches`, `any`) must be of the safe alphabet
+   `[A-Za-z0-9._:/@,=+-]` and spaces — no `` ` ``, `$`, `|`, `;`, `#`, quotes, newlines or other line separators; anything else
+   is out of bounds. Additionally the parsed skeleton of the run (step ids, kinds, who, after, within, confirm, else, the
+   number of steps) must equal the skeleton of the concept parsed with the placeholders unexpanded — a mismatch is out of
+   bounds. `matches` is a full match.
+2. **The run's folder holds only `values.env` (*).** A run started by autorun has no README and no files of its own (they
+   would be written by the bot and never seen by the person); a README or any `file:` entry makes the run a draft. The reason
+   of the run is given as a value (bounded like any) and is journaled.
+3. **The limit and the decision are atomic per concept.** A lock and an append-only journal per concept
+   (`concepts/<id>.lock`, `concepts/<id>.autoruns.jsonl`): inside one lock — count the window, check the bounds, write the
+   run's `approve` and append to the concept's journal. Deleting a run folder does not reset the count. The limit counts runs
+   **started by autorun** per concept; `limit:` is required; drafts made by autorun are limited too and the person gets one
+   summary line per period for them, not one per draft.
+4. **The same bytes are checked and recorded.** The bounds are checked on the bytes whose hash goes into the run's
+   `approve`; the record stores the run's files and requires that the concept, includes and `concept-file:` hashes equal those
+   of the standing agreement record (not only "a standing agreement exists").
+5. **Only the latest standing agreement counts.** A standing agreement is valid only for the digest of the **latest** agreed
+   version of the concept: agree v1, agree v2, revert to v1 → not valid (ABA). `off` is sticky for that digest. `off` does not
+   stop runs already started — each run is stopped as any run (`aia playbook stop`).
+6. **The person's command is its own verb.** `/playbook autorun <concept> [off]` (not `/playbook agree concept …`, which the
+   current grammar reads as a step's ok). The hook's answer prints the concept's realpath and digest8. Two concepts with the
+   same name → refused, naming both paths; a concept reached through a symlink → refused. The concept digest is computed on
+   its own (concept, includes, files beside it), canonically, not derived from a run.
+7. **Who may start (*).** Only a named bot session whose **role** (recipe / agent file, not the free-text title) is in `by:`;
+   a person in `by:` is refused by `check`; a bare script has no identity and cannot start an autorun — a trigger wakes the
+   bot's session through its inbox and the bot creates the run. On one machine this is procedural protection (one OS user);
+   the Mattermost plugin will enforce it by account. Stated in the decision.
+8. **The record says who did it.** `approve` of an autorun: `by: <the bot>`, `via: autorun`, `standing_by: <the person>`,
+   `standing: <digest>`; the fold counts it as an agreement; show / ls / handover print "agreed by autorun (standing agreement
+   of <person> @<digest8>), started by <bot>".
+9. **The invariant is modified, not bypassed.** The spec delta MODIFIES "Only the person agrees": the one exception is a run
+   inside a current standing agreement, written only by `new`; the skill's "there is no such command" is updated.
+10. **Values are read once, strictly.** For an autorun, `values.env` with control characters or line separators other than
+    `\n`, duplicate names or parse errors → draft; the bound check uses the same `parse_values` result that is substituted.
+11. **Exit codes of `new`:** 0 — created and agreed by autorun; 3 — created as a draft (the reason on stderr); 1 — refused.
+    `--json` prints the outcome.
+12. **Several persons:** any person of `playbook.people` may give or withdraw the standing agreement; the record names who.
+    A draft is not re-evaluated when the bounds are widened later.
+
 ## Resolved (the maintainer, 06.12)
 
 1. A value the concept uses but the block does not name makes the block invalid — `check` refuses.

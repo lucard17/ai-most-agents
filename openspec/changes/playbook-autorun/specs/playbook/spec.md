@@ -1,14 +1,23 @@
 # Playbook — delta for `playbook-autorun`
 
+## MODIFIED Requirements
+
+### Requirement: Only the person agrees
+A session SHALL NOT write an agreement, with one exception: `aia playbook new` writes the `approve` of a run that is inside a
+current standing agreement of its concept (`via: autorun`, `by: <the bot>`, `standing_by: <the person>`); nothing else writes
+an agreement. The standing agreement itself SHALL be given only by a person (`/playbook autorun <concept>`).
+
 ## ADDED Requirements
 
 ### Requirement: A concept may be agreed to run on its own, inside bounds
 A concept MAY carry an `autorun:` block (`by:`, `values:`, `limit:`); `check` SHALL refuse it when a value the concept uses is
-not bounded. Only the person SHALL give the standing agreement (`/playbook agree concept <name>`), and an edit of the concept,
+not bounded. Only the person SHALL give the standing agreement (`/playbook autorun <concept>`), and an edit of the concept,
 an include or a file beside it SHALL withdraw it.
 
 ### Requirement: A run within the bounds is agreed by the standing agreement
-A run created by a caller listed in `by:`, with every value within the bounds and the limit not reached, SHALL be agreed with
+A run created by a named bot session whose role is listed in `by:`, whose folder holds only `values.env`, with every value
+within the bounds (safe alphabet, placeholders only in do/ensure/require, the parsed skeleton equal to the concept's) and the
+limit not reached, SHALL be agreed with
 `via: autorun` and SHALL start without the person; otherwise it SHALL stay a draft with the reason. A person's step inside such
 a run SHALL still wait for the person.
 

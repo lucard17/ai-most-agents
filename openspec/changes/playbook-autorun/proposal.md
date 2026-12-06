@@ -20,11 +20,12 @@ playbook she already read and approved. Decided with the maintainer on 06.12 (fo
 
 - A concept may carry an `autorun:` block (part of the concept's text, so part of what the person agrees to): who may start
   (`by:`), the allowed values (`values:`), the limit (`limit:`).
-- The person gives the **standing agreement** to the concept: `/playbook agree concept <name>` (terminal, the prompt hook, as
+- The person gives the **standing agreement** to the concept: `/playbook autorun <name>` (terminal, the prompt hook, as
   any agreement). Its digest is of the concept, its includes and the files beside it (D23) — not of any case.
 - A run created by a listed bot (`aia playbook new --case <dir>`), whose values are within the bounds and under the limit, is
-  **agreed by the standing agreement**: the journal records `approve` with `via: autorun`, the person who gave the standing
-  agreement and its digest; the run's own digest (D20, values, README, files) is the agreed one, as for any run.
+  **agreed by the standing agreement**: the journal records `approve` by the bot with `via: autorun`, the person and digest of the
+  standing agreement; the run's folder holds only `values.env`, and values only parameterise `do` / `ensure` / `require`
+  (see design: "Decisions after the design review").
 - Otherwise the run is a draft and needs the person, with the reason printed (`out of bounds: HOST=x is not in (…)`, `limit
   3 per 1d reached`, `l17-x may not start it`).
 - `show`, `ls` and the handover say a run was started by autorun and by whom; the person is told after the fact (one line).
