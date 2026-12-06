@@ -5,8 +5,10 @@ the hook. `aia restart run` and `/self-restart` follow it; an outside restorer (
 
 File: `{data}/recipes/<name>.json`, schema version 1:
   {"version": 1, "name", "session_id", "cwd", "agent" (or null), "kind" ("interactive" | "background"),
-   "args" (other launch flags), "launcher" (only when not claude: the role's `launch:` program), "command" (the same as one shell line, without environment), "user_set" ([fields]),
-   "updated" (ISO time)}
+   "args" (other launch flags), "launcher" (only when not plain claude: the program the live process came through —
+   the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "launcher_unknown" (true: the process runs
+   on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
+   "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time)}
 """
 
 from __future__ import annotations
@@ -15,13 +17,14 @@ import json
 import os
 import re
 import shlex
+import shutil
 import time
 from typing import List, Optional, Tuple
 
 from . import state
 
 VERSION = 1
-EDITABLE = ("cwd", "agent")
+EDITABLE = ("cwd", "agent", "launcher")
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -41,6 +44,10 @@ def read(name: str) -> Optional[dict]:
 
 
 def command(rec: dict) -> str:
+    if rec.get("launcher_unknown") and "launcher" not in (rec.get("user_set") or []):
+        # a shell comment: pasted, it does nothing and says why; never a plain `claude` on a provider it cannot repeat
+        return "# launcher unknown (the session runs on a provider nothing names): " \
+               "aia recipe set %s launcher <program>|claude" % rec.get("name")
     argv = [rec.get("launcher") or "claude"] + list(rec.get("args") or [])
     if rec.get("agent"):
         argv += ["--agent", rec["agent"]]
@@ -88,7 +95,14 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str) -> str:
     if any(a in ("-p", "--print") for a in argv[1:]):
         return ""
     title = claude.session_title(sid) or ""
-    launch = restart.return_command(cfg, pid, sid, title) if pid else ["claude"]
+    own = _value(argv, "-n") or _value(argv, "--name")
+    old = read(title) or read(own) or {}
+    unknown = False
+    try:
+        launch = restart.return_command(cfg, pid, sid, title, old) if pid else ["claude"]
+    except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
+        launch = restart.return_command(cfg, pid, sid, title, old, program="claude")
+        unknown = True
     agent, name, args = split_launch(launch)
     name = name or title
     if not name or not NAME_OK.match(name) or not sid:
@@ -97,11 +111,27 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str) -> str:
     user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
     rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
            "user_set": user_set}
-    if launch and launch[0] != "claude":  # the role's own launcher (`launch:`), not claude itself
+    if unknown:
+        rec["launcher_unknown"] = True
+    elif launch and launch[0] != "claude":  # the program the live process came through, not claude itself
         rec["launcher"] = launch[0]
     for f in user_set:
         rec[f] = old.get(f)
     return _write(rec)
+
+
+def _value(argv: List[str], flag: str) -> str:
+    return argv[argv.index(flag) + 1] if flag in argv[:-1] else ""
+
+
+class NotOnPath(Exception):
+    """A launcher program that is not an executable file and not on PATH."""
+
+
+def _program_ok(program: str) -> bool:
+    if os.path.isabs(program):
+        return os.path.isfile(program) and os.access(program, os.X_OK)
+    return "/" not in program and shutil.which(program) is not None
 
 
 def set_field(name: str, field: str, value: Optional[str]) -> str:
@@ -114,6 +144,13 @@ def set_field(name: str, field: str, value: Optional[str]) -> str:
         value = os.path.abspath(os.path.expanduser(value or ""))
         if not os.path.isdir(value):
             raise FileNotFoundError(value)
+    if field == "launcher":
+        value = (value or "claude").strip()
+        if value == "claude":
+            value = None  # plain claude: kept in user_set, so the process cannot say otherwise
+        elif not _program_ok(value):
+            raise NotOnPath(value)
+        rec.pop("launcher_unknown", None)
     rec[field] = value or None
     rec["user_set"] = sorted(set(rec.get("user_set") or []) | {field})
     return _write(rec)
@@ -134,6 +171,8 @@ def apply(rec: Optional[dict], argv: List[str], cwd: str) -> Tuple[List[str], st
     fixed = set(rec.get("user_set") or [])
     if "cwd" in fixed and rec.get("cwd"):
         cwd = rec["cwd"]
+    if "launcher" in fixed and argv:
+        argv = [rec.get("launcher") or "claude"] + list(argv[1:])
     if "agent" in fixed:
         agent, name, args = split_launch(argv)
         tail = argv[-2:] if len(argv) >= 2 and argv[-2] == "--resume" else []

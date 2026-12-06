@@ -361,9 +361,9 @@ class Restart(RestartWorld):
 
 
 class WrappedLaunch(RestartWorld):
-    """A role launched through a wrapper (`launch:` — e.g. claude on another model inside a slot): the pane shell is
-    above the wrapper, and the session comes back through the wrapper, not as plain claude (it would go to another
-    model)."""
+    """A role launched through a wrapper that exports AIA_LAUNCHER (e.g. claude on another model inside a slot): the pane
+    shell is above the wrapper, and the session comes back through the wrapper, not as plain claude (it would go to
+    another model). Without AIA_LAUNCHER the wrapper is not repeated: see test_restart_provider."""
 
     def setUp(self):
         super().setUp()
@@ -373,7 +373,7 @@ class WrappedLaunch(RestartWorld):
         self.proc(1, 5, ["bash", "-ic", "cd /w && claude-local --wait --agent probe-role -n probe; exec bash"])
         self.proc(50, 1, ["bash", "/home/u/bin/gpu-slot", "run", "--wait", "--", "bash", "-c", "inner"])
         self.proc(100, 50, ["/usr/bin/claude", "--permission-mode", "default", "--agent", "probe-role", "-n", "probe",
-                            "--resume", "probe"], zenv, start="500")
+                            "--resume", "probe"], dict(zenv, AIA_LAUNCHER="claude-local"), start="500")
 
     def test_comes_back_through_the_wrapper(self):
         self.config({"restart": {"up_timeout": 1, "fresh_env": False}, "context": {"tiers": TIERS}})

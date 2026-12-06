@@ -10,8 +10,10 @@ idle, and only after it was asked.
   aia restart self [--no-wake]       the calling session: restart me after this turn (/self-restart), then /wake-up
     background  — stopped and resumed with /wake-up; the pin follows the new id;
     interactive — /exit typed into the empty input of its pane, the process exit awaited (restart.exit_timeout), then
-                  the return command typed: `cd <cwd> && claude <launch args> [--settings <tiers>] --resume <id>`.
-Exit codes: 0 done; 1 refused (busy, no pane, did not exit / come back); 2 usage.
+                  the return command typed: `cd <cwd> && <program> <launch args> [--settings <tiers>] --resume <id>`;
+                  the program is the live process's own (return_program: the recipe's `launcher`, else AIA_LAUNCHER,
+                  else plain claude) — a process on an unnamed provider (ANTHROPIC_BASE_URL, no AIA_LAUNCHER) is refused.
+Exit codes: 0 done; 1 refused (busy, no pane, did not exit / come back, unnamed provider); 2 usage.
 """
 
 from __future__ import annotations
@@ -158,15 +160,46 @@ def answer(argv: list) -> int:
     return 0
 
 
-def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
-    """The launch of `pid` again: `claude` (not the binary path — the shell's own wrapper applies) + its arguments
-    without resume/continue/session-id and the prompt, + `--resume <sid>`. A flag without a value is kept once, and not
-    at all if `restart.wrapper_adds` says the shell's `claude` wrapper adds it. `--settings`: fresh tiers when the plugin
-    has tiers for this name, else the session's own `--settings` as it was (it may carry the project's thresholds)."""
+class Refused(Exception):
+    """A return that must not be guessed: the text says what is unknown and how the person fixes it."""
+
+
+def _provider_names(env: dict) -> list:
+    """Names (never values) of the provider variables the process has: ANTHROPIC_BASE_URL first, then other ANTHROPIC_*."""
+    names = sorted(k for k, v in env.items() if k.startswith("ANTHROPIC_") and k != "ANTHROPIC_BASE_URL" and v)
+    return (["ANTHROPIC_BASE_URL"] if env.get("ANTHROPIC_BASE_URL") else []) + names
+
+
+def return_program(cfg: dict, pid: int, rec: Optional[dict], name: str = "") -> str:
+    """The program of EVERY return (restart, background resume, the recipe written at SessionStart): the person's
+    `launcher` in the recipe (`user_set`; `claude` = plain) → `AIA_LAUNCHER` of the process → plain `claude` when the
+    process has no ANTHROPIC_BASE_URL → Refused. The role's `launch:` is for a first start only, never for a return."""
+    rec = rec or {}
+    if "launcher" in (rec.get("user_set") or []):
+        return rec.get("launcher") or "claude"
+    env = procs.environ(pid) if pid else {}
+    if env.get("AIA_LAUNCHER"):
+        return env["AIA_LAUNCHER"]
+    if not env.get("ANTHROPIC_BASE_URL"):
+        return "claude"
+    raise Refused("this session runs on a provider the plugin cannot name: its environment has %s (names only; values "
+                  "are secrets and are never typed) and no AIA_LAUNCHER. Not restarting it blindly. Tell the plugin "
+                  "which program starts it: `aia recipe set %s launcher <program>` (or `claude` for plain claude)."
+                  % (", ".join(_provider_names(env)), name or rec.get("name") or "<name>"))
+
+
+def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict] = None,
+                   program: str = "") -> list:
+    """The launch of `pid` again: the program of `return_program` (`program` — already decided by the caller) + its
+    arguments without resume/continue/session-id and the prompt, + `--resume <sid>`. A flag without a value is kept
+    once, and not at all if `restart.wrapper_adds` says the shell's `claude` wrapper adds it. `--settings`: fresh tiers
+    when the plugin has tiers for this name, else the session's own `--settings` as it was (it may carry the
+    project's thresholds). Raises Refused."""
+    program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
     args = procs.cmdline(pid)[1:]
     fresh = tiers.settings_args(cfg, name)
     wrapper = set(cfg[C].get("wrapper_adds") or [])
-    out = ["claude"]
+    out = [program]
     i = 0
     while i < len(args):
         a = args[i]
@@ -203,7 +236,8 @@ def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
     agent = _value(out, "--agent")
     from . import tab
     launch = tab.role_launch(cfg, agent, name or _value(out, "-n") or "") if agent else []
-    if launch:  # the role's own launcher (a wrapper): it, then what the process had beyond it
+    # only to learn what THIS launcher adds by itself — never to pick the program (a different program: flags as they are)
+    if launch and os.path.basename(launch[0]) == os.path.basename(program):
         own = set(launch)
         rest, i = [], 1
         while i < len(out):
@@ -214,8 +248,38 @@ def return_command(cfg: dict, pid: int, sid: str, name: str) -> list:
             if a in ("--agent", "-n", "--name") or (a in own and (v is None or v in own)):
                 continue
             rest += [a] + ([v] if v is not None else [])
-        out = launch + rest
+        out = [program] + launch[1:] + rest
     return out + fresh + ["--resume", sid]
+
+
+def provider_note(cfg: dict, sid: str, pid: Optional[int]) -> str:
+    """SessionStart: one context line, once per session id, when the role's `launch:` program differs from the program
+    the process runs through (AIA_LAUNCHER, else plain claude) and the person has not set a `launcher`. Never raises."""
+    try:
+        argv = procs.cmdline(pid) if pid else []
+        agent = _value(argv, "--agent")
+        if not agent or not sid:
+            return ""
+        title = _value(argv, "-n") or _value(argv, "--name")
+        from . import tab
+        want = (tab.role_launch(cfg, agent, title) or [""])[0]
+        if not want:
+            return ""
+        have = procs.environ(pid).get("AIA_LAUNCHER") or "claude"
+        rec = recipe.read(title) or {}
+        if "launcher" in (rec.get("user_set") or []) or os.path.basename(want) == os.path.basename(have):
+            return ""
+        mark = os.path.join(state.state_dir(C), "provider-note-%s" % sid)
+        if os.path.exists(mark):
+            return ""
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(want + "\n")
+        return ("Role %s runs on %s, its role file says %s. Ask the person which is right; the answer goes to "
+                "`aia recipe set %s launcher <program>|claude` (a restart repeats the recipe, never the role file)."
+                % (agent, os.path.basename(have), os.path.basename(want), title or "<name>"))
+    except Exception as e:  # a hint never fails the hook
+        _log("provider note %s: %r" % (sid, e))
+        return ""
 
 
 def _value(argv: list, flag: str) -> str:
@@ -305,6 +369,11 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
         return _fail("%r has no sessionId — nothing to resume" % name)
     log = lambda m: _log("run %s: %s" % (name, m))
     if kind == "background":
+        try:
+            return_program(cfg, int(row.get("pid") or 0), recipe.read(name), name)
+        except Refused as e:
+            log("refused: %s" % e)
+            return _fail("%r: %s" % (name, e))
         new = compact.relaunch_bg(cfg, sid, row.get("cwd") or cfg["_root"], name, then or "/wake-up", log)
         if not new:
             return _fail("background %r was not resumed — see the log" % name)
@@ -334,7 +403,12 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
             cwd = os.readlink(os.path.join(procs.root(), str(pid), "cwd"))
         except OSError:
             return _fail("the working directory of %r is unknown" % name)
-    launch, cwd = recipe.apply(recipe.read(name), return_command(cfg, pid, sid, name), cwd)
+    rrec = recipe.read(name)
+    try:
+        launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec), cwd)
+    except Refused as e:
+        _log("run %s: refused: %s" % (name, e))
+        return _fail("%r: %s" % (name, e))
     back = "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in launch))
     cc = cfg["compact"]
     # read before /exit: the process and its environment are gone afterwards
@@ -405,6 +479,11 @@ def self_request(argv: list) -> int:
     if any(a not in ("--no-wake",) for a in argv):
         print(__doc__)
         return 2
+    try:  # refuse now, in the session's own turn where the message is read — not in the detached run after it
+        return_program(config.load(), procs.claude_ancestor() or 0, recipe.read(name), name)
+    except Refused as e:
+        _log("self %s (%s): refused: %s" % (name, sid, e))
+        return _fail(str(e))
     then = "" if "--no-wake" in argv else "/wake-up"
     with open(_self_path(sid), "w", encoding="utf-8") as f:
         json.dump({"sid": sid, "name": name, "then": then}, f)

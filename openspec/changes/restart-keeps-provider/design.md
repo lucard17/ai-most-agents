@@ -21,3 +21,19 @@ answers as claude-sonnet-5-5). Its role file says `launch: …/wrapper-x …`. `
    `agent`; `claude` means plain claude. A program not on PATH is refused at `set`.
 5. **One function for every return path**: `restart` (interactive and background), the recipe written at SessionStart,
    and the idle compaction's resume of a background session all take the program from the same function.
+6. **A refusal never breaks the recipe hook.** SessionStart cannot refuse a session, so on an unnamed provider the recipe is
+   written without a `launcher` and with `"launcher_unknown": true`; its `command` is then a shell comment
+   (`# launcher unknown …: aia recipe set <name> launcher <program>|claude`), not a line starting with `claude`. Pasted or run
+   by an outside restorer it does nothing and says why; plain `claude` is never claimed silently. `aia recipe set … launcher`
+   removes the mark.
+7. **`/self-restart` refuses in the turn.** `aia restart self` decides the program before filing the request, so the message
+   is read by the session; the detached run after the turn has the same check (`restart run` prints it, exit 1) and never
+   types anything on a refusal.
+8. **A background resume** (restart run on a background session, the idle compaction) decides the program from the live
+   process before stopping it; a refusal leaves the session untouched; a launcher program is run instead of the claude binary.
+9. **What a launcher adds by itself** (`--agent`, `-n`, its own flags — the existing stripping) is derived from the role's
+   `launch:` only when that program equals the launcher of the return (by basename); otherwise the flags of the process are
+   passed as they are. `tab.role_launch` is read for that, never to choose the program.
+10. **The warning** is compared by program basename (a wrapper started by path equals its name) and kept in
+    `<state>/restart/provider-note-<session id>`; any failure inside it yields no line.
+11. **`aia recipe set [<name>] <field> <value>`**: with a name the recipe of another session is corrected (the refusal names it).

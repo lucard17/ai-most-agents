@@ -228,6 +228,12 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
     failure); the home pin follows it."""
     cc = cfg["compact"]
     orig = sid
+    from . import recipe, restart
+    try:  # the program of the return is decided once, from the live process, before it is stopped
+        program = restart.return_program(cfg, int((claude.by_sid(sid) or {}).get("pid") or 0), recipe.read(name), name)
+    except restart.Refused as e:
+        log("refused: %s" % e)
+        return ""
     for attempt in (1, 2):
         if not _bg_wait(sid, "idle", cc["bg_idle_timeout"], cc["poll"]):
             log("background session did not become idle — not touching it")
@@ -250,7 +256,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
                 for k in ("AIA_CLAUDE", "AIA_TEST_DIR", "AIA_PROC"):  # the plugin's own overrides (tests, opt-in)
                     if k in os.environ:
                         env[k] = os.environ[k]
-            ok = claude.run(args, timeout=60, cwd=cwd, env=env).returncode == 0
+            ok = claude.run(args, timeout=60, cwd=cwd, env=env, program=program).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
         if ok:

@@ -51,11 +51,15 @@ def session_start(data: dict) -> None:
             by = " (pinned by the launcher's --home)"
         except OSError as e:
             state.log("home", "launcher pin %s: %r" % (sid, e))
+    from . import restart
+    note = restart.provider_note(cfg, sid, procs.claude_ancestor())
+    note = " " + note if note else ""
     if h:
-        _emit("SessionStart", "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary.")
+        _emit("SessionStart", "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary."
+              + note)
     else:
         _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
-                              "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current.")
+                              "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current." + note)
     try:
         pid = procs.claude_ancestor()
         recipe.record(cfg, sid, data.get("cwd") or os.getcwd(), pid,

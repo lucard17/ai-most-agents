@@ -61,8 +61,8 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "    out = [\"claude\"]",
-  "new": "    out = procs.cmdline(pid)[:1]",
+  "old": "    out = [program]\n",
+  "new": "    out = procs.cmdline(pid)[:1]\n",
   "why": "return: binary path instead of claude"
  },
  {
@@ -223,8 +223,8 @@
  },
  {
   "file": "src/aia/compact.py",
-  "old": "            ok = claude.run(args, timeout=60, cwd=cwd, env=env).returncode == 0",
-  "new": "            ok = claude.run(args, timeout=60, cwd=cwd).returncode == 0",
+  "old": "            ok = claude.run(args, timeout=60, cwd=cwd, env=env, program=program).returncode == 0",
+  "new": "            ok = claude.run(args, timeout=60, cwd=cwd, program=program).returncode == 0",
   "why": "fresh env: background resume inherits the caller"
  },
  {
@@ -248,7 +248,7 @@
  {"file": "src/aia/restart.py", "old": "typed, shell=True)", "new": "typed)", "why": "the return command into the shell gets Ctrl+X Enter"},
  {"file": "src/aia/freshenv.py", "old": "    out = {k: v for k, v in base.items() if not _dropped(k, drop)}\n    if out.get(\"PATH\"):\n        out[\"PATH\"] = clean_path(out[\"PATH\"])", "new": "    out = {k: v for k, v in base.items() if not _dropped(k, drop)}\n    if False:\n        out[\"PATH\"] = clean_path(out[\"PATH\"])", "why": "the old session's plugin bin dirs stay in PATH"},
  {"file": "src/aia/tab.py", "old": "    args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role", "new": "    args = (launch_args(cfg, role, name)) if role", "why": "tab open ignores the role's launch line"},
- {"file": "src/aia/restart.py", "old": "    if launch:  # the role's own launcher", "new": "    if False:  # the role's own launcher", "why": "restart comes back as plain claude"},
+ {"file": "src/aia/restart.py", "old": "    if launch and os.path.basename(launch[0]) == os.path.basename(program):", "new": "    if False:", "why": "restart comes back as plain claude"},
  {"file": "src/aia/restart.py", "old": "    for _ in range(4):\n        if not p:", "new": "    for _ in range(1):\n        if not p:", "why": "the pane shell above a wrapper is not found"},
  {"file": "src/aia/recipe.py", "old": "        rec[\"launcher\"] = launch[0]", "new": "        pass", "why": "the recipe forgets the launcher"},
  {"file": "src/aia/hooks.py", "old": "    pid = procs.claude_ancestor()\n    claude.remember_env", "new": "    pid = None\n    claude.remember_env", "why": "the hook does not find its claude process, so the wrapper's context window is ignored"}

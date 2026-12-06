@@ -20,5 +20,12 @@ by itself. Background tasks, Monitors and alarms of this process stop — set th
 4. To come back somewhere else next time (another launch directory): `aia recipe set cwd <dir>` before step 3. The role
    cannot be dropped this way: Claude Code keeps it in the transcript and `--resume` brings it back.
 
+5. Which program brings it back: the session's own, never the role file's `launch:`. In order — the person's
+   `aia recipe set <name> launcher <program>|claude`; the `AIA_LAUNCHER` variable of this process (a wrapper that wants
+   returns through it exports `AIA_LAUNCHER=<its program>` before it execs claude); plain `claude` when the process has
+   no `ANTHROPIC_BASE_URL`. If it has one and no `AIA_LAUNCHER`, step 3 is refused: the message names the variables (not
+   their values) — ask the person which program starts this session, then `aia recipe set <name> launcher <program>`
+   (`claude` = plain claude; the program must be on PATH) and repeat step 3.
+
 If the session is in a plain terminal (no zellij/tmux pane to type into), the restart is refused and logged; restart it
 yourself: the line is `aia recipe show` → `command`.

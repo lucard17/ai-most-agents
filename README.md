@@ -110,7 +110,14 @@ The plugin does the common part; a project adds to it, nothing is replaced:
   additional steps (open merge requests, a task tracker, test stands — whatever your project needs).
 - **Its own home pin.** If the project already pins work homes, point `home.pin` at its path template; there is never a
   second home.
-- **Its own launcher.** `tab.launch` runs roles the project's way (a wrapper script, a different binary).
+- **Its own launcher.** `tab.launch` and a role's `launch:` run roles the project's way (a wrapper script, a different
+  binary) for a *first start* only. A *return* (`/self-restart`, `aia restart run`, the recipe, a background resume) repeats
+  the live process instead: the person's `aia recipe set <name> launcher <program>|claude`, else the program in the
+  process's `AIA_LAUNCHER`, else plain `claude` when the process has no `ANTHROPIC_BASE_URL`. A wrapper that wants
+  returns to come back through it exports `AIA_LAUNCHER=<its program>` before it execs claude. A process on a provider
+  nothing names (`ANTHROPIC_BASE_URL` set, no `AIA_LAUNCHER`) is not restarted blindly: the refusal names the variables
+  (never their values) and the command that fixes it. When a role's `launch:` program and the process disagree,
+  SessionStart tells the session once.
 - **Short names.** Skills run by their bare name (`/self-compact`) unless a project or user command already has that
   name; then the plugin's one is `/ai-most-agents:<name>`. To give the bare name to the plugin, turn your own command
   into the extra-steps file.
