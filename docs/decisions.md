@@ -272,3 +272,28 @@ in chunks (same digest). An edit, an addition or a removal withdraws the agreeme
 that is not `plan.md` in its own folder gets nothing from its neighbours, and `check` warns (exit 0, a refusal would break
 every existing case): the layout "scripts beside it" must not be had unnoticed without the protection. No extra files: the
 digest is as before. Change: `openspec/changes/agree-concept-folder`.
+
+## D24. A concept the person agreed to once runs on its own, inside bounds — 2026-12-06
+
+Every run of a playbook needed the person's agreement, which is right for retiring a server and wrong for a repair that
+should start when a check fails: the person would be woken at night to press a button for a playbook she had read. Decided
+with the maintainer (06.12, four predictions confirmed, then a design review that found ways for a bot to leave the bounds):
+the person agrees **once to the concept** (with its includes and the files beside it, D23) as "may run without me" —
+`/playbook autorun <concept> [off]`, her own prompt through the hook, never a command. The concept carries an `autorun:`
+block (`by:` bot roles, `values:` a bound for every value it uses, `limit: N per <m|h|d>`), part of the text she agrees to.
+The record is one per concept, the latest agreed digest only (agree v1, v2, revert to v1 is not valid); `off` is sticky for
+that digest and stops no run already started (each is stopped as any run). A run created by a named bot session whose
+**role** (recipe or agent file, not the free-text title) is in `by:` is agreed by `aia playbook new --case <dir>` — the only
+`approve` a session may write, with `by` the bot, `via: autorun`, `standing_by` the person, `standing` the digest — when:
+the run's folder holds only `values.env`; every value is of the safe alphabet `[A-Za-z0-9._:/@,=+-]` and spaces and inside
+its bound (`in`, full-match `matches`, `any`); a value stands only in `do` / `ensure` / `require` (a table: the Done-when
+cell); the parsed run has the same skeleton (ids, kinds, who, after, within, confirm, else, curator) as the concept parsed
+with its placeholders in place; the concept, includes and `concept-file:` hashes equal the record's; and the limit window is
+not full. Otherwise the run is a draft with the reason (exit 3; 0 agreed, 1 refused; `--json`). The bounds are checked on
+one read of the bytes whose hash goes into the record, and the count, the decision, the record and the concept's append-only
+journal are one step under a per-concept lock, so two triggers cannot both pass a limit of one and deleting a run folder
+resets nothing. Drafts made by autorun are limited by the same number and announced once per period, not one by one; the
+person is told of every started run in one line after the fact. A person's step or a Confirm go inside such a run still waits.
+Honest limit: on one machine all sessions are one OS user, so "only the bot's role" is procedural protection; the Mattermost
+plugin will enforce it by account. A pair form (`--concept … --values …`) is not a door: it has no folder to hold to
+`values.env`. Change: `openspec/changes/playbook-autorun`.

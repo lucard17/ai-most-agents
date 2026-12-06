@@ -1,7 +1,7 @@
 ---
 name: playbook
-description: Work by an agreed playbook — draft a playbook of an important, easily checked piece of work across sessions (steps, who, done when, if not), get the person's one agreement, then do your steps without asking, with a proof for each, and the tool hands the work over. Use on "playbook", "agreed plan", "/playbook", when the tool tells you "playbook X, step N is yours", or before multi-session work where every step's success can be checked. Also the person's `/playbook agree …`: the hook has already applied it — relay its line.
-argument-hint: "[agree <playbook> [<step>|<if> yes|no] | free]"
+description: Work by an agreed playbook — draft a playbook of an important, easily checked piece of work across sessions (steps, who, done when, if not), get the person's one agreement, then do your steps without asking, with a proof for each, and the tool hands the work over. Use on "playbook", "agreed plan", "/playbook", when the tool tells you "playbook X, step N is yours", or before multi-session work where every step's success can be checked. Also the person's `/playbook agree …` and `/playbook autorun …`: the hook has already applied it — relay its line.
+argument-hint: "[agree <playbook> [<step>|<if> yes|no] | autorun <concept> [off] | free]"
 ---
 
 # Playbook — one agreement, then no questions between steps
@@ -26,13 +26,16 @@ do not call tools, do not start steps yourself: the tool tells the next actor (y
 line in the context — the hook did not run (the plugin is not enabled here, or the text did not come from the person's
 prompt). Say so and do nothing: an agreement only counts when the person types it.
 
+`/playbook autorun <concept> [off]` is the same kind of command (its line starts with `⚙️ /playbook autorun:`): the person
+agrees once that a concept — with its scripts — may start runs without them, or withdraws it. Relay it and do nothing else.
+
 ## Drafting (any session)
 1. `aia playbook new <name>`, then fill the table: every step has an actor (a session name, a role, or a person),
    `After` (what it waits for), **a checkable "Done when"** (a number, a link, a `command`, CI green, merged, returns
    200) and `If not` (`fix <N>`, `rollback`, `stop`). Work whose steps cannot be checked is not for a playbook.
 2. `aia playbook check <name>` until it is clean.
 3. Ask the person to agree: show it (`aia playbook show <name>`) and say "type `/playbook agree <name>`", or
-   `aia playbook ask <name>` (the chat button, with the bridge). Do not agree for the person — there is no such command.
+   `aia playbook ask <name>` (the chat button, with the bridge). Do not agree for the person — there is no such command (the one exception is a run inside a standing agreement, below).
 4. A person's step is the person's to mark: they type `/playbook agree <name> <step>` where the playbook's journal
    lives, or the waiting session runs `aia playbook ask <name> <step>` — the person answers with a chat button and the
    answer is written into the playbook's own journal (this is how a playbook running on another machine gets its
@@ -77,6 +80,27 @@ A condition: its actor checks it and answers once — `aia playbook decide <play
 person's condition — the person types `/playbook agree <playbook> <if> yes|no`, or the waiting session runs
 `aia playbook ask <playbook> <if>` and the person presses ✅/❌ (no press decides `no`; no answer marks nothing). The
 branch not taken is skipped.
+
+## A concept the person agreed to once (autorun)
+A concept may carry an `autorun:` block in its own text, outside the table and the fence:
+```
+autorun:
+  by:     <bot role>, <bot role>
+  values: HOST in (host-a, host-b); SERVICE matches /[a-z-]+/; REASON any
+  limit:  3 per 1d
+```
+Every value the concept uses must be named in `values:`; a value stands only in `do`, `ensure` and `require` (never in who,
+after, within, for, if, else, confirm, a table cell other than Done-when, the title), and its characters are
+`[A-Za-z0-9._:/@,=+-]` and spaces. `aia playbook concepts` lists the concepts, `aia playbook show concept <name>` prints what
+the person agrees to. The person gives the standing agreement once — `/playbook autorun <name>` (and `off` to withdraw it);
+an edit of the concept, an include or a file beside it withdraws it. You cannot give it.
+
+If you are a named bot session whose **role** is in `by:` and a trigger woke you: write the run folder with **only**
+`values.env` (a `# concept: <path>` line and the values; the reason of the run is a value too — no README, no other file),
+then `aia playbook new --case <dir> [--json]`. Exit 0 — the run is agreed by the standing agreement (the person is told in one
+line) and you start its steps at once, as in "Doing a step". Exit 3 — a draft: the reason is printed (out of bounds, limit
+reached, not listed, no standing agreement); the person agrees it as any run, and you do not start it. Exit 1 — refused.
+A person's step or a Confirm go inside such a run still waits for the person.
 
 ## Doing a step (the actor)
 - When the tool says "playbook <name>, step N is yours": `aia playbook start <name> <N>`. It refuses outside the

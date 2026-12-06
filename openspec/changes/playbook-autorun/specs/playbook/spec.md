@@ -2,7 +2,7 @@
 
 ## MODIFIED Requirements
 
-### Requirement: Only the person agrees
+### Requirement: Only the person agrees, to exact content
 A session SHALL NOT write an agreement, with one exception: `aia playbook new` writes the `approve` of a run that is inside a
 current standing agreement of its concept (`via: autorun`, `by: <the bot>`, `standing_by: <the person>`); nothing else writes
 an agreement. The standing agreement itself SHALL be given only by a person (`/playbook autorun <concept>`).
