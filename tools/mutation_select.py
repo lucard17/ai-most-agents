@@ -72,7 +72,7 @@ def select(changed, lists, patterns):
             sel.add(os.path.basename(f))
         if f.startswith("tests/"):
             for name, pat in patterns.items():
-                if fnmatch.fnmatch(os.path.basename(f), pat):
+                if any(fnmatch.fnmatch(os.path.basename(f), x) for x in pat.split(",")):  # a pattern may be a comma list
                     sel.add(name)
     out = []
     for name in sorted(sel):

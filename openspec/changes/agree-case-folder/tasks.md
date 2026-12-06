@@ -23,7 +23,7 @@ Check: the tests of 1.1 green; the existing plan tests stay green.
 Check: tests of the output and of the exit code.
 
 ## 4. Mutations, skill, docs
-- [ ] 4.1 `tools/mutations-playbook.json`: folder files not in the digest; ignore list ignored; removed file not noticed;
+- [ ] 4.1 `tools/mutations-playbook-*.json`: folder files not in the digest; ignore list ignored; removed file not noticed;
       symlink accepted; `verify` always 0.
 - [x] 4.2 `skills/playbook` and `docs/decisions.md` (D20 — D17–D19 were taken).
-Check: `python3 tools/mutate.py tools/mutations-playbook.json -p 'test_plan_blocks*.py'` — every line KILL.
+Check: `python3 tools/mutate.py tools/mutations-playbook-source.json -p test_plan_blocks_run.py` — every line KILL.

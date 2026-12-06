@@ -1,0 +1,128 @@
+[
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "    current = bool(agreed and agreed.get(\"sha\") == current_sha)",
+  "new": "    current = bool(agreed)",
+  "why": "an edited plan stays agreed"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "            if r.get(\"sha\") != agreed.get(\"sha\") and r.get(\"sfp\") != fps.get(n):",
+  "new": "            if False:",
+  "why": "marks of other content count"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "                    if rounds[n] > limit:",
+  "new": "                    if rounds[n] > limit + 5:",
+  "why": "fix rounds not limited"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "                elif kind == \"rollback\":\n                    marks[n] = \"rollback\"",
+  "new": "                elif kind == \"rollback\":\n                    marks[n] = \"stop\"",
+  "why": "rollback not awaited"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "        elif not checkable(s[\"done\"], words):",
+  "new": "        elif True:",
+  "why": "uncheckable Done when accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "    cyc = _cycle(plan[\"steps\"])",
+  "new": "    cyc = None",
+  "why": "a cycle accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "                if x and x not in known and x not in people:",
+  "new": "                if False:",
+  "why": "an unknown actor accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "        if s.get(\"confirm\") not in (\"\", \"yes\", \"no\"):",
+  "new": "        if False:",
+  "why": "a bad Confirm value accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "        if s.get(\"within\") and seconds(s[\"within\"]) is None:",
+  "new": "        if False:",
+  "why": "a bad Within accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "    if plan.get(\"curator\") and plan[\"curator\"] not in known:",
+  "new": "    if False:",
+  "why": "an unknown curator accepted"
+ },
+ {
+  "file": "src/aia/plan_blocks.py",
+  "old": "                out.append(\"step %s: unexpanded ${%s}\" % (s[\"num\"], m.group(1)))",
+  "new": "                pass",
+  "why": "an unexpanded placeholder is accepted (check side)"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "    return plan_source.digest(src, plan_source.files(src)) if src else plan_format.sha(text)",
+  "new": "    return plan_format.sha(text)",
+  "why": "an edit of the concept keeps the agreement when it expands the same"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "DONE = (\"done\", \"skip\")",
+  "new": "DONE = (\"done\",)",
+  "why": "a skipped step does not count as done"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "    marks = {n: \"off\" if s.get(\"kind\") == \"recovery\" else \"wait\" for n, s in steps.items()}",
+  "new": "    marks = {n: \"wait\" for n, s in steps.items()}",
+  "why": "a recovery is ready without a failure"
+ },
+ {
+  "file": "src/aia/plan_blocks.py",
+  "old": "            if x != nr and steps[x][\"if_not\"][\"kind\"] == \"rollback\":",
+  "new": "            if False:",
+  "why": "rollback after noreturn accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "    return [x.strip() for x in (who or \"\").split(\",\")] if \",\" in (who or \"\") else [who or \"\"]",
+  "new": "    return [who or \"\"]",
+  "why": "a list in who is ignored"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "                if len(set(names)) != len(names):",
+  "new": "                if False:",
+  "why": "a duplicate performer is accepted"
+ },
+ {
+  "file": "src/aia/plan_format.py",
+  "old": "                if any(x in people for x in names):",
+  "new": "                if False:",
+  "why": "a person among several performers is accepted"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "            if ev == \"start\" and marks[n] == \"run\":\n                continue  # the first start holds the step",
+  "new": "            if False:\n                continue",
+  "why": "the last start takes the step instead of the first"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "                    and r.get(\"as\") != holder[n].get(\"as\"):",
+  "new": "                    and False:",
+  "why": "a non-holder's mark counts"
+ },
+ {
+  "file": "src/aia/plan_store.py",
+  "old": "                if listed and marks[n] in (\"run\", \"rollback\"):\n                    holder[n]",
+  "new": "                if listed:\n                    holder[n]",
+  "why": "take works on any state"
+ }
+]

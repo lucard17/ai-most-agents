@@ -1,0 +1,74 @@
+[
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "        if (what, step) in done_before:\n            return",
+  "new": "        if False:\n            return",
+  "why": "a notice sent twice"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    if not st[\"current\"]:\n        return []",
+  "new": "    if False:\n        return []",
+  "why": "an edited plan still hands over"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    if st[\"status\"] == \"done\":\n        once(",
+  "new": "    if False:\n        once(",
+  "why": "the end not told"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if curator:  # the curator looks into it",
+  "new": "            if False:  # the curator looks into it",
+  "why": "a stop skips the curator"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    if curator:  # every mark of the agreed content",
+  "new": "    if False:  # every mark of the agreed content",
+  "why": "the curator gets no marks"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if state.now() - st[\"started\"][n] <= limit:",
+  "new": "            if True:",
+  "why": "overdue never noticed"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if (\"overdue\", key) in seen:\n                continue",
+  "new": "            if False:\n                continue",
+  "why": "overdue told every pass"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            limit = plan_format.seconds(s.get(\"within\") or \"\") or default",
+  "new": "            limit = default",
+  "why": "Within ignored"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            where = [\"--thread\", root] if root else [\"--channel\", \"dm\"]",
+  "new": "            where = [\"--channel\", \"dm\"]",
+  "why": "the plan's thread ignored"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "    for who in sorted({x for s in p[\"steps\"] for x in plan_format.performers(s[\"who\"])} - plan.people(cfg) | ({p[\"curator\"]} if p.get(\"curator\")",
+  "new": "    for who in sorted(set() | ({p[\"curator\"]} if p.get(\"curator\")",
+  "why": "actors do not follow the thread"
+ },
+ {
+  "file": "src/aia/plan_handover.py",
+  "old": "            if s.get(\"confirm\") == \"yes\" and go and plan.go_given(name, n, sha):",
+  "new": "            if False:",
+  "why": "the go does not wake the actor"
+ },
+ {
+  "file": "src/aia/deliver.py",
+  "old": "    bridge = aimost() if use_bridge else \"\"",
+  "new": "    bridge = aimost()",
+  "why": "deliver ignores use_bridge"
+ }
+]

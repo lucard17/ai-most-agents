@@ -9,6 +9,6 @@ Code starts only after the maintainer's «да» on this proposal and design.
   no extra files digests as before (pinned); `verify` and `show` / `render` list the files.
 - [x] 2.1 `plan_source`: the walk of the concept folder and the `concept-file:` keys; the digest line; `changed()` wording.
 - [x] 2.2 `plan.problems` / `check`: refusals and the warning.
-- [x] 3.1 Mutations (`tools/mutations-playbook.json`): concept files not in the digest; `runs/` not excluded; include listed
+- [x] 3.1 Mutations (`tools/mutations-playbook-*.json`): concept files not in the digest; `runs/` not excluded; include listed
   twice; non-`plan.md` concept gets entries; the warning missing.
 - [x] 3.2 Skill `playbook`, `docs/decisions.md`, README line.

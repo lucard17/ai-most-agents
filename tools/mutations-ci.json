@@ -1,6 +1,6 @@
 [
  {"file": "tools/mutation_select.py", "old": "            index.setdefault(e[\"file\"], set()).add(name)", "new": "            pass", "why": "a changed source selects no list — the step silently runs nothing"},
- {"file": "tools/mutation_select.py", "old": "                if fnmatch.fnmatch(os.path.basename(f), pat):", "new": "                if os.path.basename(f) == pat:", "why": "a changed test file selects its list only on an exact name — feature files miss it"},
+ {"file": "tools/mutation_select.py", "old": "                if any(fnmatch.fnmatch(os.path.basename(f), x) for x in pat.split(\",\")):  # a pattern may be a comma list", "new": "                if os.path.basename(f) == pat:", "why": "a changed test file selects its list only on an exact name — feature files and comma-list patterns miss it"},
  {"file": "tools/mutation_select.py", "old": "        if os.path.basename(f) in lists:", "new": "        if False:", "why": "a change to a list file itself runs no mutations"},
  {"file": "tools/mutation_select.py", "old": "        elif f.startswith(\"src/\"):\n            warns.append(\"::warning::%s is named by no mutation list\" % f)", "new": "        elif False:\n            pass", "why": "an unguarded source passes unreported"},
  {"file": "tools/mutation_select.py", "old": "    if any(f in TOOL_FILES or f.startswith(\".github/\") for f in changed):", "new": "    if False:", "why": "a change to the mutation tool runs nothing instead of the smoke"},
