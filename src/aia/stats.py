@@ -24,7 +24,7 @@ from typing import Optional
 
 from . import claude, config, deliver, procs, state, tiers
 
-KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV, "CLAUDE_CODE_MAX_CONTEXT_TOKENS")
+KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV)
 FROM_PROCESS, FROM_TABLE, FROM_NONE = "process", "table", "none"
 
 
@@ -36,31 +36,8 @@ def _ts(value) -> Optional[float]:
 
 
 def proc_env(pid: int) -> dict:
-    """Thresholds and the context window of a process: --settings in its cmdline first (that is how tiers are
-    passed), then its environ."""
-    found = {}
-    argv = procs.cmdline(pid)
-    for i, a in enumerate(argv):
-        v = argv[i + 1] if a == "--settings" and i + 1 < len(argv) else a[11:] if a.startswith("--settings=") else None
-        if not v:
-            continue
-        try:
-            env = (json.loads(v) or {}).get("env") or {}
-        except (ValueError, AttributeError):
-            try:  # --settings <file>
-                with open(v, encoding="utf-8") as f:
-                    env = (json.load(f) or {}).get("env") or {}
-            except Exception:
-                env = {}
-        if not isinstance(env, dict):
-            continue
-        for k in KEYS:
-            if k in env and k not in found:
-                found[k] = str(env[k])
-    for k, v in procs.environ(pid).items():
-        if k in KEYS and k not in found:
-            found[k] = v
-    return found
+    """Thresholds and the context window of a process (see procs.proc_env)."""
+    return procs.proc_env(pid, KEYS)
 
 
 def thresholds(cfg: dict, row: dict) -> tuple:
@@ -139,7 +116,6 @@ def mode_of(bridge: str, name: str) -> str:
 
 def collect(cfg: dict, since: float, show_all: bool) -> list:
     bridge = deliver.aimost()
-    override = int((cfg.get("idle") or {}).get("window") or 0)
     rows, seen = [], set()
     for s in claude.agents():
         if not isinstance(s, dict):
@@ -161,17 +137,13 @@ def collect(cfg: dict, since: float, show_all: bool) -> list:
         except (KeyError, ValueError):
             ac = None
         tok = r["tokens"]
-        try:
-            slot = int(env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS") or 0)
-        except ValueError:
-            slot = 0
-        window = claude.window(tok or 0, r["model"], slot or override)
+        window, wsrc = claude.session_window(cfg, sid, pid, tok or 0, r["model"])
         pct = round(100 * tok / window) if tok is not None else None
         thr = autocompact_threshold(window, ac)
         warn = bool(thr and any(t >= thr for t in r["since_cb"][:-1]))
         tl = (env.get(tiers.ENV) or "").split()
         row = {"name": name, "session_id": sid, "alive": bool(pid), "autocompact_pct": ac,
-               "tiers": " ".join(tl[:2]) or None, "thresholds_from": src, "tokens": tok, "window": window, "pct": pct,
+               "tiers": " ".join(tl[:2]) or None, "thresholds_from": src, "tokens": tok, "window": window, "window_source": wsrc, "pct": pct,
                "threshold_tokens": thr, "compacts_today": r["today"], "compacts_total": r["total"],
                "last_compact": r["last"], "warn": warn}
         if bridge:
@@ -190,8 +162,9 @@ def table(rows: list, since: float) -> str:
 
     with_mode = any("mode" in x for x in rows)
     w = max([len(x["name"]) for x in rows] + [7])
-    out = ["%-*s %s%5s %-8s %-14s %-11s %-9s %s" % (w, "session", "mode  " if with_mode else "", "auto%", "tiers",
-                                                    "context", "today a/m", "total a/m", "last")]
+    out = ["%-*s %s%5s %-8s %-14s %-9s %-11s %-9s %s" % (
+        w, "session", "mode  " if with_mode else "", "auto%", "tiers", "context", "window", "today a/m", "total a/m",
+        "last")]
     for x in rows:
         ac = x["autocompact_pct"]
         ac_s = "-" if ac is None else str(ac) + ("~" if x["thresholds_from"] == FROM_TABLE else "")
@@ -199,14 +172,17 @@ def table(rows: list, since: float) -> str:
         today = "%d/%d" % (x["compacts_today"]["auto"], x["compacts_today"]["manual"])
         total = "%d/%d" % (x["compacts_total"]["auto"], x["compacts_total"]["manual"])
         mode = "%-5s " % x.get("mode", "?") if with_mode else ""
-        out.append("%-*s %s%5s %-8s %-14s %-11s %-9s %s%s%s" % (
-            w, x["name"], mode, ac_s, x["tiers"] or "-", ctx, today, total, hm(x["last_compact"]),
+        out.append("%-*s %s%5s %-8s %-14s %-9s %-11s %-9s %s%s%s" % (
+            w, x["name"], mode, ac_s, x["tiers"] or "-", ctx, x["window_source"], today, total, hm(x["last_compact"]),
             "  ⚠ turn above the threshold without compaction" if x["warn"] else "",
             "" if x["alive"] else "  (ended)"))
     ta = sum(x["compacts_today"]["auto"] for x in rows)
     tm = sum(x["compacts_today"]["manual"] for x in rows)
     out.append("sessions %d · with ⚠ %d · compactions today: auto %d, manual %d"
                % (len(rows), sum(x["warn"] for x in rows), ta, tm))
+    if any(x["window_source"] == "legacy" for x in rows):
+        out.append("window from AIA_CONTEXT_WINDOW / idle.window is deprecated: set `context.windows` or "
+                   "`/session-config window <N>` (the legacy sources go in a later release)")
     return "\n".join(out)
 
 

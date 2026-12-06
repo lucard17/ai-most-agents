@@ -91,19 +91,6 @@ def thresholds(cfg: dict) -> tuple:
     return ()
 
 
-def _window_override() -> int:
-    """The context window when the model name does not tell it: AIA_CONTEXT_WINDOW, else CLAUDE_CODE_MAX_CONTEXT_TOKENS
-    (a wrapper that runs claude against another model sets it — the percent is of that window)."""
-    for k in ("AIA_CONTEXT_WINDOW", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"):
-        try:
-            n = int(os.environ.get(k) or 0)
-        except ValueError:
-            n = 0
-        if n > 0:
-            return n
-    return 0
-
-
 def budget(data: dict) -> None:
     sid = data.get("session_id") or ""
     path = data.get("transcript_path") or (claude.transcript(sid) if isinstance(sid, str) and sid else None)
@@ -116,7 +103,9 @@ def budget(data: dict) -> None:
     u = claude.last_usage(path, 512 * 1024)
     if not u["tokens"]:
         return
-    pct = 100 * u["tokens"] // claude.window(u["tokens"], u["model"], _window_override())
+    # the hook runs inside the session: its claude process is the nearest `claude` up the parent chain
+    window, _ = claude.session_window(cfg, sid, procs.claude_ancestor(), u["tokens"], u["model"], own_env=True)
+    pct = 100 * u["tokens"] // window
     level = 2 if pct >= t[1] else 1 if pct >= t[0] else 0
     mark = os.path.join(state.state_dir("budget"), sid)
     try:

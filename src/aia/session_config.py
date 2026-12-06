@@ -4,6 +4,8 @@
   /session-config mode cli|chat|auto               inbox mode (the ai-most bridge, if installed)
   /session-config pin [<dir>] | pin off            the work home (default <repo>/.work/<session name>/)
   /session-config compact off|remind|force|default idle compaction of this session
+  /session-config reply-shape off|remind|block|default  the Stop hook's answer-shape check
+  /session-config window <N>|default               this session's context window in tokens (1000..10000000)
 
 The hook applies it by the session id from its input (the model does not know the id, and parsing the phrase in a model
 turn is a chance to get it wrong) and returns one line as context; the model only relays it. Idle compaction goes to
@@ -26,7 +28,7 @@ from . import claude, config, deliver, home, idle, recipe, tiers
 COMMAND = re.compile(r"^\s*/(ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
 PREFIX = "⚙️ /session-config: "
 RELAY = "\n(Relay this to the person in one or two lines and do nothing else.)"
-USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default · reply-shape off|remind|block|default")
+USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default · reply-shape off|remind|block|default · window <N>|default")
 
 
 def bare_name_taken(root: str, name: str = "session-config") -> bool:
@@ -89,6 +91,16 @@ def _compact_show(cfg: dict, name: str, sid: str) -> str:
     return "%s (%s)" % (mode, source)
 
 
+def _window_of(cfg: dict, sid: str) -> tuple:
+    """(window, source) as the hook, idle and stats would say it: the last answer's model and size if there is one."""
+    from . import procs
+    path = claude.transcript(sid)
+    u = claude.last_usage(path) if path else {"tokens": 0, "model": ""}
+    row = claude.by_sid(sid) or {}
+    pid = row.get("pid") or procs.claude_ancestor()
+    return claude.session_window(cfg, sid, pid, u["tokens"], u["model"], own_env=not row.get("pid"))
+
+
 def _show(cfg: dict, sid: str, name: str) -> str:
     h = home.home_of(cfg, sid)
     parts = ["name: " + (name or "none (/rename)"), "home: " + (home.describe(h) if h else "none")]
@@ -107,6 +119,7 @@ def _show(cfg: dict, sid: str, name: str) -> str:
     if sid:
         from . import reply_shape
         parts.append("reply shape: " + reply_shape.mode_of(cfg, sid))
+        parts.append("context window: %d (from %s)" % _window_of(cfg, sid))
     t = tiers.get(cfg, name) if name else None
     parts.append("context thresholds: %s" % ("/".join(str(x) for x in t) + " %" if t else
                                              (os.environ.get(tiers.ENV) or "Claude Code's default")))
@@ -129,7 +142,7 @@ def handle(data: dict) -> Optional[str]:
         return say(_show(cfg, sid, name))
     what, rest = args[0], args[1:]
     ignored = ""
-    if what in ("mode", "compact", "reply-shape") and len(rest) > 1:
+    if what in ("mode", "compact", "reply-shape", "window") and len(rest) > 1:
         rest, ignored = rest[:1], " (ignored: %s)" % " ".join(rest[1:])
     if ignored:
         say0 = say
@@ -190,4 +203,17 @@ def handle(data: dict) -> Optional[str]:
                        % reply_shape.mode_of(cfg, sid))
         reply_shape.set_mode(sid, rest[0])
         return say("reply shape: %s." % reply_shape.mode_of(cfg, sid))
+    if what == "window":
+        if not sid:
+            return say("no session id in the hook input — nothing to set.")
+        lo, hi = claude.WINDOW_MIN, claude.WINDOW_MAX
+        if rest == ["default"]:
+            claude.set_session_setting(sid, None)
+        else:
+            n = int(rest[0]) if len(rest) == 1 and re.fullmatch(r"\d+", rest[0]) else 0
+            if not lo <= n <= hi:
+                return say("window is a number of tokens from %d to %d, or default: /session-config window <N>|default. "
+                           "Now: %d (from %s)." % ((lo, hi) + _window_of(cfg, sid)))
+            claude.set_session_setting(sid, n)
+        return say("context window: %d (from %s)." % _window_of(cfg, sid))
     return say("unknown %r. There is: %s." % (what, USAGE))
