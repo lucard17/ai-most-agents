@@ -63,6 +63,9 @@ edit of the fragment withdraws the agreement of every case that includes it. Dep
 case folder (`values.env` + `README.md`, agreed together): `aia playbook new --case <dir>`, `aia playbook render
 --case <dir>`. Every other file of the folder (a `scripts/` directory) is agreed too, as `file:<path>`: an edit, an added
 or a removed script withdraws the agreement; `result.md`, logs and bytecode are not part of it, symlinks are refused.
+A concept named `plan.md` in its own folder agrees the files beside it too (`work-plans/<plan>/scripts/`, as
+`concept-file:<path>`, `runs/` excluded): an edit, an added or a removed file withdraws the agreement of every case of it.
+A concept with another name owns no folder — `check` warns, and the neighbours are not agreed.
 A step that runs a script starts with `aia playbook verify <case>` (read-only, exit 0 only while the files match).
 `aia playbook show <name>` prints the expanded playbook before the agreement — show it to the person in full.
 
