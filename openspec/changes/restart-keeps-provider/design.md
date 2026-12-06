@@ -37,3 +37,14 @@ answers as claude-sonnet-5-5). Its role file says `launch: …/wrapper-x …`. `
 10. **The warning** is compared by program basename (a wrapper started by path equals its name) and kept in
     `<state>/restart/provider-note-<session id>`; any failure inside it yields no line.
 11. **`aia recipe set [<name>] <field> <value>`**: with a name the recipe of another session is corrected (the refusal names it).
+12. **An unknown environment is not "no provider".** The environment of the process may be unreadable (no pid, a dead
+    process, no /proc), or not the session's at all: the pid of a background session in `claude agents` is the daemon's
+    pre-spawned `claude bg-spare`. The program is then taken from the recipe: a `launcher` recorded by the hook (from the
+    hook's own environment, which is the session's real one); a recipe that recorded plain claude from a read
+    environment means plain claude; no recipe or `launcher_unknown` - refusal. The recipe hook reads AIA_LAUNCHER and
+    ANTHROPIC_BASE_URL (names only) from its own environment.
+13. **The program must exist before anything is stopped**: `return_program` refuses a program that is not on PATH or not
+    an absolute executable path (a relative `./w` is never accepted), so `/exit` and `claude stop` are not reached.
+14. **Plain claude does not inherit a provider**: when the program is `claude`, `ANTHROPIC_*` and
+    `CLAUDE_CODE_MAX_CONTEXT_TOKENS` are dropped from the launch environment (background resume, the fresh-environment
+    script); a launcher is left to set its own.

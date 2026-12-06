@@ -44,6 +44,13 @@ def cmdline(pid: int) -> List[str]:
     return [a.decode("utf-8", "replace") for a in data.split(b"\0")[:-1]] if data else []
 
 
+def environ_known(pid: int) -> Optional[Dict[str, str]]:
+    """The environment of `pid`, or None when it cannot be read (no such process, no /proc, no permission): an empty
+    dict is a process that really has no variables, None is "unknown" — callers must not treat it as "no provider"."""
+    data = _read(pid, "environ") if pid else None
+    return None if data is None else environ(pid)
+
+
 def environ(pid: int) -> Dict[str, str]:
     data = _read(pid, "environ")
     out = {}

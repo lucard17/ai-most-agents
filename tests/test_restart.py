@@ -374,6 +374,8 @@ class WrappedLaunch(RestartWorld):
         self.proc(50, 1, ["bash", "/home/u/bin/gpu-slot", "run", "--wait", "--", "bash", "-c", "inner"])
         self.proc(100, 50, ["/usr/bin/claude", "--permission-mode", "default", "--agent", "probe-role", "-n", "probe",
                             "--resume", "probe"], dict(zenv, AIA_LAUNCHER="claude-local"), start="500")
+        from test_restart_provider import on_path
+        on_path(self, "claude-local")
 
     def test_comes_back_through_the_wrapper(self):
         self.config({"restart": {"up_timeout": 1, "fresh_env": False}, "context": {"tiers": TIERS}})
@@ -479,6 +481,7 @@ class SelfRestart(RestartWorld):
         super().setUp()
         os.environ["CLAUDE_CODE_SESSION_ID"] = OLD
         self.named(OLD, "probe")
+        self.proc(os.getpid(), 100, ["python3", "-m", "aia", "restart", "self"])  # called from the session's own shell
 
     def stop(self):
         from aia import hooks

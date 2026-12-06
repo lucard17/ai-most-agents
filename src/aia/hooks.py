@@ -52,7 +52,7 @@ def session_start(data: dict) -> None:
         except OSError as e:
             state.log("home", "launcher pin %s: %r" % (sid, e))
     from . import restart
-    note = restart.provider_note(cfg, sid, procs.claude_ancestor())
+    note = restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ))
     note = " " + note if note else ""
     if h:
         _emit("SessionStart", "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary."
@@ -63,7 +63,7 @@ def session_start(data: dict) -> None:
     try:
         pid = procs.claude_ancestor()
         recipe.record(cfg, sid, data.get("cwd") or os.getcwd(), pid,
-                      "background" if procs.in_background() else "interactive")
+                      "background" if procs.in_background() else "interactive", dict(os.environ))
     except Exception as e:  # a hook must never break the session
         state.log("recipe", "record %s: %r" % (sid, e))
 

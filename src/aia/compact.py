@@ -230,7 +230,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
     orig = sid
     from . import recipe, restart
     try:  # the program of the return is decided once, from the live process, before it is stopped
-        program = restart.return_program(cfg, int((claude.by_sid(sid) or {}).get("pid") or 0), recipe.read(name), name)
+        program = restart.return_program(cfg, (claude.by_sid(sid) or {}).get("pid"), recipe.read(name), name)
     except restart.Refused as e:
         log("refused: %s" % e)
         return ""
@@ -256,6 +256,9 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
                 for k in ("AIA_CLAUDE", "AIA_TEST_DIR", "AIA_PROC"):  # the plugin's own overrides (tests, opt-in)
                     if k in os.environ:
                         env[k] = os.environ[k]
+            if program == "claude":  # plain claude must not inherit the provider of whoever runs this
+                from . import freshenv
+                env = freshenv.without_provider(env if env is not None else freshenv.without_markers(dict(os.environ)))
             ok = claude.run(args, timeout=60, cwd=cwd, env=env, program=program).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False

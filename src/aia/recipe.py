@@ -88,8 +88,9 @@ def split_launch(argv: List[str]) -> Tuple[Optional[str], Optional[str], List[st
     return agent, name, out
 
 
-def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str) -> str:
-    """Write/refresh the recipe of the session running as `pid` (hook). Returns the file, or "" (no name, `-p`)."""
+def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Optional[dict] = None) -> str:
+    """Write/refresh the recipe of the session running as `pid` (hook). `env`: the session's own environment (the
+    hook's — the pid of a background session is the daemon's spare process). Returns the file, or "" (no name, `-p`)."""
     from . import claude, procs, restart
     argv = procs.cmdline(pid) if pid else []
     if any(a in ("-p", "--print") for a in argv[1:]):
@@ -99,9 +100,10 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str) -> str:
     old = read(title) or read(own) or {}
     unknown = False
     try:
-        launch = restart.return_command(cfg, pid, sid, title, old) if pid else ["claude"]
+        program = restart.return_program(cfg, pid, old, title, env)
+        launch = restart.return_command(cfg, pid, sid, title, old, program=program) if pid else [program]
     except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
-        launch = restart.return_command(cfg, pid, sid, title, old, program="claude")
+        launch = restart.return_command(cfg, pid, sid, title, old, program="claude") if pid else ["claude"]
         unknown = True
     agent, name, args = split_launch(launch)
     name = name or title
@@ -128,7 +130,7 @@ class NotOnPath(Exception):
     """A launcher program that is not an executable file and not on PATH."""
 
 
-def _program_ok(program: str) -> bool:
+def program_ok(program: str) -> bool:
     if os.path.isabs(program):
         return os.path.isfile(program) and os.access(program, os.X_OK)
     return "/" not in program and shutil.which(program) is not None
@@ -148,7 +150,7 @@ def set_field(name: str, field: str, value: Optional[str]) -> str:
         value = (value or "claude").strip()
         if value == "claude":
             value = None  # plain claude: kept in user_set, so the process cannot say otherwise
-        elif not _program_ok(value):
+        elif not program_ok(value):
             raise NotOnPath(value)
         rec.pop("launcher_unknown", None)
     rec[field] = value or None

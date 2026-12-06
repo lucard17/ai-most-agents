@@ -87,6 +87,12 @@ class Base(Isolated):
     def bg(name, status, st, s):
         return {"kind": "background", "name": name, "status": status, "state": st, "sessionId": s, "id": s[:8]}
 
+    def recipe_for(self, name, s):
+        """The recipe the session's own SessionStart hook wrote: a resume repeats it (the pid of a bg session is the daemon's)."""
+        from aia import recipe
+        recipe._write({"name": name, "session_id": s, "cwd": self.tmp, "agent": None, "kind": "background", "args": [],
+                       "user_set": []})
+
     def with_aimost(self):
         path = os.path.join(self.tmp, "aimost")
         with open(path, "w") as f:
@@ -408,6 +414,7 @@ class Threshold(Base):
         os.environ.pop("AIA_AIMOST")  # the resume delivery of NoBridge, but through check
         self.tr(sid(3), 150000, 100, "5m")
         self.agents(self.bg("b", "idle", "done", sid(3)))
+        self.recipe_for("b", sid(3))
         rc, out, _ = run("check")
         self.assertEqual(rc, 10)
         self.assertIn("b: remind", out)
@@ -472,6 +479,7 @@ class NoBridge(Base):
     def test_background_remind_via_resume(self):
         self.tr(sid(11), 150000, 3300)
         self.agents(self.bg("bg", "idle", "done", sid(11)))
+        self.recipe_for("bg", sid(11))
         run("once")
         res = [c for c in self.calls("claude") if "--resume" in c]
         self.assertEqual(len(res), 1, self.calls("claude"))

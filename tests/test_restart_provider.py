@@ -9,11 +9,12 @@ import os
 import shlex
 import stat
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 from helpers import SID, Isolated
 
-from aia import cli_recipe, config, hooks, recipe, restart
-from test_restart import OLD, RestartWorld, run
+from aia import cli_recipe, compact, config, hooks, recipe, restart
+from test_restart import BG, OLD, RestartWorld, run
 
 SECRET_URL = "https://provider.invalid/v1-secret-path"
 SECRET_KEY = "sk-secret-value-123"
@@ -27,6 +28,21 @@ def cli(*argv):
     return rc, out.getvalue(), err.getvalue()
 
 
+def on_path(case, *names, body="#!/bin/sh\nexit 0\n"):
+    """Executables on this test's PATH (a launcher must exist before a return stops anything)."""
+    d = os.path.join(case.tmp, "bin")
+    os.makedirs(d, exist_ok=True)
+    for n in names:
+        p = os.path.join(d, n)
+        with open(p, "w") as f:
+            f.write(body)
+        os.chmod(p, stat.S_IRWXU)
+    old = os.environ["PATH"]
+    os.environ["PATH"] = d + os.pathsep + old
+    case.addCleanup(os.environ.__setitem__, "PATH", old)
+    return d
+
+
 class Provider(RestartWorld):
     """The role file says `launch: wrapper-x …`; the live process is what the person started by hand."""
 
@@ -35,9 +51,8 @@ class Provider(RestartWorld):
         self.config({"restart": {"up_timeout": 1, "fresh_env": False}, "context": {"tiers": [["probe", 20, 35, 50]]}})
         self.write(os.path.join(self.project, ".claude", "agents", "probe-role.md"),
                    "---\nname: probe-role\nlaunch: wrapper-x --wait --agent {role} -n {name}\n---\nx\n")
-        self.exe = os.path.join(self.tmp, "wrapper-chosen")
-        self.write(self.exe, "#!/bin/sh\nexit 0\n")
-        os.chmod(self.exe, 0o755)
+        self.bin = on_path(self, "wrapper-x", "wrapper-go", "wrapper-chosen")
+        self.exe = os.path.join(self.bin, "wrapper-chosen")
 
     def live(self, env=None):
         self.proc(100, 1, ["/usr/bin/claude", "--agent", "probe-role", "-n", "probe", "--model", "sonnet",
@@ -45,6 +60,17 @@ class Provider(RestartWorld):
 
     def back(self):
         return self.lines()[-1]
+
+    def hook_recipe(self, env, pid=100):
+        """What the SessionStart hook writes: the session's own environment is the hook's."""
+        recipe.record(config.load(), OLD, self.wd, pid, "interactive", env)
+        return recipe.read("probe")
+
+    def no_environ(self):
+        """The environment of the process cannot be read now (the pane is still found by the multiplexer)."""
+        patcher = mock.patch.object(restart.procs, "environ_known", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
 
 class ReturnProgram(Provider):
@@ -70,11 +96,12 @@ class ReturnProgram(Provider):
     def test_the_launcher_of_the_role_strips_only_what_it_adds_itself(self):
         # same program as the role's launcher (by name, the process may say it with a path): `--agent` and `-n` are
         # added by the launcher itself, so they are not repeated; the program is the one the process came through
-        self.live({"AIA_LAUNCHER": "/opt/wrappers/wrapper-x"})
+        path = os.path.join(self.bin, "wrapper-x")
+        self.live({"AIA_LAUNCHER": path})
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.back().startswith("cd %s && /opt/wrappers/wrapper-x --wait --agent probe-role -n probe "
-                                               "--model sonnet " % shlex.quote(self.wd)), self.back())
+        self.assertTrue(self.back().startswith("cd %s && %s --wait --agent probe-role -n probe --model sonnet " %
+                                               (shlex.quote(self.wd), path)), self.back())
 
     def test_an_unnamed_provider_is_refused_and_no_value_is_printed(self):
         self.live({"ANTHROPIC_BASE_URL": SECRET_URL, "ANTHROPIC_AUTH_TOKEN": SECRET_KEY})
@@ -84,16 +111,15 @@ class ReturnProgram(Provider):
         self.assertIn("ANTHROPIC_BASE_URL", err)
         self.assertIn("ANTHROPIC_AUTH_TOKEN", err)
         self.assertIn("aia recipe set probe launcher", err)
-        for text in (out, err, self.read(os.path.join(self.tmp, "state", "restart.log"))
-                     if os.path.exists(os.path.join(self.tmp, "state", "restart.log")) else ""):
+        log = os.path.join(self.tmp, "state", "restart.log")
+        for text in (out, err, self.read(log) if os.path.exists(log) else ""):
             self.assertNotIn(SECRET_URL, text)
             self.assertNotIn(SECRET_KEY, text)
         self.assertEqual(self.typed(), before)  # nothing typed: the session was not stopped
 
     def test_the_persons_launcher_wins_over_the_process(self):
         self.live({"AIA_LAUNCHER": "wrapper-go", "ANTHROPIC_BASE_URL": SECRET_URL})
-        recipe.record(config.load(), OLD, self.wd, 100, "interactive")  # refused? no: AIA_LAUNCHER names it
-        self.assertEqual(recipe.read("probe")["launcher"], "wrapper-go")
+        self.assertEqual(self.hook_recipe({"AIA_LAUNCHER": "wrapper-go"})["launcher"], "wrapper-go")
         recipe.set_field("probe", "launcher", self.exe)
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
@@ -102,7 +128,7 @@ class ReturnProgram(Provider):
 
     def test_the_persons_plain_claude_unblocks_an_unnamed_provider(self):
         self.live({"ANTHROPIC_BASE_URL": SECRET_URL})
-        recipe.record(config.load(), OLD, self.wd, 100, "interactive")
+        self.hook_recipe({"ANTHROPIC_BASE_URL": SECRET_URL})
         recipe.set_field("probe", "launcher", "claude")
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
@@ -121,48 +147,189 @@ class ReturnProgram(Provider):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "restart", "self-%s.json" % OLD)))
 
     def test_background_resume_refuses_an_unnamed_provider(self):
+        # a bg row's pid is the daemon's spare, not the session: the recipe (written inside the session) answers
         self.proc(200, 1, ["/usr/bin/claude", "--bg", "--agent", "worker", "-n", "worker-1"],
                   {"ANTHROPIC_BASE_URL": SECRET_URL})
         rc, out, err = run("run", "worker-1")
         self.assertEqual(rc, 1)
         self.assertIn("ANTHROPIC_BASE_URL", err)
         self.assertNotIn(SECRET_URL, out + err)
-        self.assertFalse([c for c in self.calls("claude") if "--resume" in c])  # not stopped, not resumed
+        self.assertFalse([c for c in self.calls("claude") if "--resume" in c or c[:1] == ["stop"]])
 
-    def test_idle_compaction_resume_refuses_an_unnamed_provider(self):
-        from aia import compact
-        self.proc(200, 1, ["/usr/bin/claude", "--bg", "--agent", "worker", "-n", "worker-1"],
-                  {"ANTHROPIC_BASE_URL": SECRET_URL})
+    def test_idle_compaction_resume_refuses_an_unknown_provider(self):
+        self.proc(200, 1, ["claude bg-spare"])
         log = []
-        self.assertEqual(compact.relaunch_bg(config.load(), "cccccccc-0000-0000-0000-000000000003", self.wd, "worker-1",
-                                             "/wake-up", log.append), "")
-        self.assertIn("ANTHROPIC_BASE_URL", " ".join(log))
-        self.assertNotIn(SECRET_URL, " ".join(log))
+        self.assertEqual(compact.relaunch_bg(config.load(), BG, self.wd, "worker-1", "/wake-up", log.append), "")
+        self.assertIn("recipe", " ".join(log))
         self.assertFalse([c for c in self.calls("claude") if "--resume" in c or c[:1] == ["stop"]])
 
     def test_background_resume_goes_through_the_programs_launcher(self):
         mark = os.path.join(self.tmp, "launcher-used")
         self.write(self.exe, "#!/bin/sh\necho used >> %s\nexec \"$AIA_CLAUDE\" \"$@\"\n" % shlex.quote(mark))
         os.chmod(self.exe, 0o755)
-        self.proc(200, 1, ["/usr/bin/claude", "--bg", "--agent", "worker", "-n", "worker-1"],
-                  {"AIA_LAUNCHER": self.exe})
+        # the session's own recipe, written by its hook, names the launcher
+        self.proc(200, 1, ["claude bg-spare"], {"ANTHROPIC_BASE_URL": SECRET_URL})
+        self.named(BG, "worker-1")
+        recipe.record(config.load(), BG, self.wd, None, "background", {"AIA_LAUNCHER": self.exe})
         rc, _, err = run("run", "worker-1")
         self.assertEqual(rc, 0, err)
         self.assertTrue(os.path.exists(mark))
 
 
+class UnknownEnvironment(Provider):
+    """An environment that cannot be read is not "no provider" (dead process, no pid, a bg-spare, no /proc)."""
+
+    def test_recorded_launcher_answers(self):
+        self.live({"AIA_LAUNCHER": "wrapper-go"})
+        rec = self.hook_recipe({"AIA_LAUNCHER": "wrapper-go"})
+        self.assertEqual(rec["launcher"], "wrapper-go")
+        self.assertEqual(restart.return_program(config.load(), None, rec, "probe"), "wrapper-go")
+        self.assertEqual(restart.return_program(config.load(), 99999, rec, "probe"), "wrapper-go")
+        self.no_environ()
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.back().startswith("cd %s && wrapper-go " % shlex.quote(self.wd)), self.back())
+
+    def test_recipe_of_a_read_plain_claude_answers_plain(self):
+        self.live()
+        rec = self.hook_recipe({})
+        self.assertNotIn("launcher_unknown", rec)
+        self.no_environ()
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.back().startswith("cd %s && claude " % shlex.quote(self.wd)), self.back())
+
+    def test_launcher_unknown_recipe_refuses(self):
+        self.live({"ANTHROPIC_BASE_URL": SECRET_URL})
+        self.assertTrue(self.hook_recipe({"ANTHROPIC_BASE_URL": SECRET_URL})["launcher_unknown"])
+        self.no_environ()
+        before = self.typed()
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("aia recipe set probe launcher", err)
+        self.assertEqual(self.typed(), before)
+
+    def test_no_recipe_refuses(self):
+        self.live()
+        self.no_environ()
+        before = self.typed()
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("cannot be read", err)
+        self.assertEqual(self.typed(), before)
+
+    def test_a_bg_spare_process_is_not_read(self):
+        # the spare's environment is the daemon's: neither its provider variables nor its AIA_LAUNCHER mean anything
+        self.proc(200, 1, ["claude bg-spare"], {"ANTHROPIC_BASE_URL": SECRET_URL, "AIA_LAUNCHER": "wrapper-go"})
+        rec = {"name": "worker-1", "user_set": []}
+        self.assertEqual(restart.return_program(config.load(), 200, rec, "worker-1"), "claude")
+        with self.assertRaises(restart.Refused):
+            restart.return_program(config.load(), 200, {"name": "worker-1", "launcher_unknown": True}, "worker-1")
+        with self.assertRaises(restart.Refused):
+            restart.return_program(config.load(), 200, None, "worker-1")
+
+    def test_the_hook_without_a_pid_or_environment_records_unknown(self):
+        self.named(OLD, "probe")
+        recipe.record(config.load(), OLD, self.wd, None, "interactive")
+        rec = recipe.read("probe")
+        self.assertTrue(rec["launcher_unknown"])
+        self.assertTrue(rec["command"].startswith("# launcher unknown"), rec["command"])
+
+
+class ProgramMustExist(Provider):
+    def test_a_missing_program_is_refused_before_anything_is_stopped(self):
+        self.live({"AIA_LAUNCHER": "wrapper-not-installed"})
+        before = self.typed()
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("wrapper-not-installed", err)
+        self.assertIn("not an executable on PATH", err)
+        self.assertEqual(self.typed(), before)  # /exit was not typed
+
+    def test_a_relative_path_is_refused(self):
+        # `./wrapper-go` exists and is executable relative to the working directory — still not a program to trust
+        cwd = os.getcwd()
+        os.chdir(self.bin)
+        self.addCleanup(os.chdir, cwd)
+        self.live({"AIA_LAUNCHER": "./wrapper-go"})
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.typed(), [])
+
+    def test_a_missing_background_program_does_not_stop_the_session(self):
+        self.proc(200, 1, ["claude bg-spare"])
+        self.named(BG, "worker-1")
+        recipe.record(config.load(), BG, self.wd, None, "background", {"AIA_LAUNCHER": "wrapper-go"})
+        rec = recipe.read("worker-1")
+        self.assertEqual(rec["launcher"], "wrapper-go")
+        os.environ["PATH"] = "/nonexistent-dir"  # restored by the cleanup of on_path
+        rc, _, err = run("run", "worker-1")
+        self.assertEqual(rc, 1)
+        self.assertFalse([c for c in self.calls("claude") if c[1:2] == ["stop"] or c[:1] == ["stop"]])
+
+
+class PlainClaudeEnvironment(Provider):
+    """Plain claude must not inherit the provider of whoever runs the restart (a session on another provider)."""
+
+    def setUp(self):
+        super().setUp()
+        seen = os.path.join(self.tmp, "seen-env")
+        self.seen = seen
+        real = os.environ["AIA_CLAUDE"]
+        self.write(os.path.join(self.tmp, "claude-spy"), "#!/bin/sh\ncase \" $* \" in *\" --resume \"*) env > %s;; esac\nexec %s \"$@\"\n"
+                   % (shlex.quote(seen), shlex.quote(real)))
+        os.chmod(os.path.join(self.tmp, "claude-spy"), 0o755)
+        os.environ["AIA_CLAUDE"] = os.path.join(self.tmp, "claude-spy")
+        os.environ.update({"ANTHROPIC_AUTH_TOKEN": SECRET_KEY, "ANTHROPIC_MODEL": "m", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "245000"})
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL")])
+        self.proc(200, 1, ["claude bg-spare"])
+        self.named(BG, "worker-1")
+        self.hook_bg = recipe.record(config.load(), BG, self.wd, None, "background", {})
+
+    def test_the_callers_provider_variables_do_not_reach_plain_claude(self):
+        self.config({"restart": {"fresh_env": False}})
+        rc, _, err = run("run", "worker-1")
+        self.assertEqual(rc, 0, err)
+        seen = self.read(self.seen)
+        self.assertNotIn("ANTHROPIC_", seen)
+        self.assertNotIn("CLAUDE_CODE_MAX_CONTEXT_TOKENS", seen)
+
+    def test_nor_through_the_fresh_environment_fallback(self):
+        self.config({"restart": {"fresh_env": True}})  # no manager: the caller's environment is the fallback
+        rc, _, err = run("run", "worker-1")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("ANTHROPIC_", self.read(self.seen))
+
+    def test_a_launcher_gets_the_environment_as_it_is(self):
+        self.write(os.path.join(self.bin, "wrapper-go"), "#!/bin/sh\nenv > %s\nexec \"$AIA_CLAUDE\" \"$@\"\n"
+                   % shlex.quote(self.seen))
+        recipe.record(config.load(), BG, self.wd, None, "background", {"AIA_LAUNCHER": "wrapper-go"})
+        self.config({"restart": {"fresh_env": False}})
+        rc, _, err = run("run", "worker-1")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("ANTHROPIC_AUTH_TOKEN", self.read(self.seen))  # left to the launcher
+
+    def test_an_interactive_plain_return_script_has_no_provider_variables(self):
+        self.live()
+        self.edit(lambda w: w.update(manager_env={"HOME": "/home/u", "PATH": "/usr/bin:/bin",
+                                                  "ANTHROPIC_AUTH_TOKEN": SECRET_KEY}))
+        self.config({"restart": {"up_timeout": 1, "fresh_env": True}, "context": {"tiers": [["probe", 20, 35, 50]]}})
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("ANTHROPIC_", self.load_world()["scripts"][0]["body"])
+
+
 class RecipeLauncher(Isolated):
     def start(self, argv, env=None):
         self.proc(os.getpid(), 900, ["python3", "-m", "aia", "hook", "session-start"])
-        self.proc(900, 1, ["/usr/bin/claude"] + argv, env)
-        with redirect_stdout(io.StringIO()):
+        self.proc(900, 1, ["/usr/bin/claude"] + argv)
+        with mock.patch.dict(os.environ, env or {}), redirect_stdout(io.StringIO()):
             hooks.session_start({"session_id": SID, "cwd": self.project, "source": "startup"})
 
     def setUp(self):
         super().setUp()
-        self.exe = os.path.join(self.tmp, "wrapper-chosen")
-        self.write(self.exe, "#!/bin/sh\nexit 0\n")
-        os.chmod(self.exe, stat.S_IRWXU)
+        self.bin = on_path(self, "wrapper-go", "wrapper-chosen")
+        self.exe = os.path.join(self.bin, "wrapper-chosen")
         os.environ["CLAUDE_CODE_SESSION_ID"] = SID
         self.named(SID, "probe")
 
@@ -192,6 +359,11 @@ class RecipeLauncher(Isolated):
         self.start(["-n", "probe"], {"AIA_LAUNCHER": "wrapper-go"})
         self.assertEqual(recipe.read("probe")["launcher"], self.exe)
 
+    def test_the_hook_records_the_launcher_from_its_own_environment(self):
+        # the process of a background session is the daemon's spare: only the hook's environment is the session's
+        self.start(["-n", "probe"], {"AIA_LAUNCHER": "wrapper-go"})
+        self.assertEqual(recipe.read("probe")["launcher"], "wrapper-go")
+
     def test_apply_honours_the_launcher(self):
         rec = {"user_set": ["launcher"], "launcher": "wrapper-go"}
         self.assertEqual(recipe.apply(rec, ["claude", "-n", "a", "--resume", "x"], "/w")[0],
@@ -219,13 +391,14 @@ class Warning(Isolated):
         super().setUp()
         self.write(os.path.join(self.project, ".claude", "agents", "role-a.md"),
                    "---\nname: role-a\nlaunch: wrapper-x --agent {role} -n {name}\n---\nx\n")
+        self.bin = on_path(self, "wrapper-x", "wrapper-go")
 
-    def start(self, env=None, argv=None):
+    def start(self, env=None, argv=None, sid=SID):
         self.proc(os.getpid(), 900, ["python3", "-m", "aia", "hook", "session-start"])
-        self.proc(900, 1, ["/usr/bin/claude"] + (argv or ["--agent", "role-a", "-n", "probe"]), env)
+        self.proc(900, 1, ["/usr/bin/claude"] + (argv or ["--agent", "role-a", "-n", "probe"]))
         out = io.StringIO()
-        with redirect_stdout(out):
-            hooks.session_start({"session_id": SID, "cwd": self.project, "source": "startup"})
+        with mock.patch.dict(os.environ, env or {}), redirect_stdout(out):
+            hooks.session_start({"session_id": sid, "cwd": self.project, "source": "startup"})
         return json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
 
     def test_one_line_once_per_session(self):
@@ -236,23 +409,31 @@ class Warning(Isolated):
 
     def test_a_new_session_id_warns_again(self):
         self.start()
-        self.proc(os.getpid(), 900, ["python3", "-m", "aia", "hook", "session-start"])
-        out = io.StringIO()
-        with redirect_stdout(out):
-            hooks.session_start({"session_id": "22222222-0000-0000-0000-000000000000", "cwd": self.project})
-        self.assertIn("wrapper-x", out.getvalue())
+        self.assertIn("wrapper-x", self.start(sid="22222222-0000-0000-0000-000000000000"))
+
+    def test_an_unnamed_provider_is_not_called_claude(self):
+        text = self.start({"ANTHROPIC_BASE_URL": SECRET_URL})
+        self.assertIn("runs on an unnamed provider (ANTHROPIC_BASE_URL)", text)
+        self.assertNotIn("runs on claude", text)
+        self.assertNotIn(SECRET_URL, text)
+
+    def test_a_renamed_session_finds_its_recipe(self):
+        # the process was started with -n old-name; /rename made the transcript title `probe`, whose recipe has the choice
+        self.named(SID, "probe")
+        self.start()
+        os.remove(os.path.join(self.tmp, "state", "restart", "provider-note-%s" % SID))
+        os.environ["CLAUDE_CODE_SESSION_ID"] = SID
+        self.assertEqual(cli("set", "launcher", "claude")[0], 0)
+        self.assertNotIn("role file says", self.start(argv=["--agent", "role-a", "-n", "old-name"]))
 
     def test_silent_when_the_process_runs_the_roles_launcher(self):
-        self.assertNotIn("role file says", self.start({"AIA_LAUNCHER": "/opt/bin/wrapper-x"}))
+        self.assertNotIn("role file says", self.start({"AIA_LAUNCHER": os.path.join(self.bin, "wrapper-x")}))
 
     def test_silent_when_the_person_has_chosen(self):
         self.start()
         os.remove(os.path.join(self.tmp, "state", "restart", "provider-note-%s" % SID))
         os.environ["CLAUDE_CODE_SESSION_ID"] = SID
         self.named(SID, "probe")
-        exe = os.path.join(self.tmp, "w")
-        self.write(exe, "#!/bin/sh\n")
-        os.chmod(exe, 0o755)
         self.assertEqual(cli("set", "launcher", "claude")[0], 0)
         self.assertNotIn("role file says", self.start())
 
@@ -261,7 +442,6 @@ class Warning(Isolated):
         self.assertNotIn("role file says", self.start(argv=["--agent", "role-b", "-n", "probe"]))
 
     def test_a_failing_note_never_fails_the_hook(self):
-        from unittest import mock
         with mock.patch.object(restart.state, "state_dir", side_effect=OSError("disk")):
             text = self.start()
         self.assertIn("work home", text.lower())

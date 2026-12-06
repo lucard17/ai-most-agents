@@ -78,6 +78,12 @@ def without_markers(env: Dict[str, str], extra: Optional[Iterable[str]] = None) 
     return out
 
 
+def without_provider(env: Dict[str, str]) -> Dict[str, str]:
+    """`env` of a session that comes back as plain claude: the provider variables of whoever starts it (a restart run
+    from a session on another provider) are not its own. A launcher (a wrapper) sets its own — left to it."""
+    return {k: v for k, v in env.items() if not k.startswith("ANTHROPIC_") and k != "CLAUDE_CODE_MAX_CONTEXT_TOKENS"}
+
+
 def plugin_dirs() -> List[str]:
     """Where Claude Code keeps plugins: their bin dirs in PATH are added by Claude Code itself on start."""
     homes = [os.path.expanduser("~/.claude")] + ([os.environ["CLAUDE_CONFIG_DIR"]]

@@ -25,7 +25,8 @@ by itself. Background tasks, Monitors and alarms of this process stop — set th
    returns through it exports `AIA_LAUNCHER=<its program>` before it execs claude); plain `claude` when the process has
    no `ANTHROPIC_BASE_URL`. If it has one and no `AIA_LAUNCHER`, step 3 is refused: the message names the variables (not
    their values) — ask the person which program starts this session, then `aia recipe set <name> launcher <program>`
-   (`claude` = plain claude; the program must be on PATH) and repeat step 3.
+   (`claude` = plain claude; the program must be on PATH) and repeat step 3. The same refusal comes when the process's
+   environment cannot be read and the recipe does not say which program started it.
 
 If the session is in a plain terminal (no zellij/tmux pane to type into), the restart is refused and logged; restart it
 yourself: the line is `aia recipe show` → `command`.

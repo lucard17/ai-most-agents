@@ -170,22 +170,55 @@ def _provider_names(env: dict) -> list:
     return (["ANTHROPIC_BASE_URL"] if env.get("ANTHROPIC_BASE_URL") else []) + names
 
 
-def return_program(cfg: dict, pid: int, rec: Optional[dict], name: str = "") -> str:
+def known_env(pid: Optional[int]) -> Optional[dict]:
+    """The environment of the session's own process, or None when it is not known: no pid, unreadable, or a process that
+    is not claude itself (a background session's pid in `claude agents` is a pre-spawned `claude bg-spare` of the
+    daemon — its environment is not the wrapper's)."""
+    if not pid or not procs.is_claude(int(pid)):
+        return None
+    return procs.environ_known(int(pid))
+
+
+def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str = "",
+                   env: Optional[dict] = None) -> str:
     """The program of EVERY return (restart, background resume, the recipe written at SessionStart): the person's
-    `launcher` in the recipe (`user_set`; `claude` = plain) → `AIA_LAUNCHER` of the process → plain `claude` when the
-    process has no ANTHROPIC_BASE_URL → Refused. The role's `launch:` is for a first start only, never for a return."""
+    `launcher` in the recipe (`user_set`; `claude` = plain) → `AIA_LAUNCHER` of the session's environment → plain
+    `claude` when that environment has no ANTHROPIC_BASE_URL → Refused. The role's `launch:` is for a first start
+    only. `env`: the session's own environment when the caller is inside it (the hook); else it is read from `pid`.
+    An environment that is NOT known is never "no provider": the recipe's recorded `launcher` answers (the hook wrote it
+    from the real environment), a recipe that recorded plain claude from a read environment answers plain claude;
+    no recipe or `launcher_unknown` — Refused. The program must exist (PATH or an absolute executable) — checked
+    here, before anything is stopped."""
     rec = rec or {}
+    who = name or rec.get("name") or "<name>"
+    fix = "`aia recipe set %s launcher <program>` (or `claude` for plain claude)" % who
     if "launcher" in (rec.get("user_set") or []):
-        return rec.get("launcher") or "claude"
-    env = procs.environ(pid) if pid else {}
-    if env.get("AIA_LAUNCHER"):
-        return env["AIA_LAUNCHER"]
-    if not env.get("ANTHROPIC_BASE_URL"):
-        return "claude"
-    raise Refused("this session runs on a provider the plugin cannot name: its environment has %s (names only; values "
-                  "are secrets and are never typed) and no AIA_LAUNCHER. Not restarting it blindly. Tell the plugin "
-                  "which program starts it: `aia recipe set %s launcher <program>` (or `claude` for plain claude)."
-                  % (", ".join(_provider_names(env)), name or rec.get("name") or "<name>"))
+        program = rec.get("launcher") or "claude"
+    else:
+        if env is None:
+            env = known_env(pid)
+        if env is not None:
+            if env.get("AIA_LAUNCHER"):
+                program = env["AIA_LAUNCHER"]
+            elif not env.get("ANTHROPIC_BASE_URL"):
+                program = "claude"
+            else:
+                raise Refused("this session runs on a provider the plugin cannot name: its environment has %s (names "
+                              "only; values are secrets and are never typed) and no AIA_LAUNCHER. Not restarting it "
+                              "blindly. Tell the plugin which program starts it: %s."
+                              % (", ".join(_provider_names(env)), fix))
+        elif rec.get("launcher") and not rec.get("launcher_unknown"):
+            program = rec["launcher"]  # recorded by the hook from the session's real environment
+        elif rec and not rec.get("launcher_unknown"):
+            program = "claude"  # recorded as plain claude from a read environment
+        else:
+            raise Refused("the environment of this session's process cannot be read, and the recipe does not say which "
+                          "program started it — not guessing a provider. Tell the plugin which program starts it: %s."
+                          % fix)
+    if program != "claude" and not recipe.program_ok(program):
+        raise Refused("the program %r that this session came through is not an executable on PATH (nor an absolute "
+                      "path to one) — not stopping it. Fix: %s." % (program, fix))
+    return program
 
 
 def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict] = None,
@@ -196,7 +229,7 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     when the plugin has tiers for this name, else the session's own `--settings` as it was (it may carry the
     project's thresholds). Raises Refused."""
     program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
-    args = procs.cmdline(pid)[1:]
+    args = procs.cmdline(pid)[1:] if pid else []
     fresh = tiers.settings_args(cfg, name)
     wrapper = set(cfg[C].get("wrapper_adds") or [])
     out = [program]
@@ -252,22 +285,32 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     return out + fresh + ["--resume", sid]
 
 
-def provider_note(cfg: dict, sid: str, pid: Optional[int]) -> str:
+def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] = None) -> str:
     """SessionStart: one context line, once per session id, when the role's `launch:` program differs from the program
-    the process runs through (AIA_LAUNCHER, else plain claude) and the person has not set a `launcher`. Never raises."""
+    the session runs through (AIA_LAUNCHER, an unnamed provider, else plain claude) and the person has not set a
+    `launcher`. `env` — the session's own environment (the hook's). Never raises."""
     try:
         argv = procs.cmdline(pid) if pid else []
         agent = _value(argv, "--agent")
         if not agent or not sid:
             return ""
-        title = _value(argv, "-n") or _value(argv, "--name")
+        title = claude.session_title(sid) or _value(argv, "-n") or _value(argv, "--name")
         from . import tab
         want = (tab.role_launch(cfg, agent, title) or [""])[0]
         if not want:
             return ""
-        have = procs.environ(pid).get("AIA_LAUNCHER") or "claude"
+        if env is None:
+            env = known_env(pid)
+        if env is None:
+            return ""  # unknown environment: nothing to compare
+        if env.get("AIA_LAUNCHER"):
+            have = os.path.basename(env["AIA_LAUNCHER"])
+        elif env.get("ANTHROPIC_BASE_URL"):
+            have = "an unnamed provider (ANTHROPIC_BASE_URL)"
+        else:
+            have = "claude"
         rec = recipe.read(title) or {}
-        if "launcher" in (rec.get("user_set") or []) or os.path.basename(want) == os.path.basename(have):
+        if "launcher" in (rec.get("user_set") or []) or os.path.basename(want) == have:
             return ""
         mark = os.path.join(state.state_dir(C), "provider-note-%s" % sid)
         if os.path.exists(mark):
@@ -276,7 +319,7 @@ def provider_note(cfg: dict, sid: str, pid: Optional[int]) -> str:
             f.write(want + "\n")
         return ("Role %s runs on %s, its role file says %s. Ask the person which is right; the answer goes to "
                 "`aia recipe set %s launcher <program>|claude` (a restart repeats the recipe, never the role file)."
-                % (agent, os.path.basename(have), os.path.basename(want), title or "<name>"))
+                % (agent, have, os.path.basename(want), title or "<name>"))
     except Exception as e:  # a hint never fails the hook
         _log("provider note %s: %r" % (sid, e))
         return ""
@@ -370,7 +413,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
     log = lambda m: _log("run %s: %s" % (name, m))
     if kind == "background":
         try:
-            return_program(cfg, int(row.get("pid") or 0), recipe.read(name), name)
+            return_program(cfg, row.get("pid"), recipe.read(name), name)
         except Refused as e:
             log("refused: %s" % e)
             return _fail("%r: %s" % (name, e))
@@ -437,7 +480,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
         time.sleep(cc["poll"])
     typed = back
     if cfg[C].get("fresh_env", True):
-        typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back)
+        typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back, plain=launch[0] == "claude")
     if not terminal.type_line(adapter, addr, typed, shell=True):
         return _fail("%s did not type the return command: %s" % (addr["adapter"], back))
     new = _wait_idle(name, float(cfg[C].get("up_timeout") or 90), cc["poll"])
@@ -480,7 +523,7 @@ def self_request(argv: list) -> int:
         print(__doc__)
         return 2
     try:  # refuse now, in the session's own turn where the message is read — not in the detached run after it
-        return_program(config.load(), procs.claude_ancestor() or 0, recipe.read(name), name)
+        return_program(config.load(), procs.claude_ancestor(), recipe.read(name), name)
     except Refused as e:
         _log("self %s (%s): refused: %s" % (name, sid, e))
         return _fail(str(e))
@@ -537,10 +580,13 @@ def fire_self(sid: str) -> int:
     return 0
 
 
-def _fresh_launch(cfg: dict, pid_env: dict, parent_argv: list, parent_env: dict, sid: str, back: str) -> str:
+def _fresh_launch(cfg: dict, pid_env: dict, parent_argv: list, parent_env: dict, sid: str, back: str,
+                  plain: bool = False) -> str:
     """Write a one-shot script that replaces the pane's old shell with a fresh one running `back`; return the line
     to type. The old shell's environment is NOT inherited (see freshenv)."""
     env = freshenv.build(cfg, pid_env, parent_env)
+    if plain:  # plain claude must not inherit the provider of whoever runs the restart
+        env = freshenv.without_provider(env)
     path = os.path.join(state.state_dir(C), "return-%s.sh" % sid)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:

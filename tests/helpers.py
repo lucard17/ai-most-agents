@@ -178,6 +178,8 @@ class Isolated(unittest.TestCase):
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
                 "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME",
                 "AIA_SYSTEMCTL", "AIA_HOME_PIN",
+                # the provider of the session running the tests must not decide what a return does
+                "AIA_LAUNCHER", "ANTHROPIC_BASE_URL",
                 # the real window of the session running the tests (a 245K tesla slot, a 1M cloud session) would
                 # otherwise change every context percentage the tests compute
                 "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "TESLA_CTX", "TESLA_SLOT", "ANTHROPIC_MODEL")
