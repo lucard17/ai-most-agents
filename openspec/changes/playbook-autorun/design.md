@@ -122,6 +122,13 @@ These override the points above where they differ.
 18. **A space is allowed only in a value bounded by an explicit `in (…)` list**; for `any` and `matches` the safe alphabet
     excludes it (`x --force -H root@evil` is argument injection).
 
+19. **The protection is procedural on one OS user.** Setting `CLAUDE_CODE_SESSION_ID`, rewriting a recipe, `setsid` /
+    `systemd-run` (a process outside the claude chain) or calling the hook handler directly bypass the role and verb checks;
+    they only keep an honest or confused bot inside the bounds. The Mattermost plugin enforces it by account. Within the
+    checks: the verb is refused when ANY claude process up the chain has `--agent`, `--bg` or `-p` / `--print`; a relative
+    path of the verb is resolved against the session's directory; `off` of a name nobody agreed also lists the active
+    agreements whose concept file moved.
+
 ## Resolved (the maintainer, 06.12)
 
 1. A value the concept uses but the block does not name makes the block invalid — `check` refuses.

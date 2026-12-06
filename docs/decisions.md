@@ -298,6 +298,6 @@ The review of 06.12 added: the name is looked up only in `concept_dirs` and the 
 `off` by name withdraws every record of that name, and the verb takes a path; only `<dir>/plan.md` may carry the block; only a
 caller whose role is in `by:` — verified against its own session id — takes the autorun path, anyone else gets the ordinary
 `new --case`; the verb is refused from a session with a role or a background one; a space is allowed only in a value of an
-explicit `in (…)` list. Honest limit: on one machine all sessions are one OS user, so "only the bot's role" is procedural protection; the Mattermost
+explicit `in (…)` list. The verb is refused when any claude process up the chain has `--agent`, `--bg` or `-p`/`--print`. Honest limit: on one machine all sessions are one OS user, so "only the bot's role" is procedural protection (a bot that sets `CLAUDE_CODE_SESSION_ID`, rewrites a recipe, escapes the claude chain with `setsid` or calls the hook handler directly gets past it); the Mattermost
 plugin will enforce it by account. A pair form (`--concept … --values …`) is not a door: it has no folder to hold to
 `values.env`. Change: `openspec/changes/playbook-autorun`.
