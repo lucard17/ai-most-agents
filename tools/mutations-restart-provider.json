@@ -133,8 +133,8 @@
  },
  {
   "file": "src/aia/recipe.py",
-  "old": "    if rec.get(\"launcher_unknown\") and",
-  "new": "    if False and",
+  "old": "    if rec.get(\"launcher_unknown\") and \"launcher\" not in",
+  "new": "    if False and \"launcher\" not in",
   "why": "recipe command: an unknown launcher claimed as plain claude"
  },
  {
@@ -313,14 +313,14 @@
  },
  {
   "file": "src/aia/recipe.py",
-  "old": "    if rec and not force and rec.get(\"env_read\") and not rec.get(\"launcher_unknown\") and _decision_holds(cfg, rec, env, title):",
-  "new": "    if rec and not force and rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
+  "old": "        if rec.get(\"env_read\") and not rec.get(\"launcher_unknown\") and _decision_holds(cfg, rec, env, title):",
+  "new": "        if rec.get(\"env_read\") and not rec.get(\"launcher_unknown\"):",
   "why": "migration: a prompt does not follow a changed environment"
  },
  {
   "file": "src/aia/recipe.py",
-  "old": "    if rec and not force and rec.get(\"env_read\") and not rec.get(\"launcher_unknown\") and _decision_holds(cfg, rec, env, title):",
-  "new": "    if False:",
+  "old": "        if rec.get(\"env_read\") and not rec.get(\"launcher_unknown\") and _decision_holds(cfg, rec, env, title):",
+  "new": "        if False:",
   "why": "migration: a prompt rewrites the recipe every time"
  },
  {
@@ -331,8 +331,8 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "        if os.path.exists(mark):\n            return\n        with open(mark, \"w\", encoding=\"utf-8\") as f:\n            json.dump({\"name\"",
-  "new": "        if False:\n            return\n        with open(mark, \"w\", encoding=\"utf-8\") as f:\n            json.dump({\"name\"",
+  "old": "        if bridge and not os.path.exists(told):",
+  "new": "        if bridge:",
   "why": "stuck session: the person is told every time"
  },
  {
@@ -343,8 +343,38 @@
  },
  {
   "file": "src/aia/restart.py",
-  "old": "            os.unlink(p)\n        except Refused:",
-  "new": "            pass\n        except Refused:",
+  "old": "            os.unlink(p)\n            if os.path.exists(p[:-5] + \".told\"):",
+  "new": "            pass\n            if os.path.exists(p[:-5] + \".told\"):",
   "why": "stuck session: an answered refusal stays on the list"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    elif force:  # a command asked",
+  "new": "    elif True:  # a command asked",
+  "why": "migration: a prompt parses the transcript"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "            if rec and rec.get(\"session_id\") == sid:",
+  "new": "            if rec:",
+  "why": "recipe by session id: the first recipe taken for any session"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "        if rec and rec.get(\"session_id\") != sid:\n            return False  # another",
+  "new": "        if False:\n            return False  # another",
+  "why": "refresh: a recipe of another session of the same name rewritten"
+ },
+ {
+  "file": "src/aia/recipe.py",
+  "old": "    if not rec:  # no recipe and no process",
+  "new": "    if True:  # no recipe and no process",
+  "why": "refresh without a process wipes agent, args and cwd"
+ },
+ {
+  "file": "src/aia/restart.py",
+  "old": "capture_output=True,\n                              timeout=30).returncode == 0:",
+  "new": "capture_output=True,\n                              timeout=30).returncode >= 0:",
+  "why": "stuck session: told although the bridge did not take it"
  }
 ]

@@ -425,6 +425,54 @@ class InTheSession(Provider):
         self.prompt()
         self.assertEqual(recipe.read("worker-1")["launcher"], "wrapper-go")
 
+    def test_a_prompt_reads_no_transcript_and_finds_its_recipe_by_the_session_id(self):
+        self.bg_session()
+        recipe._write(dict(self.OLD_FORMAT))
+        with mock.patch("aia.claude.session_title", side_effect=AssertionError("transcript parsed on a prompt")):
+            self.prompt()
+        self.assertTrue(recipe.read("worker-1")["env_read"])
+
+    def test_a_prompt_of_an_unknown_session_does_nothing(self):
+        self.bg_session()
+        with mock.patch("aia.claude.session_title", side_effect=AssertionError("transcript parsed")):
+            self.assertFalse(recipe.refresh(config.load(), BG))  # a raise here would be the transcript being read
+            self.prompt()
+        self.assertIsNone(recipe.read("worker-1"))
+
+    def test_a_recipe_of_another_session_with_the_same_name_is_not_rewritten(self):
+        self.bg_session()
+        other = "dddddddd-0000-0000-0000-000000000004"
+        recipe._write(dict(self.OLD_FORMAT, session_id=other))
+        self.prompt()
+        rec = recipe.read("worker-1")
+        self.assertEqual((rec["session_id"], "env_read" in rec), (other, False))
+        self.assertFalse(recipe.refresh(config.load(), BG, force=True))  # nor by a command
+
+    def test_a_forced_refresh_without_a_process_keeps_agent_args_and_cwd(self):
+        self.bg_session()
+        recipe._write(dict(self.OLD_FORMAT, agent="worker", args=["--model", "sonnet"], cwd="/w"))
+        self.assertTrue(recipe.refresh(config.load(), BG, force=True))
+        rec = recipe.read("worker-1")
+        self.assertEqual((rec["agent"], rec["args"], rec["cwd"], rec["env_read"]), ("worker", ["--model", "sonnet"], "/w", True))
+
+    def test_the_person_is_told_again_when_the_bridge_did_not_take_it(self):
+        from aia import compact
+        log = os.path.join(self.tmp, "bridge.log")
+        bridge = os.path.join(self.tmp, "aimost-fake")
+        self.write(bridge, "#!/bin/sh\necho \"$@\" >> %s\n[ -f %s ] && exit 0\nexit 1\n" % (
+            shlex.quote(log), shlex.quote(os.path.join(self.tmp, "bridge-up"))))
+        os.chmod(bridge, 0o755)
+        os.environ["AIA_AIMOST"] = bridge
+        self.proc(200, 1, ["claude bg-spare"])
+        relaunch = lambda: compact.relaunch_bg(config.load(), BG, self.wd, "worker-1", "/wake-up", lambda m: None)
+        relaunch()
+        self.assertEqual(self.read(log).count("not resumed"), 1)
+        self.assertEqual(len(restart.pending_refusals(config.load())), 1)  # the ls line is there either way
+        self.write(os.path.join(self.tmp, "bridge-up"), "")
+        relaunch()  # failed before: tried again, and now it went
+        relaunch()  # told: not again
+        self.assertEqual(self.read(log).count("not resumed"), 2)
+
     def test_a_stuck_background_session_is_told_once_to_the_person(self):
         from aia import compact
         log = os.path.join(self.tmp, "bridge.log")

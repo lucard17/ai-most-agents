@@ -227,12 +227,13 @@ class Curated(Handover):
         self.as_("ai-plan")
         aia("start", "delivery", "1")
         from aia import plan_handover
-        self.assertEqual(plan_handover.watch(config.load()), [])
+        overdue = lambda: [g for g in plan_handover.watch(config.load()) if g[1] == "overdue"]
+        self.assertEqual(overdue(), [])
         os.environ["AIA_NOW"] = str(1000000 + 3601)
-        got = plan_handover.watch(config.load())
+        got = overdue()
         self.assertEqual([(g[0], g[1], g[2]) for g in got], [("delivery", "overdue", 1)])
         self.assertIn("[curator] playbook delivery: step 1", self.sent())
-        self.assertEqual(plan_handover.watch(config.load()), [])
+        self.assertEqual(plan_handover.watch(config.load()), [])  # nothing redelivered either
 
     def test_watch_hands_over_what_an_earlier_round_could_not(self):
         from aia import config, plan_handover
@@ -260,7 +261,18 @@ class Curated(Handover):
         self.assertEqual(plan_handover.watch(config.load()), [])
         self.assertNotIn("overdue", [w for w, _ in self.notices()])
         os.environ["AIA_AIMOST"] = real
-        self.assertEqual([(g[1], g[2]) for g in plan_handover.watch(config.load())], [("overdue", 1)])
+        got = plan_handover.watch(config.load())
+        self.assertEqual([(g[1], g[2]) for g in got if g[1] == "overdue"], [("overdue", 1)])
+        self.assertIn(("mark", "start:1:1000000.0"), [(g[1], g[2]) for g in got])  # redelivered ones are reported too
+
+    def test_an_undelivered_notice_is_logged_once_not_at_every_pass(self):
+        from aia import config, plan_handover
+        os.environ["AIA_AIMOST"] = "-"
+        self.agree_now()
+        for _ in range(3):
+            plan_handover.watch(config.load())
+        log = self.read(os.path.join(self.tmp, "state", "plan.log"))
+        self.assertEqual(log.count("delivery step 1 actor: not delivered"), 1)
 
     def test_watch_default_limit(self):
         from aia import config, plan_handover
@@ -268,10 +280,11 @@ class Curated(Handover):
         self.agree_now()
         self.as_("ai-most")
         aia("start", "delivery", "2")
+        overdue = lambda: [g for g in plan_handover.watch(config.load()) if g[1] == "overdue"]
         os.environ["AIA_NOW"] = str(1000000 + 3 * 3600)
-        self.assertEqual(plan_handover.watch(config.load()), [])
+        self.assertEqual(overdue(), [])
         os.environ["AIA_NOW"] = str(1000000 + 4 * 3600 + 1)
-        self.assertEqual(len(plan_handover.watch(config.load())), 1)
+        self.assertEqual(len(overdue()), 1)
 
 
 if __name__ == "__main__":

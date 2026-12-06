@@ -177,19 +177,28 @@ def _refused_dir() -> str:
 
 def tell_person(cfg: dict, name: str, sid: str, text: str) -> None:
     """A refusal that will not pass by itself (an unattended resume was refused): shown by `aia idle ls` until it is
-    answered, and — with the bridge — told once per session id. Never raises."""
+    answered, and — with the bridge — told once per session id (the `.told` mark is written only after the bridge took
+    the message; a failed send is tried again at the next refusal). Never raises."""
     try:
-        mark = os.path.join(_refused_dir(), sid + ".json")
-        if os.path.exists(mark):
-            return
-        with open(mark, "w", encoding="utf-8") as f:
-            json.dump({"name": name, "sid": sid, "text": text, "at": state.now()}, f)
+        entry = os.path.join(_refused_dir(), sid + ".json")
+        fresh = not os.path.exists(entry)
+        if fresh:
+            with open(entry, "w", encoding="utf-8") as f:
+                json.dump({"name": name, "sid": sid, "text": text, "at": state.now()}, f)
+        told = os.path.join(_refused_dir(), sid + ".told")
         from . import plan
         bridge = plan.chat_bridge(cfg)
-        if bridge:
-            subprocess.run([bridge, "post", "--channel", "dm", "aia: session %s was not resumed. %s" % (name, text)],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-        _log("told the person once: %s: %s" % (name, text))
+        if bridge and not os.path.exists(told):
+            msg = "aia: session %s was not resumed. %s" % (name, text)
+            if subprocess.run([bridge, "post", "--channel", "dm", msg], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=30).returncode == 0:
+                with open(told, "w", encoding="utf-8") as f:
+                    f.write("1\n")
+                _log("told the person once: %s: %s" % (name, text))
+            else:
+                _log("tell_person %s: the bridge did not take the message — tried again at the next refusal" % name)
+        elif fresh:
+            _log("refusal shown in `aia idle ls`: %s: %s" % (name, text))
     except Exception as e:
         _log("tell_person %s: %r" % (name, e))
 
@@ -199,12 +208,16 @@ def pending_refusals(cfg: dict) -> list:
     out = []
     d = _refused_dir()
     for fn in sorted(os.listdir(d)):
+        if not fn.endswith(".json"):
+            continue
         p = os.path.join(d, fn)
         try:
             with open(p, encoding="utf-8") as f:
                 r = json.load(f)
             return_program(cfg, None, recipe.read(r["name"]), r["name"])
             os.unlink(p)
+            if os.path.exists(p[:-5] + ".told"):
+                os.unlink(p[:-5] + ".told")
         except Refused:
             out.append((r["name"], r["text"]))
         except (OSError, ValueError, KeyError):

@@ -69,3 +69,7 @@ answers as claude-sonnet-5-5). Its role file says `launch: …/wrapper-x …`. `
     `aia idle ls` until the recipe answers, and one message through the bridge, with the `aia recipe set` command.
 22. **Known limit**: delivery and the `notified` record are two steps; a crash between them, or two timers racing, can deliver
     a notice twice. Not guarded: rare, harmless (the notice is idempotent for its reader).
+23. **A prompt reads no transcript**: the recipe of the calling session is found by its session id (a scan of the small recipe
+    files); none, or one of another session with the same name - nothing is rewritten. Only a command that asked (`/self-restart`,
+    a background `/self-compact`) may read the transcript, once. Without a claude process of its own (a background session) a
+    refresh updates only the launcher decision; agent, args and cwd stay.

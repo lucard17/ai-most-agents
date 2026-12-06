@@ -158,22 +158,68 @@ def _decision_holds(cfg: dict, rec: dict, env: dict, title: str) -> bool:
     return not rec.get("launcher_unknown") and (rec.get("launcher") or "claude") == program
 
 
+def find_by_sid(sid: str) -> Optional[dict]:
+    """The recipe whose `session_id` is `sid` (a scan of the few small files in recipes/ — no transcript is read)."""
+    d = state.data_dir("recipes")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return None
+    for fn in names:
+        if fn.endswith(".json"):
+            rec = read(fn[:-5])
+            if rec and rec.get("session_id") == sid:
+                return rec
+    return None
+
+
 def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False) -> bool:
     """Rewrite the recipe of THE CALLING session from its own environment (hooks and commands run inside it): when the
     recipe lacks `env_read` (older code, or a session that was never resumed since) or its decision differs from the
-    environment, or `force`. Cheap otherwise: one file read. True — rewritten."""
-    from . import claude, procs
-    title = claude.session_title(sid) or ""
-    if not sid or not title or not NAME_OK.match(title):
+    environment, or `force`. Cheap otherwise: a scan of the small recipe files, no transcript. A recipe of another
+    session (same name, other id) is never rewritten. Without a claude process of its own (a background session) only
+    the launcher decision is updated — agent, args and cwd stay. True — rewritten."""
+    from . import claude, procs, restart
+    if not sid:
         return False
-    rec = read(title)
+    rec = find_by_sid(sid)
+    if rec:
+        title = rec["name"]
+    elif force:  # a command asked: the transcript may be read, once
+        title = claude.session_title(sid) or ""
+        rec = read(title) if NAME_OK.match(title or "") else None
+        if rec and rec.get("session_id") != sid:
+            return False  # another session of this name owns the recipe
+    else:
+        return False  # SessionStart writes it
+    if not title or not NAME_OK.match(title) or "launcher" in (rec or {}).get("user_set", []):
+        return False
     env = dict(os.environ)
-    if rec and not force and rec.get("env_read") and not rec.get("launcher_unknown") and _decision_holds(cfg, rec, env, title):
-        return False
-    if rec and not force and rec.get("launcher_unknown") and _decision_holds(cfg, rec, env, title):
-        return False
-    record(cfg, sid, cwd or (rec or {}).get("cwd") or os.getcwd(), procs.claude_ancestor(),
-           "background" if procs.in_background() else "interactive", env)
+    if rec and not force:
+        if rec.get("env_read") and not rec.get("launcher_unknown") and _decision_holds(cfg, rec, env, title):
+            return False
+        if rec.get("launcher_unknown") and _decision_holds(cfg, rec, env, title):
+            return False
+    pid = procs.claude_ancestor()
+    if pid:
+        record(cfg, sid, cwd or (rec or {}).get("cwd") or os.getcwd(), pid,
+               "background" if procs.in_background() else "interactive", env)
+        return True
+    if not rec:  # no recipe and no process to read launch flags from: the minimal one (name, id, launcher decision)
+        record(cfg, sid, cwd or os.getcwd(), None, "background" if procs.in_background() else "interactive", env)
+        return True
+    new = {k: v for k, v in rec.items() if k not in ("launcher", "launcher_unknown", "provider_vars", "env_read")}
+    try:
+        program = restart.return_program(cfg, None, rec, title, env)
+        if program != "claude":
+            new["launcher"] = program
+        new["env_read"] = True
+    except restart.Refused:
+        new["launcher_unknown"] = True
+        names = restart._provider_names(env)
+        if names:
+            new["provider_vars"] = names
+    _write(new)
     return True
 
 
