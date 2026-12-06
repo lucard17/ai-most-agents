@@ -89,21 +89,26 @@ def known_actors(cfg: dict) -> Set[str]:
     return out
 
 
-def caller() -> Tuple[str, str, str]:
-    """(session name, its role, session id) of the calling session."""
+def cmdline_role() -> str:
+    """The `--agent` of the calling Claude process, or ""."""
+    pid = procs.claude_ancestor()
+    args = procs.cmdline(pid) if pid else []
+    return args[args.index("--agent") + 1] if "--agent" in args[:-1] else ""
+
+
+def caller(strict: bool = False) -> Tuple[str, str, str]:
+    """(session name, its role, session id) of the calling session. `strict` (the autorun door): the role comes from the
+    return recipe only when the recipe is of THIS session id — a session titled like a bot does not get the bot's role."""
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not sid:
         return "", "", ""
     name = claude.session_title(sid) or ((claude.by_sid(sid) or {}).get("name") or "")
     role = ""
     rec = recipe.read(name) if name else None
-    if rec and rec.get("agent"):
+    if rec and rec.get("agent") and not (strict and rec.get("session_id") != sid):
         role = rec["agent"]
     else:
-        pid = procs.claude_ancestor()
-        args = procs.cmdline(pid) if pid else []
-        if "--agent" in args[:-1]:
-            role = args[args.index("--agent") + 1]
+        role = cmdline_role()
     return name, role, sid
 
 
@@ -703,7 +708,7 @@ def new(name: str, src: str, concept: str = "", values: str = "", case: str = ""
                 print(json.dumps({"outcome": "refused", "name": name, "reason": "playbook %r exists" % name}))
                 return 1
             return _fail("playbook %r exists" % name)
-        if csrc.get("concept") and plan_autorun.has_block(plan_autorun._read(csrc["concept"]) or ""):
+        if csrc.get("concept") and plan_autorun.eligible(config.load(), csrc["concept"]):
             return _new_autorun(name, case, as_json)
         plan_source.write_source(plan_store.path(name), {"case": csrc["case"]}, "")
         print("aia playbook: %s = case %s (values.env, README.md and the concept it names — read in place) — then: "
@@ -842,7 +847,7 @@ def main(argv: list) -> int:
 
 PROMPT = re.compile(r"^\s*/(?:(?P<plug>ai-most-agents:)?(?P<cmd>playbook\s+agree|agree)\s+"
                     r"([a-z0-9][a-z0-9-]*)(?:\s+(\d+|[a-z][a-z0-9-]*(?:\[[^\]\s]+\])?)(?:\s+(yes|no))?)?)\s*$")
-AUTORUN = re.compile(r"^\s*/(?P<plug>ai-most-agents:)?playbook\s+autorun\s+([a-z0-9][a-z0-9-]*)(?:\s+(off))?\s*$")
+AUTORUN = re.compile(r"^\s*/(?P<plug>ai-most-agents:)?playbook\s+autorun\s+([^\s]+)(?:\s+(off))?\s*$")
 PREFIX_AUTORUN = "⚙️ /playbook autorun: "
 PREFIX = "⚙️ /playbook agree: "
 PREFIX_OLD = "⚙️ /agree: "
@@ -922,6 +927,9 @@ def handle_prompt(data: dict) -> Optional[str]:
         from . import plan_autorun, session_config
         if not a.group("plug") and session_config.bare_name_taken(cfg["_root"], "playbook"):
             return None
+        why = plan_autorun.not_a_person_session(data.get("session_id") or "")
+        if why:
+            return PREFIX_AUTORUN + "refused — " + why + RELAY
         ok, text = plan_autorun.person_verb(cfg, a.group(2), bool(a.group(3)), data.get("session_id") or "", _person(cfg),
                                             data.get("cwd") or "")
         return PREFIX_AUTORUN + text + RELAY

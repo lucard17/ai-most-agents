@@ -28,7 +28,8 @@ from typing import Dict, List, Optional, Tuple
 
 from . import plan_blocks, plan_format, plan_source, plan_store, state
 
-SAFE = re.compile(r"[A-Za-z0-9._:/@,=+ -]*")  # the alphabet of a bounded value: no shell, markup or separator character
+SAFE = re.compile(r"[A-Za-z0-9._:/@,=+ -]*")  # the alphabet of a value of an explicit `in (…)` list: no shell, markup or separator
+SAFE_NOSPACE = re.compile(r"[A-Za-z0-9._:/@,=+-]*")  # `any` and `matches`: a space would split an argument (`x --force`)
 ITEM = re.compile(r"[A-Za-z0-9._:/@=+ -]+")  # an item of `in (…)`: the same, without the comma that separates items
 HEAD = re.compile(r"^autorun:\s*$")
 LINE = re.compile(r"^\s+(by|values|limit):\s*(.*?)\s*$")
@@ -140,9 +141,10 @@ def describe(bound: tuple) -> str:
 
 def check_value(name: str, value: str, bound: tuple) -> str:
     """"" — within the bounds; else the reason. The alphabet is the first wall, whatever the bound says."""
-    if not SAFE.fullmatch(value):
-        return "out of bounds: %s has characters outside the safe alphabet [A-Za-z0-9._:/@,=+-] and spaces" % name
     kind, arg = bound
+    if not (SAFE if kind == "in" else SAFE_NOSPACE).fullmatch(value):
+        return ("out of bounds: %s has characters outside the safe alphabet [A-Za-z0-9._:/@,=+-]%s"
+                % (name, " and spaces" if kind == "in" else " (a space only in an explicit in (…) list)"))
     if kind == "in" and value not in arg:
         return "out of bounds: %s=%s is not in (%s)" % (name, value, ", ".join(arg))
     if kind == "matches" and not re.fullmatch(arg, value):
@@ -198,7 +200,7 @@ def position_problems(text: str) -> List[str]:
     return out
 
 
-def concept_problems(cfg: dict, raw: str, spliced: str) -> List[str]:
+def concept_problems(cfg: dict, raw: str, spliced: str, path: str = "") -> List[str]:
     """What keeps a concept with `autorun:` from being agreed to run on its own. [] for a concept without the block."""
     from . import plan as plan_cli
     block, errors = parse_block(raw)
@@ -207,6 +209,10 @@ def concept_problems(cfg: dict, raw: str, spliced: str) -> List[str]:
             return ["autorun: an include carries the autorun: block — it belongs in the concept file itself"]
         return []
     out = list(errors)
+    if path and os.path.basename(path) != plan_source.CONCEPT_NAME:
+        out.append("autorun: the concept must be <dir>/plan.md in its own folder — the files beside any other concept are not "
+                   "part of its digest, so an edit of a script next to %s would not withdraw the agreement"
+                   % os.path.basename(path))
     if has_block(spliced) and spliced != raw and not has_block(raw):
         out.append("autorun: an include carries the autorun: block — it belongs in the concept file itself")
     if block:
@@ -247,7 +253,7 @@ def concept_check(cfg: dict, path: str) -> List[str]:
         if sha is None:
             out.append("%s %s is missing or unreadable" % (k, src[k]))
     out += plan_source.folder_problems(src, plan_source.CONCEPT_FILE)
-    return out + concept_problems(cfg, raw, spliced)
+    return out + concept_problems(cfg, raw, spliced, path)
 
 
 def concept_warnings(cfg: dict, path: str) -> List[str]:
@@ -274,7 +280,7 @@ def run_problems(cfg: dict, src: Optional[dict]) -> List[str]:
     if raw is None:
         return []
     spliced, _ = plan_source.splice(raw, concept)
-    return concept_problems(cfg, raw, spliced) if has_block(spliced) else []
+    return concept_problems(cfg, raw, spliced, concept) if has_block(spliced) else []
 
 
 def skeleton(plan: dict) -> list:
@@ -404,19 +410,22 @@ def find_concepts(cfg: dict, cwd: str = "") -> Dict[str, List[str]]:
                 add(os.path.join(p, plan_source.CONCEPT_NAME))
             elif c.endswith(".md"):
                 add(p)
-    for n in plan_store.names():
-        src = plan_store.source(n)
-        if src and src.get("concept"):
-            add(src["concept"])
+    for rec in standing_records():  # the person's own records — never the concepts of runs (a bot writes those)
+        add(rec["path"])
+    return found
+
+
+def standing_records() -> List[dict]:
+    out = []
     try:
         for f in sorted(os.listdir(state.data_dir("concepts"))):
             if f.endswith(".json"):
                 rec = read_json(os.path.join(state.data_dir("concepts"), f))
                 if rec and rec.get("path"):
-                    add(rec["path"])
+                    out.append(rec)
     except OSError:
         pass
-    return found
+    return out
 
 
 def read_json(path: str) -> Optional[dict]:
@@ -428,8 +437,22 @@ def read_json(path: str) -> Optional[dict]:
         return None
 
 
+def is_path(ref: str) -> bool:
+    return "/" in ref or ref.startswith("~") or ref.endswith(".md")
+
+
 def resolve_concept(cfg: dict, name: str, cwd: str = "") -> Tuple[Optional[str], str]:
-    """(path, error): the one concept of that name, not reached through a symlink."""
+    """(path, error): the concept of that name (only the folders of `playbook.concept_dirs` and the person's own records
+    are searched), or the file at that path; not reached through a symlink."""
+    if is_path(name):
+        p = os.path.abspath(os.path.expanduser(name if os.path.isabs(os.path.expanduser(name)) else
+                                                os.path.join(cwd or os.getcwd(), name)))
+        text = _read(p)
+        if text is None or not has_block(text):
+            return None, "no concept with an autorun: block at %s" % p
+        if _linked(p):
+            return None, "the concept %s is reached through a symlink — refused; name the real file" % p
+        return p, ""
     paths = find_concepts(cfg, cwd).get(name) or []
     if not paths:
         dirs = (cfg.get("playbook") or {}).get("concept_dirs") or ["work-plans"]
@@ -499,22 +522,40 @@ def show_concept(cfg: dict, name: str, cwd: str = "") -> int:
     return 1 if out else 0
 
 
+def _off(ref: str, by: str, sid: str, cwd: str) -> Tuple[bool, str]:
+    """`off` by name withdraws EVERY active record of that name (a decoy of the same name cannot keep one alive); by path —
+    the record of that file."""
+    want = os.path.realpath(os.path.abspath(os.path.expanduser(ref))) if is_path(ref) else ""
+    hit, done = [], []
+    for rec in standing_records():
+        if (os.path.realpath(rec["path"]) == want) if want else ((rec.get("name") or concept_name(rec["path"])) == ref):
+            hit.append(rec)
+    for rec in hit:
+        with concept_lock(rec["path"]):
+            cur = read_standing(rec["path"]) or rec
+            if cur.get("active"):
+                write_standing(rec["path"], dict(cur, active=False, off_by=by,
+                                                 off_t=time.strftime("%Y-%m-%dT%H:%M:%S%z")))
+                _jappend(rec["path"], ".history.jsonl", {"ev": "off", "by": by, "sid": sid, "digest": cur.get("digest")})
+                done.append("%s @%s" % (rec["path"], (cur.get("digest") or "")[:8]))
+    if not hit:
+        return True, "autorun was never agreed for concept %s — nothing to withdraw" % ref
+    if not done:
+        return True, "autorun is already off for concept %s" % ref
+    return True, ("autorun is off for concept %s: %s. A bot can start no more runs of it; runs already started go on — stop "
+                  "one with aia playbook stop <run> <step> --why \"…\"" % (ref, "; ".join(done)))
+
+
 def person_verb(cfg: dict, name: str, off: bool, sid: str, by: str, cwd: str = "") -> Tuple[bool, str]:
     """`/playbook autorun <concept> [off]` — the person's standing agreement (the prompt hook is its only door)."""
+    if off:
+        return _off(name, by, sid, cwd)
     path, err = resolve_concept(cfg, name, cwd)
     if not path:
         return False, err
+    name = concept_name(path) or name
     real = os.path.realpath(path)
     with concept_lock(path):
-        std = read_standing(path)
-        if off:
-            if not std:
-                return True, "autorun was never agreed for concept %s (%s) — nothing to withdraw" % (name, real)
-            std = dict(std, active=False, off_by=by, off_t=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
-            write_standing(path, std)
-            _jappend(path, ".history.jsonl", {"ev": "off", "by": by, "sid": sid, "digest": std.get("digest")})
-            return True, ("autorun is off for concept %s (%s) @%s: a bot can start no more runs of it; runs already started go "
-                          "on — stop one with aia playbook stop <run> <step> --why \"…\"" % (name, real, (std.get("digest") or "")[:8]))
         problems = concept_check(cfg, path)
         if problems:
             return False, "not agreed — concept %s cannot be agreed to autorun yet:\n- %s" % (name, "\n- ".join(problems))
@@ -533,6 +574,30 @@ def person_verb(cfg: dict, name: str, off: bool, sid: str, by: str, cwd: str = "
                       name, real, digest[:8], by, ", ".join(block["by"]),
                       "; ".join("%s %s" % (k, describe(v)) for k, v in sorted(block["values"].items())) or "no values",
                       block["limit"][2], name, "".join(" " + w for w in concept_warnings(cfg, path))))
+
+
+def not_a_person_session(sid: str) -> str:
+    """"" when the prompting session may give or withdraw a standing agreement (an interactive session without a role);
+    else why not: a bot could type the verb into its own prompt."""
+    from . import claude, procs, recipe
+    from . import plan as plan_cli
+    name = claude.session_title(sid) if sid else ""
+    rec = recipe.read(name) if name else None
+    role = rec["agent"] if rec and rec.get("agent") and rec.get("session_id") == sid else plan_cli.cmdline_role()
+    if role:
+        return "this session runs the role %s — only a person's own session may give or withdraw a standing agreement" % role
+    if procs.in_background():
+        return "this is a background session — only a person's own interactive session may give or withdraw a standing agreement"
+    return ""
+
+
+def eligible(cfg: dict, concept: str) -> bool:
+    """The caller takes the autorun path only when its ROLE (verified against its own session id) is in `by:` of a valid
+    block; anyone else — a person, a session without a role — gets the ordinary `new --case`."""
+    from . import plan as plan_cli
+    block, _ = parse_block(_read(concept) or "")
+    who = plan_cli.caller(strict=True)
+    return bool(block and who[0] and who[1] in block["by"])
 
 
 # a run started by autorun -------------------------------------------------------------------------------------------------
@@ -592,7 +657,7 @@ def evaluate(cfg: dict, name: str, case: str, who: Tuple[str, str, str]) -> dict
         return no("the files of the concept differ from the record of the standing agreement of %s" % std.get("t"))
     reader = plan_source.reader(src, texts)
     spliced, sprob = plan_source.splice(raw, src["concept"], reader)
-    probs = concept_problems(cfg, raw, spliced)
+    probs = concept_problems(cfg, raw, spliced, src["concept"])
     if probs:
         return no("the concept does not pass the autorun check: " + "; ".join(probs[:3]))
     entries = sorted(os.listdir(src["case"]))
@@ -642,7 +707,7 @@ def create(cfg: dict, name: str, case: str, who: Optional[Tuple[str, str, str]] 
     "name", "reason", "concept", …}. The decision, the run's `approve` and the concept's journal are written under the
     concept's lock — two triggers cannot both pass a limit of one."""
     from . import plan as plan_cli
-    who = who or plan_cli.caller()
+    who = who or plan_cli.caller(strict=True)
     out = {"outcome": "refused", "name": name, "reason": "", "caller": who[0], "concept": ""}
     src, err = plan_source.case_source(case, True)
     if not src or not src.get("concept"):
