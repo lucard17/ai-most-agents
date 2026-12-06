@@ -93,6 +93,14 @@ def claude_ancestor(pid: Optional[int] = None, need_env: Optional[Dict[str, str]
     return None
 
 
+def is_bg_daemon(pid: int) -> bool:
+    """`claude bg-spare` or the background daemon (`… daemon run`): `claude agents` may name it as a session's pid, but
+    its environment is the daemon's, not the session's."""
+    args = cmdline(pid)[1:]
+    return any(a in ("bg-spare", "--bg-spare") for a in args) or any(
+        a == "daemon" and b == "run" for a, b in zip(args, args[1:]))
+
+
 def in_background(pid: Optional[int] = None) -> bool:
     """The calling Claude session runs in the background (claude --bg / its spare process)."""
     for p in ancestors(pid or os.getpid(), 10):

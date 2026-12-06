@@ -201,28 +201,48 @@ def _ends_1m(model: str) -> bool:
     return (model or "").strip().lower().endswith("[1m]")
 
 
-def _remember(sid: str, slot: int, model_1m: bool, legacy: int) -> None:
+def _own_values() -> dict:
+    """What this process's own environment says about the window: three numbers/flags, never the environment itself."""
+    return {"slot": _positive(os.environ.get(SLOT_KEY)), "model_1m": _ends_1m(os.environ.get(MODEL_KEY) or ""),
+            "legacy": _positive(os.environ.get(LEGACY_KEY))}
+
+
+def remember_env(sid: str, pid: Optional[int]) -> None:
     """An in-session hook sees what idle and stats cannot (variables from Claude Code's settings files reach a hook's
-    environment, not /proc/<pid>/environ): keep three numbers/flags — never the environment itself — by session id."""
-    from . import state
+    environment, not /proc/<pid>/environ): keep them by session id, with the claude process they belong to (pid and
+    start time — a restarted session is another instance). Written only when changed, atomically; never raises."""
+    from . import procs, state
     if not UUID.match(sid or ""):
         return
-    data = {"slot": slot, "model_1m": model_1m, "legacy": legacy}
-    p = os.path.join(state.state_dir("window"), sid + ".env.json")
+    data = dict(_own_values(), pid=int(pid) if pid else 0, start=procs.start(int(pid)) if pid else "")
     try:
-        with open(p, "w", encoding="utf-8") as f:
+        p = os.path.join(state.state_dir("window"), sid + ".env.json")
+        try:
+            with open(p, encoding="utf-8") as f:
+                if json.load(f) == data:
+                    return
+        except (OSError, ValueError):
+            pass
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
             json.dump(data, f)
+        os.replace(p + ".tmp", p)
     except OSError:
         pass
 
 
-def _recall(sid: str) -> dict:
+def _recall(sid: str, pid: Optional[int]) -> dict:
+    """What a hook kept for the session — unless it belongs to another instance of the process (a restart). A pid that
+    is the background daemon's cannot tell: the cache then answers as it is."""
+    from . import procs
     out = {"slot": 0, "model_1m": False, "legacy": 0}
     if not UUID.match(sid or ""):
         return out
     try:
         with open(os.path.join(_window_dir(), sid + ".env.json"), encoding="utf-8") as f:
             d = json.load(f)
+        if pid and not procs.is_bg_daemon(int(pid)) and d.get("pid") and (
+                d.get("pid") != int(pid) or d.get("start") != procs.start(int(pid))):
+            return out
         out["slot"], out["legacy"] = _positive(d.get("slot")), _positive(d.get("legacy"))
         out["model_1m"] = d.get("model_1m") is True
     except (OSError, ValueError, AttributeError):
@@ -235,29 +255,30 @@ def session_window(cfg: dict, sid: str, pid: Optional[int], tokens: int, model: 
     """(window, source) — the one place that knows a session's context window. First source that answers:
     session (the person's setting) · process (its CLAUDE_CODE_MAX_CONTEXT_TOKENS) · model-1m (a `[1m]` model of its
     process) · config (`context.windows`) · legacy (AIA_CONTEXT_WINDOW, `idle.window`) · model (the model name rule).
-    `pid` — the session's claude process (None: unknown). `own_env` — the caller is a hook inside the session: its
-    own environment fills what /proc does not say and is kept per session id; every other caller (idle, stats) fills
-    the same gaps from what a hook kept."""
+    `pid` — the session's claude process (None: unknown). `own_env` — the caller is a hook inside the session: its own
+    environment (it carries the settings files' env, which beats the launch env) comes before /proc and is kept per
+    session id; every other caller (idle, stats) reads /proc and fills the gaps from what a hook kept. A pid that is the
+    background daemon's says nothing about the session: only the kept values answer."""
     from . import procs
     n = session_setting(sid)
     if n:
         return n, "session"
-    env = procs.proc_env(int(pid), (SLOT_KEY, MODEL_KEY)) if pid else {}
-    legacy = _positive(procs.environ(int(pid)).get(LEGACY_KEY)) if pid else 0
+    daemon = bool(pid) and procs.is_bg_daemon(int(pid))
+    env = procs.proc_env(int(pid), (SLOT_KEY, MODEL_KEY, LEGACY_KEY)) if pid and not daemon else {}
+    argv_model = procs.model_arg(int(pid)) if pid and not daemon else ""
     if own_env:
-        own = {k: os.environ.get(k) for k in (SLOT_KEY, MODEL_KEY, LEGACY_KEY)}
-        _remember(sid, _positive(own[SLOT_KEY]), _ends_1m(own[MODEL_KEY] or ""), _positive(own[LEGACY_KEY]))
-        for k in (SLOT_KEY, MODEL_KEY):
-            if k not in env and own[k] is not None:
-                env[k] = own[k]
-        legacy = legacy or _positive(own[LEGACY_KEY])
+        remember_env(sid, pid)
+        own = _own_values()
         kept = {"slot": 0, "model_1m": False, "legacy": 0}
+        slot, legacy = own["slot"] or _positive(env.get(SLOT_KEY)), own["legacy"] or _positive(env.get(LEGACY_KEY))
+        chosen = argv_model or os.environ.get(MODEL_KEY) or env.get(MODEL_KEY, "")
     else:
-        kept = _recall(sid)
-    n = _positive(env.get(SLOT_KEY)) or kept["slot"]
-    if n:
-        return n, "process"
-    chosen = (procs.model_arg(int(pid)) if pid else "") or env.get(MODEL_KEY, "")
+        kept = _recall(sid, pid)
+        slot, legacy = _positive(env.get(SLOT_KEY)), _positive(env.get(LEGACY_KEY))
+        chosen = argv_model or env.get(MODEL_KEY, "")
+    slot = slot or kept["slot"]
+    if slot:
+        return slot, "process"
     if _ends_1m(chosen) or (not chosen.strip() and kept["model_1m"]):
         return 1_000_000, "model-1m"
     rows = (cfg.get("context") or {}).get("windows") or []

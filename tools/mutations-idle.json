@@ -223,8 +223,8 @@
  },
  {
   "file": "src/aia/claude.py",
-  "old": "n = _positive(env.get(SLOT_KEY))",
-  "new": "n = _positive(env.get(MODEL_KEY))",
+  "old": "        slot, legacy = _positive(env.get(SLOT_KEY)), _positive(env.get(LEGACY_KEY))",
+  "new": "        slot, legacy = _positive(env.get(MODEL_KEY)), _positive(env.get(LEGACY_KEY))",
   "why": "the env read moves to the wrong key — no session ever has a slot window"
  },
  {

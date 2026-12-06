@@ -188,10 +188,13 @@ class OwnEnv(Base):
         os.environ[SLOT] = "253952"
         self.assertEqual(self.sw(pid, own_env=True), (253952, "process"))
 
-    def test_process_says_first_own_env_fills_the_missing(self):
+    def test_own_env_comes_before_proc_in_a_hook(self):
+        # the settings files' env reaches the hook and overrides the launch env that /proc shows
         pid = self.claude_proc(env={SLOT: "172000"})
         os.environ[SLOT] = "253952"
-        self.assertEqual(self.sw(pid, own_env=True), (172000, "process"))
+        self.assertEqual(self.sw(pid, own_env=True), (253952, "process"))
+        os.environ.pop(SLOT)
+        self.assertEqual(self.sw(pid, own_env=True), (172000, "process"))  # nothing of its own: /proc answers
 
     def test_own_model_1m(self):
         os.environ["ANTHROPIC_MODEL"] = "sonnet[1m]"
@@ -210,7 +213,8 @@ class OwnEnv(Base):
             raw = self.read(os.path.join(self.tmp, "state", "window", SID + ".env.json"))
         finally:
             os.environ.pop("SECRET_TOKEN")
-        self.assertEqual(json.loads(raw), {"slot": 253952, "model_1m": True, "legacy": 400000})
+        self.assertEqual(json.loads(raw), {"slot": 253952, "model_1m": True, "legacy": 400000,
+                                         "pid": 0, "start": ""})
 
     def test_idle_and_stats_read_what_the_hook_saw(self):
         pid = self.claude_proc()  # its environ says nothing: the variable came from a settings file
@@ -254,6 +258,73 @@ class OwnEnv(Base):
         os.environ.pop("ANTHROPIC_MODEL")
         pid = self.claude_proc(["claude", "--model", "sonnet"])
         self.assertEqual(self.sw(pid), (200000, "model"))
+
+
+class KeptValues(Base):
+    """The cache of an in-session hook: whose it is, when it is written, what a background pid says."""
+
+    def cache_file(self):
+        return os.path.join(self.tmp, "state", "window", SID + ".env.json")
+
+    def hook_saw(self, pid, **env):
+        """A hook of the session whose claude process is `pid` runs with `env` in its own environment."""
+        os.environ.update(env)
+        try:
+            return self.sw(pid, own_env=True)
+        finally:
+            for k in env:
+                os.environ.pop(k)
+
+    def test_a_restart_into_the_cloud_drops_the_slot_of_the_old_process(self):
+        pid = self.claude_proc(env={}, pid=700)
+        self.hook_saw(pid, **{SLOT: "253952"})
+        self.assertEqual(self.sw(pid), (253952, "process"))
+        self.proc(700, 1, ["claude", "-n", "probe"], {}, start="2222")  # the same pid, another start time
+        self.assertEqual(self.sw(pid), (200000, "model"))
+        self.proc(701, 1, ["claude", "-n", "probe"], {})  # another pid
+        self.assertEqual(self.sw(701), (200000, "model"))
+
+    def test_the_cache_answers_while_the_instance_is_the_same(self):
+        pid = self.claude_proc(pid=700)
+        self.hook_saw(pid, **{LEGACY: "400000"})
+        self.assertEqual(self.sw(pid), (400000, "legacy"))
+
+    def test_a_bg_spare_pid_has_the_daemons_environment_not_the_sessions(self):
+        spare = self.claude_proc(["claude", "bg-spare"], {SLOT: "99000", LEGACY: "99000"}, pid=800)
+        self.assertEqual(self.sw(spare), (200000, "model"))  # nothing kept yet: the daemon's slot is not the session's
+        pid = self.claude_proc(pid=700)
+        self.hook_saw(pid, **{SLOT: "253952"})
+        self.assertEqual(self.sw(spare), (253952, "process"))  # the cache, whatever the spare's environ says
+        daemon = self.claude_proc(["claude", "daemon", "run"], {SLOT: "99000"}, pid=801)
+        self.assertEqual(self.sw(daemon), (253952, "process"))
+
+    def test_a_bg_spare_model_argument_is_not_the_sessions(self):
+        spare = self.claude_proc(["claude", "bg-spare", "--model", "x[1m]"], pid=800)
+        self.assertEqual(self.sw(spare), (200000, "model"))
+
+    def test_written_only_when_changed_and_atomically(self):
+        from unittest import mock
+        pid = self.claude_proc(pid=700)
+        with mock.patch("aia.claude.os.replace", wraps=os.replace) as rep:
+            self.hook_saw(pid, **{SLOT: "253952"})
+            self.assertEqual(rep.call_count, 1)
+            self.hook_saw(pid, **{SLOT: "253952"})
+            self.assertEqual(rep.call_count, 1)  # the same values: no write
+            self.hook_saw(pid, **{SLOT: "172000"})
+            self.assertEqual(rep.call_count, 2)
+        self.assertEqual([f for f in os.listdir(os.path.dirname(self.cache_file())) if f.endswith(".tmp")], [])
+
+    def test_a_write_failure_does_not_skip_the_budget_check(self):
+        os.environ["AIA_CONTEXT_TIERS"] = "20 35 50"
+        self.transcript(SID, [answer(380000, "claude-opus-5")])
+        self.write(os.path.join(self.tmp, "state", "window"), "a file where the folder should be")
+        self.assertIn("run /self-compact now", run_budget())  # 38 % of 1M, though nothing could be kept
+
+    def test_the_cache_is_written_without_thresholds(self):
+        self.transcript(SID, [answer(1000)])
+        os.environ[LEGACY] = "400000"
+        self.assertEqual(run_budget(), "")
+        self.assertEqual(json.loads(self.read(self.cache_file()))["legacy"], 400000)
 
 
 class Safety(Base):
