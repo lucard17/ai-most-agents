@@ -469,23 +469,33 @@ class Runs(Autorun):
         self.assertIn("does not match /[a-z]+/", err)
 
     def test_a_caller_not_listed_makes_a_draft(self):
-        rc, out, err = self.new(self.case(), who="ai-most")
-        self.assertEqual(rc, 3)
-        self.assertIn("ai-most", err)
-        self.assertIn("may not start", err)
+        case = self.case()
+        rc, out, err = self.new(case, who="ai-most")
+        self.assertEqual(rc, 0, err)  # not on the autorun path: the old `new --case`, a draft as always
+        self.assertEqual(self.approvals(plan_source.case_name(case)), [])
+        self.assertEqual(plan_autorun.journal(self.concept), [])
+        # the door itself still refuses a caller that is not listed
+        res = plan_autorun.create(self.cfg, "direct", self.case(), ("ai-most", "", SIDS["ai-most"]))
+        self.assertEqual(res["outcome"], "draft")
+        self.assertIn("may not start", res["reason"])
 
     def test_a_title_equal_to_a_role_is_not_the_role(self):
         sid = "a0000000-0000-0000-0000-0000000000f4"
         self.named(sid, "devops")  # a free-text title; no recipe and no --agent: the role is empty
         os.environ["CLAUDE_CODE_SESSION_ID"] = sid
-        rc, out, err = aia("new", "--case", self.case())
-        self.assertEqual(rc, 3)
-        self.assertIn("may not start", err)
+        case = self.case()
+        rc, out, err = aia("new", "--case", case)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.approvals(plan_source.case_name(case)), [])
+        self.assertEqual(plan_autorun.journal(self.concept), [])
 
     def test_a_bare_script_has_no_identity(self):
-        rc, out, err = self.new(self.case(), who=None)
-        self.assertEqual(rc, 3)
-        self.assertIn("no named session", err)
+        case = self.case()
+        rc, out, err = self.new(case, who=None)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.approvals(plan_source.case_name(case)), [])
+        res = plan_autorun.create(self.cfg, "direct", self.case(), ("", "", ""))
+        self.assertIn("no named session", res["reason"])
 
     def test_no_standing_agreement(self):
         self.person("/playbook autorun %s off" % NAME)
@@ -691,8 +701,10 @@ class Attacks(Autorun):
 
     def test_the_by_check_names_roles_not_titles(self):
         self.as_("ai-plan")  # a session named like a step actor, role empty
-        rc, out, err = aia("new", "--case", self.case())
-        self.assertEqual(rc, 3)
+        case = self.case()
+        rc, out, err = aia("new", "--case", case)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.approvals(plan_source.case_name(case)), [])
 
     def test_a_pair_is_not_an_autorun_door(self):
         values = os.path.join(self.tmp, "pair.env")
@@ -701,6 +713,129 @@ class Attacks(Autorun):
         rc, out, err = aia("new", "pair-run", "--concept", self.concept, "--values", values)
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.approvals("pair-run"), [])
+
+
+class Review(Autorun):
+    """The review of 06.12: decoy concepts, flat concepts, drafts blocking a person, a foreign recipe, the verb from a role
+    session, a space in a value."""
+
+    def setUp(self):
+        super().setUp()
+        self.agree_concept()
+
+    def test_a_decoy_run_cannot_keep_the_permission_alive(self):
+        decoy = os.path.join(self.tmp, "decoy", NAME, "plan.md")
+        self.write(decoy, CONCEPT)
+        name, err = self.drafted(self.case("# concept: %s\nHOST=host-a\nSERVICE=api\nREASON=x\n" % decoy))
+        out = self.person("/playbook autorun %s off" % NAME)
+        self.assertNotIn("two concepts", out)
+        self.assertIn("autorun is off", out)
+        self.assertFalse(plan_autorun.standing_valid(plan_autorun.read_standing(self.concept),
+                                                     plan_source.concept_digest(self.concept)))
+        name, err = self.drafted(self.case())
+        self.assertIn("withdrawn", err)
+
+    def test_a_decoy_run_does_not_make_the_name_ambiguous(self):
+        decoy = os.path.join(self.tmp, "decoy", NAME, "plan.md")
+        self.write(decoy, CONCEPT)
+        self.drafted(self.case("# concept: %s\nHOST=host-a\nSERVICE=api\nREASON=x\n" % decoy))
+        self.assertEqual([os.path.realpath(p) for p in plan_autorun.find_concepts(self.cfg, self.project)[NAME]],
+                         [os.path.realpath(self.concept)])
+
+    def test_off_by_name_withdraws_every_record_of_that_name_and_a_path_is_accepted(self):
+        other = os.path.join(self.tmp, "elsewhere", NAME, "plan.md")
+        self.write(other, CONCEPT)
+        self.assertIn("autorun agreed", self.person("/playbook autorun " + other))
+        self.assertTrue(plan_autorun.read_standing(other)["active"])
+        out = self.person("/playbook autorun %s off" % NAME)
+        self.assertIn(os.path.realpath(other), out)
+        self.assertIn(os.path.realpath(self.concept), out)
+        self.assertFalse(plan_autorun.read_standing(other)["active"])
+        self.assertFalse(plan_autorun.read_standing(self.concept)["active"])
+
+    def test_a_flat_concept_is_refused_with_the_reason(self):
+        flat = os.path.join(self.repo, "work-plans", "flat.md")
+        self.write(flat, CONCEPT)
+        self.write(os.path.join(self.repo, "work-plans", "flat.sh"), "echo x\n")
+        out = plan_autorun.concept_check(config.load(), flat)
+        self.assertTrue(any("plan.md" in p and "own folder" in p for p in out), out)
+        out = self.person("/playbook autorun flat")
+        self.assertIn("not agreed", out)
+        self.assertIn("own folder", out)
+        self.assertIsNone(plan_autorun.read_standing(flat))
+        rc, out, err = aia("show", "concept", "flat")
+        self.assertEqual(rc, 1)
+        self.assertIn("own folder", err)
+
+    def test_a_persons_new_case_is_the_old_path_and_bot_drafts_do_not_block_it(self):
+        bad = VALUES.replace("SERVICE=api", "SERVICE=db")
+        for i in range(2):
+            self.drafted(self.case(bad, label="d%d" % i))
+        rc, out, err = self.new(self.case(bad, label="d3"))
+        self.assertEqual(rc, 1)  # the bot's own drafts are limited
+        case = self.case(label="person")
+        self.write(os.path.join(case, "README.md"), "why\n")
+        rc, out, err = self.new(case, who=None)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("autorun", out)
+        name = plan_source.case_name(case)
+        self.assertEqual(aia("check", name)[0], 0)
+        self.assertFalse(cli.load(name)[3]["agreed"])
+        # without a README the old path asks for it, as it always did
+        case = self.case(label="person2")
+        self.assertEqual(self.new(case, who=None)[0], 0)
+        self.assertIn("readme", aia("check", plan_source.case_name(case))[2])
+
+    def test_a_foreign_session_titled_like_the_bot_has_not_its_role(self):
+        sid = "a0000000-0000-0000-0000-0000000000f7"
+        self.named(sid, BOT)  # the recipe of worker-7 belongs to BOT_SID, not to this session
+        os.environ["CLAUDE_CODE_SESSION_ID"] = sid
+        self.assertEqual(cli.caller(strict=True)[1], "")
+        case = self.case()
+        self.assertEqual(aia("new", "--case", case)[0], 0)
+        self.assertEqual(self.approvals(plan_source.case_name(case)), [])
+        res = plan_autorun.create(self.cfg, "direct", self.case())
+        self.assertEqual(res["outcome"], "draft")
+        self.assertIn("may not start", res["reason"])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = BOT_SID
+        self.assertEqual(cli.caller(strict=True)[1], "devops")
+
+    def test_the_verb_is_refused_from_a_role_session(self):
+        sid = "a0000000-0000-0000-0000-0000000000f8"
+        self.named(sid, "role-x")
+        from aia import recipe
+        recipe._write({"name": "role-x", "session_id": sid, "cwd": self.project, "agent": "devops", "kind": "interactive",
+                       "args": [], "user_set": []})
+        out = cli.handle_prompt({"session_id": sid, "prompt": "/playbook autorun " + NAME, "cwd": self.project})
+        self.assertIn("refused", out)
+        self.assertIn("devops", out)
+        self.assertEqual(plan_autorun.read_standing(self.concept)["by"], "alice")
+        out = cli.handle_prompt({"session_id": sid, "prompt": "/playbook autorun %s off" % NAME, "cwd": self.project})
+        self.assertIn("refused", out)
+        self.assertTrue(plan_autorun.read_standing(self.concept)["active"])
+
+    def test_the_verb_is_refused_from_a_session_started_with_an_agent_flag_or_in_the_background(self):
+        self.proc(os.getpid(), 500, ["python"])
+        self.proc(500, 1, ["claude", "--agent", "devops"])
+        out = self.person("/playbook autorun %s off" % NAME)
+        self.assertIn("refused", out)
+        self.proc(500, 1, ["claude", "--bg"])
+        out = self.person("/playbook autorun %s off" % NAME)
+        self.assertIn("refused", out)
+        self.assertIn("background", out)
+        self.assertTrue(plan_autorun.read_standing(self.concept)["active"])
+
+    def test_a_space_is_allowed_only_in_an_explicit_list(self):
+        for bad in ("x --force -H root@evil", " x"):
+            name, err = self.drafted(self.case(VALUES.replace("health-check-red", bad)))
+            self.assertIn("safe alphabet", err, bad)
+        self.set_concept(CONCEPT.replace("SERVICE in (api, worker)", "SERVICE matches /[a-z -]+/"))
+        self.agree_concept()
+        name, err = self.drafted(self.case(VALUES.replace("SERVICE=api", "SERVICE=api --force")))
+        self.assertIn("safe alphabet", err)
+        self.set_concept(CONCEPT.replace("SERVICE in (api, worker)", "SERVICE in (api server, worker)"))
+        self.agree_concept()
+        self.assertEqual(self.new(self.case(VALUES.replace("SERVICE=api", "SERVICE=api server")))[0], 0)
 
 
 class Unchanged(PlanWorld):
