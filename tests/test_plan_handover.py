@@ -99,7 +99,7 @@ class Handover(PlanWorld):
 
     def test_bridge_off_keeps_the_plan_off_the_chat(self):
         self.config({"playbook": {"bridge": False}}, user=True)
-        self.world["agents"] = [{"name": "ai-plan", "sessionId": SIDS["ai-plan"], "kind": "background",
+        self.world["agents"] = [{"name": "ai-plan", "sessionId": SIDS["ai-plan"], "id": SIDS["ai-plan"][:8], "kind": "background",
                                  "status": "idle", "state": "done", "pid": 4343, "cwd": self.project}]
         self.save_world()
         self.agree_now()

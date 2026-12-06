@@ -25,13 +25,13 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "    if s[\"who\"] not in (name, role):",
-  "new": "    if False:",
+  "old": "    if not _matched(cfg, s):\n        return \"step %s is %s's\" % (s[\"num\"], s[\"who\"])",
+  "new": "    if False:\n        return \"step %s is %s's\" % (s[\"num\"], s[\"who\"])",
   "why": "anyone runs any step"
  },
  {
   "file": "src/aia/plan.py",
-  "old": "    if s[\"who\"] in people(cfg):\n        return \"step %s is %s's (a person's step",
+  "old": "    if s[\"who\"] in people(cfg) or (len(names) == 1 and names[0] in people(cfg)):\n        return \"step %s is %s's (a person's step",
   "new": "    if False:\n        return \"step %s is %s's (a person's step",
   "why": "a session marks a person's step"
  },
@@ -49,8 +49,8 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "        plan, sha, st, s = _guard(cfg, name, n, (\"run\",))\n    except ValueError as e:\n        return _fail(str(e))\n    _record(name, \"done\"",
-  "new": "        plan, sha, st, s = _guard(cfg, name, n, (\"wait\", \"run\"))\n    except ValueError as e:\n        return _fail(str(e))\n    _record(name, \"done\"",
+  "old": "        plan, sha, st, s = _guard(cfg, name, n, (\"run\",), True)\n    except ValueError as e:\n        return _fail(str(e))\n    _record(name, \"done\"",
+  "new": "        plan, sha, st, s = _guard(cfg, name, n, (\"wait\", \"run\"), True)\n    except ValueError as e:\n        return _fail(str(e))\n    _record(name, \"done\"",
   "why": "done without a start"
  },
  {
@@ -91,8 +91,8 @@
  },
  {
   "file": "src/aia/plan_format.py",
-  "old": "        elif s[\"who\"] not in known and s[\"who\"] not in people:",
-  "new": "        elif False:",
+  "old": "                if x and x not in known and x not in people:",
+  "new": "                if False:",
   "why": "an unknown actor accepted"
  },
  {
@@ -121,8 +121,8 @@
  },
  {
   "file": "src/aia/plan.py",
-  "old": "        elif r.get(\"ev\") == \"start\":\n            given = False",
-  "new": "        elif False:\n            given = False",
+  "old": "        elif r.get(\"ev\") in (\"start\", \"take\"):\n            given = False\n    return given\n\n\ndef",
+  "new": "        elif r.get(\"ev\") in (\"take\",):\n            given = False\n    return given\n\n\ndef",
   "why": "one go serves many runs"
  },
  {
@@ -193,7 +193,7 @@
  },
  {
   "file": "src/aia/plan_handover.py",
-  "old": "    for who in sorted({s[\"who\"] for s in p[\"steps\"]} - plan.people(cfg) | ({p[\"curator\"]} if p.get(\"curator\")",
+  "old": "    for who in sorted({x for s in p[\"steps\"] for x in plan_format.performers(s[\"who\"])} - plan.people(cfg) | ({p[\"curator\"]} if p.get(\"curator\")",
   "new": "    for who in sorted(set() | ({p[\"curator\"]} if p.get(\"curator\")",
   "why": "actors do not follow the thread"
  },
@@ -247,8 +247,8 @@
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))",
-  "new": "    return plan_format.sha(\"concept\\t%s\\t%s\\nvalues\\t%s\\t%s\\n\" % (src[\"concept\"], \"-\",",
+  "old": "        else \"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))",
+  "new": "        else \"%s\\t%s\\t%s\\n\" % (k, src[k], \"-\" if k == \"concept\" else shas.get(k) or \"-\") for k in keys(src)))",
   "why": "the concept's content is not in the digest"
  },
  {
@@ -337,8 +337,8 @@
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))",
-  "new": "    return plan_format.sha(\"\".join(\"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in KEYS if src.get(k)))",
+  "old": "        else \"%s\\t%s\\t%s\\n\" % (k, src[k], shas.get(k) or \"-\") for k in keys(src)))",
+  "new": "        else \"%s\\t%s\\t%s\\n\" % (k, src[k], \"-\" if k.startswith(INCLUDE) else shas.get(k) or \"-\") for k in keys(src)))",
   "why": "an included fragment is not in the digest"
  },
  {
@@ -355,8 +355,8 @@
  },
  {
   "file": "src/aia/plan_source.py",
-  "old": "    for k in keys(src):\n        try:\n            with open(src[k], encoding=\"utf-8\", newline=\"\") as f:\n                texts[k] = f.read()",
-  "new": "    for k in tuple(k for k in KEYS if src.get(k)):\n        try:\n            with open(src[k], encoding=\"utf-8\", newline=\"\") as f:\n                texts[k] = f.read()",
+  "old": "    for k in keys(src):\n        if k.startswith(BYTE_KEYS):  # bytes, not text: `check` reads the problems from folder_problems\n            continue",
+  "new": "    for k in tuple(k for k in KEYS if src.get(k)):\n        if k.startswith(BYTE_KEYS):  # bytes, not text: `check` reads the problems from folder_problems\n            continue",
   "why": "a missing fragment is accepted"
  },
  {
