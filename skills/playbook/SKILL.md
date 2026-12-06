@@ -89,13 +89,13 @@ autorun:
   values: HOST in (host-a, host-b); SERVICE matches /[a-z-]+/; REASON any
   limit:  3 per 1d
 ```
-Every value the concept uses must be named in `values:`; a value stands only in `do`, `ensure` and `require` (never in who,
+The block is allowed only in a concept named `plan.md` in its own folder. Every value the concept uses must be named in `values:`; a value stands only in `do`, `ensure` and `require` (never in who,
 after, within, for, if, else, confirm, a table cell other than Done-when, the title), and its characters are
-`[A-Za-z0-9._:/@,=+-]` and spaces. `aia playbook concepts` lists the concepts, `aia playbook show concept <name>` prints what
+`[A-Za-z0-9._:/@,=+-]` (a space only in a value of an explicit `in (…)` list). `aia playbook concepts` lists the concepts, `aia playbook show concept <name>` prints what
 the person agrees to. The person gives the standing agreement once — `/playbook autorun <name>` (and `off` to withdraw it);
-an edit of the concept, an include or a file beside it withdraws it. You cannot give it.
+an edit of the concept, an include or a file beside it withdraws it. You cannot give it, and the person's verb is refused from a session that has a role or runs in the background.
 
-If you are a named bot session whose **role** is in `by:` and a trigger woke you: write the run folder with **only**
+If you are a named bot session whose **role** is in `by:` (any other session — or a person — uses the ordinary `new --case`) and a trigger woke you: write the run folder with **only**
 `values.env` (a `# concept: <path>` line and the values; the reason of the run is a value too — no README, no other file),
 then `aia playbook new --case <dir> [--json]`. Exit 0 — the run is agreed by the standing agreement (the person is told in one
 line) and you start its steps at once, as in "Doing a step". Exit 3 — a draft: the reason is printed (out of bounds, limit

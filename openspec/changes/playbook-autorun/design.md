@@ -103,6 +103,25 @@ anything above that says otherwise.
 12. **Several persons:** any person of `playbook.people` may give or withdraw the standing agreement; the record names who.
     A draft is not re-evaluated when the bounds are widened later.
 
+## Decisions after the Opus review (06.12, second round)
+
+These override the points above where they differ.
+
+13. **Name lookup trusts only the person's side.** `/playbook autorun <name>` searches `playbook.concept_dirs` and the standing
+    records — never the concepts of existing runs (a bot writes those, so a decoy copy with a run pointing at it could make the
+    name ambiguous and keep the permission alive). `off` by name withdraws EVERY active record of that name. The verb also takes
+    a path (`/playbook autorun <path> [off]`).
+14. **Only `<dir>/plan.md` may carry `autorun:`.** A flat concept has no files-beside-it in its digest, so a bot could edit its
+    script unseen; `check` refuses the block with that reason, and `show concept` / the verb print it.
+15. **Only a listed caller takes the autorun path.** A caller whose role is not in `by:` (a person, a session without a role)
+    gets the ordinary `new --case` (exit 0, README required, a draft as always) and never counts toward the draft limit.
+16. **The role is verified against the session id.** For the autorun door the recipe gives a role only when its `session_id` is
+    the caller's own (`caller(strict=True)`); a session titled like the bot gets none. `caller()` itself is unchanged.
+17. **The verb is refused from a session that has a role** (a recipe of that session with `agent`, or `--agent` in its command
+    line) **or runs in the background**, with the reason.
+18. **A space is allowed only in a value bounded by an explicit `in (…)` list**; for `any` and `matches` the safe alphabet
+    excludes it (`x --force -H root@evil` is argument injection).
+
 ## Resolved (the maintainer, 06.12)
 
 1. A value the concept uses but the block does not name makes the block invalid — `check` refuses.

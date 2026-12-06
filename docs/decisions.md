@@ -294,6 +294,10 @@ one read of the bytes whose hash goes into the record, and the count, the decisi
 journal are one step under a per-concept lock, so two triggers cannot both pass a limit of one and deleting a run folder
 resets nothing. Drafts made by autorun are limited by the same number and announced once per period, not one by one; the
 person is told of every started run in one line after the fact. A person's step or a Confirm go inside such a run still waits.
-Honest limit: on one machine all sessions are one OS user, so "only the bot's role" is procedural protection; the Mattermost
+The review of 06.12 added: the name is looked up only in `concept_dirs` and the person's records (never in the concepts of runs),
+`off` by name withdraws every record of that name, and the verb takes a path; only `<dir>/plan.md` may carry the block; only a
+caller whose role is in `by:` — verified against its own session id — takes the autorun path, anyone else gets the ordinary
+`new --case`; the verb is refused from a session with a role or a background one; a space is allowed only in a value of an
+explicit `in (…)` list. Honest limit: on one machine all sessions are one OS user, so "only the bot's role" is procedural protection; the Mattermost
 plugin will enforce it by account. A pair form (`--concept … --values …`) is not a door: it has no folder to hold to
 `values.env`. Change: `openspec/changes/playbook-autorun`.
