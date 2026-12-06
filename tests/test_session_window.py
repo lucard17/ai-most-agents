@@ -164,6 +164,117 @@ class AdjacentOrder(Base):
         self.assertEqual(self.sw(pid), (253952, "process"))
 
 
+def run_budget():
+    old = sys.stdin
+    sys.stdin = io.StringIO(json.dumps({"session_id": SID, "hook_event_name": "PostToolUse"}))
+    out = io.StringIO()
+    try:
+        with redirect_stdout(out):
+            hooks.main(["budget"])
+    finally:
+        sys.stdin = old
+    return out.getvalue()
+
+
+class OwnEnv(Base):
+    """The hook's own environment fills what /proc does not say, and idle and stats read it back."""
+
+    def test_no_ancestor_own_slot_beats_own_legacy(self):
+        os.environ[SLOT], os.environ[LEGACY] = "253952", "1000000"
+        self.assertEqual(self.sw(None, own_env=True), (253952, "process"))
+
+    def test_own_env_fills_a_slot_the_process_does_not_say(self):
+        pid = self.claude_proc()
+        os.environ[SLOT] = "253952"
+        self.assertEqual(self.sw(pid, own_env=True), (253952, "process"))
+
+    def test_process_says_first_own_env_fills_the_missing(self):
+        pid = self.claude_proc(env={SLOT: "172000"})
+        os.environ[SLOT] = "253952"
+        self.assertEqual(self.sw(pid, own_env=True), (172000, "process"))
+
+    def test_own_model_1m(self):
+        os.environ["ANTHROPIC_MODEL"] = "sonnet[1m]"
+        self.assertEqual(self.sw(None, own_env=True), (1_000_000, "model-1m"))
+        # a daemon's own env is not the session's: another session never saw that hook
+        self.assertEqual(self.sw(None, sid="22222222-2222-3333-4444-555555555555"), (200000, "model"))
+
+    def test_not_own_env_ignores_the_callers_environment(self):
+        os.environ[SLOT] = "253952"
+        self.assertEqual(self.sw(None), (200000, "model"))
+
+    def test_the_cache_keeps_three_values_only(self):
+        os.environ.update({SLOT: "253952", LEGACY: "400000", "ANTHROPIC_MODEL": "x[1m]", "SECRET_TOKEN": "s3cret"})
+        try:
+            self.sw(None, own_env=True)
+            raw = self.read(os.path.join(self.tmp, "state", "window", SID + ".env.json"))
+        finally:
+            os.environ.pop("SECRET_TOKEN")
+        self.assertEqual(json.loads(raw), {"slot": 253952, "model_1m": True, "legacy": 400000})
+
+    def test_idle_and_stats_read_what_the_hook_saw(self):
+        pid = self.claude_proc()  # its environ says nothing: the variable came from a settings file
+        self.proc(os.getpid(), pid, ["python3"])
+        self.transcript(SID, [{"type": "custom-title", "customTitle": "probe"}, answer(127000)])
+        self.world["agents"] = [{"kind": "interactive", "name": "probe", "status": "idle", "sessionId": SID,
+                                 "pid": pid}]
+        self.save_world()
+        os.environ["AIA_CONTEXT_TIERS"] = "20 35 50"
+        os.environ[LEGACY] = "400000"
+        self.assertEqual(idle.usage(self.cfg, SID, pid)["window_source"], "model")  # before the hook ran
+        self.assertIn("Context 31 %", run_budget())
+        os.environ.pop(LEGACY)  # the daemon's own environment has nothing
+        u = idle.usage(self.cfg, SID, pid)
+        self.assertEqual((u["window"], u["window_source"]), (400000, "legacy"))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            stats.main(["--since", "2026-11-27", "--json"])
+        row = json.loads(out.getvalue())[0]
+        self.assertEqual((row["window"], row["window_source"]), (400000, "legacy"))
+
+    def test_the_cache_is_per_session_and_below_config_and_slot(self):
+        os.environ[LEGACY] = "400000"
+        self.sw(None, own_env=True)
+        os.environ.pop(LEGACY)
+        self.assertEqual(self.sw(None, sid="22222222-2222-3333-4444-555555555555"), (200000, "model"))
+        self.table([["claude-sonnet-5*", 300000]])
+        self.assertEqual(self.sw(None), (300000, "config"))
+        pid = self.claude_proc(env={SLOT: "172000"})
+        self.assertEqual(self.sw(pid), (172000, "process"))
+
+    def test_argv_model_beats_anthropic_model(self):
+        pid = self.claude_proc(["claude", "--model", "sonnet"], {"ANTHROPIC_MODEL": "x[1m]"})
+        self.assertEqual(self.sw(pid), (200000, "model"))
+        pid = self.claude_proc(["claude", "--model", "sonnet[1m]"], {"ANTHROPIC_MODEL": "x"}, pid=701)
+        self.assertEqual(self.sw(pid), (1_000_000, "model-1m"))
+
+    def test_a_cached_1m_does_not_override_a_model_the_process_names(self):
+        os.environ["ANTHROPIC_MODEL"] = "x[1m]"
+        self.sw(None, own_env=True)
+        os.environ.pop("ANTHROPIC_MODEL")
+        pid = self.claude_proc(["claude", "--model", "sonnet"])
+        self.assertEqual(self.sw(pid), (200000, "model"))
+
+
+class Safety(Base):
+    def test_a_sid_that_escapes_the_folder_is_refused(self):
+        claude.set_session_setting("../escaped", 500000)
+        claude.set_session_setting("a/b", 500000)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "escaped")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "window", "a")))
+        os.makedirs(os.path.join(self.tmp, "state", "window"), exist_ok=True)
+        self.write(os.path.join(self.tmp, "state", "escaped"), "500000")
+        self.assertEqual(claude.session_setting("../escaped"), 0)
+        os.environ[LEGACY] = "400000"
+        self.sw(None, sid="../x", own_env=True)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "x.env.json")))
+
+    def test_a_hand_written_out_of_range_value_is_ignored(self):
+        for bad in ("5", "99999999999", "0", "-1", "abc"):
+            self.write(os.path.join(self.tmp, "state", "window", SID), bad)
+            self.assertEqual(self.sw(), (200000, "model"), bad)
+
+
 class Scenarios(Base):
     """The spec: a slot beats the machine-wide legacy variable in the hook, idle and stats alike — 50 %."""
 
@@ -254,11 +365,11 @@ class SessionConfigWindow(Base):
         return session_config.handle({"session_id": SID, "prompt": prompt, "cwd": self.project})
 
     def test_set_show_default(self):
-        self.assertIn("context window: 200000 (from model)", self.say("/session-config"))
+        self.assertIn("context window: 200000 (from model) (no answer yet)", self.say("/session-config"))
         self.assertIn("context window: 1000000 (from session)", self.say("/session-config window 1000000"))
         self.assertIn("context window: 1000000 (from session)", self.say("/session-config"))
         self.assertEqual(claude.session_setting(SID), 1000000)
-        self.assertIn("context window: 200000 (from model)", self.say("/session-config window default"))
+        self.assertIn("context window: 200000 (from model) (no answer yet)", self.say("/session-config window default"))
         self.assertEqual(claude.session_setting(SID), 0)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "window", SID)))
 
@@ -285,6 +396,15 @@ class SessionConfigWindow(Base):
     def test_setting_is_per_session(self):
         self.say("/session-config window 500000")
         self.assertEqual(claude.session_setting("other-sid"), 0)
+
+    def test_the_handler_counts_as_inside_the_session(self):
+        os.environ[SLOT] = "253952"
+        self.assertIn("context window: 253952 (from process)", self.say("/session-config"))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "state", "window", SID + ".env.json")))
+
+    def test_no_note_once_there_is_an_answer(self):
+        self.transcript(SID, [answer(1000)])
+        self.assertNotIn("no answer yet", self.say("/session-config"))
 
     def test_show_uses_the_transcript_model_and_process(self):
         pid = self.claude_proc(env={SLOT: "253952"})

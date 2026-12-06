@@ -153,7 +153,7 @@ def window(tokens: int, model: str, override: int = 0) -> int:
 # the context window of a session (context spec) -------------------------------------------------------------------------
 
 WINDOW_MIN, WINDOW_MAX = 1000, 10_000_000
-SLOT_KEY, MODEL_KEY = "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "ANTHROPIC_MODEL"
+SLOT_KEY, MODEL_KEY, LEGACY_KEY = "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "ANTHROPIC_MODEL", "AIA_CONTEXT_WINDOW"
 
 
 def _positive(value) -> int:
@@ -170,19 +170,22 @@ def _window_dir() -> str:
 
 
 def session_setting(sid: str) -> int:
-    """The window the person set for this session (`/session-config window <N>`); 0 — none."""
-    if not sid or "/" in sid:
+    """The window the person set for this session (`/session-config window <N>`); 0 — none (or out of range)."""
+    if not UUID.match(sid or ""):
         return 0
     try:
         with open(os.path.join(_window_dir(), sid), encoding="utf-8") as f:
-            return _positive(f.read())
+            n = _positive(f.read())
     except OSError:
         return 0
+    return n if WINDOW_MIN <= n <= WINDOW_MAX else 0
 
 
 def set_session_setting(sid: str, value) -> None:
     """Keep N for the session id; None removes it (the next source answers)."""
     from . import state
+    if not UUID.match(sid or ""):
+        return
     p = os.path.join(state.state_dir("window"), sid)
     if value is None:
         try:
@@ -194,22 +197,68 @@ def set_session_setting(sid: str, value) -> None:
         f.write(str(int(value)))
 
 
+def _ends_1m(model: str) -> bool:
+    return (model or "").strip().lower().endswith("[1m]")
+
+
+def _remember(sid: str, slot: int, model_1m: bool, legacy: int) -> None:
+    """An in-session hook sees what idle and stats cannot (variables from Claude Code's settings files reach a hook's
+    environment, not /proc/<pid>/environ): keep three numbers/flags — never the environment itself — by session id."""
+    from . import state
+    if not UUID.match(sid or ""):
+        return
+    data = {"slot": slot, "model_1m": model_1m, "legacy": legacy}
+    p = os.path.join(state.state_dir("window"), sid + ".env.json")
+    try:
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except OSError:
+        pass
+
+
+def _recall(sid: str) -> dict:
+    out = {"slot": 0, "model_1m": False, "legacy": 0}
+    if not UUID.match(sid or ""):
+        return out
+    try:
+        with open(os.path.join(_window_dir(), sid + ".env.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        out["slot"], out["legacy"] = _positive(d.get("slot")), _positive(d.get("legacy"))
+        out["model_1m"] = d.get("model_1m") is True
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
 def session_window(cfg: dict, sid: str, pid: Optional[int], tokens: int, model: str,
                    own_env: bool = False) -> Tuple[int, str]:
     """(window, source) — the one place that knows a session's context window. First source that answers:
     session (the person's setting) · process (its CLAUDE_CODE_MAX_CONTEXT_TOKENS) · model-1m (a `[1m]` model of its
     process) · config (`context.windows`) · legacy (AIA_CONTEXT_WINDOW, `idle.window`) · model (the model name rule).
-    `pid` — the session's claude process (None: unknown, its sources are skipped); `own_env` — the caller runs inside the
-    session, so its own AIA_CONTEXT_WINDOW is the session's."""
+    `pid` — the session's claude process (None: unknown). `own_env` — the caller is a hook inside the session: its
+    own environment fills what /proc does not say and is kept per session id; every other caller (idle, stats) fills
+    the same gaps from what a hook kept."""
     from . import procs
     n = session_setting(sid)
     if n:
         return n, "session"
     env = procs.proc_env(int(pid), (SLOT_KEY, MODEL_KEY)) if pid else {}
-    n = _positive(env.get(SLOT_KEY))
+    legacy = _positive(procs.environ(int(pid)).get(LEGACY_KEY)) if pid else 0
+    if own_env:
+        own = {k: os.environ.get(k) for k in (SLOT_KEY, MODEL_KEY, LEGACY_KEY)}
+        _remember(sid, _positive(own[SLOT_KEY]), _ends_1m(own[MODEL_KEY] or ""), _positive(own[LEGACY_KEY]))
+        for k in (SLOT_KEY, MODEL_KEY):
+            if k not in env and own[k] is not None:
+                env[k] = own[k]
+        legacy = legacy or _positive(own[LEGACY_KEY])
+        kept = {"slot": 0, "model_1m": False, "legacy": 0}
+    else:
+        kept = _recall(sid)
+    n = _positive(env.get(SLOT_KEY)) or kept["slot"]
     if n:
         return n, "process"
-    if pid and (procs.model_arg(int(pid)) or env.get(MODEL_KEY, "")).strip().lower().endswith("[1m]"):
+    chosen = (procs.model_arg(int(pid)) if pid else "") or env.get(MODEL_KEY, "")
+    if _ends_1m(chosen) or (not chosen.strip() and kept["model_1m"]):
         return 1_000_000, "model-1m"
     rows = (cfg.get("context") or {}).get("windows") or []
     if model and isinstance(rows, (list, tuple)):
@@ -219,9 +268,7 @@ def session_window(cfg: dict, sid: str, pid: Optional[int], tokens: int, model: 
                 if n:
                     return n, "config"
                 break  # the first match answers; an invalid value skips the source
-    legacy = _positive(procs.environ(int(pid)).get("AIA_CONTEXT_WINDOW")) if pid else 0
-    legacy = legacy or (_positive(os.environ.get("AIA_CONTEXT_WINDOW")) if own_env else 0)
-    legacy = legacy or _positive((cfg.get("idle") or {}).get("window"))
+    legacy = legacy or kept["legacy"] or _positive((cfg.get("idle") or {}).get("window"))
     if legacy:
         return legacy, "legacy"
     return window(tokens, model), "model"

@@ -180,7 +180,7 @@ class Isolated(unittest.TestCase):
                 "AIA_SYSTEMCTL", "AIA_HOME_PIN",
                 # the real window of the session running the tests (a 245K tesla slot, a 1M cloud session) would
                 # otherwise change every context percentage the tests compute
-                "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "TESLA_CTX", "TESLA_SLOT")
+                "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "TESLA_CTX", "TESLA_SLOT", "ANTHROPIC_MODEL")
 
     def setUp(self):
         # on macOS the temp dir sits under /var, a symlink to /private/var: code under test and os.getcwd

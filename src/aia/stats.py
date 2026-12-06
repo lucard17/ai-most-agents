@@ -143,7 +143,8 @@ def collect(cfg: dict, since: float, show_all: bool) -> list:
         warn = bool(thr and any(t >= thr for t in r["since_cb"][:-1]))
         tl = (env.get(tiers.ENV) or "").split()
         row = {"name": name, "session_id": sid, "alive": bool(pid), "autocompact_pct": ac,
-               "tiers": " ".join(tl[:2]) or None, "thresholds_from": src, "tokens": tok, "window": window, "window_source": wsrc, "pct": pct,
+               "tiers": " ".join(tl[:2]) or None, "thresholds_from": src, "tokens": tok, "window": window,
+               "window_source": wsrc, "pct": pct,
                "threshold_tokens": thr, "compacts_today": r["today"], "compacts_total": r["total"],
                "last_compact": r["last"], "warn": warn}
         if bridge:

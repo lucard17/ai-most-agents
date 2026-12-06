@@ -92,13 +92,18 @@ def _compact_show(cfg: dict, name: str, sid: str) -> str:
 
 
 def _window_of(cfg: dict, sid: str) -> tuple:
-    """(window, source) as the hook, idle and stats would say it: the last answer's model and size if there is one."""
+    """(window, source, note) as the hook, idle and stats would say it: the last answer's model and size if there is
+    one. The handler is a hook inside the session, so its own environment counts."""
     from . import procs
     path = claude.transcript(sid)
     u = claude.last_usage(path) if path else {"tokens": 0, "model": ""}
-    row = claude.by_sid(sid) or {}
-    pid = row.get("pid") or procs.claude_ancestor()
-    return claude.session_window(cfg, sid, pid, u["tokens"], u["model"], own_env=not row.get("pid"))
+    pid = (claude.by_sid(sid) or {}).get("pid") or procs.claude_ancestor()
+    w, src = claude.session_window(cfg, sid, pid, u["tokens"], u["model"], own_env=True)
+    return w, src, "" if u["model"] else " (no answer yet)"
+
+
+def _window_line(cfg: dict, sid: str) -> str:
+    return "context window: %d (from %s)%s" % _window_of(cfg, sid)
 
 
 def _show(cfg: dict, sid: str, name: str) -> str:
@@ -119,7 +124,7 @@ def _show(cfg: dict, sid: str, name: str) -> str:
     if sid:
         from . import reply_shape
         parts.append("reply shape: " + reply_shape.mode_of(cfg, sid))
-        parts.append("context window: %d (from %s)" % _window_of(cfg, sid))
+        parts.append(_window_line(cfg, sid))
     t = tiers.get(cfg, name) if name else None
     parts.append("context thresholds: %s" % ("/".join(str(x) for x in t) + " %" if t else
                                              (os.environ.get(tiers.ENV) or "Claude Code's default")))
@@ -204,8 +209,8 @@ def handle(data: dict) -> Optional[str]:
         reply_shape.set_mode(sid, rest[0])
         return say("reply shape: %s." % reply_shape.mode_of(cfg, sid))
     if what == "window":
-        if not sid:
-            return say("no session id in the hook input — nothing to set.")
+        if not claude.UUID.match(sid):
+            return say("no valid session id in the hook input — nothing to set.")
         lo, hi = claude.WINDOW_MIN, claude.WINDOW_MAX
         if rest == ["default"]:
             claude.set_session_setting(sid, None)
@@ -213,7 +218,7 @@ def handle(data: dict) -> Optional[str]:
             n = int(rest[0]) if len(rest) == 1 and re.fullmatch(r"\d+", rest[0]) else 0
             if not lo <= n <= hi:
                 return say("window is a number of tokens from %d to %d, or default: /session-config window <N>|default. "
-                           "Now: %d (from %s)." % ((lo, hi) + _window_of(cfg, sid)))
+                           "Now — %s." % (lo, hi, _window_line(cfg, sid)))
             claude.set_session_setting(sid, n)
-        return say("context window: %d (from %s)." % _window_of(cfg, sid))
+        return say(_window_line(cfg, sid) + ".")
     return say("unknown %r. There is: %s." % (what, USAGE))

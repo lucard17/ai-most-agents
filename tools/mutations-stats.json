@@ -133,8 +133,8 @@
  },
  {
   "file": "src/aia/claude.py",
-  "old": "SLOT_KEY, MODEL_KEY = \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\", \"ANTHROPIC_MODEL\"",
-  "new": "SLOT_KEY, MODEL_KEY = \"CLAUDE_CODE_MAX_TOKENS\", \"ANTHROPIC_MODEL\"",
+  "old": "SLOT_KEY, MODEL_KEY, LEGACY_KEY = \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\", \"ANTHROPIC_MODEL\"",
+  "new": "SLOT_KEY, MODEL_KEY, LEGACY_KEY = \"CLAUDE_CODE_MAX_TOKENS\", \"ANTHROPIC_MODEL\"",
   "why": "the process slot key is misspelled — stats is blind to the slot window"
  }
 ]
