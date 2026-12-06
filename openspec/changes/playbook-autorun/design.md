@@ -57,8 +57,12 @@ values …)". `show` / `ls` mark the run `autorun by <caller>`; the agreement li
 The plugin (`playbook-mattermost`) shows concepts with their standing agreement and the autorun runs; the standing agreement
 there is a person's act like any agreement (non-bot, web session). One paragraph added to that spec.
 
-## Open questions (the maintainer answers before the «да»)
+## Resolved (the maintainer, 06.12)
 
-1. **Values not named in the block:** refuse the block (as proposed) — or treat them as `any`?
-2. **Notice to the person after each autorun start:** always (proposed), only on failure/stop, or never?
-3. **A run outside the bounds:** stays a draft waiting for the person (proposed) — or is it refused outright, nothing created?
+1. A value the concept uses but the block does not name makes the block invalid — `check` refuses.
+2. The person is told of every autorun start, one line.
+3. A run outside the bounds or over the limit is created as a draft and waits for the person, with the reason.
+
+## Open Questions
+
+None.
