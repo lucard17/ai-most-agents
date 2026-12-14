@@ -1,18 +1,125 @@
 # ai-most-agents
 
-Private. Long Claude Code sessions that survive compaction, plus the Workbench web panel over tmux. See `CLAUDE.md`.
+Long-running Claude Code sessions that survive context compaction, plus the **Workbench** panel: a local web page that shows
+all your agent sessions (tmux windows) and gives you live terminals, categories and spend charts.
+
+Two parts, one repository:
+
+- **`aia`** — the engine (`src/aia`, `bin/aia`) and a Claude Code plugin (`skills/`, `hooks/`): a work home with `context.md`,
+  `/self-compact`, `/wake-up`, `/self-restart`, return recipes, idle compaction, named sessions in tmux (`aia up`, `aia close`).
+- **Workbench** (`panel/`) — the browser panel over the tmux session `agents`: sessions tree, slots with terminals, agent cards, spend.
+
+Python standard library only. Linux, tmux only (no other multiplexer).
 
 ## Requirements
 
-- python3 (3.9+), no packages: the engine (`aia`) and the panel use the standard library only
-- tmux — the only multiplexer; sessions live in the tmux session `agents`
-- the Claude Code CLI (`claude`) and, for other providers, your own wrapper programs (named in the `providers` config key)
-- ttyd — live terminals in the panel (`deploy/systemd/ttyd-agents.service`)
-- nginx — optional: the panel listens on 127.0.0.1:8767 by itself, `deploy/nginx` has the site files for `*.localhost`
-- aimost (the ai-most bridge) — optional: the panel's "compact" button and chat inbox features need it; without it they say so
+- `python3` 3.9+, `tmux`, the Claude Code CLI (`claude`)
+- `ttyd` — live terminals in the panel (`sudo apt install ttyd`, or a release from https://github.com/tsl0922/ttyd/releases)
+- `nginx` — **required for the panel's terminals and the "Расходы" (spend) section** (see "Why nginx" below); the page itself works without it
+- systemd user services (the installer uses them)
+- optional: the ai-most Mattermost bridge (`aimost`) — only for the panel's "compact" button and chat inbox; without it they say so
 
-## Commands for sessions
+## Install
 
-`aia up <name> [--provider P] [--dry]`, `aia close <name> [--yes]`, `aia restart run <name> [--provider P] [--dry]`,
-`aia provider <name>`, `aia check`. Provider aliases and the protected launcher prefixes are config keys
-(`providers`, `protected_launcher_prefixes` in `~/.config/ai-most-agents/config.json`).
+```bash
+git clone https://github.com/lucard17/ai-most-agents && cd ai-most-agents
+
+# 1. the plugin (hooks and /skills for your Claude Code sessions)
+claude plugin marketplace add lucard17/ai-most-agents
+claude plugin install ai-most-agents@ai-most-agents
+
+# 2. the engine on PATH, and the panel as systemd user services
+ln -sf "$PWD/bin/aia" ~/.local/bin/aia
+deploy/install.sh --nginx ~/.config/ai-most-agents/nginx     # any directory you like
+```
+
+`deploy/install.sh` checks `python3`, `tmux`, `ttyd`; renders the units from `deploy/systemd/*.service` (the `@REPO@` placeholder
+becomes this checkout) into `~/.config/systemd/user`; enables and starts `tmux-agents` (the tmux session `agents`),
+`ttyd-agents` (terminals, 127.0.0.1:7682), `agents-web` (the panel, 127.0.0.1:8767) and `aia-dashboard` (spend, 127.0.0.1:8765).
+It is idempotent: run it again after `git pull`. Flags: `--nginx <dir>` (write the site files there), `--no-start`.
+Remove everything with `deploy/uninstall.sh` (`--keep-tmux` keeps the tmux server, and so your running agents).
+
+### Why nginx
+
+The page asks for terminals at `/term/` and for spend at `http://usage.localhost/` on the same origin. Both are proxied by nginx
+(`deploy/nginx/agents-web.conf`, `usage.conf`; sites `agents.localhost` and `usage.localhost`, loopback clients only). Without nginx,
+http://127.0.0.1:8767 shows the tree, cards and categories, but terminal slots stay empty and the spend section is blank.
+There is no built-in proxy. After `--nginx <dir>`: add `include <dir>/*.conf;` inside `http {}`, `sudo nginx -t && sudo nginx -s reload`,
+and open http://agents.localhost (browsers resolve `*.localhost` to 127.0.0.1 by themselves).
+
+## First steps
+
+```bash
+aia up my-agent          # start a named session in tmux (window "my-agent" in tmux session "agents")
+aia check                # sessions started around their wrapper (exit 1 if any)
+```
+
+Open http://agents.localhost (or http://127.0.0.1:8767 without nginx) and use the **Сессии** (Sessions) section:
+
+- the left list is categories with agents and their status; drag an agent onto a slot to open its terminal there;
+- a slot holds several **tabs**; drag agents onto a slot or a tab, drag tabs between slots; the pin 📌 keeps a tab from being replaced;
+- categories are free labels (`+ новая категория`, drag an agent onto a category title) — they do not touch the processes;
+- ⓘ opens the agent card: context chart with compactions, spend by day, inbox; actions (start, restart, compact, close — in the card and the agent menu) show a dry run first;
+- the page address is its state (layout, slots, tabs, card) — copy it, reload it, go back.
+
+All engine commands: `aia --help`.
+
+## Configuration
+
+User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.json`); a project file
+`<project>/.claude/ai-most-agents.json` wins over it. Defaults are in `src/aia/config.py`.
+
+```json
+{
+  "providers": {"go": "claude-go", "local": "claude-local"},
+  "protected_launcher_prefixes": ["claude-bot-"],
+  "close": {"wrapper_markers": ["my-wrapper"]}
+}
+```
+
+- `providers` — aliases for `aia up <name> --provider <alias>` and `aia restart run <name> --provider <alias>` (and the provider
+  choice in the panel): alias -> launcher program. Only `claude` -> `claude` is built in; your entries are added to it.
+- `protected_launcher_prefixes` — a session whose recipe launcher starts with one of these refuses a provider change (the wrapper
+  carries an identity, e.g. a git account, that another launcher would drop). Empty by default.
+- `close.wrapper_markers` — substrings of command lines of wrapper processes that `aia close` stops together with `claude`.
+- `AIA_PANEL_USER` (environment of `agents-web`) — the sender name the panel uses for "Сжать" (default `user`).
+
+## Security notes
+
+- Everything listens on 127.0.0.1 only: panel 8767, ttyd 7682, dashboard 8765. nginx sites allow loopback clients only.
+- The panel answers only for Host `agents.localhost`, `localhost`, `127.0.0.1` and checks `Origin` on every POST (DNS rebinding, cross-site forms).
+- Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`), names must be known agents, providers must be config keys; every action is logged in the panel database; commands run without a shell.
+- **ttyd runs writable (`-W`) and without a password: anyone who can reach 127.0.0.1:7682 types into your agent sessions with your rights.** Use the panel on a machine where only you have a login; do not forward these ports.
+- Do not put secrets into `config.json`; the panel does not need any.
+
+## Direction
+
+Agents are local tmux windows today. Running agents in containers and on other servers is a planned direction; nothing in the
+panel supports it yet.
+
+## Troubleshooting
+
+- **"host not allowed" / 403** — you opened the panel by another name or an IP. Use `agents.localhost`, `localhost` or `127.0.0.1`.
+- **A terminal slot is empty or "connection closed"** — no nginx site (see "Why nginx") or `ttyd-agents` is down:
+  `systemctl --user status ttyd-agents`, `journalctl --user -u ttyd-agents -n 30`.
+- **"Расходы" is blank** — `systemctl --user status aia-dashboard` and the `usage.localhost` site (`--nginx`).
+- **`tmux-agents` fails with "duplicate session"** — a tmux session `agents` was started by hand; `install.sh` then enables the unit without starting it. Stop that tmux server or keep using it.
+- **`aia up` says the provider is unknown** — add the alias to `providers` in the config.
+- After changing the unit templates: run `deploy/install.sh` again.
+
+## Where state lives
+
+- `~/.local/state/agents-web/` — panel database `panel.db` (action log, layouts, order) and `groups.json` (categories)
+- `~/.local/state/ai-most-agents/` (or `$AIA_DATA_DIR`) — recipes of named sessions, work-home pins
+- `~/.config/ai-most-agents/config.json` — configuration
+- `~/.config/systemd/user/{tmux-agents,ttyd-agents,agents-web,aia-dashboard}.service` — rendered units
+- `~/.claude/sessions`, `~/.claude/projects` — Claude Code's own files, read only
+
+## Tests
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -t tests
+cd panel && python3 -m unittest discover tests
+```
+
+MIT, see `LICENSE`. Working notes for contributors: `CLAUDE.md`, `panel/CLAUDE.md`.
