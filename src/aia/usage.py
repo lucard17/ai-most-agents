@@ -674,6 +674,17 @@ def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, ca
                 cell["requests"] += 0 if side else n
     out["daily"] = list(daily.values())
     out["hourly"] = hourly
+    # ---- token flow of the parent's answers per hour (up to 3 days) or per 6 hours: the quarter-hour sums folded in SQL
+    step = HOUR if days <= 3 else 6 * HOUR
+    series = []
+    for t, inp, o, cw1h, cw5m, cr in con.execute(
+            "SELECT CAST(b*%d/%d AS INTEGER)*%d t,SUM(i),SUM(o),SUM(w1),SUM(w5),SUM(c) FROM "
+            "(SELECT CAST(ts/%d AS INTEGER) b,SUM(inp) i,SUM(out) o,SUM(cw1h) w1,SUM(cw5m) w5,SUM(cr) c FROM events "
+            "WHERE %s AND side=0 GROUP BY b) GROUP BY t ORDER BY t" % (BUCKET, step, step, BUCKET, where), wp):
+        prompt = inp + cw1h + cw5m + cr
+        series.append({"t": int(t), "input": inp, "output": o, "cache_write": cw1h + cw5m, "cache_read": cr,
+                       "hit": cr / prompt if prompt else None})
+    out["series"] = series
     # ---- sessions and sub-agents
     side_eq = {sid: _eq(s, w) for sid, *s in con.execute(
         "SELECT sid,%s FROM events WHERE %s AND side=1 GROUP BY sid" % (SUMS, where), wp)}

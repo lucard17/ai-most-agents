@@ -387,6 +387,27 @@ class Numbers(RoleCase):
         self.assertEqual(days, sorted(set(days)))
         self.assertEqual(len(days), 15)                       # a fortnight and today: empty days are there too
 
+    def test_the_token_flow_series_folds_into_hours_or_six_hours(self):
+        h0 = (NOW // DAY) * DAY - DAY                          # midnight UTC yesterday
+        self.put("s", [title("r"), ans(h0 + 60, "a", inp=1, out=2, cw=3, cw5m=4, cr=10),
+                       ans(h0 + 1000, "b", inp=1, out=1, cw=0, cr=30),          # same hour, another quarter
+                       ans(h0 + HOUR + 5, "c", inp=0, out=5, cw=0, cr=0),       # next hour, nothing prompted
+                       ans(h0 + 5 * HOUR, "d", inp=2, out=1, cw=2, cr=6)])
+        self.put("s", [ans(h0 + 70, "sub", inp=99, out=99, cr=99)], sub="agent-1")   # a sub-agent is not in the flow
+        self.update()
+        v = self.view(days=2)
+        self.assertEqual([x["t"] for x in v["series"]], [h0, h0 + HOUR, h0 + 5 * HOUR])
+        a, b, c = v["series"]
+        self.assertEqual((a["input"], a["output"], a["cache_write"], a["cache_read"]), (2, 3, 7, 40))
+        self.assertAlmostEqual(a["hit"], 40 / 49)
+        self.assertEqual((b["output"], b["hit"]), (5, None))
+        self.assertAlmostEqual(c["hit"], 6 / 10)
+        w = self.view(days=7)["series"]                        # six-hour buckets
+        self.assertEqual([x["t"] for x in w], [h0])
+        self.assertEqual((w[0]["input"], w[0]["output"], w[0]["cache_write"], w[0]["cache_read"]), (4, 9, 9, 46))
+        self.assertAlmostEqual(w[0]["hit"], 46 / 59)
+        self.assertEqual(self.view("nobody")["series"], [])
+
     def test_the_zone_moves_the_hours(self):
         t = (NOW // DAY) * DAY - DAY + 22 * HOUR              # 22:00 UTC yesterday
         self.put("s", [title("r"), ans(t, "a", out=1)])

@@ -1,7 +1,7 @@
 // Карточка агента — панель справа на странице «Сессии» (адрес: &a=имя): управление, контекст, расход, пробуждения, лента ящика.
 import { html, usePoll, navigate, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
 import { useState } from 'preact/hooks';
-import { Lines, fmtTok } from '/ui/chart.js';
+import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
 import { PROVIDERS } from '/ui/actions.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
@@ -43,6 +43,11 @@ export function Agent({ name, onClose }) {
   const ctx = has && (r.context || []).flatMap(c => c.points);
   const rows = has ? r.feed.rows : [];
   const daily = has ? r.daily : [];
+  const series = has && r.series || [];
+  const half = days <= 3 ? 1800 : 10800;                      // корзина 1 ч (до 3 дней) или 6 ч; столбик стоит в её середине
+  const flowBars = [{ label: 'кэш: чтение', color: '#8a909c', ys: series.map(x => x.cache_read) }, { label: 'кэш: запись', color: '#e0933a', ys: series.map(x => x.cache_write) },
+    { label: 'вход', color: '#6a8ad0', ys: series.map(x => x.input) }, { label: 'вывод', color: '#4ec07a', ys: series.map(x => x.output) }];
+  const hitLines = [{ label: 'доля кэша, %', color: '#8a909c', ys: series.map(x => x.hit == null ? null : Math.round(x.hit * 1000) / 10) }, { label: 'порог 80%', color: '#e0933a', dash: [6, 4], width: 1, ys: series.map(() => 80) }];
   return html`<div class="drawer">
     <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${it && it.mark ? it.mark + ' ' : ''}${name}
       ${it && html`<small>${statusLabel(it.status)} · ${it.group} · ${it.mux}</small>`}
@@ -57,6 +62,12 @@ export function Agent({ name, onClose }) {
     </div>
     <div class="seg">${[1, 3, 7, 14].map(d => html`<span class=${'chip' + (d === days ? ' on' : '')} onClick=${() => setDays(d)}>${d} д</span>`)}</div>
     ${has && ctx.length ? html`<h3>Контекст сессии <small class="dim">токенов в окне; провалы — сжатия; красная линия — предел окна${win ? ' ' + fmtTok(win) : ''}</small></h3><${Lines} xs=${ctx.map(p => p[0])} ymax=${win} lines=${[{ label: 'контекст', color: '#6a8ad0', ys: ctx.map(p => p[1]), fill: '#6a8ad022' }, ...(win ? [{ label: 'предел окна', color: '#f14c4c', dash: [6, 4], width: 1, ys: ctx.map(() => win) }] : [])]} />` : null}
+    ${series.length ? html`<h3>Передача токенов и кэш <small class="dim">ответы агента за корзину ${days <= 3 ? '1 ч' : '6 ч'}; доля кэша = чтение / (вход + запись + чтение)</small></h3>
+      <${Bars} xs=${series.map(x => x.t + half)} step=${half * 2} bars=${flowBars} />
+      <${Legend} items=${flowBars} />
+      <h3>Доля кэша <small class="dim">% промпта, прочитанного из кэша; штрих — 80%</small></h3>
+      <${Lines} xs=${series.map(x => x.t + half)} lines=${hitLines} ymax=${100} yfmt=${v => v + '%'} height=${110} />
+      <${Legend} items=${[{ label: 'доля кэша', color: '#8a909c' }, { label: 'порог 80%', color: '#e0933a' }]} />` : null}
     ${daily.length ? html`<h3>Расход по дням <small class="dim">взвешенные токены (как в дашборде)</small></h3><table class="tbl"><tbody>${daily.map(d => html`<tr><td>${d.day}</td><td>${fmtTok(Math.round(d.eq))}</td><td class="dim">ответов ${d.requests}</td></tr>`)}</tbody></table>` : null}
     ${rows.length ? html`<h3>Пробуждения <small class="dim">последние ${Math.min(rows.length, 25)} из ${r.feed.total}</small></h3>
       <table class="tbl"><thead><tr><th>когда</th><th>причина</th><th>простой</th><th>вывод</th><th>кэш</th><th>контекст</th></tr></thead><tbody>${rows.slice(0, 25).map(w => html`<tr><td>${w.at}</td><td style="text-align:left">${CAUSE[w.cause] || w.cause}</td><td>${idleFmt(w.idle)}</td><td>${fmtTok(w.tokens.output)}</td><td>${w.cold ? 'холодный' : '—'}</td><td>${fmtTok(w.ctx)}</td></tr>`)}</tbody></table>` : null}
