@@ -4,12 +4,16 @@
   aia compact request [--no-wake] "<focus>"   compact this session itself (fire/type — internal)
   aia tab open|bg|attach|ls …          start a named session or role in a tab or in the background
   aia idle set|unset|ls|once|check …   compact idle sessions before their prompt cache expires (check: token threshold, exit 10 when acted)
-  aia restart ls|ask|answer|run …      restart sessions one by one, idle and asked first
+  aia restart ls|ask|answer|run <name> [--provider P] [--dry] …   restart sessions one by one, idle and asked first
   aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)
   aia usage update|rebuild|report      spend and wake-ups per session from the transcripts (local database)
   aia dashboard [--port N] [--tz Z] [--allow-host NAME]   the same as a local page on 127.0.0.1
   aia tiers settings|get|ls [<name>]   context thresholds per session
   aia steps pre-compact|wake-up       the project's extra steps for a skill, if any
+  aia up <name> [--provider P] [--dry] [-- <tab args>]   start a named session in tmux (refuses a live one), check its wrapper
+  aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
+  aia provider <name>                  launcher of the session's recipe and whether a person set it
+  aia check                            live sessions started around their wrapper (exit 1 if any)
   aia recipe show|set|off [...]        the return recipe of a named session
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin)
 
@@ -25,7 +29,8 @@ import sys
 from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
-           "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe"}
+           "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe",
+           "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")
 
@@ -45,4 +50,5 @@ def main(argv=None) -> int:
     if not mod:
         print("aia: unknown command %r\n\n%s" % (argv[0], __doc__.strip()), file=sys.stderr)
         return 2
-    return importlib.import_module("aia." + mod).main(argv[1:])
+    mod, _, func = mod.partition(":")
+    return getattr(importlib.import_module("aia." + mod), func or "main")(argv[1:])

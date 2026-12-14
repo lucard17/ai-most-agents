@@ -1,0 +1,259 @@
+"""aia up | close | provider | check — bring a named session up, stop it cleanly, see its provider, find wrong wrappers.
+
+  aia up <name> [--provider P] [--dry] [-- <extra args for aia tab open>]
+        refuses a live name; records the provider in the recipe; a session without a role file is opened from its
+        recipe (cwd, conversation id, args); opens it in the tmux session `agents`; then checks the wrapper
+  aia close <name> [--yes]    only an idle session: TERM claude and its wrappers, wait, remove its tmux window (no --yes: show)
+  aia provider <name>         the launcher of the recipe and whether a person set it
+  aia check                   live sessions started around their wrapper (exit 1 if any)
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+from typing import List, Optional
+
+from . import claude, config, procs, providers, recipe, tab, terminal
+
+NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
+
+
+def _say(msg: str) -> None:
+    print("aia: " + msg)
+
+
+def _row(name: str) -> Optional[dict]:
+    rows = claude.by_name(name)
+    return rows[0] if rows else None
+
+
+def _launcher(name: str) -> Optional[str]:
+    return (recipe.read(name) or {}).get("launcher")
+
+
+def wrapper_problems(name: str, pid: int) -> List[str]:
+    """Why the process of `name` does not run the way its recipe says ([] — fine, or its environment is unknown)."""
+    env = procs.environ_known(pid)
+    if env is None:
+        return []
+    bad = []
+    if "CLAUDE_CODE_CHILD_SESSION" in env:
+        bad.append("CLAUDE_CODE_CHILD_SESSION is set (started from inside another session)")
+    launcher = _launcher(name)
+    if launcher and not env.get("AIA_LAUNCHER"):
+        bad.append("no AIA_LAUNCHER (the recipe requires %s) — started around the wrapper" % launcher)
+    return bad
+
+
+def check_wrapper(name: str, timeout: float = 20) -> int:
+    end = time.time() + timeout
+    while True:
+        row = _row(name)
+        if row and row.get("pid"):
+            break
+        if time.time() >= end:
+            _say("%s did not appear within %d s — look at the tab and `aia tab ls`" % (name, timeout))
+            return 1
+        time.sleep(min(1.0, max(timeout, 0.01)))
+    bad = wrapper_problems(name, int(row["pid"]))
+    _say("%s is up, pid %s%s" % (name, row["pid"], " — PROBLEM: " + "; ".join(bad) if bad else ", wrapper check passed"))
+    return 1 if bad else 0
+
+
+# up ------------------------------------------------------------------------------------------------------------------
+
+def _take(argv: List[str]):
+    """-> (positional, provider|None, dry, after `--`) ."""
+    pos, prov, dry, rest, i = [], None, False, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            rest = argv[i + 1:]
+            break
+        if a == "--provider":
+            prov = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 1
+        elif a == "--dry":
+            dry = True
+        else:
+            pos.append(a)
+        i += 1
+    return pos, prov, dry, rest
+
+
+def no_role_args(name: str, extra: List[str]) -> Optional[List[str]]:
+    """`aia tab open` arguments for a session without a role file: directory, conversation and claude args from its recipe."""
+    rec = recipe.read(name) or {}
+    cwd = rec.get("cwd")
+    if not cwd:
+        return None
+    flags, claude_args = extra, []
+    if "--" in extra:
+        k = extra.index("--")
+        flags, claude_args = extra[:k], extra[k + 1:]
+    out = ["--cwd", cwd]
+    if "--new" in flags:
+        flags = [f for f in flags if f != "--new"]
+    elif rec.get("session_id") and "--resume" not in flags:
+        out += ["--resume", rec["session_id"]]
+    out += flags
+    tail = list(rec.get("args") or []) + claude_args
+    return out + (["--"] + tail if tail else [])
+
+
+def up(argv: List[str]) -> int:
+    pos, prov, dry, extra = _take(argv)
+    cfg = config.load()
+    if len(pos) != 1:
+        print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
+        return 2
+    name = pos[0]
+    if prov is not None and providers.resolve(cfg, prov) is None:
+        _say(providers.unknown(cfg, prov))
+        return 2
+    row = _row(name)
+    if row:
+        _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)" % (name, row.get("pid") or "?", name))
+        return 1
+    if prov is not None:
+        rc = providers.apply(cfg, name, prov, dry, _say)
+        if rc:
+            return rc
+    args = [name] + extra
+    if not tab.role_file(cfg, name) and "--cwd" not in extra:
+        more = no_role_args(name, extra)
+        if more is None:
+            _say("%r has no role file and no recipe — nothing to start it from. A role: <agent_dirs>/%s.md; or "
+                 "aia tab open %s --cwd <dir>" % (name, name, name))
+            return 1
+        args = [name] + more
+        _say("no role %r — starting from its recipe: %s" % (name, " ".join(more)))
+    if dry:
+        _say("(dry) aia tab open %s [tmux, session agents]" % " ".join(args))
+        return 0
+    if "--session" not in args:  # one tmux session for everybody; groups are panel labels
+        args[1:1] = ["--session", "agents"]
+    try:
+        rc = tab.cmd_open(args)
+    except tab.Fail as e:
+        print("aia tab: %s" % e, file=sys.stderr)
+        return e.code
+    return rc or check_wrapper(name)
+
+
+# close ---------------------------------------------------------------------------------------------------------------
+
+def _argline(pid: int) -> str:
+    return " ".join(procs.cmdline(pid))
+
+
+def wrappers(leaf: int, name: str, markers: List[str]) -> List[int]:
+    """Shells and wrappers above the claude process that carry this session: the tab shell with its name, a configured
+    wrapper, the background pty host (nothing above it is ours). Stops at tmux."""
+    out = []
+    for p in procs.ancestors(leaf):
+        argv = procs.cmdline(p)
+        line = " ".join(argv)
+        if argv and os.path.basename(argv[0]).startswith("tmux"):
+            break
+        m = NAME_RE.search(line)
+        if "bg-pty-host" in line:
+            out.append(p)
+            break
+        if (m and m.group(1) == name) or any(k in line for k in markers):
+            out.append(p)
+    return out
+
+
+def tmux_windows(cfg: dict, name: str) -> List[str]:
+    """Window ids with this name in any tmux session except browser views (`view-*`)."""
+    ad = terminal.get("tmux", cfg)
+    out = ad.run(["list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}"]) or ""
+    ids = []
+    for ln in out.splitlines():
+        p = ln.split("\t")
+        if len(p) == 3 and not p[0].startswith("view-") and p[2] == name:
+            ids.append(p[1])
+    return ids
+
+
+def close(argv: List[str]) -> int:
+    yes = "--yes" in argv
+    pos = [a for a in argv if a != "--yes"]
+    if len(pos) != 1 or pos[0].startswith("-"):
+        print("usage: aia close <name> [--yes]", file=sys.stderr)
+        return 2
+    name = pos[0]
+    cfg = config.load()
+    row = _row(name)
+    if not row:
+        _say("%s is not live" % name)
+        return 1
+    if not claude.is_idle(row):
+        _say("%s is not idle (status %s) — closing it would lose a turn or a question; only idle ones" % (name, row.get("status")))
+        return 1
+    pid = row.get("pid")
+    if not pid or not procs.is_claude(int(pid)) or procs.is_bg_daemon(int(pid)):
+        _say("the process of %s (pid %s) is not a claude session of its own — not touching it" % (name, pid))
+        return 1
+    pid = int(pid)
+    if pid in set(procs.ancestors(os.getpid())):
+        _say("%s is the session that runs this command — not closing it" % name)
+        return 1
+    targets = [pid] + wrappers(pid, name, [str(m) for m in cfg["close"].get("wrapper_markers") or []])
+    _say("close %s (%s): stop pid %s + wrappers %s, remove the window; bring it back: aia up %s"
+         % (name, "doing it" if yes else "show only", pid, targets[1:] or "none", name))
+    if not yes:
+        return 0
+    for t in targets:
+        try:
+            os.kill(t, 15)
+        except ProcessLookupError:
+            pass
+    end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
+    while _row(name):
+        if time.time() >= end:
+            _say("%s did not finish in time — the window is left alone" % name)
+            return 1
+        time.sleep(0.2)
+    for wid in tmux_windows(cfg, name):
+        terminal.get("tmux", cfg).run(["kill-window", "-t", wid])
+        _say("tmux window %s removed" % wid)
+    _say("%s stopped" % name)
+    return 0
+
+
+# provider / check ----------------------------------------------------------------------------------------------------
+
+def provider(argv: List[str]) -> int:
+    if len(argv) != 1:
+        print("usage: aia provider <name>", file=sys.stderr)
+        return 2
+    rec = recipe.read(argv[0])
+    if not rec:
+        _say("%s has no recipe" % argv[0])
+        return 1
+    who = "set by a person" if "launcher" in (rec.get("user_set") or []) else "from the role / process"
+    print("%s: launcher=%s (%s)" % (argv[0], rec.get("launcher") or "claude", who))
+    return 0
+
+
+def check(argv: List[str]) -> int:
+    if argv:
+        print("usage: aia check", file=sys.stderr)
+        return 2
+    bad = []
+    for row in sorted(claude.live(), key=lambda r: r.get("name") or ""):
+        pid, name = row.get("pid"), row.get("name")
+        if not pid or not name or procs.is_bg_daemon(int(pid)):
+            continue
+        for why in wrapper_problems(name, int(pid)):
+            bad.append((name, why))
+    print("wrappers of live sessions: %d problem(s)" % len(bad))
+    for n, why in bad:
+        print("  %s: %s" % (n, why))
+    return 1 if bad else 0

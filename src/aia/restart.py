@@ -4,7 +4,9 @@ idle, and only after it was asked.
   aia restart ls                     live sessions: name, kind, status, last answer, watched child processes
   aia restart ask <name>             ask an idle session whether it may be restarted now (busy / waiting — code 1)
   aia restart answer yes|no "<why>"  the asked session answers (its name from CLAUDE_CODE_SESSION_ID)
-  aia restart run <name> [--force] [--wait <s>] [--then <text>]
+  aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--dry]
+                                     --provider: record the provider (config `providers`) in the recipe first, then
+                                     restart and check the wrapper; --dry: only say what would be done
                                      restart: idle checked again (--wait: up to <s> seconds for idle); a stored "no"
                                      refuses unless --force; --then: typed into the session once it is back
   aia restart self [--no-wake]       the calling session: restart me after this turn (/self-restart), then /wake-up
@@ -661,6 +663,27 @@ def _fresh_launch(cfg: dict, pid_env: dict, parent_argv: list, parent_env: dict,
     return "exec sh %s" % shlex.quote(path)
 
 
+def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool) -> int:
+    if prov is None and not dry:
+        return run(name, force, wait, then)
+    from . import providers, sessions
+    cfg = config.load()
+    if prov is not None and providers.resolve(cfg, prov) is None:
+        return _fail(providers.unknown(cfg, prov), 2)
+    row, err = _row(name)
+    if not row:
+        return _fail("%s — start it: aia up %s" % (err, name))
+    if prov is not None:
+        rc = providers.apply(cfg, name, prov, dry, lambda m: print("aia restart: " + m))
+        if rc:
+            return rc
+    if dry:
+        print("aia restart: (dry) would restart %s" % name)
+        return 0
+    rc = run(name, force, wait, then)
+    return rc or sessions.check_wrapper(name)
+
+
 def main(argv: list) -> int:
     cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "ls":
@@ -670,11 +693,16 @@ def main(argv: list) -> int:
     if cmd == "answer":
         return answer(rest)
     if cmd == "run" and rest:
-        force, wait, then, names, i = False, 0.0, "", [], 0
+        force, wait, then, names, i, prov, dry = False, 0.0, "", [], 0, None, False
         while i < len(rest):
             a = rest[i]
             if a == "--force":
                 force = True
+            elif a == "--dry":
+                dry = True
+            elif a == "--provider" and i + 1 < len(rest):
+                prov = rest[i + 1]
+                i += 1
             elif a in ("--wait", "--then") and i + 1 < len(rest):
                 if a == "--wait":
                     try:
@@ -689,7 +717,7 @@ def main(argv: list) -> int:
             i += 1
         else:
             if len(names) == 1:
-                return run(names[0], force, wait, then)
+                return _run_with_provider(names[0], force, wait, then, prov, dry)
     if cmd == "self":
         return self_request([a for a in rest])
     print(__doc__)

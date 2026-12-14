@@ -1,0 +1,260 @@
+"""aia up | close | provider | check and `aia restart run --provider` — with fakes: claude/tmux from helpers, /proc under a
+temp dir, `tab.cmd_open` replaced where a real tab would need a real multiplexer."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import signal
+import stat
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+from helpers import SID, Isolated
+
+from aia import cli, providers, recipe, restart, sessions, tab
+
+
+def out_of(fn, *a):
+    o, e = io.StringIO(), io.StringIO()
+    with redirect_stdout(o), redirect_stderr(e):
+        rc = fn(*a)
+    return rc, o.getvalue() + e.getvalue()
+
+
+class Base(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        for n in ("claude-go", "claude-l17-x"):
+            p = os.path.join(self.bin, n)
+            self.write(p, "#!/bin/sh\nexit 0\n")
+            os.chmod(p, stat.S_IRWXU)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = self.bin + os.pathsep + old
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+
+    def recipe(self, name, **kw):
+        recipe._write(dict(dict(name=name, session_id=SID, cwd=self.project, args=[]), **kw))
+
+    def live(self, name, pid=100, status="idle", env=None, argv=None):
+        self.proc(pid, 1, argv or ["/usr/bin/claude", "-n", name], env or {})
+        self.world.setdefault("agents", []).append({"id": SID[:8], "sessionId": SID, "name": name, "kind": "interactive",
+                                                     "status": status, "pid": pid, "cwd": self.project})
+        self.save_world()
+
+
+class Providers(Base):
+    def test_defaults_and_config_override(self):
+        cfg = {"providers": dict(providers.DEFAULT_PROVIDERS)}
+        self.assertEqual(providers.resolve(cfg, "go"), "claude-go")
+        self.assertIsNone(providers.resolve(cfg, "nope"))
+        self.config({"providers": {"mine": "claude-go"}}, user=True)
+        from aia import config
+        c = config.load()
+        self.assertEqual(providers.resolve(c, "mine"), "claude-go")
+        self.assertEqual(providers.resolve(c, "tesla"), "claude-tesla")  # defaults stay
+
+    def test_apply_records_launcher_as_a_persons_word(self):
+        self.recipe("probe")
+        from aia import config
+        rc, out = out_of(lambda: providers.apply(config.load(), "probe", "go", False, print))
+        self.assertEqual(rc, 0)
+        rec = recipe.read("probe")
+        self.assertEqual(rec["launcher"], "claude-go")
+        self.assertIn("launcher", rec["user_set"])
+
+    def test_protected_prefix_refuses_and_is_configurable(self):
+        from aia import config
+        self.recipe("bot", launcher="claude-l17-x")
+        rc, out = out_of(lambda: providers.apply(config.load(), "bot", "go", False, print))
+        self.assertEqual(rc, 1)
+        self.assertIn("identity wrapper", out)
+        self.assertEqual(recipe.read("bot")["launcher"], "claude-l17-x")
+        self.config({"protected_launcher_prefixes": []}, user=True)
+        self.assertEqual(out_of(lambda: providers.apply(config.load(), "bot", "go", True, print))[0], 0)
+
+    def test_dry_changes_nothing(self):
+        from aia import config
+        self.recipe("probe")
+        rc, out = out_of(lambda: providers.apply(config.load(), "probe", "go", True, print))
+        self.assertEqual(rc, 0)
+        self.assertIn("dry", out)
+        self.assertNotIn("launcher", recipe.read("probe"))
+
+
+class Up(Base):
+    def test_refuses_live(self):
+        self.live("probe")
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["probe", "--dry"])
+        self.assertEqual(rc, 1)
+        self.assertIn("already live", out)
+        m.assert_not_called()
+
+    def test_no_role_builds_args_from_recipe_and_opens_in_agents(self):
+        seen = []
+
+        def opened(argv):
+            seen.append(argv)
+            self.live("plain", pid=200, env={"AIA_LAUNCHER": "claude-go"})
+            return 0
+        self.recipe("plain", args=["--model", "sonnet"])
+        with mock.patch.object(tab, "cmd_open", side_effect=opened):
+            rc, out = out_of(sessions.up, ["plain", "--provider", "go"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(seen, [["plain", "--session", "agents", "--cwd", self.project, "--resume", SID, "--", "--model", "sonnet"]])
+        self.assertEqual(recipe.read("plain")["launcher"], "claude-go")
+        self.assertIn("wrapper check passed", out)
+
+    def test_new_flag_drops_resume(self):
+        self.recipe("plain")
+        self.assertEqual(sessions.no_role_args("plain", ["--new"]), ["--cwd", self.project])
+
+    def test_no_role_no_recipe(self):
+        rc, out = out_of(sessions.up, ["ghost"])
+        self.assertEqual(rc, 1)
+        self.assertIn("nothing to start it from", out)
+
+    def test_dry_shows_and_starts_nothing(self):
+        self.recipe("plain")
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["plain", "--provider", "go", "--dry"])
+        self.assertEqual(rc, 0)
+        m.assert_not_called()
+        self.assertIn("(dry) aia tab open plain --cwd", out)
+        self.assertNotIn("launcher", recipe.read("plain"))
+
+    def test_unknown_provider(self):
+        rc, out = out_of(sessions.up, ["plain", "--provider", "evil"])
+        self.assertEqual(rc, 2)
+        self.assertIn("unknown", out)
+
+    def test_wrapper_problem_is_reported(self):
+        self.recipe("plain", launcher="claude-go")
+        self.live("plain", env={"CLAUDE_CODE_CHILD_SESSION": "1"})
+        rc, out = out_of(sessions.check_wrapper, "plain", 1)
+        self.assertEqual(rc, 1)
+        self.assertIn("CLAUDE_CODE_CHILD_SESSION", out)
+        self.assertIn("no AIA_LAUNCHER", out)
+
+    def test_tab_open_uses_the_recipes_launcher(self):
+        self.write(os.path.join(self.project, ".claude", "agents", "probe.md"), "---\nname: probe\n---\nx\n")
+        self.recipe("probe", launcher="claude-go", user_set=["launcher"])
+        opened = []
+        with mock.patch.object(tab, "pick_adapter") as pa:
+            pa.return_value.NAME = "tmux"
+            pa.return_value.open_tab.side_effect = lambda s, n, w, command: opened.append(command)
+            out_of(tab.cmd_open, ["probe", "--new", "--no-verify"])
+        self.assertTrue(opened[0].split("&& ", 1)[1].startswith("claude-go "), opened)
+
+
+class Close(Base):
+    def test_busy_is_refused(self):
+        self.live("probe", status="busy")
+        rc, out = out_of(sessions.close, ["probe", "--yes"])
+        self.assertEqual(rc, 1)
+        self.assertIn("not idle", out)
+
+    def test_not_live(self):
+        self.assertEqual(out_of(sessions.close, ["probe"])[0], 1)
+
+    def test_without_yes_only_shows(self):
+        self.live("probe")
+        with mock.patch("os.kill") as k:
+            rc, out = out_of(sessions.close, ["probe"])
+        self.assertEqual((rc, k.called), (0, False))
+        self.assertIn("show only", out)
+
+    def test_yes_terms_claude_and_its_wrappers_not_tmux(self):
+        self.proc(50, 1, ["tmux: server"])
+        self.proc(60, 50, ["bash", "-ic", "cd /x && claude -n probe --resume %s; exec bash" % SID])
+        self.proc(70, 60, ["/usr/bin/claude", "-n", "probe"])
+        self.proc(55, 50, ["bash", "-ic", "cd /x && claude -n probe-other"])  # a neighbour with a longer name: not ours
+        self.world["agents"] = [{"id": SID[:8], "sessionId": SID, "name": "probe", "kind": "interactive", "status": "idle", "pid": 70}]
+        self.save_world()
+        killed = []
+
+        def kill(pid, sig):
+            killed.append((pid, sig))
+            self.world["agents"] = []  # the session leaves
+            self.save_world()
+        with mock.patch("os.kill", side_effect=kill):
+            rc, out = out_of(sessions.close, ["probe", "--yes"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(killed, [(70, signal.SIGTERM), (60, signal.SIGTERM)])
+
+    def test_windows_by_name_skip_views(self):
+        self.world["tmux"] = {"agents": {"windows": ["probe"]}}
+        self.save_world()
+        from aia import config
+        # the fake lists `list-windows -t =<session>` only; -a prints nothing there — the call itself is what we prove
+        sessions.tmux_windows(config.load(), "probe")
+        self.assertIn(["tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}"], self.calls("tmux"))
+
+    def test_extra_wrapper_markers_from_config(self):
+        self.proc(60, 1, ["slot-runner", "run", "--", "claude"])
+        self.proc(70, 60, ["/usr/bin/claude", "-n", "probe"])
+        self.assertEqual(sessions.wrappers(70, "probe", []), [])
+        self.assertEqual(sessions.wrappers(70, "probe", ["slot-runner run"]), [60])
+
+
+class ProviderCheck(Base):
+    def test_provider_shows_launcher_and_who(self):
+        self.recipe("a", launcher="claude-go", user_set=["launcher"])
+        self.recipe("b")
+        self.assertIn("launcher=claude-go (set by a person)", out_of(sessions.provider, ["a"])[1])
+        self.assertIn("launcher=claude (from the role / process)", out_of(sessions.provider, ["b"])[1])
+        self.assertEqual(out_of(sessions.provider, ["none"])[0], 1)
+
+    def test_check_finds_only_wrong_ones(self):
+        self.recipe("good", launcher="claude-go")
+        self.recipe("bad", launcher="claude-go")
+        self.live("good", pid=100, env={"AIA_LAUNCHER": "claude-go"})
+        self.live("bad", pid=101, env={"CLAUDE_CODE_CHILD_SESSION": "1"})
+        rc, out = out_of(sessions.check, [])
+        self.assertEqual(rc, 1)
+        self.assertIn("2 problem", out)
+        self.assertNotIn("good:", out)
+
+    def test_check_clean(self):
+        self.recipe("good", launcher="claude-go")
+        self.live("good", env={"AIA_LAUNCHER": "claude-go"})
+        self.assertEqual(out_of(sessions.check, [])[0], 0)
+
+    def test_cli_routes(self):
+        self.recipe("a")
+        self.assertEqual(out_of(cli.main, ["provider", "a"])[0], 0)
+        self.assertIn("aia up <name>", out_of(cli.main, ["help"])[1])
+
+
+class RestartProvider(Base):
+    def test_dry_with_provider_records_nothing(self):
+        self.recipe("probe")
+        self.live("probe")
+        rc, out = out_of(restart.main, ["run", "probe", "--provider", "go", "--dry"])
+        self.assertEqual(rc, 0)
+        self.assertIn("(dry)", out)
+        self.assertNotIn("launcher", recipe.read("probe"))
+
+    def test_not_live(self):
+        self.assertEqual(out_of(restart.main, ["run", "probe", "--provider", "go", "--dry"])[0], 1)
+
+    def test_provider_recorded_before_run_and_wrapper_checked(self):
+        self.recipe("probe")
+        self.live("probe", env={"AIA_LAUNCHER": "claude-go"})
+        with mock.patch.object(restart, "run", return_value=0) as r:
+            rc, out = out_of(restart.main, ["run", "probe", "--provider", "go"])
+        self.assertEqual(rc, 0, out)
+        r.assert_called_once_with("probe", False, 0.0, "")
+        self.assertEqual(recipe.read("probe")["launcher"], "claude-go")
+
+    def test_protected_launcher_blocks_restart_with_provider(self):
+        self.recipe("bot", launcher="claude-l17-x")
+        self.live("bot")
+        with mock.patch.object(restart, "run") as r:
+            rc, out = out_of(restart.main, ["run", "bot", "--provider", "go"])
+        self.assertEqual(rc, 1)
+        r.assert_not_called()

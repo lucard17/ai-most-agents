@@ -26,7 +26,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, home, state, terminal, tiers
+from . import claude, config, home, recipe, state, terminal, tiers
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 MODEL = re.compile(r"^[a-z0-9][a-z0-9.\[\]-]*$")
@@ -278,6 +278,9 @@ def cmd_open(argv: List[str]) -> int:
     if mode == "auto":
         sid = last_session(name, wd)
     args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
+    rec = recipe.read(name)
+    if rec and "launcher" in (rec.get("user_set") or []) and args:  # the person's word on the provider beats the role's
+        args[0] = rec.get("launcher") or "claude"
     args += tiers.settings_args(cfg, name) + (["--resume", sid] if sid else []) + list(extra)
     # the tab stays after the session ends: what it ended with is visible
     # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)

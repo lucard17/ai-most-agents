@@ -60,6 +60,13 @@ DEFAULTS = {
         "env_from_pane": [],
         "env_drop": [],
     },
+    "providers": {"claude": "claude", "go": "claude-go", "tesla": "claude-tesla", "flash": "claude-flash",
+                  "kodik": "claude-kodik", "local": "claude-local"},  # `--provider <alias>` -> launcher program
+    "protected_launcher_prefixes": ["claude-l17-"],  # a recipe with such a launcher refuses a provider change
+    "close": {
+        "exit_timeout": 30,
+        "wrapper_markers": [],  # substrings of command lines of wrappers that `aia close` stops together with claude
+    },
     "ask_guard": {
         "enabled": True,
     },
