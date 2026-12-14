@@ -1,0 +1,11 @@
+[Unit]
+Description=aia dashboard: расход и пробуждения агентов на 127.0.0.1:8765 (раздел «Расходы» панели)
+
+[Service]
+ExecStart=@REPO@/bin/aia dashboard --port 8765 --allow-host usage.localhost
+Restart=on-failure
+RestartSec=5
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

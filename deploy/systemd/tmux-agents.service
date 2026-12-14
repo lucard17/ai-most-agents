@@ -3,12 +3,12 @@ Description=tmux-agents: сервер tmux с сессией agents (окна = 
 
 [Service]
 Type=forking
-ExecStart=/usr/bin/tmux new-session -d -s agents -n shell
-ExecStartPost=/usr/bin/tmux set-option -g window-size latest
-ExecStartPost=/usr/bin/tmux set-window-option -g aggressive-resize on
-ExecStartPost=/usr/bin/tmux set-option -s extended-keys on
-ExecStartPost=/usr/bin/tmux set-option -g default-size 200x50
-ExecStop=/usr/bin/tmux kill-server
+ExecStart=@TMUX@ new-session -d -s agents -n shell
+ExecStartPost=@TMUX@ set-option -g window-size latest
+ExecStartPost=@TMUX@ set-window-option -g aggressive-resize on
+ExecStartPost=@TMUX@ set-option -s extended-keys on
+ExecStartPost=@TMUX@ set-option -g default-size 200x50
+ExecStop=@TMUX@ kill-server
 RemainAfterExit=no
 
 [Install]

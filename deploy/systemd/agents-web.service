@@ -1,8 +1,8 @@
 [Unit]
-Description=agents-web: боты и сессии l17 в браузере на 127.0.0.1:8767 (за l17-nginx — agents.localhost), только чтение сессий
+Description=agents-web: панель агентов (сессии tmux, терминалы, расходы) на 127.0.0.1:8767, за nginx — agents.localhost
 
 [Service]
-ExecStart=/usr/bin/python3 %h/p/l17/ai-most-agents/panel/server.py 8767
+ExecStart=@PYTHON@ @REPO@/panel/server.py 8767
 Restart=on-failure
 RestartSec=5
 MemoryMax=200M
