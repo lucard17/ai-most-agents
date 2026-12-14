@@ -272,6 +272,7 @@ export function Sessions({ route, onTitle }) {
   const span = (arr, a, b) => `(${sum(arr.slice(a, b))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${(b - a - 1) * GAP}px`;
   const off = (arr, a) => `(${sum(arr.slice(0, a))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + a * GAP}px`;
   return html`<div id="side" style=${'width:' + sideW + 'px'}>
+      <div id="sidetop">
       <div id="schemes">${Object.keys(SCHEMES).map(k => html`<span class=${'sc' + (k === scheme ? ' on' : '')} title=${'схема ' + k} onClick=${() => setScheme(k)}>${SCHEMES[k].l}</span>`)}</div>
       <div id="lay">
         <div class="lay-h" onClick=${() => setLayOpen(!layOpen)} title="сохранённые раскладки слотов">${layOpen ? '▾' : '▸'} Раскладки <small class="dim">${Object.keys(layouts).length}${Object.keys(layouts).find(same) ? ' · ' + Object.keys(layouts).find(same) : ''}</small></div>
@@ -285,6 +286,7 @@ export function Sessions({ route, onTitle }) {
       ${(() => { const missing = all.filter(i => i.live === false); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}
       <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
+      </div>
       <div id="tree">${tree.groups.map(g => {
         const real = g.name !== UNGROUPED;
         const its = g.items.filter(i => i.name.toLowerCase().includes(ql)); if (!its.length && (ql || !real)) return null;
