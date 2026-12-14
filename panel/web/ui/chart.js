@@ -19,7 +19,7 @@ export function Lines({ xs, lines, height = 160, yfmt = fmtTok, ymax = null }) {
     }, [xs, ...lines.map(l => l.ys)], box.current);
     const ro = new ResizeObserver(() => u.setSize({ width: box.current.clientWidth, height })); ro.observe(box.current);
     return () => { ro.disconnect(); u.destroy(); };
-  }, [xs, lines, height, ymax]);
+  }, [JSON.stringify([xs, lines, height, ymax])]);   // по содержимому: новые массивы на каждый опрос не пересоздают график
   return html`<div ref=${box} class="chart">${!xs || !xs.length ? html`<div class="dim">данных за период нет</div>` : null}</div>`;
 }
 
@@ -41,7 +41,7 @@ export function Bars({ xs, bars, step = 3600, height = 160, yfmt = fmtTok }) {
     }, [xs, ...order.map(i => acc[i])], box.current);
     const ro = new ResizeObserver(() => u.setSize({ width: box.current.clientWidth, height })); ro.observe(box.current);
     return () => { ro.disconnect(); u.destroy(); };
-  }, [xs, bars, step, height]);
+  }, [JSON.stringify([xs, bars, step, height])]);
   return html`<div ref=${box} class="chart">${!xs || !xs.length ? html`<div class="dim">данных за период нет</div>` : null}</div>`;
 }
 
