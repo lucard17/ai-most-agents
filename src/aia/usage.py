@@ -1,0 +1,804 @@
+"""aia usage update|rebuild|report — how much the sessions spend and how often they wake up (usage spec).
+
+Reads Claude Code transcripts (`<projects>/*/*.jsonl`, sub-agents in `<projects>/*/<session>/subagents/*.jsonl`) into a
+SQLite file in the plugin's data dir, incrementally: every file keeps a byte offset and a hash of its head, so the next
+`update` reads only appended bytes. Only metadata is kept — ids, timestamps, token counts, the session's name and what
+woke it; never message text, never a transcript path in any output.
+
+  aia usage update                 read what is new
+  aia usage rebuild                drop the database and read everything again
+  aia usage report [--days N] [--tz ZONE] [--top N] [--json]
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import fcntl
+import glob
+import hashlib
+import json
+import os
+import sqlite3
+import statistics
+import sys
+from collections import Counter, defaultdict
+
+from . import claude, config, state
+
+SCHEMA_VERSION = 2   # 2: model per answer, tool calls and compactions (the agent page)
+PREV_VERSION = 1     # migrated in place: history outlives the transcripts it was read from; any other version is rebuilt
+# what a token costs against the limit, relative to a plain input token
+# ESTIMATES, not a bill: public ratios, with the cache-read weight the owner measured for the current model. Every one
+# can be set in the config as usage.weights (keys below).
+WEIGHTS = {"inp": 1.0, "out": 5.0, "cw1h": 2.0, "cw5m": 1.25, "cr": 0.05}
+WEIGHT_KEYS = {"input": "inp", "output": "out", "cache_write_1h": "cw1h", "cache_write_5m": "cw5m", "cache_read": "cr"}
+COMMIT_EVERY = 200  # files read between commits of one update
+BUSY_TIMEOUT = 30  # seconds a connection waits for another one before "database is locked"
+WAKE = 300        # an idle gap this long (seconds) before an answer is a wake-up
+HOUR = 3600       # past this the prompt cache is cold and gets written again
+SIX_HOURS = 21600
+DAY = 86400
+UNNAMED = "(unnamed)"
+PERIODS = (7, 14, 30)
+COLD_KINDS = ("1-6h", "6-24h", ">=24h", "new-session")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, sid TEXT, side INTEGER, size INTEGER, mtime REAL,
+  offset INTEGER, head_len INTEGER, head_hash TEXT, prev_ts REAL, pending TEXT, title TEXT, atitle TEXT);
+CREATE TABLE IF NOT EXISTS events(mid TEXT PRIMARY KEY, file TEXT, sid TEXT, side INTEGER, ts REAL, gap REAL,
+  waker TEXT, inp INTEGER, out INTEGER, cw1h INTEGER, cw5m INTEGER, cr INTEGER, model TEXT);
+CREATE INDEX IF NOT EXISTS ev_file ON events(file);
+CREATE INDEX IF NOT EXISTS ev_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS ev_sid ON events(sid, ts);
+CREATE TABLE IF NOT EXISTS toolcalls(tid TEXT PRIMARY KEY, file TEXT, sid TEXT, side INTEGER, ts REAL, name TEXT);
+CREATE INDEX IF NOT EXISTS tc_file ON toolcalls(file);
+CREATE INDEX IF NOT EXISTS tc_sid ON toolcalls(sid, ts);
+CREATE TABLE IF NOT EXISTS compacts(cid TEXT PRIMARY KEY, file TEXT, sid TEXT, ts REAL, how TEXT, pre INTEGER, post INTEGER);
+CREATE INDEX IF NOT EXISTS cp_file ON compacts(file);
+CREATE INDEX IF NOT EXISTS cp_sid ON compacts(sid, ts);
+"""
+
+
+def db_path() -> str:
+    return os.path.join(state.data_dir(), "usage.db")
+
+
+def window_days(cfg: dict | None = None) -> int:
+    cfg = cfg if cfg is not None else config.load()
+    try:
+        return max(1, int(cfg.get("usage", {}).get("days") or 30))
+    except (TypeError, ValueError):
+        return 30
+
+
+def weights(cfg: dict | None = None) -> dict:
+    """The weights of the share: the defaults, with `usage.weights` of the config on top (a bad value is ignored)."""
+    cfg = cfg if cfg is not None else config.load()
+    given = cfg.get("usage", {}).get("weights")
+    out = dict(WEIGHTS)
+    for name, key in WEIGHT_KEYS.items():
+        v = given.get(name) if isinstance(given, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 and v == v and v != float("inf"):
+            out[key] = float(v)
+    return out
+
+
+class Busy(Exception):
+    """Another process is updating the database right now."""
+
+
+def lock_path() -> str:
+    return db_path() + ".lock"
+
+
+@contextlib.contextmanager
+def locked(wait: bool = True):
+    """The one lock of the database: dropping, recreating and filling it all happen under it, one process at a time."""
+    os.makedirs(os.path.dirname(lock_path()), exist_ok=True)
+    fd = os.open(lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            raise Busy("another update is running") from None
+        yield
+    finally:
+        os.close(fd)      # closing releases the lock
+
+
+def safe_error(e: BaseException) -> str:
+    """What may be shown of an error: never a file name (it could be a transcript path)."""
+    if isinstance(e, OSError):
+        return e.strerror or type(e).__name__
+    return str(e) if isinstance(e, sqlite3.Error) else type(e).__name__
+
+
+def connect(fresh: bool = False) -> sqlite3.Connection:
+    """Open the database (the caller holds `locked()`): a database of another schema, or a broken one, is dropped; one that
+    is merely busy is not — that raises."""
+    path = db_path()
+    if fresh or _stale_schema(path):
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            try:
+                os.remove(path + suffix)
+            except OSError:
+                pass
+    con = sqlite3.connect(path, timeout=BUSY_TIMEOUT)
+    # write-ahead log: a reader (the dashboard page) never waits for a long update, nor the update for a reader
+    con.execute("PRAGMA journal_mode=WAL")
+    if con.execute("PRAGMA user_version").fetchone()[0] == PREV_VERSION:
+        _migrate(con)
+    con.executescript(SCHEMA)
+    con.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
+    return con
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    """Version 1 -> 2 on the spot: the old events stay (their new fields unknown, NULL); the new tables are created by SCHEMA
+    and filled from what is read from now on. Safe to run again after a crash half way."""
+    if "model" not in {r[1] for r in con.execute("PRAGMA table_info(events)")}:
+        con.execute("ALTER TABLE events ADD COLUMN model TEXT")
+        con.commit()
+
+
+def _stale_schema(path: str) -> bool:
+    if not os.path.exists(path):
+        return False
+    try:
+        con = sqlite3.connect(path, timeout=BUSY_TIMEOUT)
+        try:
+            return con.execute("PRAGMA user_version").fetchone()[0] not in (SCHEMA_VERSION, PREV_VERSION)
+        finally:
+            con.close()
+    except sqlite3.OperationalError as e:
+        if "locked" in str(e) or "busy" in str(e):
+            raise          # somebody is using it: that says nothing about its schema
+        return True
+    except sqlite3.Error:
+        return True
+
+
+# ---- reading transcripts ------------------------------------------------------------------------------------------
+
+def _ts(s: str) -> float:
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def _msg(d: dict) -> dict:
+    m = d.get("message")
+    return m if isinstance(m, dict) else {}
+
+
+def _num(v) -> int:
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 0 <= v < 1e15 else 0
+
+
+def classify(d: dict) -> str:
+    """What started the turn this user record belongs to."""
+    o = d.get("origin")
+    kind = o.get("kind") if isinstance(o, dict) else None
+    c = _msg(d).get("content")
+    if isinstance(c, list) and c and all(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
+        return "tool"
+    if kind == "human":
+        return "user"
+    if kind == "peer":
+        return "mailbox"
+    if kind == "task-notification" or d.get("turnOrigin") == "task_notification":
+        return "background"
+    if d.get("turnOrigin") == "scheduled" or d.get("wakeupSource"):
+        return "timer"
+    if d.get("promptSource") == "sdk" or d.get("turnOrigin") == "sdk":
+        return "sdk"
+    if d.get("turnOrigin") == "human" or d.get("promptSource") in ("typed", "queued"):
+        return "user"
+    if d.get("isMeta") and isinstance(c, str) and "hook" in c[:200].lower():
+        return "hook"
+    if d.get("isMeta"):
+        return "meta-unknown"
+    return "unknown"
+
+
+def usage_of(d: dict):
+    u = _msg(d).get("usage")
+    if not isinstance(u, dict):
+        return None
+    cc = u.get("cache_creation")
+    cc = cc if isinstance(cc, dict) else {}
+    h1 = _num(cc.get("ephemeral_1h_input_tokens"))
+    m5 = _num(cc.get("ephemeral_5m_input_tokens"))
+    total = _num(u.get("cache_creation_input_tokens"))
+    if total > h1 + m5:       # a total without a split is priced as the long (1h) write
+        h1 = total - m5
+    return (_num(u.get("input_tokens")), _num(u.get("output_tokens")), h1, m5, _num(u.get("cache_read_input_tokens")))
+
+
+def _head_hash(path: str, n: int):
+    """The hash of the first n bytes, or None when the file is gone or unreadable (it may vanish while we work)."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha1(f.read(n)).hexdigest()
+    except OSError:
+        return None
+
+
+def _complete_lines(path: str, off: int, consumed: list):
+    """The complete lines after `off`, one by one; consumed[0] counts their bytes. A last line without its newline is
+    left for the next run: the writer may be mid-line."""
+    with open(path, "rb") as f:
+        f.seek(off)
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                return
+            consumed[0] += len(raw)
+            yield raw
+
+
+def _tools(con: sqlite3.Connection, d: dict, path: str, sid: str, side: int, tt: float) -> None:
+    """The tool calls of an answer: the tool's name only (never the input), once per call id."""
+    c = _msg(d).get("content")
+    if not isinstance(c, list):
+        return
+    for b in c:
+        if isinstance(b, dict) and b.get("type") == "tool_use":
+            tid, name = b.get("id"), b.get("name")
+            if isinstance(tid, str) and tid and isinstance(name, str) and name:
+                con.execute("INSERT OR IGNORE INTO toolcalls VALUES(?,?,?,?,?,?)", (tid, path, sid, side, tt, name[:64]))
+
+
+def _compact(con: sqlite3.Connection, d: dict, path: str, sid: str) -> None:
+    """A /compact: when, who started it (manual/auto) and the context size before and after; nothing else of it."""
+    ts = d.get("timestamp")
+    if not isinstance(ts, str):
+        return
+    try:
+        tt = _ts(ts)
+    except (ValueError, TypeError):
+        return
+    meta = d.get("compactMetadata")
+    meta = meta if isinstance(meta, dict) else {}
+    trig = meta.get("trigger")
+    uid = d.get("uuid")
+    cid = uid if isinstance(uid, str) and uid else "%s@%r" % (path, tt)
+    con.execute("INSERT OR IGNORE INTO compacts VALUES(?,?,?,?,?,?,?)",
+                (cid, path, sid, tt, trig[:20] if isinstance(trig, str) else None,
+                 _num(meta.get("preTokens")), _num(meta.get("postTokens"))))
+
+
+def scan(con: sqlite3.Connection, path: str, side: int, stats: Counter) -> None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return
+    row = con.execute("SELECT size,mtime,offset,head_len,head_hash,prev_ts,pending,title,atitle FROM files WHERE path=?",
+                      (path,)).fetchone()
+    sid = path.split(os.sep)[-3] if side else os.path.basename(path)[:-6]
+    if row:
+        size, mtime, off, hl, hh, prev, pending, title, atitle = row
+        if st.st_size == size and st.st_mtime == mtime:
+            stats["unchanged"] += 1
+            return
+        now_hash = _head_hash(path, hl) if hl and st.st_size >= off else None
+        if hl and st.st_size >= off and now_hash is None:
+            stats["skipped"] += 1
+            return
+        rewritten = st.st_size < off or bool(hl and now_hash != hh)
+        if rewritten:   # not an append: what we read from it is no longer true
+            for table in ("events", "toolcalls", "compacts"):
+                con.execute("DELETE FROM %s WHERE file=?" % table, (path,))
+            con.execute("DELETE FROM files WHERE path=?", (path,))
+            stats["rewritten"] += 1
+            row = None
+    if not row:
+        off, prev, pending, title, atitle = 0, None, None, None, None
+    consumed = [0]
+    lines = _complete_lines(path, off, consumed)
+    try:
+        for raw in lines:
+            raw = raw.rstrip(b"\n")
+            if not raw or raw.startswith(b'{"type":"api-request'):
+                continue
+            if not side and (b'"custom-title"' in raw[:60] or b'"agent-name"' in raw[:60]):
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                ct, an = d.get("customTitle"), d.get("agentName")
+                title = ct if isinstance(ct, str) and ct else title
+                atitle = an if isinstance(an, str) and an else atitle
+                continue
+            is_assistant = b'"assistant"' in raw     # a cheap pre-filter; the real type is read from the parsed record
+            if not (is_assistant or (not side and (b'"user"' in raw or b"scheduled_task_fire" in raw
+                                                    or b"compact_boundary" in raw))):
+                continue
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            t = d.get("type")
+            if t == "system":
+                if d.get("subtype") == "scheduled_task_fire" and pending in (None, "tool"):
+                    pending = "timer"
+                elif d.get("subtype") == "compact_boundary":
+                    _compact(con, d, path, sid)
+                continue
+            if t == "user":
+                c = classify(d)
+                if pending in (None, "tool"):
+                    pending = c
+                continue
+            if t != "assistant":
+                continue
+            mid = _msg(d).get("id")
+            u = usage_of(d)
+            ts = d.get("timestamp")
+            if not isinstance(ts, str):
+                continue
+            try:
+                tt = _ts(ts)
+            except (ValueError, TypeError):
+                continue
+            _tools(con, d, path, sid, side, tt)    # before the dedupe: one answer can span several records
+            if not u or not isinstance(mid, str) or not mid:
+                continue
+            gap = None if side or prev is None else tt - prev
+            model = _msg(d).get("model")
+            model = model[:80] if isinstance(model, str) and model else None
+            cur = con.execute("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                              (mid, path, sid, side, tt, gap, pending or "unknown", *u, model))
+            stats["events"] += cur.rowcount
+            if not side:
+                prev = tt
+                pending = None
+    except OSError:
+        return
+    end = consumed[0]
+    stats["bytes"] += end
+    newoff = off + end
+    hl = min(4096, newoff)
+    hh = _head_hash(path, hl) if hl else ""
+    if hh is None:
+        stats["skipped"] += 1
+        return
+    con.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (path, sid, side, st.st_size, st.st_mtime, newoff, hl, hh, prev, pending, title, atitle))
+    stats["read"] += 1
+
+
+def update(rebuild: bool = False, days: int | None = None, wait: bool = True, only_if_stale: bool = False,
+           progress=None) -> Counter:
+    """Read what is new, the whole run under the database lock. Another update running: wait for it, or with
+    `wait=False` raise Busy. `only_if_stale`: after the lock is taken, do nothing unless the database is still of an
+    unknown version (another process may have rebuilt it while this one waited). `progress(done, total)`, when given, is
+    called before the first file and after each one (files, not bytes)."""
+    with locked(wait):
+        if only_if_stale and db_state() != "stale":
+            return Counter()
+        return _update(rebuild, days, progress)
+
+
+def _update(rebuild: bool, days: int | None, progress=None) -> Counter:
+    days = days or window_days()
+    con = connect(fresh=rebuild)
+    stats: Counter = Counter()
+    since = state.now() - days * DAY
+    known = {r[0] for r in con.execute("SELECT path FROM files")}
+    cand = set(known)
+    root = claude.projects_dir()
+    for pat in (os.path.join(root, "*", "*.jsonl"), os.path.join(root, "*", "*", "subagents", "*.jsonl")):
+        for f in glob.glob(pat):
+            if f in known:
+                continue
+            try:
+                if os.path.getmtime(f) >= since:
+                    cand.add(f)
+            except OSError:
+                pass
+    try:
+        if progress:
+            progress(0, len(cand))
+        for n, f in enumerate(sorted(cand), 1):
+            try:
+                scan(con, f, 1 if (os.sep + "subagents" + os.sep) in f else 0, stats)
+            except sqlite3.Error:
+                raise                    # the database itself: that is not one bad file
+            except Exception:            # one transcript the reader cannot take must not stop the rest
+                stats["skipped"] += 1
+            if n % COMMIT_EVERY == 0:
+                con.commit()             # readers see the numbers grow during a long first build
+            if progress:
+                progress(n, len(cand))
+        con.commit()
+    finally:
+        con.close()
+    stats["checked"] = len(cand)
+    return stats
+
+
+# ---- the numbers --------------------------------------------------------------------------------------------------
+
+def parse_tz(spec: str | None):
+    """'' or 'local' — the machine's zone; 'UTC'; '+03:00' / '-0530'; else an IANA name (needs zoneinfo)."""
+    s = (spec or "").strip()
+    if s.lower() in ("", "local"):
+        return None
+    if s.upper() in ("UTC", "Z"):
+        return dt.timezone.utc
+    if s[0] in "+-" and s[1:].replace(":", "").isdigit():
+        digits = s[1:].replace(":", "")
+        h, m = int(digits[:2]), int(digits[2:4] or 0)
+        off = dt.timedelta(hours=h, minutes=m)
+        return dt.timezone(-off if s[0] == "-" else off)
+    try:
+        from zoneinfo import ZoneInfo
+    except ImportError:
+        raise ValueError("IANA zone names need Python 3.9+; available here: local, UTC, +HH:MM (got %r)" % s) from None
+    try:
+        return ZoneInfo(s)
+    except Exception:
+        raise ValueError("unknown time zone %r (use local, UTC, +HH:MM or an IANA name)" % s)
+
+
+def tz_label(spec: str | None, tz) -> str:
+    if tz is None:
+        return "local"
+    return (spec or "").strip() or str(tz)
+
+
+def weighted(inp=0, out=0, cw1h=0, cw5m=0, cr=0, w: dict | None = None) -> float:
+    w = w or WEIGHTS
+    return inp * w["inp"] + out * w["out"] + cw1h * w["cw1h"] + cw5m * w["cw5m"] + cr * w["cr"]
+
+
+def cold_kind(gap):
+    """None when the cache was not cold: no idle gap of an hour, and not the first answer of a session."""
+    if gap is None:
+        return "new-session"
+    if gap >= DAY:
+        return ">=24h"
+    if gap >= SIX_HOURS:
+        return "6-24h"
+    if gap >= HOUR:
+        return "1-6h"
+    return None
+
+
+def _new_role() -> dict:
+    return {"sessions": set(), "requests": 0, "tok": Counter(), "eq": 0.0, "side_eq": 0.0, "wakes": 0, "wakes_1h": 0,
+            "wakes_6h": 0, "gaps": [], "causes": Counter(), "cold": {k: [0, 0, 0.0] for k in COLD_KINDS},
+            "heat": [0] * 168}
+
+
+def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = None, now: float | None = None,
+            w: dict | None = None) -> dict:
+    now = state.now() if now is None else now
+    w = w or weights()
+    since = now - days * DAY
+    role_of = {}
+    for sid, title, atitle in con.execute("SELECT sid,title,atitle FROM files WHERE side=0"):
+        role_of[sid] = atitle or title or UNNAMED
+    roles = defaultdict(_new_role)
+    for sid, side, t, gap, waker, inp, out, cw1h, cw5m, cr in con.execute(
+            "SELECT sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr FROM events WHERE ts>=? ORDER BY ts", (since,)):
+        a = roles[role_of.get(sid) or UNNAMED]
+        eq = weighted(inp, out, cw1h, cw5m, cr, w)
+        if side:                      # a sub-agent's spend belongs to its parent's role; it never wakes anything
+            a["side_eq"] += eq
+            continue
+        a["sessions"].add(sid)
+        a["requests"] += 1
+        a["eq"] += eq
+        a["tok"].update(input=inp, output=out, cache_write=cw1h + cw5m, cache_read=cr)
+        kind = cold_kind(gap)
+        if kind:
+            a["cold"][kind][0] += 1
+            a["cold"][kind][1] += cw1h + cw5m
+            a["cold"][kind][2] += cw1h * w["cw1h"] + cw5m * w["cw5m"]
+        if gap is None:
+            a["causes"]["new-session"] += 1
+        elif gap >= WAKE:
+            lt = dt.datetime.fromtimestamp(t, tz)
+            a["wakes"] += 1
+            a["wakes_1h"] += gap >= HOUR
+            a["wakes_6h"] += gap >= SIX_HOURS
+            a["gaps"].append(gap)
+            a["causes"]["tool-wait" if waker == "tool" else waker] += 1
+            a["heat"][lt.weekday() * 24 + lt.hour] += 1
+    grand = sum(a["eq"] + a["side_eq"] for a in roles.values()) or 1.0
+    rows = []
+    total = {"causes": Counter(), "cold": {k: [0, 0, 0.0] for k in COLD_KINDS}, "heat": [0] * 168, "wakes": 0, "requests": 0}
+    for name, a in roles.items():
+        cold_n = sum(v[0] for v in a["cold"].values())
+        cold_cw = sum(v[1] for v in a["cold"].values())
+        cold_eq = sum(v[2] for v in a["cold"].values())
+        rows.append({
+            "role": name, "sessions": len(a["sessions"]), "requests": a["requests"],
+            "share_pct": 100 * (a["eq"] + a["side_eq"]) / grand,
+            "wakes": a["wakes"], "wakes_1h": a["wakes_1h"], "wakes_6h": a["wakes_6h"],
+            "median_idle": statistics.median(a["gaps"]) if a["gaps"] else None,
+            "cold_n": cold_n, "cold_cache_write": cold_cw,
+            "cold_share_pct": 100 * cold_eq / grand,
+            "tokens": dict(a["tok"]), "causes": dict(a["causes"]),
+            "cold": {k: {"n": v[0], "cache_write": v[1]} for k, v in a["cold"].items()}, "heat": a["heat"]})
+        total["causes"].update(a["causes"])
+        total["wakes"] += a["wakes"]
+        total["requests"] += a["requests"]
+        for k, v in a["cold"].items():
+            total["cold"][k][0] += v[0]
+            total["cold"][k][1] += v[1]
+            total["cold"][k][2] += v[2]
+        total["heat"] = [x + y for x, y in zip(total["heat"], a["heat"])]
+    rows.sort(key=lambda r: (-r["share_pct"], r["role"]))
+    total["causes"] = dict(total["causes"])
+    total["cold"] = {k: {"n": v[0], "cache_write": v[1],
+                         "share_pct": 100 * v[2] / grand} for k, v in total["cold"].items()}
+    return {"days": days, "tz": tz_label(tz_spec, tz), "generated": int(now), "weights": dict(w),
+            "total": total, "roles": rows}
+
+
+# ---- the page of one role -----------------------------------------------------------------------------------------
+
+PAGE_SIZE = 100
+BUCKET = 900          # seconds: the spend is summed per quarter of an hour in SQL, then folded into days and hours of the zone
+CTX_SESSIONS = 6      # sessions drawn in the context-growth chart
+CTX_POINTS = 120      # points per session in it
+TOP = 50              # rows of the session and sub-agent tables
+CTX = "(inp+cw1h+cw5m+cr)"
+SUMS = "SUM(inp),SUM(out),SUM(cw1h),SUM(cw5m),SUM(cr)"
+
+
+def db_state(path: str | None = None) -> str:
+    """'missing', 'ok', 'old' (the previous version: the next update migrates it in place), 'stale' (an unknown version: it
+    is to be rebuilt). Read-only: asking never creates the file; a database that is merely busy is 'ok'."""
+    path = path or db_path()
+    if not os.path.exists(path):
+        return "missing"
+    try:
+        uri = "file:%s?mode=ro" % path.replace("%", "%25").replace("?", "%3f").replace("#", "%23")
+        con = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT)
+        try:
+            v = con.execute("PRAGMA user_version").fetchone()[0]
+            return "ok" if v == SCHEMA_VERSION else "old" if v == PREV_VERSION else "stale"
+        finally:
+            con.close()
+    except sqlite3.OperationalError as e:
+        return "ok" if ("locked" in str(e) or "busy" in str(e)) else "stale"
+    except sqlite3.Error:
+        return "stale"
+
+
+def _of_role(name: str):
+    """SQL and parameters: the rows of the sessions that carry this role name (the name is only ever a parameter)."""
+    sql = "sid IN (SELECT sid FROM files WHERE side=0 AND COALESCE(NULLIF(atitle,''),NULLIF(title,''),?)=?)"
+    if name == UNNAMED:     # as on the home page: a sub-agent whose parent transcript is not read belongs to no role
+        sql = "(%s OR sid NOT IN (SELECT sid FROM files WHERE side=0))" % sql
+    return (sql, [UNNAMED, name])
+
+
+def _at(t, tz) -> str:
+    """A time as text in the one zone of the page (the configured one), the same zone as the day and hour charts."""
+    return dt.datetime.fromtimestamp(t, tz).strftime("%m-%d %H:%M:%S")
+
+
+def _cause_label(gap, waker) -> str:
+    if gap is None:
+        return "new-session"
+    return "tool-wait" if waker == "tool" else waker
+
+
+def _toks(inp=0, out=0, cw1h=0, cw5m=0, cr=0) -> dict:
+    return {"input": inp or 0, "output": out or 0, "cache_write_1h": cw1h or 0, "cache_write_5m": cw5m or 0,
+            "cache_read": cr or 0}
+
+
+def _eq(sums, w) -> float:
+    return weighted(*[v or 0 for v in sums], w=w)
+
+
+def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, cause: str | None = None,
+              cold: bool = False, wake: bool = False, part: str = "all", tz=None, tz_spec: str | None = None,
+              now: float | None = None, w: dict | None = None) -> dict:
+    """Everything the page of one role shows. Every figure is an SQL aggregate or one page of rows: a role with
+    hundreds of thousands of answers is never loaded into memory. `part='feed'` answers only the event feed."""
+    now = state.now() if now is None else now
+    w = w or weights()
+    since = now - days * DAY
+    rs, rp = _of_role(name)
+    where = "%s AND ts>=?" % rs
+    wp = rp + [since]
+    out: dict = {"role": name, "days": days, "tz": tz_label(tz_spec, tz), "generated": int(now), "generated_at": _at(now, tz)}
+    # ---- the feed: parent turns only, newest first
+    cond, cp = "side=0", []
+    if cause == "new-session":
+        cond += " AND gap IS NULL"
+    elif cause == "tool-wait":
+        cond += " AND gap IS NOT NULL AND waker='tool'"
+    elif cause:
+        cond += " AND gap IS NOT NULL AND waker=?"
+        cp.append(cause)
+    if cold:
+        cond += " AND (gap IS NULL OR gap>=%d)" % HOUR
+    if wake:                # a session start is not a wake-up (as on the home page)
+        cond += " AND gap>=%d" % WAKE
+    offset = max(0, int(offset))
+    total = con.execute("SELECT COUNT(*) FROM events WHERE %s AND %s" % (where, cond), wp + cp).fetchone()[0]
+    rows = []
+    for ts, sid, gap, waker, inp, o, cw1h, cw5m, cr, model in con.execute(
+            "SELECT ts,sid,gap,waker,inp,out,cw1h,cw5m,cr,model FROM events WHERE %s AND %s "
+            "ORDER BY ts DESC, mid LIMIT %d OFFSET ?" % (where, cond, PAGE_SIZE), wp + cp + [offset]):
+        rows.append({"t": int(ts), "at": _at(ts, tz), "cause": _cause_label(gap, waker), "idle": gap, "cold": cold_kind(gap),
+                     "tokens": _toks(inp, o, cw1h, cw5m, cr), "model": model, "ctx": inp + cw1h + cw5m + cr,
+                     "session": sid[:8]})
+    out["feed"] = {"total": total, "offset": offset, "limit": PAGE_SIZE, "rows": rows}
+    if part == "feed":
+        return out
+    # ---- the totals, parent and sub-agents apart
+    main, n_main, n_side, eq_main, eq_side = _toks(), 0, 0, 0.0, 0.0
+    for side, n, *s in con.execute("SELECT side,COUNT(*),%s FROM events WHERE %s GROUP BY side" % (SUMS, where), wp):
+        if side:
+            n_side, eq_side = n, _eq(s, w)
+        else:
+            n_main, eq_main, main = n, _eq(s, w), _toks(*s)
+    out["summary"] = {"requests": n_main, "subagent_requests": n_side, "tokens": main, "eq": eq_main,
+                      "eq_subagents": eq_side,
+                      "sessions": con.execute("SELECT COUNT(DISTINCT sid) FROM events WHERE %s AND side=0" % where, wp).fetchone()[0]}
+    # what woke the session: as on the home page, session starts and answers after an idle gap of WAKE or more; the answers
+    # that merely go on (short gaps, a tool result in between) are counted apart
+    out["causes"] = dict(con.execute(
+        "SELECT CASE WHEN gap IS NULL THEN 'new-session' WHEN waker='tool' THEN 'tool-wait' ELSE waker END c, COUNT(*) "
+        "FROM events WHERE %s AND side=0 AND (gap IS NULL OR gap>=%d) GROUP BY c" % (where, WAKE), wp).fetchall())
+    out["continuations"] = con.execute(
+        "SELECT COUNT(*) FROM events WHERE %s AND side=0 AND gap<%d" % (where, WAKE), wp).fetchone()[0]
+    out["models"] = [{"model": m or "(unknown)", "requests": n} for m, n in con.execute(
+        "SELECT model,COUNT(*) FROM events WHERE %s AND side=0 GROUP BY model ORDER BY 2 DESC LIMIT 20" % where, wp)]
+    # ---- by day and by hour of the zone: quarter-hour sums folded
+    daily = {}
+    d0 = dt.datetime.fromtimestamp(since, tz).date()
+    last = dt.datetime.fromtimestamp(now, tz).date()
+    while d0 <= last:
+        daily[d0.isoformat()] = {"day": d0.isoformat(), "eq": 0.0, "eq_subagents": 0.0, "requests": 0}
+        d0 += dt.timedelta(days=1)
+    hourly = [{"hour": h, "eq": 0.0, "eq_subagents": 0.0, "requests": 0} for h in range(24)]
+    for b, side, n, *s in con.execute(
+            "SELECT CAST(ts/%d AS INTEGER) b,side,COUNT(*),%s FROM events WHERE %s GROUP BY b,side" % (BUCKET, SUMS, where), wp):
+        local = dt.datetime.fromtimestamp(b * BUCKET + BUCKET / 2, tz)
+        key = "eq_subagents" if side else "eq"
+        for cell in (daily.get(local.date().isoformat()), hourly[local.hour]):
+            if cell is not None:
+                cell[key] += _eq(s, w)
+                cell["requests"] += 0 if side else n
+    out["daily"] = list(daily.values())
+    out["hourly"] = hourly
+    # ---- sessions and sub-agents
+    side_eq = {sid: _eq(s, w) for sid, *s in con.execute(
+        "SELECT sid,%s FROM events WHERE %s AND side=1 GROUP BY sid" % (SUMS, where), wp)}
+    sessions, keys = [], []
+    for sid, first_t, last_t, n, mx, models, *s in con.execute(
+            "SELECT sid,MIN(ts),MAX(ts),COUNT(*),MAX(%s),GROUP_CONCAT(DISTINCT model),%s FROM events WHERE %s AND side=0 "
+            "GROUP BY sid ORDER BY MAX(ts) DESC LIMIT %d" % (CTX, SUMS, where, TOP), wp):
+        keys.append(sid)
+        sessions.append({"session": sid[:8], "first": int(first_t), "last": int(last_t),
+                         "first_at": _at(first_t, tz), "last_at": _at(last_t, tz), "requests": n, "max_ctx": mx,
+                         "models": sorted(m for m in (models or "").split(",") if m), "tokens": _toks(*s),
+                         "eq": _eq(s, w), "eq_subagents": side_eq.get(sid, 0.0)})
+    out["sessions"] = sessions
+    out["sessions_total"] = out["summary"]["sessions"]
+    expr = "SUM(inp)*%r+SUM(out)*%r+SUM(cw1h)*%r+SUM(cw5m)*%r+SUM(cr)*%r" % (w["inp"], w["out"], w["cw1h"], w["cw5m"], w["cr"])
+    subs = [(f, sid, n, first_t, last_t, [*s]) for f, sid, n, first_t, last_t, *s in con.execute(
+        "SELECT file,sid,COUNT(*),MIN(ts),MAX(ts),%s FROM events WHERE %s AND side=1 GROUP BY file ORDER BY %s DESC LIMIT %d"
+        % (SUMS, where, expr, TOP), wp)]
+    # "sub-agent N of <session>": N counts the session's sub-agents by when they started, over the whole history
+    nth = {}
+    if subs:
+        marks = ",".join("?" * len(subs))
+        nth = dict(con.execute(
+            "SELECT file,rn FROM (SELECT file,ROW_NUMBER() OVER (PARTITION BY sid ORDER BY first) rn FROM "
+            "(SELECT file,sid,MIN(ts) first FROM events WHERE side=1 AND sid IN (SELECT sid FROM events WHERE file IN (%s)) "
+            "GROUP BY file)) WHERE file IN (%s)" % (marks, marks), [x[0] for x in subs] * 2))
+    out["subagents"] = [
+        {"agent": "sub-agent %d of %s" % (nth.get(f, 0), sid[:8]), "session": sid[:8], "first": int(first_t),
+         "first_at": _at(first_t, tz), "last": int(last_t), "last_at": _at(last_t, tz), "requests": n, "tokens": _toks(*s),
+         "eq": _eq(s, w)} for f, sid, n, first_t, last_t, s in subs]
+    out["subagents_total"] = con.execute("SELECT COUNT(DISTINCT file) FROM events WHERE %s AND side=1" % where, wp).fetchone()[0]
+    # ---- the context of the newest sessions over their run, thinned to a few points
+    ctx = []
+    for sid, sess in list(zip(keys, sessions))[:CTX_SESSIONS]:
+        n = sess["requests"]
+        step = max(1, -(-n // CTX_POINTS))
+        pts = [[int(t), c] for i, (t, c) in enumerate(con.execute(
+            "SELECT ts,%s FROM events WHERE sid=? AND side=0 AND ts>=? ORDER BY ts" % CTX, (sid, since)))
+            if i % step == 0 or i == n - 1]
+        ctx.append({"session": sess["session"], "points": pts})
+    out["context"] = ctx
+    spans = [p[0] for c in ctx for p in c["points"]]
+    out["context_span"] = [_at(min(spans), tz), _at(max(spans), tz)] if spans else None
+    # ---- tool calls by name, compactions
+    out["tools"] = [{"name": nm, "calls": n} for nm, n in con.execute(
+        "SELECT name,COUNT(*) FROM toolcalls WHERE %s GROUP BY name ORDER BY 2 DESC, name LIMIT 40" % where, wp)]
+    out["compacts_total"] = con.execute("SELECT COUNT(*) FROM compacts WHERE %s" % where, wp).fetchone()[0]
+    out["compacts"] = [{"t": int(t), "at": _at(t, tz), "session": sid[:8], "how": how, "before": pre, "after": post} for t, sid, how, pre, post in
+                       con.execute("SELECT ts,sid,how,pre,post FROM compacts WHERE %s ORDER BY ts DESC LIMIT %d" % (where, TOP), wp)]
+    return out
+
+
+# ---- command line -------------------------------------------------------------------------------------------------
+
+def _tz_from_config(cfg: dict, flag: str | None):
+    spec = flag if flag is not None else (cfg.get("usage", {}).get("tz") or "")
+    return spec, parse_tz(spec)
+
+
+def _fmt_dur(sec) -> str:
+    if sec is None:
+        return "-"
+    sec = int(sec)
+    if sec >= 3600:
+        return "%.1fh" % (sec / 3600)
+    return "%dm" % (sec // 60)
+
+
+def _text(rep: dict, top: int) -> str:
+    lines = ["usage, last %d days (zone: %s). share = ESTIMATED weighted tokens of all sessions (weights: usage.weights); wakes = answers after >= 5 min idle;"
+             " cold = cache written after >= 1 h idle or at a session start" % (rep["days"], rep["tz"]), ""]
+    lines.append("%-30s %7s %6s %6s %6s %9s %10s" % ("role", "share%", "wakes", ">=1h", ">=6h", "cold n", "med.idle"))
+    for r in rep["roles"][:top]:
+        lines.append("%-30s %7.1f %6d %6d %6d %9d %10s" % (r["role"][:30], r["share_pct"], r["wakes"], r["wakes_1h"],
+                                                           r["wakes_6h"], r["cold_n"], _fmt_dur(r["median_idle"])))
+    t = rep["total"]
+    lines += ["", "wake causes: " + ", ".join("%s %d" % kv for kv in sorted(t["causes"].items(), key=lambda kv: -kv[1])),
+              "cold writes: " + ", ".join("%s %d (%.1f%% of limit)" % (k, v["n"], v["share_pct"])
+                                          for k, v in t["cold"].items())]
+    return "\n".join(lines)
+
+
+def main(argv: list) -> int:
+    cmd = argv[0] if argv else ""
+    rest = argv[1:]
+    if cmd in ("update", "rebuild") and not rest:
+        try:
+            s = update(rebuild=cmd == "rebuild")
+        except (sqlite3.Error, OSError) as e:
+            print("aia usage: %s" % safe_error(e), file=sys.stderr)
+            return 1
+        print("%s: files checked %d, unchanged %d, read %d, rewritten %d, skipped %d, bytes read %d, new events %d" % (
+            cmd, s["checked"], s["unchanged"], s["read"], s["rewritten"], s["skipped"], s["bytes"], s["events"]))
+        return 0
+    if cmd == "report":
+        cfg = config.load()
+        days, top, tzflag, as_json, i = 14, 25, None, False, 0
+        try:
+            while i < len(rest):
+                if rest[i] == "--json":
+                    as_json = True
+                elif rest[i] in ("--days", "--tz", "--top") and i + 1 < len(rest):
+                    if rest[i] == "--days":
+                        days = int(rest[i + 1])
+                    elif rest[i] == "--top":
+                        top = int(rest[i + 1])
+                    else:
+                        tzflag = rest[i + 1]
+                    i += 1
+                else:
+                    raise ValueError(rest[i])
+                i += 1
+            spec, tz = _tz_from_config(cfg, tzflag)
+        except ValueError as e:
+            print("aia usage report: bad argument %s" % e, file=sys.stderr)
+            return 2
+        if not os.path.exists(db_path()):
+            print("aia usage: no database yet — run `aia usage update` first", file=sys.stderr)
+            return 1
+        con = sqlite3.connect(db_path(), timeout=BUSY_TIMEOUT)
+        try:
+            rep = compute(con, days, tz, spec)
+        finally:
+            con.close()
+        print(json.dumps(rep, indent=1) if as_json else _text(rep, top))
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2

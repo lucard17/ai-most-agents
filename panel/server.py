@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""agents-web — страница «боты и сессии l17»: слева категории и боты со статусом, справа живой экран выбранных вкладок (MVP, только чтение).
+
+Данные — из tmux (окна сессии agents) и ~/.claude/sessions. Слушает 127.0.0.1:8767 (за l17-nginx — agents.localhost); принимает только Host agents.localhost / localhost / 127.0.0.1 (защита от DNS rebinding).
+Чтение — GET; записи: раскладки, категории, действия. Состояние страницы — в URL (#open=имя,имя), перезагрузка его восстанавливает.
+Run: python3 agents-web/server.py [порт]   (служба — systemd/agents-web.service)
+"""
+import glob, json, os, re, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from collectors import agent as agent_card, attention, actions, machine, services, groups, registry, window as cwindow
+import store
+import urllib.request
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8767
+WEB = os.path.join(HERE, "web")
+MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+HOSTS = {"agents.localhost", "localhost", "127.0.0.1"}
+MARKS = {"🔨": "работает", "✋": "ждёт вас", "💤": "простой", "⏳": "ждёт других"}
+_cache = {}
+_lock = threading.Lock()
+
+
+def cached(key, ttl, fn):
+    with _lock:
+        hit = _cache.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+    val = fn()
+    with _lock:
+        _cache[key] = (time.time(), val)
+    return val
+
+
+def sess_index():
+    """name -> {status, updated(ms), pid, sid} из ~/.claude/sessions/*.json (живые процессы)."""
+    out = {}
+    for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+        try:
+            j = json.load(open(f))
+        except (OSError, ValueError):
+            continue
+        pid = j.get("pid")
+        if j.get("name") and pid and os.path.exists(f"/proc/{pid}"):
+            out[j["name"]] = {"status": j.get("status"), "updated": j.get("statusUpdatedAt") or j.get("updatedAt"), "pid": pid, "sid": j.get("sessionId")}
+    return out
+
+
+def proc_info(pid):
+    """Модель и обёртка процесса: --model из командной строки, AIA_LAUNCHER из окружения (другие переменные не читаются в ответ)."""
+    def f():
+        model = launcher = ""
+        try:
+            argv = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+            if b"--model" in argv:
+                model = argv[argv.index(b"--model") + 1].decode()
+            for e in open(f"/proc/{pid}/environ", "rb").read().split(b"\0"):
+                if e.startswith(b"AIA_LAUNCHER="):
+                    launcher = e.split(b"=", 1)[1].decode()
+        except (OSError, IndexError):
+            pass
+        return {"model": model, "launcher": launcher}
+    return cached(("pi", pid), 60, f)
+
+
+def ctx_pct(sid, window=1_000_000):
+    """Доля занятого окна контекста: токены последнего ответа (input + cache) из хвоста журнала; окно 1M, как в aia stats."""
+    def f():
+        paths = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl"))
+        if not paths:
+            return None
+        try:
+            with open(paths[0], "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - 400_000))
+                lines = fh.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return None
+        for ln in reversed(lines):
+            if '"usage"' not in ln:
+                continue
+            try:
+                u = (json.loads(ln).get("message") or {}).get("usage") or {}
+            except ValueError:
+                continue
+            t = (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
+            if t:
+                return round(100 * t / window)
+        return None
+    return cached(("ctx", sid), 30, f)
+
+
+def log_model(sid):
+    """Модель последнего ответа из хвоста журнала сессии (обёртки вроде claude-l17-devops выбирают её сами — в командной строке --model нет)."""
+    def f():
+        paths = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl"))
+        if not paths:
+            return ""
+        try:
+            with open(paths[0], "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - 400_000))
+                lines = fh.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return ""
+        for ln in reversed(lines):
+            if '"model"' not in ln:
+                continue
+            try:
+                m = (json.loads(ln).get("message") or {}).get("model") or ""
+            except ValueError:
+                continue
+            if m and not m.startswith("<"):
+                return short_model(m)
+        return ""
+    return cached(("lm", sid), 30, f)
+
+
+def short_model(m):
+    """claude-opus-4-7[1m] → opus; чужие модели (qwen, kimi…) — как есть, без даты и суффиксов."""
+    for k in ("opus", "sonnet", "haiku", "fable"):
+        if k in m.lower():
+            return k
+    return m.split("/")[-1][:24]
+
+
+def unread(name):
+    """Непрочитанные события ящика: строки журнала минус позиция курсора."""
+    def f():
+        base = os.path.expanduser(f"~/.local/state/aimost/inbox/{name}")
+        try:
+            n = sum(1 for _ in open(base + ".jsonl", "rb"))
+            cur = int((open(base + ".cursor").read().strip() or 0))
+            return max(0, n - cur)
+        except (OSError, ValueError):
+            return 0
+    return cached(("un", name), 5, f)
+
+
+def _enrich(it, si):
+    if si:
+        pi = proc_info(si["pid"])
+        it.update(model=(log_model(si["sid"]) if si.get("sid") else "") or pi["model"], launcher=pi["launcher"], ctx=ctx_pct(si["sid"], cwindow.context_window(si["pid"])["tokens"]) if si.get("sid") else None,
+                  idle=int(time.time() - si["updated"] / 1000) if si.get("updated") else None, unread=unread(it["name"]))
+    return it
+
+
+def _mark_name(raw, idx):
+    raw = raw.strip()
+    mark = raw[:1] if raw[:1] in MARKS else ""
+    name = raw[1:].strip() if mark else raw
+    si = idx.get(name)
+    if not mark and si:                               # метки нет (хук не отработал) — статус из журнала сессии
+        mark = "🔨" if si["status"] == "busy" else "💤" if si["status"] == "idle" else ""
+    return name, mark, si
+
+
+def tmux_items(idx):
+    """Окна tmux = агенты. Сессии `view-*` — «виды» браузера (tmux-view); окна-оболочки bash/shell — не агенты."""
+    try:
+        out = subprocess.run(["tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}\t#{window_index}"],
+                             capture_output=True, text=True, timeout=4).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    items = []
+    for line in out.splitlines():
+        sname, wid, wname, widx = (line.split("\t") + ["", "", "", "0"])[:4]
+        if not sname or sname.startswith("view-"):
+            continue
+        name, mark, si = _mark_name(wname, idx)
+        if not name or name in ("bash", "shell", "zsh"):
+            continue
+        items.append(_enrich({"name": name, "mark": mark, "status": MARKS.get(mark, "—"), "mux": "tmux", "kind": "tmux", "tsession": sname, "window": wid}, si))
+    return items
+
+
+def build_tree():
+    """Все агенты одним списком (tmux) → группы по метке из groups.json, а не по сессии мультиплексора."""
+    idx = sess_index()
+    items = {}
+    for it in tmux_items(idx):
+        items[it["name"]] = it
+    items = list(items.values())
+    live = [i["name"] for i in items if i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx]   # настоящие агенты (есть процесс claude)
+    registry.touch(DB, live)
+    known = registry.agents(DB)                           # вкладка/окно известного агента без живого процесса — это «не запущен», а не живой агент
+    items = [i for i in items if i["name"] in idx or i["name"] not in known]
+    d = registry.get_groups(DB)
+    if not registry.seeded(DB):                           # первый запуск: категории = где агенты стоят сейчас
+        d = groups.seed(items)
+        registry.set_groups(DB, d)
+    present = {i["name"] for i in items}
+    for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶
+        if n not in present:
+            items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "seen": a["seen"]})
+    d = {"order": d["order"], "assign": d["assign"], "rank": d.get("rank", [])}
+    return {"groups": groups.arrange(items, d), "ts": time.time()}
+
+
+def read_layouts():
+    return registry.get_layouts(DB)
+
+
+def write_layouts(d):
+    registry.set_layouts(DB, d)
+
+
+DASH = "http://127.0.0.1:8765"
+
+
+def role_data(name, days):
+    """JSON страницы роли дашборда aia (`aia dashboard`, 127.0.0.1:8765, Host usage.localhost). Пусто/ошибка — {}."""
+    req = urllib.request.Request(f"{DASH}/api/role?name={name}&days={days}", headers={"Host": "usage.localhost"})
+    try:
+        return urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
+    except Exception:
+        return "{}"
+
+
+class H(BaseHTTPRequestHandler):
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        b = body if isinstance(body, bytes) else body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        host = (self.headers.get("Host") or "").split(":")[0]
+        if host not in HOSTS:
+            return self._send(403, "host not allowed", "text/plain")
+        path, _, qs = self.path.partition("?")
+        q = dict(x.split("=", 1) for x in qs.split("&") if "=" in x)
+        try:
+            if not path.startswith("/api/"):                 # страница и её модули — каталог web/
+                f = os.path.realpath(os.path.join(WEB, "index.html" if path == "/" else path.lstrip("/")))
+                if f.startswith(WEB + os.sep) and os.path.isfile(f):
+                    return self._send(200, open(f, "rb").read(), MIME.get(os.path.splitext(f)[1], "application/octet-stream"))
+            if path == "/api/tree":
+                return self._send(200, json.dumps(cached("tree", 2, build_tree), ensure_ascii=False))
+            if path == "/api/role":                        # расход и пробуждения — из дашборда aia (его база, не своя)
+                name = unquote(q.get("name", ""))
+                if not re.match(r"^[A-Za-z0-9._-]{1,60}\Z", name):
+                    return self._send(400, "bad name", "text/plain")
+                days = min(int(q.get("days", "3")), 30)
+                return self._send(200, cached(("role", name, days), 15, lambda: role_data(name, days)))
+            if path == "/api/actions":                      # журнал действий панели
+                return self._send(200, json.dumps({"actions": registry.recent(DB, 50)}, ensure_ascii=False))
+            if path == "/api/agents":                       # для агентов: кто жив, где, в каком статусе (только чтение)
+                return self._send(200, json.dumps({"agents": agent_card.flat(cached("tree", 2, build_tree))}, ensure_ascii=False))
+            if path == "/api/groups":
+                cached("tree", 2, build_tree)                 # первый запуск заводит файл групп
+                return self._send(200, json.dumps(registry.get_groups(DB), ensure_ascii=False))
+            if path == "/api/machine":
+                hrs = min(int(q.get("hours", "24")), 24 * 14)
+                return self._send(200, json.dumps({"now": machine.sample(), "history": machine.history(DB, hrs)}, ensure_ascii=False))
+            if path == "/api/services":
+                return self._send(200, json.dumps(cached("svc", 5, services.build), ensure_ascii=False))
+            if path == "/api/attention":
+                return self._send(200, json.dumps(attention.build(cached("tree", 2, build_tree)), ensure_ascii=False))
+            if path == "/api/agent":
+                name = unquote(q.get("name", ""))
+                known = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
+                if name not in known:
+                    return self._send(404, "no such agent", "text/plain")
+                return self._send(200, json.dumps(agent_card.card(name), ensure_ascii=False))
+            if path == "/api/layouts":
+                return self._send(200, json.dumps(read_layouts(), ensure_ascii=False))
+        except Exception as e:                           # сервер не падает от одного запроса
+            return self._send(500, f"error: {type(e).__name__}", "text/plain")
+        self._send(404, "not found", "text/plain")
+
+    def do_POST(self):
+        host = (self.headers.get("Host") or "").split(":")[0]
+        origin = self.headers.get("Origin") or ""
+        if host not in HOSTS or (origin and re.sub(r"^https?://", "", origin).split(":")[0] not in HOSTS):
+            return self._send(403, "not allowed", "text/plain")
+        if self.path == "/api/groups":
+            try:
+                registry.set_groups(DB, json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}"))
+                _cache.pop("tree", None)
+                return self._send(200, "{}")
+            except ValueError as e:
+                return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                return self._send(500, f"error: {type(e).__name__}", "text/plain")
+        if self.path == "/api/action":
+            try:
+                b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 2000)) or b"{}")
+                try:
+                    names = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
+                    r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()))
+                    _cache.pop("tree", None)
+                except ValueError as e:
+                    return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+                return self._send(200, json.dumps(r, ensure_ascii=False))
+            except subprocess.TimeoutExpired:
+                return self._send(504, json.dumps({"error": "команда не завершилась за 2 минуты"}, ensure_ascii=False))
+            except Exception as e:
+                return self._send(500, f"error: {type(e).__name__}", "text/plain")
+        if self.path != "/api/layouts":
+            return self._send(404, "not found", "text/plain")
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
+            def valid(v):
+                if isinstance(v, list):
+                    return len(v) <= 12 and all(isinstance(x, str) for x in v)
+                return isinstance(v, dict) and isinstance(v.get("scheme"), str) and valid(v.get("slots"))
+            ok = isinstance(body, dict) and len(body) <= 50 and all(isinstance(k, str) and valid(v) for k, v in body.items())
+            if not ok:
+                return self._send(400, "bad layouts", "text/plain")
+            write_layouts(body)
+            return self._send(200, "{}")
+        except Exception as e:
+            return self._send(500, f"error: {type(e).__name__}", "text/plain")
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    DB = store.connect()
+    registry.init(DB)
+    machine.start_background(DB)
+    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

@@ -1,0 +1,15 @@
+[Unit]
+Description=tmux-agents: сервер tmux с сессией agents (окна = агенты), запущен с чистым окружением — не из сессии Claude (иначе все окна наследуют CLAUDE_CODE_CHILD_SESSION)
+
+[Service]
+Type=forking
+ExecStart=/usr/bin/tmux new-session -d -s agents -n shell
+ExecStartPost=/usr/bin/tmux set-option -g window-size latest
+ExecStartPost=/usr/bin/tmux set-window-option -g aggressive-resize on
+ExecStartPost=/usr/bin/tmux set-option -s extended-keys on
+ExecStartPost=/usr/bin/tmux set-option -g default-size 200x50
+ExecStop=/usr/bin/tmux kill-server
+RemainAfterExit=no
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Показать окно tmux в браузере: ttyd зовёт `tmux-view <сессия> <@id окна>`. Run: только из ttyd (юнит ttyd-agents).
+# Свой «вид» на окно — сгруппированная сессия: у каждой вкладки браузера своё выбранное окно, закрытие вкладки вид удаляет.
+# Аргументы приходят из URL — проверять строго (имя сессии и id окна), иначе это оболочка для кого угодно.
+set -u
+s="${1:-}"; w="${2:-}"
+[[ "$s" =~ ^[A-Za-z0-9._-]{1,40}$ && "$w" =~ ^@[0-9]{1,6}$ ]] || { echo "tmux-view: плохие аргументы"; sleep 3; exit 2; }
+tmux has-session -t "=$s" 2>/dev/null || { echo "tmux-view: нет сессии $s"; sleep 3; exit 1; }
+tmux list-windows -t "=$s" -F '#{window_id}' | grep -qx "$w" || { echo "tmux-view: нет окна $w в $s"; sleep 3; exit 1; }
+exec tmux new-session -t "=$s" -s "view-$$" \; set-option destroy-unattached on \; set-option status off \; select-window -t "$w"

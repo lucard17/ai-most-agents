@@ -1,0 +1,10 @@
+# Example user unit: one pass of idle compaction. Not installed by anything.
+# Install: copy both aia-idle.* files to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now aia-idle.timer
+# Adjust ExecStart if `aia` is not on the default PATH of user units (e.g. %h/.local/bin/aia).
+[Unit]
+Description=aia idle: compact idle Claude Code sessions before their prompt cache expires
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env aia idle once

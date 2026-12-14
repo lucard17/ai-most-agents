@@ -1,0 +1,321 @@
+"""Idle compaction (idle spec): compact idle sessions a few minutes before their prompt cache expires.
+
+  aia idle set <name> off|remind|force   mark a session (beats the role default)
+  aia idle unset <name>                  drop the mark: role default, else remind
+  aia idle ls                            live sessions: mode (source), context %, cache expiry, status
+  aia idle once [--dry-run]              one pass (a timer runs it every 5 minutes)
+  aia idle check [--tokens <N>] [--dry-run]  the same pass with a token threshold; exit 10 when any session acted
+
+Modes: off — leave alone; remind — ask the session to /self-compact at a step boundary (it moves its state itself and may
+say "not now"); force — type `/compact <focus>` and `/wake-up` into its empty input line. A background session has nothing
+to type into: force acts as remind there. Role default: `idle-compact: off|remind|force` in the role file's frontmatter.
+
+A pass acts on a session only when it is idle (interactive — status idle; background — its turn is done), this answer was
+not handled before, and one trigger holds:
+  * cache window — context >= idle.pct % of the window, the last answer's cache is the 1-hour kind, expires within
+    idle.lead seconds and has not expired yet;
+  * token threshold — outside that window, the last answer's context >= idle.compact_tokens (100000; 0 turns it off).
+    It catches big idle sessions the cache window misses: a 5-minute cache, far from expiry, or already expired.
+`once` is the scheduled pass (the threshold from the config); `check [--tokens <N>]` is the same pass for an external
+timer with its own threshold — exit 0 when no session crossed it, 10 when at least one acted (or would act, --dry-run),
+2 on a usage error or no threshold at all. Sessions the pass acted on, and busy ones in a window, are logged.
+
+Marks and the once-per-answer memory are persistent (they must survive a reboot): $AIA_STATE_DIR/idle, else
+$XDG_STATE_HOME/ai-most-agents/idle (default ~/.local/state/...). The log is `idle.log` in the plugin state dir.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from typing import Optional, Tuple
+
+from . import claude, config, deliver, procs, state
+
+C = "idle"
+MODES = ("off", "remind", "force")
+FOCUS = ("Idle compaction (aia idle force). State lives in the session's work home (its context.md) and in files; "
+         "do not retell command output, diffs or logs — they are in files.")
+
+
+def persistent_dir() -> str:
+    base = os.environ.get("AIA_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "ai-most-agents")
+    path = os.path.join(base, "idle")
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def _load(name: str) -> dict:
+    try:
+        with open(os.path.join(persistent_dir(), name), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(name: str, data: dict) -> None:
+    path = os.path.join(persistent_dir(), name)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.replace(path + ".tmp", path)
+
+
+def _log(msg: str) -> None:
+    state.log(C, msg)
+
+
+# mode ---------------------------------------------------------------------------------------------------------------
+
+def frontmatter_mode(path: str) -> Optional[str]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        m = re.match(r"^idle-compact:\s*(off|remind|force)\s*$", line)
+        if m:
+            return m.group(1)
+    return None
+
+
+def role_candidates(row: dict) -> list:
+    """`--agent <role>` of the session's process, then the session name, then the name without a `-<N>` copy suffix."""
+    out = []
+    pid = row.get("pid")
+    if pid:
+        args = procs.cmdline(int(pid))
+        if "--agent" in args[:-1]:
+            out.append(args[args.index("--agent") + 1])
+    name = row.get("name") or ""
+    out.append(name)
+    m = re.match(r"^(.+)-\d+$", name)
+    if m:
+        out.append(m.group(1))
+    seen, uniq = set(), []
+    for r in out:
+        if r and "/" not in r and r not in seen:
+            seen.add(r)
+            uniq.append(r)
+    return uniq
+
+
+def role_default(cfg: dict, row: dict) -> Tuple[Optional[str], str]:
+    dirs = [config.expand(d, cfg["_root"]) for d in cfg["tab"].get("agent_dirs") or []]
+    for role in role_candidates(row):
+        for d in dirs:
+            path = os.path.join(d, role + ".md")
+            if os.path.isfile(path):
+                mode = frontmatter_mode(path)
+                if mode:
+                    return mode, role
+    return None, ""
+
+
+def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
+    """(mode, source): a mark wins, then the role default, else remind."""
+    m = marks.get(row.get("name") or "")
+    if m in MODES:
+        return m, "mark"
+    m, role = role_default(cfg, row)
+    if m:
+        return m, "role " + role
+    return "remind", "default"
+
+
+# usage --------------------------------------------------------------------------------------------------------------
+
+def usage(cfg: dict, sid: str, pid=None) -> Optional[dict]:
+    """tokens, window, pct, ts (last answer), ttl, exp (cache expiry); None — no transcript or no usage."""
+    path = claude.transcript(sid)
+    if not path:
+        return None
+    u = claude.last_usage(path)
+    if not u["tokens"]:
+        return None
+    win, src = claude.session_window(cfg, sid, pid, u["tokens"], u["model"])
+    return dict(u, window=win, window_source=src, pct=u["tokens"] * 100 // win, exp=u["ts"] + u["ttl"])
+
+
+def hhmm(ts: float) -> str:
+    return time.strftime("%H:%M", time.localtime(ts))
+
+
+def remind_text(name: str, pct: int, until: str, tokens: int = 0) -> str:
+    """The reminder: the cache window names the expiry, the token threshold names the context size."""
+    head = ("you are idle, context %d %%, prompt cache expires at %s — do it while the cache is warm" % (pct, until)
+            if not tokens else
+            "you are idle with %dk tokens in context, over the idle threshold" % (tokens // 1000))
+    return ("aia idle → %s: %s. Do /self-compact now, at a step boundary. If now is a bad moment (something in flight, "
+            "waiting for an answer), say so in one line \"not now: <why>\" and go on. To opt out: aia idle set %s off."
+            % (name, head, name))
+
+
+# commands -----------------------------------------------------------------------------------------------------------
+
+def _rows() -> list:
+    return [r for r in claude.live() if r.get("name") and r.get("sessionId")]
+
+
+def ls(cfg: dict) -> int:
+    marks = _load("marks.json")
+    for row in _rows():
+        mode, src = mode_of(cfg, row, marks)
+        u = usage(cfg, row["sessionId"], row.get("pid"))
+        pct = "%3d" % u["pct"] if u else "  ?"  # ? — no transcript: the pass cannot see this session
+        until = hhmm(u["exp"]) if u else "—"
+        status = row.get("status") or ""
+        if row.get("kind") == "background":
+            status = "background %s/%s" % (status, row.get("state") or "?")
+        print("%-26s %-7s (%s)  %s %%  cache until %s  %s" % (row["name"], mode, src, pct, until, status))
+    from . import restart
+    for name, text in restart.pending_refusals(cfg):
+        print("! %s: not resumed — %s" % (name, text))
+    return 0
+
+
+def _force(cfg: dict, row: dict, log) -> bool:
+    """/compact <focus> then /wake-up into the empty input line. False — no pane or busy input (nothing typed)."""
+    if not deliver.type_into(cfg, row, ["/compact " + FOCUS], log):
+        return False
+    time.sleep(cfg["compact"]["wake_delay"])  # /compact must leave the input line first
+    if not deliver.type_into(cfg, row, ["/wake-up"], log):
+        log("/wake-up not typed")
+    return True
+
+
+def once(cfg: dict, dry: bool) -> int:
+    """The scheduled pass, the threshold from the config; a timer's exit code is 0."""
+    _pass(cfg, dry, cfg["idle"].get("compact_tokens") or None)
+    return 0
+
+
+def check(cfg: dict, dry: bool, tokens: Optional[int]) -> int:
+    """The same pass for an external timer, with its own token threshold (default idle.compact_tokens;
+    0 — the cache window alone). Exit: 0 — no session crossed it; 10 — at least one acted (dry-run: would);
+    2 — no threshold configured and none given."""
+    if tokens is None:
+        tokens = cfg["idle"].get("compact_tokens") or None
+    if tokens is None:
+        print("aia idle check: no threshold — pass --tokens <N> or set idle.compact_tokens", file=sys.stderr)
+        return 2
+    return 10 if _pass(cfg, dry, tokens) else 0
+
+
+def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
+    """One pass over the live sessions; thr — the token threshold, None — the cache window alone.
+    Returns how many sessions were acted on (with dry: would be)."""
+    ic = cfg["idle"]
+    marks, done = _load("marks.json"), _load("done.json")
+    now = state.now()
+    acted = 0
+    for row in _rows():
+        name, sid = row["name"], row["sessionId"]
+        mode, _ = mode_of(cfg, row, marks)
+        if mode == "off":
+            continue
+        u = usage(cfg, sid, row.get("pid"))
+        # first the triggers (silently: nearly every session, every pass), then busyness (logged)
+        if not u:
+            continue
+        in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= ic["lead"]
+        if in_win:
+            if u["pct"] < ic["pct"]:
+                continue
+        elif not (thr and u["tokens"] >= thr):
+            continue
+        if done.get(name) == u["ts"]:
+            continue
+        until = hhmm(u["exp"])
+        what = ("context %d %%, cache until %s" % (u["pct"], until)) if in_win else (
+            "context %d %%, %dk tokens over the threshold" % (u["pct"], u["tokens"] // 1000))
+        bg = row.get("kind") == "background"
+        if not claude.is_idle(row):
+            if not dry:
+                _log("skip %s: %s (%s)" % (name, "background not done (%s/%s)" % (row.get("status"), row.get(
+                    "state") or "?") if bg else "busy (%s)" % row.get("status"), what))
+            continue
+        act = "remind" if mode == "force" and bg else mode
+        if dry:
+            print("%s: %s (%s)" % (name, act, what))
+            acted += 1
+            continue
+        log = lambda m, n=name: _log("%s: %s" % (n, m))
+        if act == "force":
+            if _force(cfg, row, log):
+                _log("force %s: /compact typed (%s)" % (name, what))
+            else:
+                act = "remind"
+                _log("force %s: no pane or busy input — remind" % name)
+        if act == "remind":
+            how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until, 0 if in_win else u["tokens"]),
+                                  log, sender="aia-idle")
+            if how:
+                _log("remind %s via %s (%s)" % (name, how, what))
+            elif bg:
+                # a refused or failed background wake: not done, not an action — tried again at every tick, logged once
+                # per answer
+                tried = _load("retry.json")
+                if tried.get(name) != u["ts"]:
+                    _log("remind %s: the background wake did not go through — retried at every tick (%s)" % (name, what))
+                    tried[name] = u["ts"]
+                    _save("retry.json", tried)
+                continue
+            else:
+                _log("remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
+        done[name] = u["ts"]  # once per answer, delivered or not
+        _save("done.json", done)
+        print("%s: %s" % (name, act))
+        acted += 1
+    return acted
+
+
+def main(argv: list) -> int:
+    cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd == "set":
+        if len(rest) != 2 or rest[1] not in MODES:
+            print("aia idle: set <name> off|remind|force", file=sys.stderr)
+            return 2
+        marks = _load("marks.json")
+        marks[rest[0]] = rest[1]
+        _save("marks.json", marks)
+        _log("set %s %s" % (rest[0], rest[1]))
+        print("%s: %s" % (rest[0], rest[1]))
+        return 0
+    if cmd == "unset":
+        if len(rest) != 1:
+            print("aia idle: unset <name>", file=sys.stderr)
+            return 2
+        marks = _load("marks.json")
+        marks.pop(rest[0], None)
+        _save("marks.json", marks)
+        _log("unset %s" % rest[0])
+        print("%s: mark removed" % rest[0])
+        return 0
+    if cmd == "ls" and not rest:
+        return ls(config.load())
+    if cmd == "once" and rest in ([], ["--dry-run"]):
+        return once(config.load(), bool(rest))
+    if cmd == "check":
+        dry, tokens = False, None
+        while rest:
+            a = rest.pop(0)
+            if a == "--dry-run":
+                dry = True
+            elif a == "--tokens" and rest and rest[0].isdigit():
+                tokens = int(rest.pop(0))
+            else:
+                print("aia idle: check [--tokens <N>] [--dry-run]", file=sys.stderr)
+                return 2
+        return check(config.load(), dry, tokens)
+    print(__doc__.strip(), file=sys.stdout if not cmd else sys.stderr)
+    return 0 if cmd in ("-h", "--help", "help") else 2

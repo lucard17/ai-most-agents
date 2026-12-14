@@ -1,0 +1,150 @@
+"""Claude Code hooks: `aia hook stop|session-start|budget|rm-home` with the hook JSON on stdin.
+
+stop          — compact spec: execute this session's self-compaction request, if any.
+session-start — home spec: tell the session its pinned home.
+budget        — context spec: real context size; advice / require /self-compact at the session's thresholds.
+rm-home       — home spec (hygiene): allow a plain `rm` inside the session's own folders, silent elsewhere.
+Every hook exits 0; output only as hook JSON on stdout.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from . import claude, compact, config, home, procs, recipe, rm_home, state, tiers
+
+
+def _emit(event: str, text: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+
+
+def stop(data: dict) -> None:
+    # the question guard first: if the turn does not end, nothing that waits for its end may start
+    from . import ask_guard
+    reason = ask_guard.check(config.load(data.get("cwd") or None), data)
+    if not reason:
+        from . import reply_shape
+        cfg = config.load(data.get("cwd") or None)
+        reason = reply_shape.check(cfg, data, ask_guard.turn_text(data)[1])
+    if reason:
+        print(json.dumps({"decision": "block", "reason": reason}))
+        return
+    compact.fire(data.get("session_id") or "")
+    from . import restart
+    restart.fire_self(data.get("session_id") or "")
+
+
+def session_start(data: dict) -> None:
+    sid = data.get("session_id") or ""
+    if not sid:
+        return
+    cfg = config.load(data.get("cwd") or None)
+    h = home.home_of(cfg, sid)
+    by = ""
+    if not h and os.environ.get("AIA_HOME_PIN"):
+        # the launcher (`aia tab open|bg --home <dir>`) named a home for this session: pin it unless one exists
+        try:
+            home.set_home(cfg, sid, os.environ["AIA_HOME_PIN"])
+            h = home.home_of(cfg, sid)
+            by = " (pinned by the launcher's --home)"
+        except OSError as e:
+            state.log("home", "launcher pin %s: %r" % (sid, e))
+    from . import restart
+    title = claude.session_title(sid) or ""  # read once for the note and the recipe
+    note = restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ), title)
+    note = " " + note if note else ""
+    if h:
+        _emit("SessionStart", "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary."
+              + note)
+    else:
+        _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
+                              "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current." + note)
+    try:
+        pid = procs.claude_ancestor()
+        recipe.record(cfg, sid, data.get("cwd") or os.getcwd(), pid,
+                      "background" if procs.in_background() else "interactive", dict(os.environ), title)
+    except Exception as e:  # a hook must never break the session
+        state.log("recipe", "record %s: %r" % (sid, e))
+
+
+def prompt(data: dict) -> None:
+    """UserPromptSubmit: `/session-config …` is applied here, by the session id of the hook input."""
+    from . import session_config
+    try:  # the recipe of an older version, or one that disagrees with the environment: rewritten from the session itself
+        if data.get("session_id"):
+            recipe.refresh(config.load(data.get("cwd") or None), data["session_id"])
+    except Exception as e:  # a hook never breaks the prompt
+        state.log("recipe", "refresh: %r" % e)
+    text = session_config.handle(data)
+    if not text:
+        from . import reply_shape
+        text = reply_shape.reminder(data)
+    if text:
+        _emit("UserPromptSubmit", text)
+
+
+def thresholds(cfg: dict) -> tuple:
+    raw = os.environ.get(tiers.ENV, "")
+    try:
+        a, r, c = (int(x) for x in raw.split())
+        return a, r, c
+    except ValueError:
+        pass
+    d = cfg.get("context", {}).get("default_tiers")
+    if isinstance(d, (list, tuple)) and len(d) >= 2:
+        return int(d[0]), int(d[1]), int(d[2]) if len(d) > 2 else 0
+    return ()
+
+
+def budget(data: dict) -> None:
+    sid = data.get("session_id") or ""
+    path = data.get("transcript_path") or (claude.transcript(sid) if isinstance(sid, str) and sid else None)
+    if not isinstance(sid, str) or not isinstance(path, str) or not sid or not path:  # an int path would be an fd
+        return
+    cfg = config.load(data.get("cwd") or None)
+    # the hook runs inside the session: its claude process is the nearest `claude` up the parent chain; what its
+    # environment says about the window is kept for idle and stats whatever the thresholds are
+    pid = procs.claude_ancestor()
+    claude.remember_env(sid, pid)
+    t = thresholds(cfg)
+    if not t:
+        return
+    u = claude.last_usage(path, 512 * 1024)
+    if not u["tokens"]:
+        return
+    window, _ = claude.session_window(cfg, sid, pid, u["tokens"], u["model"], own_env=True)
+    pct = 100 * u["tokens"] // window
+    level = 2 if pct >= t[1] else 1 if pct >= t[0] else 0
+    mark = os.path.join(state.state_dir("budget"), sid)
+    try:
+        with open(mark, encoding="utf-8") as f:
+            prev = int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        prev = 0
+    if level != prev:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(str(level))
+    if level <= prev:  # each threshold once per crossing; going below resets
+        return
+    if level == 2:
+        msg = "Context %d %% (threshold %d %%): run /self-compact now, at this step boundary." % (pct, t[1])
+    else:
+        msg = "Context %d %% (threshold %d %%): plan a /self-compact at the next step boundary." % (pct, t[0])
+    _emit(data.get("hook_event_name") or "PostToolUse", msg)
+
+
+def main(argv: list) -> int:
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        data = {}
+    fn = {"stop": stop, "session-start": session_start, "budget": budget, "prompt": prompt,
+          "rm-home": rm_home.handle}.get(argv[0] if argv else "")
+    if fn:
+        try:
+            fn(data if isinstance(data, dict) else {})
+        except Exception as e:  # a hook never fails the session
+            state.log("hooks", "%s: %r" % (argv[0], e))
+    return 0

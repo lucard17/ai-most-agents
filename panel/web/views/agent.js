@@ -1,0 +1,67 @@
+// Карточка агента — панель справа на странице «Сессии» (адрес: &a=имя): управление, контекст, расход, пробуждения, лента ящика.
+import { html, usePoll, navigate, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
+import { useState } from 'preact/hooks';
+import { Lines, fmtTok } from '/ui/chart.js';
+
+const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
+const ago = s => s == null ? '—' : fmtIdle(s) + ' назад';
+
+// Управление: те же команды, что у человека (`bot up|restart`); сначала показ (--dry), выполнение — после подтверждения.
+function Controls({ name, live, mux }) {
+  const [provider, setProvider] = useState(''); const [busy, setBusy] = useState(false); const [res, setRes] = useState(null);
+  const act = async (action, label) => {
+    setBusy(true); setRes(null);
+    try {
+      const show = await (await post('/api/action', { action, name, provider, dry: true })).json();
+      if (show.error) { setRes({ out: show.error, rc: 1 }); return; }
+      if (!confirm(`${label} «${name}»?\n\nБудет выполнено:\n${show.out || show.cmd}`)) return;
+      setRes({ out: 'выполняется…', rc: null });
+      setRes(await (await post('/api/action', { action, name, provider, dry: false })).json());
+    } catch (e) { setRes({ out: 'ошибка запроса', rc: 1 }); } finally { setBusy(false); }
+  };
+  return html`<div class="card"><b>Управление</b>
+    <div class="row"><select value=${provider} onChange=${e => setProvider(e.target.value)} title="провайдер; пусто — как в рецепте">
+      <option value="">провайдер: как в рецепте</option>${['claude', 'go', 'tesla', 'flash', 'kodik', 'local'].map(p => html`<option value=${p}>${p}</option>`)}</select></div>
+    <div class="row">${live ? html`<button disabled=${busy} onClick=${() => act('restart', 'Перезапустить')}>Перезапустить</button>`
+      : html`<button disabled=${busy} onClick=${() => act('up', 'Поднять')}>Поднять</button>`}</div>
+    ${res && html`<pre class=${'res' + (res.rc ? ' bad' : '')}>${res.out}</pre>`}</div>`;
+}
+
+const CAUSE = { mailbox: 'ящик', background: 'фон', 'tool-wait': 'после инструмента', user: 'вы', unknown: '?' };
+const idleFmt = s => s == null ? '' : s < 90 ? Math.round(s) + ' с' : s < 5400 ? Math.round(s / 60) + ' мин' : (s / 3600).toFixed(1) + ' ч';
+
+export function Agent({ name, onClose }) {
+  const [days, setDays] = useState(3);
+  const a = usePoll(name ? `/api/agent?name=${enc(name)}` : null, 5000, null);
+  const r = usePoll(name ? `/api/role?name=${enc(name)}&days=${days}` : null, 20000, null);
+  const tree = usePoll('/api/tree', 3000, { groups: [] });
+  const items = tree.groups.flatMap(g => g.items.map(i => ({ ...i, group: g.name })));
+  const it = items.find(i => i.name === name);
+  const has = r && r.summary;
+  const win = a && a.window && a.window.tokens || null;       // предел окна контекста процесса — отдельной линией и верхней границей графика
+  const ctx = has && (r.context || []).flatMap(c => c.points);
+  const rows = has ? r.feed.rows : [];
+  const daily = has ? r.daily : [];
+  return html`<div class="drawer">
+    <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${it && it.mark ? it.mark + ' ' : ''}${name}
+      ${it && html`<small>${statusLabel(it.status)} · ${it.group} · ${it.mux}</small>`}
+      <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
+    ${!a ? html`<div class="dim">загрузка…</div>` : html`
+    <div class="cards">
+      <div class="card"><b>Сессия</b>${a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
+      <div class="card"><b>Модель и контекст</b><div>${it && it.model || (has && r.models[0] && r.models[0].model) || '—'} ${it && it.launcher ? html`<span class="lc">${it.launcher.replace('claude-', '')}</span>` : null}</div>${it && it.ctx != null ? html`<div>контекст занят на ${it.ctx}%</div>` : null}${has ? html`<div class="dim">сжатий за ${days} д: ${r.compacts_total}</div>` : null}</div>
+      <div class="card"><b>Расход за ${days} д</b>${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>
+      <${Controls} name=${name} live=${a.live} mux=${it && it.mux} />
+      <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div></div>
+    </div>
+    <div class="seg">${[1, 3, 7, 14].map(d => html`<span class=${'chip' + (d === days ? ' on' : '')} onClick=${() => setDays(d)}>${d} д</span>`)}
+      <a class="chip" href=${'http://usage.localhost/#/role/' + enc(name)} target="_blank" rel="noopener">подробно в дашборде ↗</a></div>
+    ${has && ctx.length ? html`<h3>Контекст сессии <small class="dim">токенов в окне; провалы — сжатия; красная линия — предел окна${win ? ' ' + fmtTok(win) : ''}</small></h3><${Lines} xs=${ctx.map(p => p[0])} ymax=${win} lines=${[{ label: 'контекст', color: '#6a8ad0', ys: ctx.map(p => p[1]), fill: '#6a8ad022' }, ...(win ? [{ label: 'предел окна', color: '#f14c4c', dash: [6, 4], width: 1, ys: ctx.map(() => win) }] : [])]} />` : null}
+    ${daily.length ? html`<h3>Расход по дням <small class="dim">взвешенные токены (как в дашборде)</small></h3><table class="tbl"><tbody>${daily.map(d => html`<tr><td>${d.day}</td><td>${fmtTok(Math.round(d.eq))}</td><td class="dim">ответов ${d.requests}</td></tr>`)}</tbody></table>` : null}
+    ${rows.length ? html`<h3>Пробуждения <small class="dim">последние ${Math.min(rows.length, 25)} из ${r.feed.total}</small></h3>
+      <table class="tbl"><thead><tr><th>когда</th><th>причина</th><th>простой</th><th>вывод</th><th>кэш</th><th>контекст</th></tr></thead><tbody>${rows.slice(0, 25).map(w => html`<tr><td>${w.at}</td><td style="text-align:left">${CAUSE[w.cause] || w.cause}</td><td>${idleFmt(w.idle)}</td><td>${fmtTok(w.tokens.output)}</td><td>${w.cold ? 'холодный' : '—'}</td><td>${fmtTok(w.ctx)}</td></tr>`)}</tbody></table>` : null}
+    <h3>Лента ящика <small class="dim">последние ${a.inbox.events.length}</small></h3>
+    <div class="feed">${a.inbox.events.map(e => html`<div class=${'ev' + (e.read ? '' : ' unread')}><span class="dim">${when(e.at)}</span> <b>${e.from}</b> <small class="dim">${e.kind}</small><div>${e.text}</div></div>`)}
+      ${!a.inbox.events.length && html`<div class="dim">ящик пуст</div>`}</div>`}
+  </div>`;
+}

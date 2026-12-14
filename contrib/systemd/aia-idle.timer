@@ -1,0 +1,11 @@
+# Example user timer: runs aia-idle.service every 5 minutes. Not installed by anything.
+[Unit]
+Description=aia idle every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,40 @@
+"""Что просит внимания: сессии со статусом «ждёт вас», непрочитанное в ящиках, последние уведомления рабочего стола (notif-log)."""
+import json, os
+
+NOTIF = os.path.expanduser("~/.local/state/notif-log/log.jsonl")
+
+
+def notifications(limit=15, path=None):
+    """Последние уведомления GNOME без подряд идущих повторов (одно и то же сообщение — одна строка с числом)."""
+    out = []
+    try:
+        with open(path or NOTIF, "rb") as fh:
+            fh.seek(0, 2)
+            start = max(0, fh.tell() - 60_000)
+            fh.seek(start)
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+            if start:                                  # чтение началось с середины файла — первая строка неполная
+                lines = lines[1:]
+    except OSError:
+        return out
+    for ln in lines:
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        key = (d.get("app"), d.get("title"), d.get("body"))
+        if out and out[-1]["key"] == key:
+            out[-1]["count"] += 1
+            out[-1]["t"] = d.get("t")
+            continue
+        out.append({"key": key, "t": d.get("t"), "app": d.get("app"), "title": d.get("title"), "body": (d.get("body") or "")[:200], "count": 1})
+    for o in out:
+        o.pop("key")
+    return out[-limit:][::-1]
+
+
+def build(tree, path=None):
+    items = [dict(i, group=g["name"]) for g in tree["groups"] for i in g["items"]]
+    wait = [i for i in items if i.get("status") == "ждёт вас"]
+    unread = sorted((i for i in items if i.get("unread")), key=lambda i: -i["unread"])
+    return {"waiting": wait, "unread": unread, "notifications": notifications(path=path), "total": len(items)}

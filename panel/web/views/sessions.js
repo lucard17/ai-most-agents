@@ -1,0 +1,297 @@
+// Раздел «Сессии»: слева категории и агенты со статусами, справа слоты по схеме (и карточка агента, если открыта). Состояние (схема, слоты, свёрнутые, карточка) — в адресе.
+import { html, usePoll, navigate, dec, enc, post, fmtIdle, statusClass, statusLabel, useLocal, startDrag, clamp } from '/ui/kit.js';
+import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks';
+import { Agent } from '/views/agent.js';
+import { runAction, PROVIDERS } from '/ui/actions.js';
+
+const UNGROUPED = 'Без категории';
+export const SCHEMES = {
+  '1': { n: 1, t: '"a"', a: ['a'], l: '1' }, '2h': { n: 2, t: '"a b"', a: ['a', 'b'], l: '▥ 2' }, '2v': { n: 2, t: '"a" "b"', a: ['a', 'b'], l: '▤ 2' },
+  '3h': { n: 3, t: '"a b c"', a: ['a', 'b', 'c'], l: '▥ 3' }, '4': { n: 4, t: '"a b" "c d"', a: ['a', 'b', 'c', 'd'], l: '▦ 4' },
+  '6': { n: 6, t: '"a b c" "d e f"', a: ['a', 'b', 'c', 'd', 'e', 'f'], l: '▦ 6' }, '1+2': { n: 3, t: '"a b" "a c"', a: ['a', 'b', 'c'], l: '◧ 1+2' },
+  '1+3': { n: 4, t: '"a b" "a c" "a d"', a: ['a', 'b', 'c', 'd'], l: '◧ 1+3' }, '2+1': { n: 3, t: '"a b" "c c"', a: ['a', 'b', 'c'], l: '⬒ 2+1' } };
+
+// состояние из адреса
+function readState(params) {
+  let scheme = SCHEMES[params.s] ? params.s : '2h';
+  const n = SCHEMES[scheme].n;
+  const T = (params.o ? params.o.split(',').map(x => parseSlot(dec(x))) : []).slice(0, n); while (T.length < n) T.push({ tabs: [], a: 0 });
+  const slots = T.map(cur);
+  const collapsed = new Set(params.c ? params.c.split(',').filter(Boolean).map(dec) : []);
+  return { scheme, T, slots, collapsed, card: params.a ? dec(params.a) : '' };
+}
+// слот = вкладки «a+b+c», активная помечена «*» (имена агентов — только [A-Za-z0-9._-])
+const parseSlot = x => {
+  if (x && typeof x === 'object') return { p: [], ...x };
+  const t = String(x || '').split('+').filter(Boolean), nm = n => n.replace(/[!*]/g, '');
+  return { tabs: t.map(nm), a: Math.max(0, t.findIndex(n => n.endsWith('*') || n.includes('*'))), p: t.filter(n => n.includes('!')).map(nm) };
+};
+const showSlot = S => S.tabs.map((n, i) => n + ((S.p || []).includes(n) ? '!' : '') + (i === S.a && S.tabs.length > 1 ? '*' : '')).join('+');
+const cur = S => S.tabs[S.a] || '';
+const writeState = (scheme, T, collapsed, card = '') => navigate('/sessions', {
+  s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), a: card ? enc(card) : '' });
+
+// границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
+const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));
+function boundaries(g) {
+  const R = g.length, C = g[0].length, cols = [], rows = [];
+  for (let k = 0; k < C - 1; k++) { let st = null; for (let r = 0; r <= R; r++) { const has = r < R && g[r][k] !== g[r][k + 1]; if (has && st === null) st = r; if (!has && st !== null) { cols.push({ k, from: st, to: r }); st = null; } } }
+  for (let k = 0; k < R - 1; k++) { let st = null; for (let c = 0; c <= C; c++) { const has = c < C && g[k][c] !== g[k + 1][c]; if (has && st === null) st = c; if (!has && st !== null) { rows.push({ k, from: st, to: c }); st = null; } } }
+  return { cols, rows };
+}
+const PAD = 6, GAP = 6, HW = 8;                                 // как в #main: отступ и промежуток; HW — толщина захвата
+
+const layOf = v => Array.isArray(v) ? { scheme: v.length <= 1 ? '1' : v.length == 2 ? '2h' : v.length <= 4 ? '4' : '6', slots: v } : v;
+const pad = (a, n) => a.map(x => typeof x === 'object' ? showSlot(x) : x).concat(Array(12).fill('')).slice(0, n).join('\u0001');
+
+function Meta({ i }) {
+  if (!i) return null;
+  return html`${i.ctx != null && html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста">ctx ${i.ctx}%</span>`}
+    ${i.model && html`<span class="ml">${i.model}</span>`}
+    ${i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
+}
+
+// Живой терминал окна tmux (ttyd за /term/): ввод как в настоящем терминале; фокус — при наведении мыши.
+function Term({ item, onEnter, active }) {
+  const f = useRef(null); const enter = useRef(onEnter); enter.current = onEnter;
+  // Клик/фокус внутри терминала (тот же origin — слушаем документ iframe) делает слот активным
+  const watch = () => { try { const d = f.current.contentDocument; for (const ev of ['mousedown', 'focusin']) d.addEventListener(ev, () => enter.current && enter.current(), true); } catch { } };
+  // ttyd рисует серую плашку «80x24» при каждом изменении размера — прячем (у неё нет класса, узнаём по стилю)
+  const hideOverlay = () => { try { const d = f.current.contentDocument, st = d.createElement('style'); st.textContent = 'div[style*="font-size: xx-large"]{display:none !important}' + '*{scrollbar-width:thin;scrollbar-color:#424242 transparent}::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#424242;border-radius:5px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:#4f4f4f;background-clip:padding-box}'; d.head.appendChild(st); } catch { } };
+  // Браузерный xterm.js отдаёт Ctrl+Enter и Shift+Enter как обычный Enter — Claude не отличает отправку от новой строки (l17 14.12).
+  // Подменяем их на «расширенные» клавиши (CSI u), tmux (extended-keys on) доносит их до Claude. Ждём, пока ttyd создаст window.term.
+  const keys = () => {
+    let n = 0; const t0 = setInterval(() => {
+      try {
+        const w = f.current.contentWindow, t = w.term;
+        if (t && t.attachCustomKeyEventHandler) {
+          clearInterval(t0);
+          t.attachCustomKeyEventHandler(e => {
+            if (e.type !== 'keydown' || e.key !== 'Enter' || e.isComposing || e.altKey || e.metaKey || !(e.ctrlKey !== e.shiftKey)) return true;
+            e.preventDefault(); t.input(e.ctrlKey ? '\x1b[13;5u' : '\x1b[13;2u', true); return false;   // 5 = Ctrl, 2 = Shift
+          });
+        }
+      } catch { }
+      if (++n > 50) clearInterval(t0);
+    }, 100);
+  };
+  const focus = () => { try { const d = f.current.contentDocument; const t = d && d.querySelector('textarea'); (t || f.current.contentWindow).focus(); } catch { f.current && f.current.focus(); } };
+  // Клик внутри терминала (iframe) до страницы не доходит — но окно страницы теряет фокус, а activeElement становится этим iframe: так узнаём, что кликнули сюда.
+  useEffect(() => { const h = () => setTimeout(() => { if (document.activeElement === f.current && onEnter) onEnter(); }, 0); addEventListener('blur', h); return () => removeEventListener('blur', h); }, [onEnter]);
+  useEffect(() => { if (active) focus(); }, [active]);                // слот стал активным — ввод идёт в него (ttyd сам тоже любит забирать фокус при переподключении)
+  return html`<iframe class="term" ref=${f} onLoad=${() => { hideOverlay(); keys(); watch(); if (active) focus(); }} title=${item.name}
+    src=${'/term/?arg=' + enc(item.tsession) + '&arg=' + enc(item.window)}></iframe>`;
+}
+
+// Меню «⋯» у агента: действия зависят от состояния (не запущен / жив, )
+// подсказка по агенту: всё, что раньше занимало вторую строку
+const tip = i => [i.status, i.model, i.launcher && i.launcher.replace('claude-', ''), i.idle != null ? 'в этом статусе ' + fmtIdle(i.idle) : ''].filter(Boolean).join(' · ');
+
+function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);                       // {left, top} в пикселях окна; null — ещё не измерено
+  const btn = useRef(null), menu = useRef(null);
+  useEffect(() => {
+    if (!open) { setPos(null); return; }
+    const f = () => setOpen(false);
+    setTimeout(() => addEventListener('click', f), 0); addEventListener('resize', f); addEventListener('scroll', f, true);
+    return () => { removeEventListener('click', f); removeEventListener('resize', f); removeEventListener('scroll', f, true); };
+  }, [open]);
+  useLayoutEffect(() => {                                     // меню целиком во viewport: вниз, если не влезает — вверх, иначе прижать и дать прокрутку
+    if (!open || !btn.current || !menu.current) return;
+    const r = btn.current.getBoundingClientRect(), w = menu.current.offsetWidth, h = menu.current.offsetHeight, M = 8;
+    let top = r.bottom + 4; if (top + h > innerHeight - M) top = r.top - h - 4;
+    setPos({ left: clamp(r.right - w, M, Math.max(M, innerWidth - w - M)), top: clamp(top, M, Math.max(M, innerHeight - h - M)) });   // в любом случае целиком во viewport
+  }, [open]);
+  const live = item.live !== false;
+  // «Спросить про сессию»: копируем строку с именем и ссылкой — её вставляют в вопрос сессии workbench, та по имени читает /api/agent (l17 14.12)
+  const copyRef = e => {
+    e.stopPropagation(); setOpen(false);
+    const t = `Сессия «${item.name}» (${item.mux || 'не запущена'}${cur ? ', категория ' + cur : ''}): ${location.origin}/#/sessions?s=2h&a=${enc(item.name)}`;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).catch(() => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); });
+  };
+  const mv = cat => e => { e.stopPropagation(); setOpen(false); onMove(item.name, cat); };
+  const catItems = html`<hr /><div class="lbl">В категорию</div>${cats.filter(c => c !== cur).map(c => html`<div class="sub" onClick=${mv(c)}>→ ${c}</div>`)}${cur && html`<div class="sub" onClick=${mv('')}>→ Без категории</div>`}`;
+  const go = (a, label, provider = '', ask = true) => e => { e.stopPropagation(); setOpen(false); onAct(a, item.name, label, provider, ask); };
+  return html`<span class="rm" ref=${btn} onClick=${e => { e.stopPropagation(); setOpen(!open); }}>⋯${open && html`<div class="menu" ref=${menu} style=${pos ? `left:${pos.left}px;top:${pos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
+    ${!live ? html`<div onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
+        ${PROVIDERS.map(p => html`<div class="sub" onClick=${go('up', 'Поднять на ' + p, p)}>▶ на ${p}</div>`)}
+        ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${go('forget', 'Убрать из списка')}>Убрать из списка</div>`
+      : html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>
+        ${PROVIDERS.map(p => html`<div class="sub" onClick=${go('restart', 'Перезапустить на ' + p, p)}>↻ на ${p}</div>`)}
+        
+        <div onClick=${go('compact', 'Попросить сжаться')}>Сжать контекст</div>
+        <div onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>
+        ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`}
+  </div>`}</span>`;
+}
+
+// Пока тащат агента, iframe с терминалом не должен перехватывать события мыши — иначе в занятый слот не бросить (class dragging → pointer-events:none, style.css)
+// страховка: во время перетаскивания мышь не двигается (события mousemove нет) — значит, если класс остался, он «залип» и слой броска закрывает терминал
+addEventListener('mousemove', () => document.body.classList.remove('dragging'), true);
+for (const ev of ['dragend', 'drop']) addEventListener(ev, () => document.body.classList.remove('dragging'), true);
+
+function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onCard, cardOpen, onCardClose }) {
+  const [over, setOver] = useState(false);
+  const [tabOver, setTabOver] = useState(null);           // над какой вкладкой тащат: {n, after} — линия до/после
+  const name = cur(S), item = by[name];
+  const area = SCHEMES[scheme].a[idx]; const cls = 'panel' + (active ? ' active' : '') + (over ? ' over' : '');
+  const dnd = { onDragOver: e => { e.preventDefault(); setOver(true); }, onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) { setOver(false); setTabOver(null); } }, onDrop: e => { e.preventDefault(); setOver(false); setTabOver(null); const n = e.dataTransfer.getData('text/plain'); if (n) onDrop(n); } };
+  if (!name) return html`<div class=${cls + ' empty'} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>слот ${idx + 1}: пусто<br /><small>выберите слот и нажмите агента слева — или перетащите его сюда</small></div>`;
+  return html`<div class=${cls} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>
+    <div class="ph">
+      <div class="tabs" onDragOver=${() => { const l = S.tabs[S.tabs.length - 1]; if (!tabOver || tabOver.n !== l || !tabOver.after) setTabOver({ n: l, after: true }); }}>${S.tabs.map((n, k) => { const it = by[n]; return html`<span key=${n} draggable="true" class=${'tab' + (k === S.a ? ' on' : '') + (tabOver && tabOver.n === n ? (tabOver.after ? ' ins-r' : ' ins-l') : '')}
+          onDragStart=${e => { e.stopPropagation(); e.dataTransfer.setData('text/plain', n); setTimeout(() => document.body.classList.add('dragging'), 0); }} onDragEnd=${() => { setTabOver(null); document.body.classList.remove('dragging'); }}
+          onDragOver=${e => { e.preventDefault(); e.stopPropagation(); setOver(true); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2; if (!tabOver || tabOver.n !== n || tabOver.after !== after) setTabOver({ n, after }); }}
+          onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
+          onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }}>
+          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b><span class="mt tm"><${Meta} i=${it} /></span>${!it && html`<small>нет вкладки</small>`}<span class=${'pn' + ((S.p || []).includes(n) ? ' on' : '')} title=${(S.p || []).includes(n) ? 'закреплена: клик по другому агенту не заменит её — открепить' : 'закрепить: клик по другому агенту откроет его новой вкладкой'} onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
+      <span class="k" title="карточка агента: управление, расход, ящик" onClick=${e => { e.stopPropagation(); cardOpen ? onCardClose() : onCard(); }}>ⓘ</span></div>
+    ${cardOpen && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
+    ${item ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    <div class="dropz" ...${dnd}></div>
+  </div>`;
+}
+
+export function Sessions({ route, onTitle }) {
+  const { scheme, T, slots, collapsed, card } = readState(route.params);
+  const allTabs = T.flatMap(S => S.tabs);
+  const tree = usePoll('/api/tree', 3000, { groups: [] });
+  const [layouts, setLayouts] = useState({}); const [active, setActive] = useState(0); const [q, setQ] = useState('');
+  const [gd, setGd] = useState(null);                       // категории: {order, assign} — свободные метки, не сессии мультиплексора
+  const [dropOn, setDropOn] = useState('');
+  const [rowOver, setRowOver] = useState(null);              // над какой строкой агента тащат: {name, after} — линия до/после
+  const [toast, setToast] = useState(null);                  // результат последнего действия
+  const act = async (action, name, label, provider = '', ask = true) => {
+    const r = await runAction(action, name, { label, provider, ask, onStart: () => setToast({ text: `${label} «${name}»…`, wait: true }) });
+    if (r === null) { setToast(null); return null; }
+    setToast({ text: `${label} «${name}»: ${r.rc ? 'не удалось' : 'готово'}\n${(r.out || '').trim().slice(-500)}`, bad: !!r.rc });
+    setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
+    return r;
+  };
+  const upAll = async missing => {
+    if (!confirm(`Поднять ${missing.length} агентов по одному (в tmux)?\n\n${missing.map(i => i.name).join(', ')}`)) return;
+    let ok = 0;
+    for (let k = 0; k < missing.length; k++) {
+      setToast({ text: `Поднимаю ${k + 1}/${missing.length}: ${missing[k].name}…`, wait: true });
+      const r = await runAction('up', missing[k].name, { ask: false });
+      if (r && !r.rc) ok++;
+    }
+    setToast({ text: `Поднято ${ok} из ${missing.length}`, bad: ok < missing.length });
+    setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
+  };
+  useEffect(() => { fetch('/api/layouts').then(r => r.json()).then(setLayouts); fetch('/api/groups').then(r => r.json()).then(setGd); }, []);
+  const saveGroups = async d => {
+    const r = await post('/api/groups', d);
+    if (!r.ok) { alert('Категории не сохранены: ' + ((await r.json().catch(() => ({}))).error || r.status)); return; }
+    setGd(d);
+  };
+  const addGroup = () => { const n = (prompt('Название новой категории') || '').trim(); if (!n) return; if (gd.order.includes(n)) return alert('Такая категория уже есть'); saveGroups({ ...gd, order: [...gd.order, n] }); };
+  const renameGroup = old => {
+    const n = (prompt('Новое название категории', old) || '').trim(); if (!n || n === old) return; if (gd.order.includes(n)) return alert('Такая категория уже есть');
+    saveGroups({ order: gd.order.map(g => g === old ? n : g), assign: Object.fromEntries(Object.entries(gd.assign).map(([a, g]) => [a, g === old ? n : g])) });
+  };
+  const deleteGroup = g => {
+    if (!confirm(`Удалить категорию «${g}»? Агенты останутся живыми — перейдут в «Без категории».`)) return;
+    saveGroups({ order: gd.order.filter(x => x !== g), assign: Object.fromEntries(Object.entries(gd.assign).filter(([, x]) => x !== g)) });
+  };
+  // Куда поставить агента: категория g ('' — «Без категории») и место — перед агентом `before` (null — в конец категории).
+  const moveAgent = (agent, g, before = null) => {
+    const assign = { ...gd.assign }; if (g) assign[agent] = g; else delete assign[agent];
+    const cat = n => assign[n] && gd.order.includes(assign[n]) ? assign[n] : '';
+    const names = tree.groups.flatMap(x => x.items.map(i => i.name)).filter(n => n !== agent && /^[A-Za-z0-9._-]{1,60}$/.test(n));   // вкладки вроде «Tab #1» — не агенты, сервер их не примет; порядок, который сейчас на экране
+    let at = before && before !== agent ? names.indexOf(before) : -1;
+    if (at < 0) { at = names.length; for (let k = 0; k < names.length; k++) if (cat(names[k]) === g) at = k + 1; }   // в конец своей категории
+    if (at >= names.length && !names.some(n => cat(n) === g)) at = names.length;
+    names.splice(at, 0, agent);
+    saveGroups({ order: gd.order, assign, rank: names });
+  };
+  const moveGroup = (g, dir) => { const o = gd.order.slice(), i = o.indexOf(g), j = i + dir; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; saveGroups({ ...gd, order: o }); };
+  const saveLay = d => { setLayouts(d); post('/api/layouts', d); };
+  const all = tree.groups.flatMap(g => g.items);
+  const by = Object.fromEntries(all.map(i => [i.name, i]));
+  const go = (sc, sl, co = collapsed, cd = card) => writeState(sc, sl.map(parseSlot), co, cd);
+  const openCard = n => go(scheme, T, collapsed, n);
+  const place = name => {                               // клик по агенту: уже во вкладке — показать; иначе в пустой слот, иначе вместо текущей вкладки активного слота
+    const j = T.findIndex(S => S.tabs.includes(name));
+    if (j >= 0) { setActive(j); go(scheme, T.map((S, k) => k === j ? { ...S, a: S.tabs.indexOf(name) } : S)); return; }
+    let t = !cur(T[active]) ? active : T.findIndex(S => !S.tabs.length); if (t < 0) t = active;
+    go(scheme, T.map((S, k) => k !== t ? S : !S.tabs.length ? { tabs: [name], a: 0, p: [] }
+      : (S.p || []).includes(cur(S)) ? { ...S, tabs: [...S.tabs, name], a: S.tabs.length }          // активная вкладка закреплена — агент встаёт последней, закреплённая остаётся
+      : { ...S, tabs: S.tabs.map((n, m) => m === S.a ? name : n) })); setActive(t);
+  };
+  const dropTab = (idx, name, near = null, after = false) => {   // на слот — новая вкладка справа; на вкладку — рядом с ней (до/после); из другого слота — переезжает
+    go(scheme, T.map((S, k) => {
+      const t = S.tabs.filter(n => n !== name), p0 = S.p || [];
+      if (k !== idx) return { tabs: t, a: Math.min(S.a, Math.max(0, t.length - 1)), p: p0.filter(n => t.includes(n)) };
+      let at = near ? t.indexOf(near) + (after ? 1 : 0) : t.length; if (at < 0) at = t.length;
+      t.splice(at, 0, name); return { tabs: t, a: at, p: p0.filter(n => t.includes(n) && (n !== name || S.tabs.includes(name))) };
+    })); setActive(idx);
+  };
+  // закреплённую вкладку крестиком не закрыть — сперва открепить
+  const closeTab = (idx, m) => (T[idx].p || []).includes(T[idx].tabs[m]) ? null : go(scheme, T.map((S, k) => { if (k !== idx) return S; const t = S.tabs.filter((_, q) => q !== m); return { tabs: t, a: Math.min(m < S.a ? S.a - 1 : S.a, Math.max(0, t.length - 1)), p: (S.p || []).filter(n => t.includes(n)) }; }));
+  const setScheme = id => go(id, T.filter(S => S.tabs.length).slice(0, SCHEMES[id].n));
+  const same = n => { const v = layOf(layouts[n]); return v.scheme === scheme && pad(v.slots, T.length) === pad(T, T.length); };
+  const S = SCHEMES[scheme]; const ql = q.toLowerCase();
+  const presetName = Object.keys(layouts).find(same) || '';
+  const titleText = presetName || (slots.filter(x => x).length ? slots.filter(x => x).slice(0, 3).join(', ') : '');
+  useEffect(() => { if (onTitle) onTitle(titleText); return () => onTitle && onTitle(''); }, [titleText]);
+  const [sideW, setSideW] = useLocal('ui.sideW', 300); const [drawerW, setDrawerW] = useLocal('ui.drawerW', 560);
+  const mainRef = useRef(null);
+  const grid = gridOf(S.t), nC = grid[0].length, nR = grid.length, bd = boundaries(grid);
+  const [fr, setFr] = useLocal('ui.fr.' + scheme, null);
+  const cf = fr && fr.c && fr.c.length === nC ? fr.c : Array(nC).fill(1), rf = fr && fr.r && fr.r.length === nR ? fr.r : Array(nR).fill(1);
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const dragBorder = (axis, k) => e => {                        // axis 'c' — граница между столбцами k и k+1, 'r' — между строками
+    const el = mainRef.current; const base = axis === 'c' ? cf.slice() : rf.slice(); const n = base.length;
+    const avail = (axis === 'c' ? el.clientWidth : el.clientHeight) - 2 * PAD - (n - 1) * GAP, tot = sum(base);
+    startDrag(e, (dx, dy) => {
+      const d = ((axis === 'c' ? dx : dy) / avail) * tot, a = clamp(base[k] + d, 0.2, base[k] + base[k + 1] - 0.2);
+      const nb = base.slice(); nb[k] = a; nb[k + 1] = base[k] + base[k + 1] - a;
+      setFr(axis === 'c' ? { c: nb, r: rf } : { c: cf, r: nb });
+    });
+  };
+  const pos = (arr, k) => `(${sum(arr.slice(0, k + 1))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + k * GAP + GAP / 2 - HW / 2}px`;
+  const span = (arr, a, b) => `(${sum(arr.slice(a, b))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${(b - a - 1) * GAP}px`;
+  const off = (arr, a) => `(${sum(arr.slice(0, a))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + a * GAP}px`;
+  return html`<div id="side" style=${'width:' + sideW + 'px'}>
+      <div id="schemes">${Object.keys(SCHEMES).map(k => html`<span class=${'sc' + (k === scheme ? ' on' : '')} title=${'схема ' + k} onClick=${() => setScheme(k)}>${SCHEMES[k].l}</span>`)}</div>
+      <div id="lay">${Object.keys(layouts).map(n => { const v = layOf(layouts[n]); return html`<span class=${'chip' + (same(n) ? ' on' : '')} title=${v.scheme + ': ' + v.slots.filter(x => x).join(' | ')}
+          onClick=${() => { const sc = SCHEMES[v.scheme] ? v.scheme : '4'; go(sc, v.slots.slice(0, SCHEMES[sc].n)); }}>${n}</span>`; })}
+        <span class="chip add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = prompt('Название раскладки'); if (n) saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить</span>
+        ${Object.keys(layouts).some(same) && html`<span class="chip add" onClick=${() => { const n = Object.keys(layouts).find(same); if (n && confirm(`Удалить раскладку «${n}»?`)) { const d = { ...layouts }; delete d[n]; saveLay(d); } }}>удалить</span>`}</div>
+      ${(() => { const missing = all.filter(i => i.live === false); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
+      ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}
+      <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
+      <div id="tree">${tree.groups.map(g => {
+        const real = g.name !== UNGROUPED;
+        const its = g.items.filter(i => i.name.toLowerCase().includes(ql)); if (!its.length && (ql || !real)) return null;
+        const col = collapsed.has(g.name) && !ql; const wait = g.items.filter(i => i.status === 'ждёт вас').length, work = g.items.filter(i => i.status === 'работает').length;
+        const idx = real && gd ? gd.order.indexOf(g.name) : -1;
+        return html`<div class=${'grp' + (dropOn === g.name ? ' over' : '')} onClick=${() => { const c = new Set(collapsed); c.has(g.name) ? c.delete(g.name) : c.add(g.name); go(scheme, T, c); }}
+            onDragOver=${e => { if (gd) { e.preventDefault(); setDropOn(g.name); } }} onDragLeave=${() => setDropOn('')}
+            onDrop=${e => { e.preventDefault(); setDropOn(''); setRowOver(null); const n = e.dataTransfer.getData('text/plain'); if (n && gd) moveAgent(n, real ? g.name : ''); }}>${col ? '▸' : '▾'} ${g.name} · ${its.length}
+            ${col && wait ? html`<span class="bd s-ждёт-вас">✋${wait}</span>` : null}${col && work ? html`<span class="bd s-работает">🔨${work}</span>` : null}
+            ${real && gd && html`<span class="gtools" onClick=${e => e.stopPropagation()}><span title="выше" onClick=${() => moveGroup(g.name, -1)}>↑</span><span title="ниже" onClick=${() => moveGroup(g.name, 1)}>↓</span><span title="переименовать" onClick=${() => renameGroup(g.name)}>✎</span><span title="удалить категорию" onClick=${() => deleteGroup(g.name)}>✕</span></span>`}</div>
+          ${!col && its.map((i, ix) => html`<div class=${'it' + (allTabs.includes(i.name) ? ' open' : '') + (i.live === false ? ' off' : '') + (rowOver && rowOver.name === i.name ? (rowOver.after ? ' ins-after' : ' ins-before') : '')} draggable="true" onDragStart=${e => { e.dataTransfer.setData('text/plain', i.name); setTimeout(() => document.body.classList.add('dragging'), 0); }} onDragEnd=${() => { setRowOver(null); document.body.classList.remove('dragging'); }}
+              onDragOver=${e => { if (!gd) return; e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientY > r.top + r.height / 2; if (!rowOver || rowOver.name !== i.name || rowOver.after !== after) setRowOver({ name: i.name, after }); }}
+              onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setRowOver(o => (o && o.name === i.name ? null : o)); }}
+              onDrop=${e => { if (!gd) return; e.preventDefault(); e.stopPropagation(); const after = rowOver && rowOver.name === i.name && rowOver.after; setRowOver(null); setDropOn(''); const n = e.dataTransfer.getData('text/plain'); if (!n || n === i.name) return; moveAgent(n, real ? g.name : '', after ? (its[ix + 1] ? its[ix + 1].name : null) : i.name); }}
+              onClick=${e => { if (i.live === false) { openCard(i.name); return; } if (e.ctrlKey || e.shiftKey || e.metaKey) { const j = T.findIndex(S => S.tabs.includes(i.name)); if (j >= 0) closeTab(j, T[j].tabs.indexOf(i.name)); } else place(i.name); }}>
+              <span class=${'dot ' + statusClass(i.status)} title=${statusLabel(i.status)}></span><span class="nm">${i.mark || ''} ${i.name}</span>
+              ${i.live === false ? html`<span class="play" title="поднять в один клик (tmux)" onClick=${e => { e.stopPropagation(); act('up', i.name, 'Поднять', '', false); }}>▶</span>`  : null}
+              <${RowMenu} item=${i} cats=${gd ? gd.order : []} cur=${real ? g.name : ''} onMove=${moveAgent} onAct=${act} onCard=${() => openCard(i.name)} />
+
+              <div class="mt">${i.live === false ? html`<span class="dim">не запущен${i.seen ? ' · был ' + fmtIdle(Math.round(Date.now() / 1000 - i.seen)) + ' назад' : ''}</span>` : html`<span class=${'mx ' + i.mux}>${i.mux}</span><${Meta} i=${i} />`}</div></div>`)}`;
+      }) || null}${!tree.groups.length && html`<div class="grp">никого нет</div>`}
+        <div class="grp addg" onClick=${addGroup}>+ новая категория</div></div></div>
+    <div class="gutter" title="потяните, чтобы изменить ширину списка" onPointerDown=${e => { const w0 = sideW; startDrag(e, dx => setSideW(clamp(w0 + dx, 200, 560))); }}></div>
+    <div id="workarea"><div id="main" ref=${mainRef} style=${`grid-template-areas:${S.t};grid-template-columns:${cf.map(f => `minmax(0,${f}fr)`).join(' ')};grid-template-rows:${rf.map(f => `minmax(0,${f}fr)`).join(' ')}`}>
+      ${T.map((S, idx) => html`<${Panel} key=${idx} idx=${idx} S=${S} by=${by} scheme=${scheme} active=${idx === active} onActive=${() => setActive(idx)}
+        onTab=${m => go(scheme, T.map((x, k) => k === idx ? { ...x, a: m } : x))} onCloseTab=${m => closeTab(idx, m)} onPin=${n => go(scheme, T.map((x, k) => { if (k !== idx) return x; const p = x.p || []; return { ...x, p: p.includes(n) ? p.filter(q => q !== n) : [...p, n] }; }))}
+        onCard=${() => openCard(cur(S))} cardOpen=${!!cur(S) && card === cur(S)} onCardClose=${() => openCard('')}
+        onDrop=${(n, near, after) => dropTab(idx, n, near, after)} />`)}
+      ${bd.cols.map(b => html`<div key=${'c' + b.k + '_' + b.from} class="bgrip c" style=${`left:calc(${pos(cf, b.k)});top:calc(${off(rf, b.from)});height:calc(${span(rf, b.from, b.to)});width:${HW}px`} onPointerDown=${dragBorder('c', b.k)}></div>`)}
+      ${bd.rows.map(b => html`<div key=${'r' + b.k + '_' + b.from} class="bgrip r" style=${`top:calc(${pos(rf, b.k)});left:calc(${off(cf, b.from)});width:calc(${span(cf, b.from, b.to)});height:${HW}px`} onPointerDown=${dragBorder('r', b.k)}></div>`)}</div>
+    ${card && !slots.includes(card) ? html`<div class="gutter" title="потяните, чтобы изменить ширину карточки" onPointerDown=${e => { const w0 = drawerW; startDrag(e, dx => setDrawerW(clamp(w0 - dx, 320, 900))); }}></div><div class="drawerwrap" style=${'width:' + drawerW + 'px'}><${Agent} key=${card} name=${card} onClose=${() => openCard('')} /></div>` : null}</div>`;
+}

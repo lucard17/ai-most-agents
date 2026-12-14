@@ -1,0 +1,33 @@
+import json, os, sys, tempfile, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from collectors import agent
+
+
+class T(unittest.TestCase):
+    def test_inbox_unread_by_cursor(self):
+        d = tempfile.mkdtemp()
+        agent.INBOX = d
+        ev = [{"at": "2026-12-14T10:00:00+03:00", "from": "a", "kind": "message", "text": "x" * 500}, {"at": "t2", "from": "b", "kind": "notice", "text": "y"}, {"at": "t3", "from": "c", "kind": "message", "text": "z"}]
+        open(d + "/r.jsonl", "w").write("\n".join(json.dumps(e) for e in ev) + "\n\nнеjson\n")
+        open(d + "/r.cursor", "w").write("1")
+        r = agent.inbox_events("r")
+        self.assertEqual(r["unread"], 4)                                    # строк 5, курсор 1
+        self.assertEqual(len(r["events"][-1]["text"]), 300)                   # текст обрезается
+        self.assertEqual(r["events"][-1]["read"], True)                       # самое старое — до курсора
+        self.assertFalse(r["events"][0]["read"])
+
+    def test_flat_hides_internals(self):
+        t = {"groups": [{"name": "g", "items": [{"name": "a", "status": "простой", "mux": "tmux", "ctx": 5, "pane": 3, "window": "@1", "zsession": "z"}]}]}
+        r = agent.flat(t)
+        self.assertEqual(r[0]["group"], "g")
+        self.assertEqual(r[0]["ctx"], 5)
+        self.assertNotIn("pane", r[0])
+        self.assertNotIn("window", r[0])
+
+    def test_missing_inbox(self):
+        agent.INBOX = tempfile.mkdtemp()
+        self.assertEqual(agent.inbox_events("none"), {"events": [], "total": 0, "unread": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,626 @@
+"""restart spec. Oracle: agents-restart.test.sh (ls, ask, run background, run interactive, exit dialog)."""
+
+from __future__ import annotations
+
+import io
+import json
+import time
+import os
+import shlex
+from contextlib import redirect_stderr, redirect_stdout
+
+from helpers import FAKE_TMUX, SCREEN_BUSY, SCREEN_EMPTY, Isolated
+
+from aia import config, freshenv, restart
+
+OLD = "aaaaaaaa-0000-0000-0000-000000000001"
+NEW = "bbbbbbbb-0000-0000-0000-000000000002"
+BG = "cccccccc-0000-0000-0000-000000000003"
+TIERS = [["probe", 20, 35, 50]]
+DIALOG_SCREEN = ("  Background work is running\n  The following will stop when you exit:\n"
+                 "  scheduled task · alarm 07:13\n  ❯ 1. Exit and stop tasks\n")
+
+# On Enter: "/exit" ends the claude process (or opens the exit dialog when world["withtasks"]); Enter in the dialog
+# ends it; the return command brings the session back idle under a new id (unless world["no_comeback"]).
+TMUX_HOOK = '''\
+if args[:1] == ["send-keys"] and "-l" not in args and args[-1] == "Enter":
+    import shutil
+    sn, s, p = find_pane(target())
+    if not p: sys.exit(1)
+    typed = p.setdefault("typed", [])
+    pending = ""
+    for t in typed:
+        pending = "" if t == "<ENTER>" else pending + t
+    typed.append("<ENTER>")
+    p.setdefault("keys", []).append("submit" if args[-2:] == ["C-x", "Enter"] else "enter")
+    r = world.get("restart", {})
+    def gone():
+        shutil.rmtree(os.path.join(os.environ["AIA_PROC"], str(r["pid"])), ignore_errors=True)
+        world["agents"] = [a for a in world["agents"] if a.get("pid") != r["pid"]]
+    if pending == "/exit" and not r.get("no_exit"):
+        if world.get("withtasks"):
+            p["screen"] = r["dialog_screen"]
+        else:
+            gone()
+    elif pending == "" and p.get("screen") == r.get("dialog_screen"):
+        p["screen"] = r["empty_screen"]
+        gone()
+    elif pending.startswith("exec sh "):
+        import shlex
+        path = shlex.split(pending)[2]
+        body = open(path).read()
+        world.setdefault("scripts", []).append({"path": path, "body": body})
+        if " --resume " in body and not r.get("no_comeback"):
+            world["agents"].append(r["comeback"])
+    elif pending.startswith("cd ") and " --resume " in pending and not r.get("no_comeback"):
+        world["agents"].append(r["comeback"])
+    save(); sys.exit(0)
+'''
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = restart.main(list(argv))
+    return rc, out.getvalue(), err.getvalue()
+
+
+class RestartWorld(Isolated):
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp, "fake_tmux.py"), "w") as f:
+            head, rest = FAKE_TMUX.split('if args[:1] == ["send-keys"]:', 1)  # the hook needs `find_pane`
+            f.write(head + TMUX_HOOK + 'if args[:1] == ["send-keys"]:' + rest)
+        self.config({"restart": {"up_timeout": 1}, "context": {"tiers": TIERS}})
+        self.wd = os.path.join(self.tmp, "work dir")
+        os.makedirs(self.wd)
+        tenv = {"TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%5"}
+        self.proc(5, 0, ["tmux", "-L", "x", "new-session", "-d"])
+        self.proc(1, 5, ["/bin/bash"])
+        self.proc(100, 1, ["/usr/bin/claude", "--dangerously-skip-permissions", "--agent", "probe-role", "-n", "probe",
+                           "--settings", "/old/tiers.json", "--resume", "probe", "first prompt"], tenv, start="500")
+        self.proc(101, 1, ["/usr/bin/claude", "-n", "probe"], tenv, start="600")
+        self.proc(200, 1, ["/usr/bin/claude", "--bg", "--agent", "worker", "-n", "worker-1", "/inbox"])
+        self.proc(201, 200, ["node", "playwright-mcp"])
+        self.write(self.pins(OLD), "work/probe-home\n")
+        self.write(self.pins(BG), "work/bg-home\n")
+        self.world = {
+            "agents": [
+                {"kind": "interactive", "name": "probe", "status": "idle", "pid": 100, "sessionId": OLD, "cwd": self.wd},
+                {"kind": "background", "id": "cccccccc", "name": "worker-1", "status": "idle", "state": "done",
+                 "pid": 200, "sessionId": BG, "cwd": self.wd},
+                {"kind": "interactive", "name": "worker-2", "status": "busy", "pid": 300, "sessionId": "S-3",
+                 "cwd": self.wd},
+            ],
+            "tmux": {"zs1": {"panes": [{"id": "%5", "window": "probe", "title": "probe", "screen": SCREEN_EMPTY}]}},
+            "restart": {"pid": 100, "dialog_screen": DIALOG_SCREEN, "empty_screen": SCREEN_EMPTY,
+                        "comeback": {"kind": "interactive", "name": "probe", "status": "idle", "pid": 101,
+                                     "sessionId": NEW, "cwd": self.wd}},
+        }
+        self.save_world()
+
+    def edit(self, fn):
+        self.load_world()
+        fn(self.world)
+        self.save_world()
+
+    def status(self, name, st):
+        def f(w):
+            for a in w["agents"]:
+                if a["name"] == name:
+                    a["status"] = st
+        self.edit(f)
+
+    def typed(self):
+        return self.load_world()["tmux"]["zs1"]["panes"][0].get("typed", [])
+
+    def lines(self, raw=False):
+        """Typed lines; a fresh-environment launch (`exec sh <script>`) is shown as the command it runs."""
+        out, cur = [], ""
+        for t in self.typed():
+            if t == "<ENTER>":
+                out.append(cur)
+                cur = ""
+            else:
+                cur += t
+        if raw:
+            return out
+        scripts = list(self.load_world().get("scripts", []))
+        return [self.script_command(scripts.pop(0)["body"]) if l.startswith("exec sh ") and scripts else l
+                for l in out]
+
+    @staticmethod
+    def script_command(body):
+        last = shlex.split(body.strip().splitlines()[-1])
+        assert last[:2] == ["exec", "env"] and last[-2] == "-ic", last
+        inner = last[-1]
+        cmd, _, tail = inner.rpartition("; exec ")
+        return cmd
+
+    def script_env(self, n=0):
+        last = shlex.split(self.load_world()["scripts"][n]["body"].strip().splitlines()[-1])
+        pairs = last[3:-3]
+        return dict(p.split("=", 1) for p in pairs)
+
+    def expected_back(self):
+        cfg = config.load()
+        st = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AIA_CONTEXT_TIERS": "20 35 50"}},
+                        separators=(",", ":"))
+        self.assertEqual(cfg["context"]["tiers"], TIERS)
+        return "cd %s && claude --dangerously-skip-permissions --agent probe-role -n probe --settings %s --resume %s" % (
+            shlex.quote(self.wd), shlex.quote(st), OLD)
+
+    def pin(self, sid):
+        p = self.pins(sid)
+        return self.read(p).strip() if os.path.exists(p) else None
+
+    def answer(self, sid, *argv):
+        self.named(sid, "probe")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = sid
+        try:
+            return run("answer", *argv)
+        finally:
+            os.environ.pop("CLAUDE_CODE_SESSION_ID")
+
+    # ls
+
+class Restart(RestartWorld):
+    def test_ls_watch_pattern(self):  # oracle ls
+        self.config({"restart": {"watch": ["playwright"]}})
+        rc, out, _ = run("ls")
+        self.assertEqual(rc, 0)
+        rows = {l.split()[0]: l.split() for l in out.splitlines()[1:] if not l.startswith("with ")}
+        self.assertEqual(rows["worker-1"][:3], ["worker-1", "background", "idle"])
+        self.assertEqual(rows["worker-1"][-1], "playwright")
+        self.assertEqual(rows["probe"][-1], "—")
+        self.assertIn("with playwright: 1 of 3", out)
+
+    def test_ls_without_watch_has_no_summary(self):
+        rc, out, _ = run("ls")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("with ", out)
+
+    # ask / answer
+    def test_ask_idle_types_the_question(self):  # oracle ask
+        rc, out, err = run("ask", "probe")
+        self.assertEqual(rc, 0, err)
+        q = self.lines()
+        self.assertEqual(len(q), 1)
+        self.assertIn("/self-compact", q[0])
+        self.assertIn('aia restart answer yes|no "<why>"', q[0])
+        _, out, _ = run("ls")
+        self.assertIn("asked", [l for l in out.splitlines() if l.startswith("probe")][0])
+
+    def test_ask_busy_refused(self):  # oracle ask busy
+        rc, _, err = run("ask", "worker-2")
+        self.assertEqual(rc, 1)
+        self.assertIn("busy", err)
+        self.assertEqual(self.typed(), [])
+        self.assertEqual(self.calls("claude")[1:], [])  # only `agents --json`
+
+    def test_ask_waiting_refused(self):
+        self.status("probe", "waiting")
+        rc, _, err = run("ask", "probe")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.typed(), [])
+
+    def test_ask_unknown_and_duplicate(self):
+        self.assertEqual(run("ask", "nobody")[0], 1)
+        self.edit(lambda w: w["agents"].append(dict(w["agents"][0], pid=102)))
+        rc, _, err = run("ask", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("several", err)
+        self.assertEqual(self.typed(), [])
+
+    def test_session_declines(self):  # spec: session declines
+        rc, _, err = self.answer(OLD, "no", "mid-migration")
+        self.assertEqual(rc, 0, err)
+        _, out, _ = run("ls")
+        self.assertIn("no: mid-migration", [l for l in out.splitlines() if l.startswith("probe")][0])
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("mid-migration", err)
+        self.assertEqual(self.typed(), [])
+
+    def test_force_overrides_no(self):
+        self.answer(OLD, "no", "mid-migration")
+        rc, _, err = run("run", "probe", "--force")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines()[0], "/exit")
+
+    def test_yes_allows_run(self):
+        self.answer(OLD, "yes", "go")
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+
+    def test_answer_usage(self):
+        self.assertEqual(run("answer", "yes", "x")[0], 2)  # no CLAUDE_CODE_SESSION_ID
+        self.assertEqual(self.answer(OLD, "maybe")[0], 2)
+        self.assertEqual(run("bogus")[0], 2)
+        self.assertEqual(run("run")[0], 2)
+
+    # run — refusals
+    def test_run_busy_refused(self):  # oracle run busy
+        rc, _, _ = run("run", "worker-2")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.typed(), [])
+
+    def test_became_busy_after_ask(self):  # spec: started working in between; oracle
+        self.assertEqual(run("ask", "probe")[0], 0)
+        n = len(self.typed())
+        self.status("probe", "busy")
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("busy", err)
+        self.assertEqual(len(self.typed()), n)
+
+    def test_background_busy_not_stopped(self):
+        self.edit(lambda w: w["agents"][1].update(state="working"))
+        self.assertEqual(run("run", "worker-1")[0], 1)
+        self.assertFalse([c for c in self.calls("claude") if c[1] == "stop"])
+
+    def test_background_waiting_refused_at_once(self):
+        self.edit(lambda w: w["agents"][1].update(status="waiting", state="waiting"))
+        rc, _, err = run("run", "worker-1")
+        self.assertEqual(rc, 1)
+        self.assertIn("would cut its turn", err)
+        self.assertFalse([c for c in self.calls("claude") if c[1] == "stop"])
+
+    def test_waiting_without_dialog_refused(self):
+        self.status("probe", "waiting")
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("waiting for a human", err)
+        self.assertEqual(self.typed(), [])
+
+    def test_input_busy_refused(self):
+        self.edit(lambda w: w["tmux"]["zs1"]["panes"][0].update(screen=SCREEN_BUSY))
+        self.assertEqual(run("run", "probe")[0], 1)
+        self.assertEqual(self.typed(), [])
+
+    def test_pane_closing_with_session_refused(self):  # oracle: bash -ic without exec bash
+        self.proc(1, 5, ["bash", "-ic", "claude -n probe"])
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("closes with the session", err)
+        self.assertEqual(self.typed(), [])
+
+    def test_exec_bash_parent_is_fine(self):
+        self.proc(1, 5, ["bash", "-ic", "claude -n probe; exec bash"])
+        self.assertEqual(run("run", "probe")[0], 0)
+
+    def test_not_in_a_pane_refused(self):
+        self.proc(100, 1, ["/usr/bin/claude", "-n", "probe"], {}, start="500")
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("claude --resume " + OLD, err)
+        self.assertEqual(self.typed(), [])
+
+    # run — background
+    def test_background_stop_and_resume(self):  # spec: background; oracle
+        rc, out, err = run("run", "worker-1")
+        self.assertEqual(rc, 0, err)
+        calls = [c for c in self.calls("claude") if c[1] != "agents"]
+        self.assertEqual(calls[0], ["claude", "stop", "cccccccc"])
+        self.assertEqual(calls[1][1], "--bg")
+        self.assertEqual(calls[1][-3:], ["--resume", BG, "/wake-up"])
+        self.assertIn("worker-1", calls[1])
+        new = [a for a in self.load_world()["agents"] if a["name"] == "worker-1"][0]["sessionId"]
+        self.assertEqual(self.pin(new), "work/bg-home")
+        self.assertIsNone(self.pin(BG))
+        self.assertIn("id %s → %s, pin: " % (BG, new), self.log("restart"))
+
+    # run — interactive
+    def test_interactive_exit_and_return(self):  # spec: return command; oracle run interactive
+        rc, out, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines(), ["/exit", self.expected_back()])
+        self.assertIn("id %s → %s" % (OLD, NEW), out)
+        # /exit into Claude's input — submit (Ctrl+X Enter); the return command into the shell — a plain Enter
+        self.assertEqual(self.load_world()["tmux"]["zs1"]["panes"][0]["keys"], ["submit", "enter"])
+
+    def test_pin_follows_new_id(self):  # oracle: pin moved, log line
+        run("run", "probe")
+        self.assertEqual(self.pin(NEW), "work/probe-home")
+        self.assertIsNone(self.pin(OLD))
+        self.assertIn("id %s → %s, pin: %s" % (OLD, NEW, os.path.join(self.project, "work/probe-home")),
+                      self.log("restart"))
+
+    def test_does_not_exit_in_time(self):
+        self.edit(lambda w: w["restart"].update(no_exit=True))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("did not exit", err)
+        self.assertEqual(self.lines(), ["/exit"])
+
+    def test_does_not_come_back(self):
+        self.edit(lambda w: w["restart"].update(no_comeback=True))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("not idle", err)
+        self.assertEqual(self.pin(OLD), "work/probe-home")
+
+    def test_exit_dialog_confirmed_and_alarms_reminded(self):  # oracle: exit dialog with alarms
+        self.edit(lambda w: w.update(withtasks=True))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        lines = self.lines()
+        self.assertEqual(lines[:3], ["/exit", "", self.expected_back()])
+        self.assertEqual(self.load_world()["tmux"]["zs1"]["panes"][0]["keys"][:3], ["submit", "enter", "enter"])
+        self.assertEqual(len(lines), 4)
+        self.assertIn("alarm 07:13", lines[3])
+        self.assertIn("set up again", lines[3])
+        self.assertIn("Exit and stop tasks", self.log("restart"))
+
+    def test_waiting_on_dialog_from_earlier_exit(self):
+        self.status("probe", "waiting")
+        self.edit(lambda w: w["tmux"]["zs1"]["panes"][0].update(screen=DIALOG_SCREEN))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines()[:2], ["", self.expected_back()])
+
+
+class WrappedLaunch(RestartWorld):
+    """A role launched through a wrapper that exports AIA_LAUNCHER (e.g. claude on another model inside a slot): the pane
+    shell is above the wrapper, and the session comes back through the wrapper, not as plain claude (it would go to
+    another model). Without AIA_LAUNCHER the wrapper is not repeated: see test_restart_provider."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(os.path.join(self.project, ".claude", "agents", "probe-role.md"),
+                   "---\nname: probe-role\nlaunch: claude-local --wait --agent {role} -n {name}\n---\nx\n")
+        tenv = {"TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%5"}
+        self.proc(1, 5, ["bash", "-ic", "cd /w && claude-local --wait --agent probe-role -n probe; exec bash"])
+        self.proc(50, 1, ["bash", "/home/u/bin/gpu-slot", "run", "--wait", "--", "bash", "-c", "inner"])
+        self.proc(100, 50, ["/usr/bin/claude", "--permission-mode", "default", "--agent", "probe-role", "-n", "probe",
+                            "--resume", "probe"], dict(tenv, AIA_LAUNCHER="claude-local"), start="500")
+        from test_restart_provider import on_path
+        on_path(self, "claude-local")
+
+    def test_comes_back_through_the_wrapper(self):
+        self.config({"restart": {"up_timeout": 1, "fresh_env": False}, "context": {"tiers": TIERS}})
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        back = self.lines()[-1]
+        self.assertTrue(back.startswith("cd %s && claude-local --wait --agent probe-role -n probe "
+                                        "--permission-mode default --settings " % shlex.quote(self.wd)), back)
+        self.assertTrue(back.endswith("--resume " + OLD), back)
+
+    def test_recipe_keeps_the_launcher(self):
+        from aia import recipe
+        recipe.record(config.load(), OLD, self.wd, 100, "interactive")
+        rec = recipe.read("probe")
+        self.assertEqual(rec["launcher"], "claude-local")
+        self.assertTrue(rec["command"].startswith("cd %s && claude-local --wait " % shlex.quote(self.wd)), rec["command"])
+
+
+class FreshEnvironment(RestartWorld):
+    """Live 2026-11-28: a restarted session inherited the pane shell's leaked PLAN_* and Claude Code's own
+    CLAUDE_CODE_* markers (with CLAUDE_CODE_CHILD_SESSION the new session keeps no transcript)."""
+
+    LEAK = {"PLAN_DB": "/stale/plan.db", "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDECODE": "1",
+            "CLAUDE_CODE_SESSION_ID": OLD, "HOME": "/old-home", "PATH": os.environ["PATH"]}
+    MANAGER = {"HOME": "/home/u", "PATH": "/usr/bin:/bin", "WAYLAND_DISPLAY": "wayland-0", "LANG": "C.UTF-8"}
+
+    def leak(self):
+        tenv = dict({"TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%5"}, TERM="xterm-ghostty")
+        self.proc(1, 5, ["/bin/bash"], self.LEAK)
+        self.proc(100, 1, ["/usr/bin/claude", "-n", "probe", "--resume", "probe"], dict(self.LEAK, **tenv), start="500")
+
+    def test_manager_env_not_the_old_shell(self):
+        self.leak()
+        self.edit(lambda w: w.update(manager_env=self.MANAGER))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        env = self.script_env()
+        self.assertEqual(env["HOME"], "/home/u")
+        self.assertEqual(env["WAYLAND_DISPLAY"], "wayland-0")
+        self.assertNotIn("PLAN_DB", env)
+        self.assertFalse([k for k in env if k.startswith("CLAUDE")], env)
+        # the terminal's own keys come from the pane
+        self.assertEqual((env["TMUX_PANE"], env["TERM"]), ("%5", "xterm-ghostty"))
+        # PATH is the session's own: the manager's has no tool managers, and `claude` needs them (live 2026-11-28)
+        self.assertEqual(env["PATH"], freshenv.clean_path(self.LEAK["PATH"]))
+        # the typed line is short: the script replaces the old shell
+        raw = self.lines(raw=True)[-1]
+        self.assertTrue(raw.startswith("exec sh "), raw)
+        self.assertIn("-ic", self.load_world()["scripts"][0]["body"])
+
+    def test_plugin_bin_dirs_of_the_old_session_are_dropped_from_path(self):
+        # live 2026-11-28: the old session's PATH had ai-most/0.1.3/bin first; after an update the restarted session
+        # still ran 0.1.3 (Claude Code adds the plugins' bin dirs itself, the current ones)
+        stale = os.path.join(os.path.expanduser("~"), ".claude", "plugins", "cache", "m", "p", "0.1.3", "bin")
+        self.LEAK = dict(self.LEAK, PATH=stale + os.pathsep + "/usr/local/bin:/usr/bin")
+        self.leak()
+        self.edit(lambda w: w.update(manager_env=self.MANAGER))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.script_env()["PATH"], "/usr/local/bin:/usr/bin")
+
+    def test_without_a_manager_claude_markers_still_dropped(self):
+        self.leak()
+        self.config({"restart": {"env_drop": ["PLAN_*"]}})
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        env = self.script_env()
+        self.assertEqual(env["HOME"], "/old-home")  # fallback: the shell's own
+        self.assertNotIn("CLAUDE_CODE_CHILD_SESSION", env)
+        self.assertNotIn("PLAN_DB", env)  # by restart.env_drop
+
+    def test_script_is_one_shot_and_private(self):
+        self.leak()
+        self.edit(lambda w: w.update(manager_env=self.MANAGER))
+        run("run", "probe")
+        sc = self.load_world()["scripts"][0]
+        self.assertEqual(sc["body"].splitlines()[1], 'rm -f "$0"')
+        self.assertEqual(os.stat(sc["path"]).st_mode & 0o777, 0o600)
+        self.assertTrue(sc["body"].strip().endswith("exec bash'"), sc["body"])
+
+    def test_fresh_env_off_types_the_command_itself(self):
+        self.config({"restart": {"fresh_env": False}})
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.lines(raw=True)[-1].startswith("cd "), self.lines(raw=True))
+
+    def test_background_resume_gets_a_fresh_env(self):
+        os.environ.update({"CLAUDE_CODE_CHILD_SESSION": "1", "PLAN_DB": "/stale"})
+        try:
+            self.edit(lambda w: w.update(manager_env=dict(self.MANAGER, MARK="m")))
+            rc, _, err = run("run", "worker-1")
+            self.assertEqual(rc, 0, err)
+        finally:
+            os.environ.pop("CLAUDE_CODE_CHILD_SESSION", None)
+            os.environ.pop("PLAN_DB", None)
+        self.assertEqual(self.load_world()["bg_env"],
+                         {"CLAUDE_CODE_CHILD_SESSION": None, "PLAN_DB": None, "HOME": "/home/u", "MARK": "m",
+                          "PATH": freshenv.clean_path(os.environ["PATH"])})
+
+
+class SelfRestart(RestartWorld):
+    def setUp(self):
+        super().setUp()
+        os.environ["CLAUDE_CODE_SESSION_ID"] = OLD
+        self.named(OLD, "probe")
+        self.proc(os.getpid(), 100, ["python3", "-m", "aia", "restart", "self"])  # called from the session's own shell
+
+    def stop(self):
+        from aia import hooks
+        out = io.StringIO()
+        with redirect_stdout(out):
+            hooks.stop({"session_id": OLD})
+
+    def test_after_the_turn_restart_then_wake_up(self):
+        rc, out, err = run("self")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("End the turn", out)
+        self.assertEqual(self.typed(), [])  # nothing during the turn
+        self.stop()
+        self.assertEqual(self.lines(), ["/exit", self.expected_back(), "/wake-up"])
+
+    def test_no_wake(self):
+        run("self", "--no-wake")
+        self.stop()
+        self.assertEqual(self.lines(), ["/exit", self.expected_back()])
+
+    def test_one_request_one_run(self):
+        run("self")
+        self.stop()
+        n = len(self.typed())
+        self.stop()
+        self.assertEqual(len(self.typed()), n)
+
+    def test_stale_request_not_executed(self):
+        run("self")
+        p = os.path.join(self.tmp, "state", "restart", "self-%s.json" % OLD)
+        old = time.time() - 2000
+        os.utime(p, (old, old))
+        self.stop()
+        self.assertEqual(self.typed(), [])
+
+    def test_unnamed_session_refused(self):
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "99999999-0000-0000-0000-000000000000"
+        self.assertEqual(run("self")[0], 2)
+
+    def test_a_stored_no_does_not_block_its_own_request(self):
+        self.answer(OLD, "no", "busy with X")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = OLD
+        self.assertEqual(run("self")[0], 0)
+        self.stop()
+        self.assertEqual(self.lines()[0], "/exit")
+
+    def test_detached_unit_gets_the_session_path(self):
+        """Live 2026-11-28: inside the systemd unit `claude agents` saw no sessions — the manager's PATH has no claude."""
+        log = os.path.join(self.tmp, "systemd-run.log")
+        fake = os.path.join(self.tmp, "systemd-run")
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "%s"\n' % log)
+        os.chmod(fake, 0o755)
+        os.environ["AIA_SYSTEMD_RUN"] = fake
+        os.environ.pop("AIA_SYNC")
+        try:
+            run("self")
+            self.stop()
+            for _ in range(50):
+                if os.path.exists(log) and self.read(log).strip():
+                    break
+                time.sleep(0.1)
+        finally:
+            os.environ["AIA_SYNC"] = "1"
+            os.environ.pop("AIA_SYSTEMD_RUN")
+        args = self.read(log).splitlines()
+        self.assertEqual(args[:3], ["--user", "--quiet", "--collect"])
+        self.assertIn("--setenv=PATH=" + os.environ["PATH"], args)
+        self.assertIn("--setenv=AIA_PROC=" + os.environ["AIA_PROC"], args)
+        self.assertEqual(args[-9:], ["aia", "restart", "run", "probe", "--force", "--wait", "120", "--then", "/wake-up"])
+
+    def test_waits_for_idle(self):
+        self.status("probe", "busy")
+        import threading
+        t = threading.Timer(1.0, lambda: self.status("probe", "idle"))
+        t.start()
+        try:
+            rc, _, err = run("run", "probe", "--wait", "10")
+        finally:
+            t.cancel()
+        self.assertEqual(rc, 0, err)
+
+
+class ReturnCommand(Isolated):
+    def cmd(self, argv, tiers=None):
+        self.proc(100, 1, argv)
+        self.config({"context": {"tiers": tiers or []}})
+        return restart.return_command(config.load(), 100, "S-ID", "probe")
+
+    def test_spec_scenario(self):  # spec: return command
+        got = self.cmd(["/opt/bin/claude", "-n", "probe", "--model", "x", "--settings", '{"env":{}}', "hello"], TIERS)
+        cur = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AIA_CONTEXT_TIERS": "20 35 50"}},
+                         separators=(",", ":"))
+        self.assertEqual(got, ["claude", "-n", "probe", "--model", "x", "--settings", cur, "--resume", "S-ID"])
+
+    def test_drops_resume_continue_session_id(self):
+        got = self.cmd(["claude", "-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X", "--verbose",
+                        "--add-dir", "/a b", "prompt"])
+        self.assertEqual(got, ["claude", "--verbose", "--add-dir", "/a b", "--resume", "S-ID"])
+
+    def test_own_settings_kept_without_plugin_tiers(self):
+        """Live sessions carry the project's thresholds in --settings; with no tiers in the plugin they must come back
+        with them, not without any."""
+        own = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","PROJECT_TIERS":"20 35"}}'
+        got = self.cmd(["claude", "--agent", "r", "--settings", own, "-n", "probe"])
+        self.assertEqual(got, ["claude", "--agent", "r", "--settings", own, "-n", "probe", "--resume", "S-ID"])
+        got = self.cmd(["claude", "--settings=/s.json", "-n", "probe"])
+        self.assertEqual(got, ["claude", "--settings=/s.json", "-n", "probe", "--resume", "S-ID"])
+
+    def test_plugin_tiers_replace_own_settings(self):
+        got = self.cmd(["claude", "--settings=/s.json", "-n", "probe"], TIERS)
+        self.assertEqual(got.count("--settings"), 1)
+        self.assertNotIn("--settings=/s.json", got)
+
+    def test_flags_do_not_pile_up(self):
+        """Live 2026-11-28 (smoke-tester): an alias `claude='claude --dangerously-skip-permissions'` adds the flag on
+        every return; it was carried over each time and piled up."""
+        D = "--dangerously-skip-permissions"
+        got = self.cmd(["/x/claude", D, D, D, D, "--agent", "smoke-tester", "-n", "smoke-tester", "--resume", "--resume",
+                        "8734"])
+        self.assertEqual(got, ["claude", D, "--agent", "smoke-tester", "-n", "smoke-tester", "--resume", "S-ID"])
+
+    def test_wrapper_flags_left_to_the_wrapper(self):
+        self.config({"restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
+        got = self.cmd(["claude", "--dangerously-skip-permissions", "-n", "probe"])
+        self.assertEqual(got, ["claude", "-n", "probe", "--resume", "S-ID"])
+
+    def test_bare_resume_does_not_eat_the_next_flag(self):
+        own = '{"env":{}}'
+        got = self.cmd(["claude", "-n", "probe", "--resume", "--settings", own])
+        self.assertEqual(got, ["claude", "-n", "probe", "--settings", own, "--resume", "S-ID"])
+        got = self.cmd(["claude", "-r", "--verbose", "-n", "probe"])
+        self.assertEqual(got, ["claude", "--verbose", "-n", "probe", "--resume", "S-ID"])
+
+    def test_plugin_dir_value_kept(self):
+        got = self.cmd(["claude", "--plugin-dir", "/p/plugin", "-n", "probe"])
+        self.assertEqual(got, ["claude", "--plugin-dir", "/p/plugin", "-n", "probe", "--resume", "S-ID"])
+
+    def test_value_of_flag_is_not_a_prompt(self):
+        got = self.cmd(["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan"])
+        self.assertEqual(got, ["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan",
+                               "--resume", "S-ID"])

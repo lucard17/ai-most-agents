@@ -1,0 +1,75 @@
+"""Reaching another session (decision D6): its pane, `--resume`, or the ai-most inbox — used by idle and restart.
+
+locate(cfg, row)          → pane address of a live interactive session (from its process environment), or None
+deliver(cfg, row, text)   → how the text went: "aimost" | "pane" | "resume" | "" (nowhere)
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from typing import Optional
+
+from . import compact, procs, terminal
+
+
+def aimost() -> str:
+    """Path of the ai-most CLI, or "" — `AIA_AIMOST=-` means "no bridge" (tests, or to opt out)."""
+    v = os.environ.get("AIA_AIMOST")
+    if v == "-":
+        return ""
+    return v or shutil.which("aimost") or ""
+
+
+def locate(cfg: dict, row: dict) -> Optional[dict]:
+    pid = row.get("pid")
+    if not pid:
+        return None
+    env = procs.environ(int(pid))
+    name = terminal.detect(env, cfg["terminal"].get("adapter", ""), int(pid))
+    if not name:
+        return None
+    adapter = terminal.get(name, cfg, terminal.server_of(name, env))
+    pane = terminal.pane_of(name, env)
+    addr = terminal.find(adapter, pane, row.get("name") or "", env, row.get("sessionId") or "",
+                         cfg["terminal"].get("launcher_patterns") or [])
+    if addr:
+        addr["pid"], addr["start"] = str(pid), procs.start(int(pid))
+    return addr
+
+
+def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
+    """Type each line + Enter into the session's pane, only into an empty input. False — no pane or busy."""
+    addr = locate(cfg, row)
+    if not addr:
+        return False
+    adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
+    cc = cfg["compact"]
+    import time
+    for i, line in enumerate(lines):
+        if i:
+            time.sleep(cc["wake_delay"])
+        if not terminal.input_free(adapter, addr, cc["busy_tries"], cc["busy_pause"], log):
+            return False
+        if not terminal.type_line(adapter, addr, line):
+            return False
+    return True
+
+
+def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aia", use_bridge: bool = True) -> str:
+    name = row.get("name") or ""
+    bridge = aimost() if use_bridge else ""
+    if bridge and name:
+        try:
+            if subprocess.run([bridge, "inbox", "put", name, text, "--from", sender, "--kind", "message"],
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0:
+                return "aimost"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if row.get("kind") == "background":
+        if row.get("status") == "idle" and compact.relaunch_bg(cfg, row["sessionId"], row.get("cwd") or cfg["_root"],
+                                                               name, text, log):
+            return "resume"
+        return ""
+    return "pane" if type_into(cfg, row, [text], log) else ""
