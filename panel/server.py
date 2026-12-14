@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""agents-web — страница «боты и сессии l17»: слева категории и боты со статусом, справа живой экран выбранных вкладок (MVP, только чтение).
+"""agents-web — страница «боты и сессии»: слева категории и боты со статусом, справа живой экран выбранных вкладок (MVP, только чтение).
 
-Данные — из tmux (окна сессии agents) и ~/.claude/sessions. Слушает 127.0.0.1:8767 (за l17-nginx — agents.localhost); принимает только Host agents.localhost / localhost / 127.0.0.1 (защита от DNS rebinding).
+Данные — из tmux (окна сессии agents) и ~/.claude/sessions. Слушает 127.0.0.1:8767 (за nginx — agents.localhost); принимает только Host agents.localhost / localhost / 127.0.0.1 (защита от DNS rebinding).
 Чтение — GET; записи: раскладки, категории, действия. Состояние страницы — в URL (#open=имя,имя), перезагрузка его восстанавливает.
 Run: python3 agents-web/server.py [порт]   (служба — systemd/agents-web.service)
 """
@@ -94,7 +94,7 @@ def ctx_pct(sid, window=1_000_000):
 
 
 def log_model(sid):
-    """Модель последнего ответа из хвоста журнала сессии (обёртки вроде claude-l17-devops выбирают её сами — в командной строке --model нет)."""
+    """Модель последнего ответа из хвоста журнала сессии (обёртки-лаунчеры выбирают её сами — в командной строке --model нет)."""
     def f():
         paths = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl"))
         if not paths:
@@ -250,6 +250,8 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, "bad name", "text/plain")
                 days = min(int(q.get("days", "3")), 30)
                 return self._send(200, cached(("role", name, days), 15, lambda: role_data(name, days)))
+            if path == "/api/providers":                    # алиасы для кнопок «поднять / перезапустить на …»
+                return self._send(200, json.dumps(actions.providers()))
             if path == "/api/actions":                      # журнал действий панели
                 return self._send(200, json.dumps({"actions": registry.recent(DB, 50)}, ensure_ascii=False))
             if path == "/api/agents":                       # для агентов: кто жив, где, в каком статусе (только чтение)

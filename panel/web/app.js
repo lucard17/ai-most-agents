@@ -11,7 +11,7 @@ const VIEWS = [
   { path: '/usage', title: 'Расходы', ico: '📈', comp: Usage },
 ];
 
-// значок: тот же, что favicon.svg; красная точка — кто-то ждёт l17 (✋)
+// значок: тот же, что favicon.svg; красная точка — кто-то ждёт человека (✋)
 const ICON = dot => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1f1f1f"/><rect x="8" y="10" width="48" height="44" rx="6" fill="#181818" stroke="#0078d4" stroke-width="3"/><path d="M8 22h48" stroke="#0078d4" stroke-width="3"/><circle cx="16" cy="16" r="2.2" fill="#f14c4c"/><circle cx="23" cy="16" r="2.2" fill="#e5e510"/><circle cx="30" cy="16" r="2.2" fill="#23d18b"/><path d="M17 31l9 7-9 7" fill="none" stroke="#ccc" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M31 46h14" stroke="#0078d4" stroke-width="4" stroke-linecap="round"/>${dot ? '<circle cx="52" cy="12" r="11" fill="#f14c4c" stroke="#1f1f1f" stroke-width="3"/>' : ''}</svg>`;
 
 function App() {

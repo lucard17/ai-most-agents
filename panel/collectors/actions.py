@@ -3,17 +3,31 @@
 Два шага: dry=True показывает, что будет сделано; dry=False выполняет. Имя — из дерева панели (живые и известные), провайдер — из списка.
 Журнал — таблица actions в panel.db (время, действие, имя, код возврата; вывод команд и тексты не пишутся).
 """
-import os, re, shutil, subprocess
+import os, re, shutil, subprocess, sys
 
 from . import registry
 
 HOME = os.path.expanduser("~")
 AIA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "bin", "aia")   # aia ЭТОГО репозитория: <repo>/bin/aia
-PROVIDERS = {"", "claude", "go", "tesla", "flash", "kodik", "local"}
+SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "src")
+
+
+def providers():
+    """Алиасы провайдеров — ключ `providers` конфига aia (по умолчанию только claude)."""
+    try:
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import config
+        return list(config.load().get("providers") or ["claude"])
+    except Exception:
+        return ["claude"]
+
+
 NAME = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
 ENV_PATH = ":".join([HOME + "/.local/bin", HOME + "/.local/share/mise/shims", "/usr/local/bin", "/usr/bin", "/bin"])
+SENDER = os.environ.get("AIA_PANEL_USER") or "user"      # от чьего имени панель кладёт сообщение в ящик
 ACTIONS = ("up", "restart", "compact", "close", "forget")
-COMPACT_TEXT = "панель l17 → {n}: пожалуйста, сожмись (/self-compact) на ближайшей границе шага; если сейчас нельзя — скажи почему."
+COMPACT_TEXT = "панель → {n}: пожалуйста, сожмись (/self-compact) на ближайшей границе шага; если сейчас нельзя — скажи почему."
 
 
 def _run(argv, timeout):
@@ -28,7 +42,7 @@ def build(action, name, provider="", dry=True, names=()):
         raise ValueError("действие не из списка")
     if not NAME.match(name or "") or name not in names:
         raise ValueError("неизвестное имя")
-    if provider not in PROVIDERS:
+    if provider and provider not in providers():
         raise ValueError("провайдер не из списка")
     if provider and action not in ("up", "restart"):
         raise ValueError("провайдер — только для «поднять» и «перезапустить»")
@@ -40,7 +54,7 @@ def build(action, name, provider="", dry=True, names=()):
         if dry:
             return None
         return [shutil.which("aimost", path=ENV_PATH + ":" + os.environ.get("PATH", "")) or "aimost", "inbox", "put", name,
-                COMPACT_TEXT.format(n=name), "--from", "l17", "--kind", "message"]
+                COMPACT_TEXT.format(n=name), "--from", SENDER, "--kind", "message"]
     argv = [AIA, "up", name] if action == "up" else [AIA, "restart", "run", name]
     if provider:
         argv += ["--provider", provider]

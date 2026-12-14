@@ -58,7 +58,7 @@ function Term({ item, onEnter, active }) {
   const watch = () => { try { const d = f.current.contentDocument; for (const ev of ['mousedown', 'focusin']) d.addEventListener(ev, () => enter.current && enter.current(), true); } catch { } };
   // ttyd рисует серую плашку «80x24» при каждом изменении размера — прячем (у неё нет класса, узнаём по стилю)
   const hideOverlay = () => { try { const d = f.current.contentDocument, st = d.createElement('style'); st.textContent = 'div[style*="font-size: xx-large"]{display:none !important}' + '*{scrollbar-width:thin;scrollbar-color:#424242 transparent}::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#424242;border-radius:5px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:#4f4f4f;background-clip:padding-box}'; d.head.appendChild(st); } catch { } };
-  // Браузерный xterm.js отдаёт Ctrl+Enter и Shift+Enter как обычный Enter — Claude не отличает отправку от новой строки (l17 14.12).
+  // Браузерный xterm.js отдаёт Ctrl+Enter и Shift+Enter как обычный Enter — Claude не отличает отправку от новой строки.
   // Подменяем их на «расширенные» клавиши (CSI u), tmux (extended-keys on) доносит их до Claude. Ждём, пока ttyd создаст window.term.
   const keys = () => {
     let n = 0; const t0 = setInterval(() => {
@@ -104,7 +104,7 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
     setPos({ left: clamp(r.right - w, M, Math.max(M, innerWidth - w - M)), top: clamp(top, M, Math.max(M, innerHeight - h - M)) });   // в любом случае целиком во viewport
   }, [open]);
   const live = item.live !== false;
-  // «Спросить про сессию»: копируем строку с именем и ссылкой — её вставляют в вопрос сессии workbench, та по имени читает /api/agent (l17 14.12)
+  // «Спросить про сессию»: копируем строку с именем и ссылкой — её вставляют в вопрос другой сессии, та по имени читает /api/agent
   const copyRef = e => {
     e.stopPropagation(); setOpen(false);
     const t = `Сессия «${item.name}» (${item.mux || 'не запущена'}${cur ? ', категория ' + cur : ''}): ${location.origin}/#/sessions?s=2h&a=${enc(item.name)}`;

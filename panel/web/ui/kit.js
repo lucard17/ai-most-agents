@@ -1,4 +1,4 @@
-// Общие кирпичи: html-шаблон, роутер по адресу, опрос API. URL = состояние страницы (правило l17).
+// Общие кирпичи: html-шаблон, роутер по адресу, опрос API. URL = состояние страницы.
 import { h } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import htm from 'htm';

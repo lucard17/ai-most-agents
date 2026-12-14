@@ -2,6 +2,7 @@
 import { html, usePoll, navigate, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
 import { useState } from 'preact/hooks';
 import { Lines, fmtTok } from '/ui/chart.js';
+import { PROVIDERS } from '/ui/actions.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 const ago = s => s == null ? '—' : fmtIdle(s) + ' назад';
@@ -21,7 +22,7 @@ function Controls({ name, live, mux }) {
   };
   return html`<div class="card"><b>Управление</b>
     <div class="row"><select value=${provider} onChange=${e => setProvider(e.target.value)} title="провайдер; пусто — как в рецепте">
-      <option value="">провайдер: как в рецепте</option>${['claude', 'go', 'tesla', 'flash', 'kodik', 'local'].map(p => html`<option value=${p}>${p}</option>`)}</select></div>
+      <option value="">провайдер: как в рецепте</option>${PROVIDERS.map(p => html`<option value=${p}>${p}</option>`)}</select></div>
     <div class="row">${live ? html`<button disabled=${busy} onClick=${() => act('restart', 'Перезапустить')}>Перезапустить</button>`
       : html`<button disabled=${busy} onClick=${() => act('up', 'Поднять')}>Поднять</button>`}</div>
     ${res && html`<pre class=${'res' + (res.rc ? ' bad' : '')}>${res.out}</pre>`}</div>`;

@@ -1,8 +1,13 @@
-import os, sys, unittest
+import json, os, sys, tempfile, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from collectors import actions
 
 N = {"a-b", "deployer"}
+
+_CFG = tempfile.mkdtemp()      # the provider aliases come from the aia config: a private one for the tests
+with open(os.path.join(_CFG, "config.json"), "w") as _f:
+    json.dump({"providers": {"go": "claude-go", "tesla": "claude-tesla"}}, _f)
+os.environ["AIA_CONFIG_HOME"] = _CFG
 
 
 class T(unittest.TestCase):
@@ -12,6 +17,9 @@ class T(unittest.TestCase):
         self.assertTrue(os.path.exists(actions.AIA))
         self.assertFalse(hasattr(actions, "BIN"))
         self.assertNotIn("my-" + "workbench", open(actions.__file__).read())
+
+    def test_providers_are_the_config_keys(self):
+        self.assertEqual(actions.providers(), ["claude", "go", "tesla"])
 
     def test_up_and_restart_argv(self):
         A = actions.AIA
@@ -29,7 +37,7 @@ class T(unittest.TestCase):
         self.assertIsNone(actions.build("compact", "deployer", "", True, N))              # показ без команды
         argv = actions.build("compact", "deployer", "", False, N)
         self.assertEqual(os.path.basename(argv[0]), "aimost")
-        self.assertEqual(argv[1:], ["inbox", "put", "deployer", actions.COMPACT_TEXT.format(n="deployer"), "--from", "l17", "--kind", "message"])
+        self.assertEqual(argv[1:], ["inbox", "put", "deployer", actions.COMPACT_TEXT.format(n="deployer"), "--from", actions.SENDER, "--kind", "message"])
         self.assertIsNone(actions.build("forget", "deployer", "", False, N))
 
     def test_compact_without_aimost_is_a_clear_error(self):

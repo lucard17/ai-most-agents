@@ -39,7 +39,7 @@ def _manual(why: str, focus: str, wake: bool = True) -> int:
 
 def _keep_focus(sid: str, title: str, focus: str) -> None:
     """The last focus passed, kept next to the log: the wake-up brief survives the request file and does not live
-    only in the summary (l17 02.12)."""
+    only in the summary."""
     path = os.path.join(_dir(), "last-focus.json")
     try:
         with open(path + ".tmp", "w", encoding="utf-8") as f:

@@ -123,7 +123,7 @@ class TmuxCompact(Isolated):
         self.assertEqual(out.strip().splitlines()[-2:], ["/compact a b c", "/wake-up a b c"])
 
     def test_the_last_focus_is_kept(self):
-        # the brief for /wake-up must survive as a file: the summary is not its only carrier (l17 02.12)
+        # the brief for /wake-up must survive as a file: the summary is not its only carrier
         run(compact.request, ["keep me: home, PRs, alarms"])
         rec = json.load(open(os.path.join(self.tmp, "state", "compact", "last-focus.json"), encoding="utf-8"))
         self.assertEqual(rec["focus"], "keep me: home, PRs, alarms")

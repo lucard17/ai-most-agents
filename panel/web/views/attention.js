@@ -1,4 +1,4 @@
-// Раздел «Внимание» (главная): что ждёт l17 прямо сейчас.
+// Раздел «Внимание» (главная): что ждёт вас прямо сейчас.
 import { useEffect } from 'preact/hooks';
 import { html, usePoll, navigate, enc, fmtIdle, statusClass, parseHash } from '/ui/kit.js';
 

@@ -12,4 +12,6 @@ export async function runAction(action, name, { label = action, provider = '', a
     return await (await post('/api/action', { action, name, provider, dry: false })).json();
   } catch (e) { return { rc: 1, out: 'ошибка запроса к панели' }; }
 }
-export const PROVIDERS = ['claude', 'go', 'tesla', 'flash', 'kodik', 'local'];
+// алиасы из конфига aia (ключ providers); массив заполняется при загрузке страницы
+export const PROVIDERS = ['claude'];
+fetch('/api/providers').then(r => r.json()).then(l => { if (Array.isArray(l) && l.length) PROVIDERS.splice(0, PROVIDERS.length, ...l); }).catch(() => { });

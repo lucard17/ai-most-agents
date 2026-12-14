@@ -30,8 +30,8 @@ class T(unittest.TestCase):
                 G.validate({"order": [], "assign": {}, "rank": bad})
 
     def test_seed_from_session_names(self):
-        s = G.seed([{"name": "a", "zsession": "mp-bots"}, {"name": "b", "zsession": "infra"}, {"name": "t"}, {"name": "Tab #1", "zsession": "infra"}, {"name": "c", "zsession": "mp-bots"}])
-        self.assertEqual(s, {"order": ["mp-bots", "infra"], "assign": {"a": "mp-bots", "b": "infra", "c": "mp-bots"}})
+        s = G.seed([{"name": "a", "zsession": "bots"}, {"name": "b", "zsession": "infra"}, {"name": "t"}, {"name": "Tab #1", "zsession": "infra"}, {"name": "c", "zsession": "bots"}])
+        self.assertEqual(s, {"order": ["bots", "infra"], "assign": {"a": "bots", "b": "infra", "c": "bots"}})
 
 
 if __name__ == "__main__":

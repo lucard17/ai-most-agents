@@ -23,7 +23,7 @@ def init(c, state_dir=None):
             CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
         """)
         if "pos" not in [r[1] for r in c.execute("PRAGMA table_info(agents)")]:
-            c.execute("ALTER TABLE agents ADD COLUMN pos INTEGER")     # порядок агента в списке (перетаскивание, l17 14.12)
+            c.execute("ALTER TABLE agents ADD COLUMN pos INTEGER")     # порядок агента в списке (перетаскивание)
         if not c.execute("SELECT v FROM meta WHERE k='migrated'").fetchone():
             _migrate(c, d)
             c.execute("INSERT OR REPLACE INTO meta VALUES('migrated','1')")
