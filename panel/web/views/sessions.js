@@ -252,6 +252,7 @@ export function Sessions({ route, onTitle }) {
   const presetName = Object.keys(layouts).find(same) || '';
   const titleText = presetName || (slots.filter(x => x).length ? slots.filter(x => x).slice(0, 3).join(', ') : '');
   useEffect(() => { if (onTitle) onTitle(titleText); return () => onTitle && onTitle(''); }, [titleText]);
+  const [layOpen, setLayOpen] = useLocal('ui.layOpen', false);
   const [sideW, setSideW] = useLocal('ui.sideW', 300); const [drawerW, setDrawerW] = useLocal('ui.drawerW', 560);
   const mainRef = useRef(null);
   const grid = gridOf(S.t), nC = grid[0].length, nR = grid.length, bd = boundaries(grid);
@@ -272,10 +273,15 @@ export function Sessions({ route, onTitle }) {
   const off = (arr, a) => `(${sum(arr.slice(0, a))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + a * GAP}px`;
   return html`<div id="side" style=${'width:' + sideW + 'px'}>
       <div id="schemes">${Object.keys(SCHEMES).map(k => html`<span class=${'sc' + (k === scheme ? ' on' : '')} title=${'схема ' + k} onClick=${() => setScheme(k)}>${SCHEMES[k].l}</span>`)}</div>
-      <div id="lay">${Object.keys(layouts).map(n => { const v = layOf(layouts[n]); return html`<span class=${'chip' + (same(n) ? ' on' : '')} title=${v.scheme + ': ' + v.slots.filter(x => x).join(' | ')}
-          onClick=${() => { const sc = SCHEMES[v.scheme] ? v.scheme : '4'; go(sc, v.slots.slice(0, SCHEMES[sc].n)); }}>${n}</span>`; })}
-        <span class="chip add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = prompt('Название раскладки'); if (n) saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить</span>
-        ${Object.keys(layouts).some(same) && html`<span class="chip add" onClick=${() => { const n = Object.keys(layouts).find(same); if (n && confirm(`Удалить раскладку «${n}»?`)) { const d = { ...layouts }; delete d[n]; saveLay(d); } }}>удалить</span>`}</div>
+      <div id="lay">
+        <div class="lay-h" onClick=${() => setLayOpen(!layOpen)} title="сохранённые раскладки слотов">${layOpen ? '▾' : '▸'} Раскладки <small class="dim">${Object.keys(layouts).length}${Object.keys(layouts).find(same) ? ' · ' + Object.keys(layouts).find(same) : ''}</small></div>
+        ${layOpen && html`<div class="lay-l">${Object.keys(layouts).map(n => { const v = layOf(layouts[n]); return html`<div class=${'lay-i' + (same(n) ? ' on' : '')} title=${v.scheme + ': ' + v.slots.filter(x => x).join(' | ')}
+            onClick=${() => { const sc = SCHEMES[v.scheme] ? v.scheme : '4'; go(sc, v.slots.slice(0, SCHEMES[sc].n)); }}><span class="nm">${n}</span>
+            <span class="lay-a" title="заменить текущими слотами" onClick=${e => { e.stopPropagation(); if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); if (confirm(`Заменить раскладку «${n}» текущими слотами?`)) saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>⟳</span>
+            <span class="lay-a" title="переименовать" onClick=${e => { e.stopPropagation(); const m = (prompt('Новое название раскладки', n) || '').trim(); if (!m || m === n) return; if (layouts[m] && !confirm(`Раскладка «${m}» есть — заменить?`)) return; const d = {}; for (const k of Object.keys(layouts)) { if (k === n) d[m] = layouts[n]; else if (k !== m) d[k] = layouts[k]; } saveLay(d); }}>✎</span>
+            <span class="lay-a" title="удалить" onClick=${e => { e.stopPropagation(); if (confirm(`Удалить раскладку «${n}»?`)) { const d = { ...layouts }; delete d[n]; saveLay(d); } }}>✕</span></div>`; })}
+          ${!Object.keys(layouts).length && html`<div class="dim lay-e">пока нет сохранённых</div>`}
+          <div class="lay-i add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = (prompt('Название раскладки') || '').trim(); if (!n) return; if (layouts[n] && !confirm(`Раскладка «${n}» есть — заменить?`)) return; saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить текущую</div></div>`}</div>
       ${(() => { const missing = all.filter(i => i.live === false); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}
       <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />

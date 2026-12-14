@@ -128,3 +128,8 @@ body.dragging .dropz{display:flex}
 .ph .tab>.dot{left:0;right:0;top:auto;bottom:0;width:auto;height:3px;border-radius:0}   /* у вкладки — снизу */
 /* строки списка — на одной линии с заголовком группы (у него отступ 6px): полоска состояния встаёт под его левую кромку */
 .it{margin-left:6px;margin-right:6px}
+/* раскладки: раскрывающийся список (имя — применить; ⟳ заменить текущими слотами, ✎ переименовать, ✕ удалить) */
+#lay{display:block;padding:6px 8px 0}.lay-h{cursor:pointer;color:var(--dim);user-select:none;padding:2px 0}.lay-h:hover{color:#fff}
+.lay-l{border:1px solid var(--line);margin-top:2px;max-height:40vh;overflow:auto}.lay-i{display:flex;align-items:center;gap:4px;padding:4px 8px;cursor:pointer;color:var(--fg)}
+.lay-i:hover{background:#2a2d2e}.lay-i.on{background:#04395e;color:#fff}.lay-i .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lay-a{opacity:0;color:var(--dim);padding:0 3px}.lay-i:hover .lay-a{opacity:1}.lay-a:hover{color:#fff}.lay-i.add{color:var(--dim);border-top:1px dashed var(--line)}.lay-e{padding:4px 8px}
