@@ -125,6 +125,6 @@ body.dragging .dropz{display:flex}
 /* состояние сессии — цветная полоска у левого края строки или вкладки, а не кружок (14.12) */
 .it,.ph .tab{position:relative}
 .it>.dot,.ph .tab>.dot{position:absolute;left:0;top:0;bottom:0;width:3px;height:auto;border-radius:0}
-.ph .tab>.dot{left:0;right:0;top:auto;bottom:0;width:auto;height:3px;border-radius:0 0 3px 3px}   /* у вкладки — снизу */
+.ph .tab>.dot{left:0;right:0;top:auto;bottom:0;width:auto;height:3px;border-radius:0}   /* у вкладки — снизу */
 /* строки списка — на одной линии с заголовком группы (у него отступ 6px): полоска состояния встаёт под его левую кромку */
 .it{margin-left:6px;margin-right:6px}
