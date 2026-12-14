@@ -196,6 +196,18 @@ export function Sessions({ route, onTitle }) {
     setToast({ text: `Поднято ${ok} из ${missing.length}`, bad: ok < missing.length });
     setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
   };
+  // «Сжать всех»: каждой живой сессии уходит просьба сжаться (/self-compact) на ближайшей границе шага — как у одиночного «Сжать контекст»
+  const compactAll = async live => {
+    if (!confirm(`Попросить ${live.length} сессий сжаться (/self-compact) на ближайшей границе шага?\n\n${live.map(i => i.name).join(', ')}`)) return;
+    let ok = 0;
+    for (let k = 0; k < live.length; k++) {
+      setToast({ text: `Прошу сжаться ${k + 1}/${live.length}: ${live[k].name}…`, wait: true });
+      const r = await runAction('compact', live[k].name, { ask: false });
+      if (r && !r.rc) ok++;
+    }
+    setToast({ text: `Просьба о сжатии отправлена ${ok} из ${live.length}`, bad: ok < live.length });
+    setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
+  };
   useEffect(() => { fetch('/api/layouts').then(r => r.json()).then(setLayouts); fetch('/api/groups').then(r => r.json()).then(setGd); }, []);
   const saveGroups = async d => {
     const r = await post('/api/groups', d);
@@ -284,6 +296,7 @@ export function Sessions({ route, onTitle }) {
           ${!Object.keys(layouts).length && html`<div class="dim lay-e">пока нет сохранённых</div>`}
           <div class="lay-i add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = (prompt('Название раскладки') || '').trim(); if (!n) return; if (layouts[n] && !confirm(`Раскладка «${n}» есть — заменить?`)) return; saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить текущую</div></div>`}</div>
       ${(() => { const missing = all.filter(i => i.live === false); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
+      ${(() => { const live = all.filter(i => i.live !== false && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}
       <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
       </div>

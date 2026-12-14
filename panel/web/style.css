@@ -135,3 +135,4 @@ body.dragging .dropz{display:flex}
 .lay-a{opacity:0;color:var(--dim);padding:0 3px}.lay-i:hover .lay-a{opacity:1}.lay-a:hover{color:#fff}.lay-i.add{color:var(--dim);border-top:1px dashed var(--line)}.lay-e{padding:4px 8px}
 /* верх бокового списка (схемы, раскладки, «поднять всех», поиск) не прокручивается вместе с агентами */
 #sidetop{position:sticky;top:0;z-index:5;background:var(--side);padding-bottom:2px;border-bottom:1px solid var(--line)}.lay-l{max-height:30vh}
+.cmpall{background:#3a3d41}.cmpall:hover{background:#4a4d52}
