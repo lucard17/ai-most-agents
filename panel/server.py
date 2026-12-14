@@ -154,7 +154,7 @@ def _mark_name(raw, idx):
     name = raw[1:].strip() if mark else raw
     si = idx.get(name)
     if not mark and si:                               # метки нет (хук не отработал) — статус из журнала сессии
-        mark = "🔨" if si["status"] == "busy" else "💤" if si["status"] == "idle" else ""
+        mark = {"busy": "🔨", "shell": "🔨", "idle": "💤", "waiting": "✋"}.get(si["status"], "")   # shell — идёт команда оболочки (работает), waiting — ждёт вас
     return name, mark, si
 
 
