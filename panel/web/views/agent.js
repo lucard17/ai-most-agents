@@ -6,7 +6,7 @@ import { Lines, fmtTok } from '/ui/chart.js';
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 const ago = s => s == null ? '—' : fmtIdle(s) + ' назад';
 
-// Управление: те же команды, что у человека (`bot up|restart`); сначала показ (--dry), выполнение — после подтверждения.
+// Управление: те же команды, что у человека (`aia up|restart run|close`); сначала показ (--dry), выполнение — после подтверждения.
 function Controls({ name, live, mux }) {
   const [provider, setProvider] = useState(''); const [busy, setBusy] = useState(false); const [res, setRes] = useState(null);
   const act = async (action, label) => {

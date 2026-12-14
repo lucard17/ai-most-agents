@@ -4,15 +4,11 @@ import { html, useRoute, navigate, useLocal, usePoll } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 import { Sessions } from '/views/sessions.js';
 import { Attention } from '/views/attention.js';
-import { Machine } from '/views/machine.js';
-import { Services } from '/views/services.js';
 import { Usage } from '/views/usage.js';
 
 const VIEWS = [
   { path: '/sessions', title: 'Сессии', ico: '🗂', comp: Sessions },
   { path: '/usage', title: 'Расходы', ico: '📈', comp: Usage },
-  { path: '/machine', title: 'Машина', ico: '🖥', comp: Machine },
-  { path: '/services', title: 'Службы', ico: '⚙', comp: Services },
 ];
 
 // значок: тот же, что favicon.svg; красная точка — кто-то ждёт l17 (✋)

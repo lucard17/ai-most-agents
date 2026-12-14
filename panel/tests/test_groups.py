@@ -29,7 +29,7 @@ class T(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 G.validate({"order": [], "assign": {}, "rank": bad})
 
-    def test_seed_from_zellij_sessions(self):
+    def test_seed_from_session_names(self):
         s = G.seed([{"name": "a", "zsession": "mp-bots"}, {"name": "b", "zsession": "infra"}, {"name": "t"}, {"name": "Tab #1", "zsession": "infra"}, {"name": "c", "zsession": "mp-bots"}])
         self.assertEqual(s, {"order": ["mp-bots", "infra"], "assign": {"a": "mp-bots", "b": "infra", "c": "mp-bots"}})
 

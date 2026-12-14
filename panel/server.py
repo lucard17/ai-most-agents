@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, machine, services, groups, registry, window as cwindow
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow
 import store
 import urllib.request
 
@@ -257,11 +257,6 @@ class H(BaseHTTPRequestHandler):
             if path == "/api/groups":
                 cached("tree", 2, build_tree)                 # первый запуск заводит файл групп
                 return self._send(200, json.dumps(registry.get_groups(DB), ensure_ascii=False))
-            if path == "/api/machine":
-                hrs = min(int(q.get("hours", "24")), 24 * 14)
-                return self._send(200, json.dumps({"now": machine.sample(), "history": machine.history(DB, hrs)}, ensure_ascii=False))
-            if path == "/api/services":
-                return self._send(200, json.dumps(cached("svc", 5, services.build), ensure_ascii=False))
             if path == "/api/attention":
                 return self._send(200, json.dumps(attention.build(cached("tree", 2, build_tree)), ensure_ascii=False))
             if path == "/api/agent":
@@ -327,5 +322,4 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     DB = store.connect()
     registry.init(DB)
-    machine.start_background(DB)
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

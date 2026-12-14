@@ -59,7 +59,7 @@ def agents(c):
 
 
 def touch(c, live_names, seed=(), now=None):
-    """Отметить живых. seed (имена из снимка zellij) — только пока реестр пуст."""
+    """Отметить живых. seed (имена сессий, где агенты стоят сейчас) — только пока реестр пуст."""
     t = int(now or time.time())
     with LOCK:
         empty = c.execute("SELECT COUNT(*) FROM agents").fetchone()[0] == 0
