@@ -141,6 +141,8 @@ for (const ev of ['dragend', 'drop']) addEventListener(ev, () => document.body.c
 function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onCard, cardOpen, onCardClose }) {
   const [over, setOver] = useState(false);
   const [tabOver, setTabOver] = useState(null);           // над какой вкладкой тащат: {n, after} — линия до/после
+  // мягкий старт: терминалы слотов подключаются по очереди (idx × 400 мс), а не все сразу при обновлении страницы
+  const [ready, setReady] = useState(idx === 0); useEffect(() => { if (ready) return; const t = setTimeout(() => setReady(true), idx * 400); return () => clearTimeout(t); }, []);
   const prefs = useTabPrefs(); const [menu, setMenu] = useState(null);   // меню правой кнопки по вкладке: {x, y, n, k}
   useEffect(() => { if (!menu) return; const f = () => setMenu(null), esc = e => { if (e.key === 'Escape') setMenu(null); }; addEventListener('click', f); addEventListener('keydown', esc); addEventListener('blur', f); addEventListener('resize', f); return () => { removeEventListener('click', f); removeEventListener('keydown', esc); removeEventListener('blur', f); removeEventListener('resize', f); }; }, [menu]);
   const name = cur(S), item = by[name];
@@ -162,7 +164,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
       <hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
     ${cardOpen && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
-    ${item ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    ${item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
 }
