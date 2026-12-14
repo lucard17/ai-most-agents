@@ -13,7 +13,7 @@ export function Lines({ xs, lines, height = 160, yfmt = fmtTok, ymax = null }) {
     if (!box.current || !xs || !xs.length) return;
     const grid = { stroke: '#2b2f38', width: 1 }, ax = { stroke: '#8a909c', grid, ticks: grid };
     const u = new uPlot({ width: box.current.clientWidth || 600, height, padding: [8, 8, 0, 0],
-      series: [{ label: 'время', value: (_, v) => v ? fmtT(v) : '--' }, ...lines.map(l => ({ label: l.label, stroke: l.color, width: l.width || 2, dash: l.dash, fill: l.fill, show: l.show !== false, spanGaps: true }))],
+      series: [{ label: 'время', value: (_, v) => v ? fmtT(v) : '--' }, ...lines.map(l => ({ label: l.label, stroke: l.color, width: l.width || 2, dash: l.dash, fill: l.fill, show: l.show !== false, spanGaps: true, points: { show: false } }))],
       scales: ymax ? { y: { range: (u, lo, hi) => [0, Math.max(ymax, hi) * 1.04] } } : {},   // верхняя граница — заданный максимум, график сам раздвигается
       axes: [{ ...ax, space: 110, values: (_, t) => t.map(fmtT) }, { ...ax, size: 56, values: (_, t) => t.map(yfmt) }],
     }, [xs, ...lines.map(l => l.ys)], box.current);
