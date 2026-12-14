@@ -55,8 +55,7 @@ export function Agent({ name, onClose }) {
       <${Controls} name=${name} live=${a.live} mux=${it && it.mux} />
       <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div></div>
     </div>
-    <div class="seg">${[1, 3, 7, 14].map(d => html`<span class=${'chip' + (d === days ? ' on' : '')} onClick=${() => setDays(d)}>${d} д</span>`)}
-      <a class="chip" href=${'http://usage.localhost/#/role/' + enc(name)} target="_blank" rel="noopener">подробно в дашборде ↗</a></div>
+    <div class="seg">${[1, 3, 7, 14].map(d => html`<span class=${'chip' + (d === days ? ' on' : '')} onClick=${() => setDays(d)}>${d} д</span>`)}</div>
     ${has && ctx.length ? html`<h3>Контекст сессии <small class="dim">токенов в окне; провалы — сжатия; красная линия — предел окна${win ? ' ' + fmtTok(win) : ''}</small></h3><${Lines} xs=${ctx.map(p => p[0])} ymax=${win} lines=${[{ label: 'контекст', color: '#6a8ad0', ys: ctx.map(p => p[1]), fill: '#6a8ad022' }, ...(win ? [{ label: 'предел окна', color: '#f14c4c', dash: [6, 4], width: 1, ys: ctx.map(() => win) }] : [])]} />` : null}
     ${daily.length ? html`<h3>Расход по дням <small class="dim">взвешенные токены (как в дашборде)</small></h3><table class="tbl"><tbody>${daily.map(d => html`<tr><td>${d.day}</td><td>${fmtTok(Math.round(d.eq))}</td><td class="dim">ответов ${d.requests}</td></tr>`)}</tbody></table>` : null}
     ${rows.length ? html`<h3>Пробуждения <small class="dim">последние ${Math.min(rows.length, 25)} из ${r.feed.total}</small></h3>
