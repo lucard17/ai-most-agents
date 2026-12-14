@@ -282,7 +282,7 @@ export function Sessions({ route, onTitle }) {
               ${i.live === false ? html`<span class="play" title="поднять в один клик (tmux)" onClick=${e => { e.stopPropagation(); act('up', i.name, 'Поднять', '', false); }}>▶</span>`  : null}
               <${RowMenu} item=${i} cats=${gd ? gd.order : []} cur=${real ? g.name : ''} onMove=${moveAgent} onAct=${act} onCard=${() => openCard(i.name)} />
 
-              <div class="mt">${i.live === false ? html`<span class="dim">не запущен${i.seen ? ' · был ' + fmtIdle(Math.round(Date.now() / 1000 - i.seen)) + ' назад' : ''}</span>` : html`<span class=${'mx ' + i.mux}>${i.mux}</span><${Meta} i=${i} />`}</div></div>`)}`;
+              <div class="mt">${i.live === false ? html`<span class="dim">не запущен${i.seen ? ' · был ' + fmtIdle(Math.round(Date.now() / 1000 - i.seen)) + ' назад' : ''}</span>` : html`${i.mux && i.mux !== 'tmux' ? html`<span class=${'mx ' + i.mux}>${i.mux}</span>` : null}<${Meta} i=${i} />`}</div></div>`)}`;
       }) || null}${!tree.groups.length && html`<div class="grp">никого нет</div>`}
         <div class="grp addg" onClick=${addGroup}>+ новая категория</div></div></div>
     <div class="gutter" title="потяните, чтобы изменить ширину списка" onPointerDown=${e => { const w0 = sideW; startDrag(e, dx => setSideW(clamp(w0 + dx, 200, 560))); }}></div>

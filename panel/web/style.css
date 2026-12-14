@@ -126,3 +126,5 @@ body.dragging .dropz{display:flex}
 .it,.ph .tab{position:relative}
 .it>.dot,.ph .tab>.dot{position:absolute;left:0;top:0;bottom:0;width:3px;height:auto;border-radius:0}
 .ph .tab>.dot{border-radius:3px 0 0 3px}
+/* строки списка — на одной линии с заголовком группы (у него отступ 6px): полоска состояния встаёт под его левую кромку */
+.it{margin-left:6px;margin-right:6px}
