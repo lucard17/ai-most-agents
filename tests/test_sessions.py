@@ -28,7 +28,9 @@ class Base(Isolated):
         super().setUp()
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
-        for n in ("claude-go", "claude-l17-x"):
+        self.config({"providers": {"go": "claude-go", "tesla": "claude-tesla", "flash": "claude-flash"},
+                     "protected_launcher_prefixes": ["claude-bot-"]}, user=True)
+        for n in ("claude-go", "claude-bot-x"):
             p = os.path.join(self.bin, n)
             self.write(p, "#!/bin/sh\nexit 0\n")
             os.chmod(p, stat.S_IRWXU)
@@ -49,13 +51,17 @@ class Base(Isolated):
 class Providers(Base):
     def test_defaults_and_config_override(self):
         cfg = {"providers": dict(providers.DEFAULT_PROVIDERS)}
-        self.assertEqual(providers.resolve(cfg, "go"), "claude-go")
+        self.assertEqual(providers.DEFAULT_PROVIDERS, {"claude": "claude"})
+        self.assertEqual(providers.DEFAULT_PROTECTED, [])
+        self.assertEqual(providers.resolve(cfg, "claude"), "claude")
+        self.assertIsNone(providers.resolve(cfg, "go"))
         self.assertIsNone(providers.resolve(cfg, "nope"))
         self.config({"providers": {"mine": "claude-go"}}, user=True)
         from aia import config
         c = config.load()
         self.assertEqual(providers.resolve(c, "mine"), "claude-go")
-        self.assertEqual(providers.resolve(c, "tesla"), "claude-tesla")  # defaults stay
+        self.assertEqual(providers.resolve(c, "tesla"), "claude-tesla")  # keys of other layers stay
+        self.assertEqual(providers.resolve(c, "claude"), "claude")  # the built-in one stays
 
     def test_apply_records_launcher_as_a_persons_word(self):
         self.recipe("probe")
@@ -68,11 +74,11 @@ class Providers(Base):
 
     def test_protected_prefix_refuses_and_is_configurable(self):
         from aia import config
-        self.recipe("bot", launcher="claude-l17-x")
+        self.recipe("bot", launcher="claude-bot-x")
         rc, out = out_of(lambda: providers.apply(config.load(), "bot", "go", False, print))
         self.assertEqual(rc, 1)
         self.assertIn("identity wrapper", out)
-        self.assertEqual(recipe.read("bot")["launcher"], "claude-l17-x")
+        self.assertEqual(recipe.read("bot")["launcher"], "claude-bot-x")
         self.config({"protected_launcher_prefixes": []}, user=True)
         self.assertEqual(out_of(lambda: providers.apply(config.load(), "bot", "go", True, print))[0], 0)
 
@@ -252,7 +258,7 @@ class RestartProvider(Base):
         self.assertEqual(recipe.read("probe")["launcher"], "claude-go")
 
     def test_protected_launcher_blocks_restart_with_provider(self):
-        self.recipe("bot", launcher="claude-l17-x")
+        self.recipe("bot", launcher="claude-bot-x")
         self.live("bot")
         with mock.patch.object(restart, "run") as r:
             rc, out = out_of(restart.main, ["run", "bot", "--provider", "go"])

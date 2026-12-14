@@ -14,9 +14,8 @@ from typing import Callable, Optional
 
 from . import cli_recipe, recipe
 
-DEFAULT_PROVIDERS = {"claude": "claude", "go": "claude-go", "tesla": "claude-tesla", "flash": "claude-flash",
-                     "kodik": "claude-kodik", "local": "claude-local"}
-DEFAULT_PROTECTED = ["claude-l17-"]
+DEFAULT_PROVIDERS = {"claude": "claude"}
+DEFAULT_PROTECTED: list = []
 
 
 def table(cfg: dict) -> dict:
