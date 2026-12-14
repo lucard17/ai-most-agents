@@ -45,7 +45,7 @@ class Tmux(Adapter):
         return keep + [n for _, n in sorted(first.values())]
 
     def _pane(self, session: str, pane: str) -> Optional[List[str]]:
-        out = self.run(["list-panes", "-s", "-t", "=" + session, "-F",
+        out = self.run(["list-panes", "-s", "-t", "=" + session + ":", "-F",
                         SEP.join(["#{pane_id}", "#{window_name}", "#{pane_title}"])]) or ""
         for line in out.splitlines():
             parts = line.split(SEP, 2)
@@ -91,7 +91,7 @@ class Tmux(Adapter):
         return None
 
     def tabs(self, session):
-        out = self.run(["list-windows", "-t", "=" + session, "-F", "#{window_name}"]) or ""
+        out = self.run(["list-windows", "-t", "=" + session + ":", "-F", "#{window_name}"]) or ""
         return [l for l in out.splitlines() if l]
 
     def open_tab(self, session, name, cwd, command):

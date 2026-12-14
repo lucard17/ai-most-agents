@@ -79,7 +79,7 @@ FAKE_TMUX = textwrap.dedent('''\
         for n in t: print(n)
         sys.exit(0)
     if args[:1] == ["list-panes"]:
-        sn = target().lstrip("=")
+        sn = target().lstrip("=").rstrip(":")
         if sn not in t: sys.exit(1)
         for p in t[sn].get("panes", []):
             print("\\t".join([p["id"], p.get("window", ""), p.get("title", "")]))
@@ -99,7 +99,7 @@ FAKE_TMUX = textwrap.dedent('''\
         sn, s, p = find_pane(target())
         print(sn or ""); sys.exit(0 if sn else 1)
     if args[:1] == ["list-windows"]:
-        sn = target().lstrip("=")
+        sn = target().lstrip("=").rstrip(":")
         for w in t.get(sn, {}).get("windows", []): print(w)
         sys.exit(0)
     if args[:1] == ["new-session"]:

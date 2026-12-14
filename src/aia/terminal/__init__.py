@@ -118,14 +118,14 @@ def own_pane(env: Dict[str, str]) -> str:
 
 
 def find(adapter, pane: str, name: str, env: Dict[str, str], sid: str = "", patterns=None) -> Optional[dict]:
-    """Unambiguous pane address of session `name` with pane id `pane`; None if not found or ambiguous."""
+    """Pane address of session `name` with pane id `pane`; None if not found.
+    A pane id is unique on its server and every call targets the pane by that id, so a pane that several sessions list
+    (a window linked into another session) is still ONE pane: the first session that lists it is the address."""
     hits = [s for s in adapter.live_sessions() if names_pane(adapter.pane_title(s, pane) or "", name, sid, patterns)]
-    if len(hits) == 1:
-        return {"adapter": adapter.NAME, "server": adapter.server, "session": hits[0], "pane": pane, "seen": name}
     if hits:
-        return None
+        return {"adapter": adapter.NAME, "server": adapter.server, "session": hits[0], "pane": pane, "seen": name}
     hits = [s for s in adapter.live_sessions() if tab_names(adapter.tab_of(s, pane) or "", name)]
-    if len(hits) == 1:
+    if hits:
         return {"adapter": adapter.NAME, "server": adapter.server, "session": hits[0], "pane": pane, "seen": name}
     hits = []
     # Fallback for an untitled pane only ("Pane #N"): a title with another name is SOMEONE ELSE's pane.

@@ -107,13 +107,12 @@ class TmuxCompact(Isolated):
         self.assertEqual(self.typed(), [])
         self.assertIn("no longer the same", self.log())
 
-    def test_ambiguous_pane_gives_manual_line(self):  # oracle 7
+    def test_a_pane_listed_by_two_sessions_is_one_pane(self):  # 14.12: a window linked into another session was refused
         self.world["tmux"]["other"]["panes"][0]["title"] = "hash"
         self.save_world()
         rc, out, _ = run(compact.request, ["focus here"])
-        self.assertEqual(rc, 3)
-        self.assertEqual(out.strip().splitlines()[-2:], ["/compact focus here", "/wake-up focus here"])
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "compact", SID + ".json")))
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "state", "compact", SID + ".json")))
 
     def test_not_in_multiplexer_gives_manual_line(self):  # oracle 7
         for k in ("TMUX", "TMUX_PANE"):
