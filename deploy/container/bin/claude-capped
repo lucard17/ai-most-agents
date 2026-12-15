@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for the host's memory-capped launcher: inside the container the memory limit of the container does that job.
+exec claude "$@"

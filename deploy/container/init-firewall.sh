@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Outbound firewall of the container: default DROP on OUTPUT (IPv4 and IPv6); allowed - loopback, established connections,
+# the DNS resolvers of /etc/resolv.conf (port 53) and every host of the allowlist, resolved to addresses.
+#   init-firewall.sh            apply (fails closed: exit != 0 when the allowlist is missing or empty or nothing resolves)
+#   init-firewall.sh --refresh  re-resolve the allowlist and replace the allowed set atomically
+#   init-firewall.sh --loop     --refresh every $AIA_BOT_REFRESH_SECONDS (600)
+#   init-firewall.sh --selftest prove the rules: policy DROP, the allowed set present, an unlisted address unreachable
+# Allowlist (/etc/aia-bot/allowlist.txt): one `host[:port]` per line, '#' comments, port 443 by default.
+set -euo pipefail
+allow=${AIA_BOT_ALLOWLIST:-/etc/aia-bot/allowlist.txt}
+resolv=${AIA_BOT_RESOLV:-/etc/resolv.conf}
+chain=AIA_ALLOW
+die() { echo "init-firewall: $*" >&2; exit 1; }
+
+# `host port` lines of the allowlist
+entries() {
+  [ -s "$allow" ] || die "allowlist $allow is missing or empty"
+  local n=0 line host port
+  while read -r line; do
+    line=${line%%#*}; line=${line//[[:space:]]/}
+    [ -n "$line" ] || continue
+    host=${line%%:*}; port=443
+    case "$line" in *:*) port=${line##*:} ;; esac
+    case "$port" in ''|*[!0-9]*) die "bad port in '$line'" ;; esac
+    case "$host" in ''|*[!A-Za-z0-9._-]*) die "bad host in '$line'" ;; esac
+    echo "$host $port"; n=$((n + 1))
+  done < "$allow"
+  [ "$n" -gt 0 ] || die "allowlist $allow has no entries"
+}
+
+# `family address port` lines: every entry resolved (IPv4 and IPv6)
+resolved() {
+  local host port a
+  while read -r host port; do
+    local got=0
+    if [[ "$host" =~ ^[0-9.]+$ ]]; then echo "4 $host $port"; continue; fi
+    for a in $(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | sort -u); do echo "4 $a $port"; got=1; done
+    for a in $(getent ahostsv6 "$host" 2>/dev/null | awk '{print $1}' | sort -u); do echo "6 $a $port"; got=1; done
+    [ "$got" = 1 ] || echo "init-firewall: warning: $host does not resolve" >&2
+  done < <(entries)
+}
+
+have6() { ip6tables -L OUTPUT -n >/dev/null 2>&1; }
+
+# IPv6 matters only when the container has a global address (no ip6tables and a global address = fail closed)
+need6() {
+  have6 && return 0
+  awk '$4 == "00" {f=1} END {exit !f}' /proc/net/if_inet6 2>/dev/null \
+    && die "the container has an IPv6 address but ip6tables does not work"
+  return 1
+}
+
+# replace the content of the AIA_ALLOW chain in one transaction
+load_chain() {   # family(4|6) lines...
+  local fam=$1 cmd=iptables-restore
+  [ "$fam" = 6 ] && cmd=ip6tables-restore
+  { echo "*filter"; echo ":$chain - [0:0]"; echo "-F $chain"
+    awk -v f="$fam" -v c="$chain" '$1 == f {print "-A " c " -p tcp -d " $2 " --dport " $3 " -j ACCEPT"}' "$tmp"
+    echo "COMMIT"; } | "$cmd" --noflush
+}
+
+resolvers() { awk '$1 == "nameserver" {print $2}' "$resolv"; }
+
+apply() {
+  entries >/dev/null   # validates the allowlist in this shell: a failure exits (fail closed)
+  tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
+  resolved > "$tmp"
+  [ -s "$tmp" ] || die "no allowlisted host resolves: refusing to start without a way out that works"
+  local fams="4"; need6 && fams="4 6"
+  for f in $fams; do
+    local t=iptables; [ "$f" = 6 ] && t=ip6tables
+    "$t" -w -F OUTPUT
+    "$t" -w -N "$chain" 2>/dev/null || "$t" -w -F "$chain"
+    "$t" -w -P OUTPUT DROP
+    "$t" -w -A OUTPUT -o lo -j ACCEPT
+    "$t" -w -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    local r
+    for r in $(resolvers); do
+      case "$r" in *:*) [ "$f" = 6 ] || continue ;; *) [ "$f" = 4 ] || continue ;; esac
+      "$t" -w -A OUTPUT -p udp -d "$r" --dport 53 -j ACCEPT
+      "$t" -w -A OUTPUT -p tcp -d "$r" --dport 53 -j ACCEPT
+    done
+    "$t" -w -A OUTPUT -j "$chain"
+    load_chain "$f"
+  done
+  echo "init-firewall: applied, $(grep -c . "$tmp") allowed address(es)" >&2
+}
+
+refresh() {
+  entries >/dev/null
+  tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
+  resolved > "$tmp"
+  [ -s "$tmp" ] || { echo "init-firewall: refresh resolved nothing, keeping the current set" >&2; return 0; }
+  load_chain 4
+  have6 && load_chain 6 || true
+  echo "init-firewall: refreshed, $(grep -c . "$tmp") allowed address(es)" >&2
+}
+
+selftest() {
+  entries >/dev/null
+  local ok=1 t
+  for t in iptables ip6tables; do
+    if [ "$t" = ip6tables ] && ! have6; then echo "selftest: ip6tables not available, IPv6 skipped" >&2; continue; fi
+    "$t" -S OUTPUT | grep -q '^-P OUTPUT DROP' || { echo "selftest FAIL: $t policy is not DROP" >&2; ok=0; }
+    "$t" -C OUTPUT -j "$chain" 2>/dev/null || { echo "selftest FAIL: $t has no jump to $chain" >&2; ok=0; }
+  done
+  # every resolved address is in the chain
+  local fam a p
+  while read -r fam a p; do
+    t=iptables; [ "$fam" = 6 ] && t=ip6tables
+    [ "$fam" = 6 ] && ! have6 && continue
+    "$t" -C "$chain" -p tcp -d "$a" --dport "$p" -j ACCEPT 2>/dev/null || { echo "selftest FAIL: $a:$p not allowed" >&2; ok=0; }
+  done < <(resolved)
+  # addresses that are not listed (documentation ranges, never routable) must be refused at once or time out
+  for a in 192.0.2.1 198.51.100.7; do
+    if timeout 3 bash -c "exec 3<>/dev/tcp/$a/443" 2>/dev/null; then echo "selftest FAIL: $a is reachable" >&2; ok=0; fi
+  done
+  [ "$ok" = 1 ] && echo "selftest: ok" >&2
+  [ "$ok" = 1 ]
+}
+
+case "${1:-apply}" in
+  apply) apply ;;
+  --refresh) refresh ;;
+  --loop) while sleep "${AIA_BOT_REFRESH_SECONDS:-600}"; do refresh || true; done ;;
+  --selftest) selftest ;;
+  *) die "usage: init-firewall.sh [apply|--refresh|--loop|--selftest]" ;;
+esac

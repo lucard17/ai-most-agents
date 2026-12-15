@@ -1,0 +1,9 @@
+*
+!src/aia
+!bin/aia
+!bin/aia-hook
+!bin/claude-deepseek
+!deploy/container/*.sh
+!deploy/container/*.json
+!deploy/container/*.conf
+!deploy/container/bin/claude-capped
