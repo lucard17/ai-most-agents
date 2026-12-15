@@ -27,6 +27,13 @@ check "selftest fails when the firewall is not applied" drun "${C[@]}" -- sh -c 
 check "refresh keeps the allowed host reachable" drun "${C[@]}" -- sh -c '/opt/aia-bot/init-firewall.sh && /opt/aia-bot/init-firewall.sh --refresh && curl -s -m 4 http://good.test:8080/ | grep -q hello-from-good && ! curl -s -m 3 http://bad.test:8080/'
 check "an IPv6 unlisted address is not reachable" drun "${C[@]}" -- sh -c '/opt/aia-bot/init-firewall.sh && ! curl -s -m 3 -g "http://[2001:db8::1]:8080/"'
 
+# Docker's embedded resolver (127.0.0.11) asks its upstream servers from inside the container: they must stay reachable on port 53
+printf 'nameserver 127.0.0.11\n# ExtServers: [203.0.113.53 host(127.0.0.53) 2001:db8::53]\n' > "$d/conf/resolv.fake"
+out=$(drun "${C[@]}" -e AIA_BOT_RESOLV=/etc/aia-bot/resolv.fake -- sh -c '/opt/aia-bot/init-firewall.sh >/dev/null 2>&1; iptables -S OUTPUT; ip6tables -S OUTPUT' 2>&1)
+case "$out" in *"-d 203.0.113.53/32 -p udp -m udp --dport 53 -j ACCEPT"*) ok "the upstream servers of the embedded resolver may be asked on port 53" ;; *) fail "upstream DNS not allowed: $out" ;; esac
+case "$out" in *"2001:db8::53/128 -p udp"*) ok "an IPv6 upstream resolver is allowed in ip6tables" ;; *) fail "IPv6 upstream DNS not allowed: $out" ;; esac
+case "$out" in *127.0.0.53*) fail "a host(...) entry was taken as an address: $out" ;; *) ok "host(...) entries are skipped" ;; esac
+
 # fail closed
 check "a missing allowlist: the container exits non-zero" drun --cap-add NET_ADMIN -v "$d/secrets:/run/secrets:ro" -- sh -c '! /opt/aia-bot/entrypoint.sh supervise'
 : > "$d/conf/allowlist.txt"

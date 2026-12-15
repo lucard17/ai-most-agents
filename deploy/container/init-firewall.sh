@@ -66,7 +66,14 @@ load_chain() {   # family(4|6) lines...
     echo "COMMIT"; } | "$cmd" --noflush
 }
 
-resolvers() { awk '$1 == "nameserver" {print $2}' "$resolv"; }
+# The nameservers of resolv.conf, and the upstream servers of Docker's embedded resolver (127.0.0.11, on every user-defined
+# network and compose project): dockerd sends its upstream queries from inside the container's network namespace, so
+# policy DROP would cut them and every name outside the container would fail to resolve (EAI_AGAIN). The upstream
+# servers are listed in the comment Docker writes: `# ExtServers: [8.8.8.8 8.8.4.4]` (`host(...)` entries are skipped).
+resolvers() {
+  awk '$1 == "nameserver" {print $2}
+       /^# ExtServers: \[/ {gsub(/[\[\]]/, ""); for (i = 3; i <= NF; i++) if ($i !~ /\(/) print $i}' "$resolv"
+}
 
 apply() {
   entries >/dev/null   # validates the allowlist in this shell: a failure exits (fail closed)

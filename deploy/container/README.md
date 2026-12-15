@@ -12,7 +12,8 @@ This was ported from design ideas, not from code: the layout and the scripts her
 Protects:
 
 - **Network.** Default DROP on outbound traffic (IPv4 and IPv6). Allowed: loopback, established connections, the DNS
-  resolvers of the container, and the hosts of `allowlist.txt`, resolved to addresses at start and every 10 minutes.
+  resolvers of the container (and, behind Docker's embedded resolver on a compose network, its upstream servers from the
+  `ExtServers` comment of `resolv.conf`: dockerd asks them from inside the container), and the hosts of `allowlist.txt`, resolved to addresses at start and every 10 minutes.
   A missing or empty allowlist, or an allowlist where nothing resolves, makes the container exit (fail closed).
 - **Privileges.** The entrypoint runs as root only to set up (firewall, secrets, settings); every service then runs through
   `run-as.sh` as an unprivileged user with an empty capability set and `no_new_privs`.
