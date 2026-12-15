@@ -50,6 +50,7 @@ DEFAULTS = {
         "lead": 600,
         "window": 0,
         "compact_tokens": 100000,
+        "min_growth": 50000,
     },
     "restart": {
         "exit_timeout": 30,

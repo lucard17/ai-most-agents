@@ -152,8 +152,28 @@ class Remind(Base):
         self.reset_calls()
         run("once")
         self.assertEqual(self.acted(), [])
-        # a new answer, again in the window — reminded again
+        # a new answer, the same size — silence: nothing to gain by compacting what has not grown
         self.tr(sid(1), 150000, 3290)
+        run("once")
+        self.assertEqual(self.acted(), [])
+        # a new answer, 50k bigger, again in the window — reminded again
+        self.tr(sid(1), 200000, 3280)
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+
+    def test_a_compacted_session_at_its_baseline_is_left_alone(self):  # 15.12: pings every hour at 10 %
+        self.tr(sid(1), 400000, 100, "5m")
+        self.agents(self.i("a1", "idle", sid(1)))
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+        self.reset_calls()
+        self.tr(sid(1), 100000, 90, "5m")      # compacted: back at the 100k baseline, over the threshold
+        run("once")
+        self.assertEqual(self.acted(), [], "the baseline is not worth a ping")
+        self.tr(sid(1), 140000, 80, "5m")      # +40k past the floor: still not
+        run("once")
+        self.assertEqual(self.acted(), [])
+        self.tr(sid(1), 150000, 70, "5m")      # +50k: asked again
         run("once")
         self.assertEqual(len(self.acted()), 1)
 
@@ -405,7 +425,7 @@ class Threshold(Base):
         self.reset_calls()
         self.assertEqual(run("check")[0], 0, "the same answer was already handled")
         self.assertEqual(self.acted(), [])
-        self.tr(sid(3), 160000, 90, "5m")  # a new answer
+        self.tr(sid(3), 200000, 90, "5m")  # a new answer, 50k bigger
         self.assertEqual(run("check")[0], 10)
         self.assertEqual(len(self.acted()), 1)
 

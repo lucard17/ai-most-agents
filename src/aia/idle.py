@@ -15,6 +15,9 @@ not handled before, and one trigger holds:
   * cache window — context >= idle.pct % of the window, the last answer's cache is the 1-hour kind, expires within
     idle.lead seconds and has not expired yet;
   * token threshold — outside that window, the last answer's context >= idle.compact_tokens (100000; 0 turns it off).
+  * growth — whatever the trigger, a session is not asked again until its context has grown idle.min_growth (50000) tokens past
+    the smallest context seen since the last ask: a session that has just compacted sits at its baseline (instructions,
+    memory, tools: often ~100k) and compacting there gains nothing.
     It catches big idle sessions the cache window misses: a 5-minute cache, far from expiry, or already expired.
 `once` is the scheduled pass (the threshold from the config); `check [--tokens <N>]` is the same pass for an external
 timer with its own threshold — exit 0 when no session crossed it, 10 when at least one acted (or would act, --dry-run),
@@ -215,7 +218,8 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
     """One pass over the live sessions; thr — the token threshold, None — the cache window alone.
     Returns how many sessions were acted on (with dry: would be)."""
     ic = cfg["idle"]
-    marks, done = _load("marks.json"), _load("done.json")
+    marks, done, base = _load("marks.json"), _load("done.json"), _load("base.json")
+    grow = ic.get("min_growth", 50000)
     now = state.now()
     acted = 0
     for row in _rows():
@@ -226,6 +230,13 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         u = usage(cfg, sid, row.get("pid"))
         # first the triggers (silently: nearly every session, every pass), then busyness (logged)
         if not u:
+            continue
+        b = base.get(name)
+        if b is not None and u["tokens"] < b:   # it compacted (or shrank): the new, smaller context is the floor
+            b = base[name] = u["tokens"]
+            if not dry:
+                _save("base.json", base)
+        if b is not None and u["tokens"] < b + grow:
             continue
         in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= ic["lead"]
         if in_win:
@@ -274,6 +285,8 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
                 _log("remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
         done[name] = u["ts"]  # once per answer, delivered or not
         _save("done.json", done)
+        base[name] = u["tokens"]
+        _save("base.json", base)
         print("%s: %s" % (name, act))
         acted += 1
     return acted
