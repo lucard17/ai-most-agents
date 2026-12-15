@@ -113,6 +113,14 @@ are three processes of one user; this gives up the separation between the sessio
 What stays: no other user reads the files (mode 400 / 600, directories 700), the container's environment never holds a secret, and the
 services get theirs from files, not variables.
 
+**What this means for the agent (accepted for a pilot).** `link` and `dispatch` run under the same uid as the session, so the model
+behind the session can read the bot token and `EDGE_SECRET`, change the bridge's config (`connection.env` as written in its home) and the
+files of the guards (`OWNER`, `CONFIRMERS`, `confirm-patterns`, `private-patterns`, ...), and restart `link` and `dispatch`. What it cannot do
+is remove the registration of the hooks: they sit in the root-owned managed settings. A guard whose own data the agent can edit is
+therefore a guard against mistakes, not against an agent that sets out to get round it. Full separation needs the bridge under its own
+user, which ai-most must support first (one unix user's inbox, marks and courier); until then keep the role's token narrow (its own bot,
+its own channels) and treat it as readable by the model.
+
 | What | Where | Who writes it | Who reads it |
 | ---- | ----- | ------------- | ------------ |
 | bot token | secret file `bot-token` -> `~/.config/aimost/bots/<connection>/<role>` (400) | you, once | `link`, `dispatch`, the session's `aimost post` |
@@ -122,7 +130,7 @@ services get theirs from files, not variables.
 | the wake registry | `~/.config/aimost/wake.list`: the role, adapter `claude`, `relaunch = "off"` (`AIA_BOT_WAKE_RELAUNCH`) | the start | `dispatch` |
 | inbox, marks, cursors, questions | `/var/lib/aimost` = `/var/lib/aia-bot/<role>/state` on the host | the bridge | the bridge, the session's hooks |
 
-`~/.config/aimost` is in the home volume and is rewritten at every start (`connections/` is wiped first, so no stale file stays);
+`~/.config/aimost` is in the home volume and is rewritten at every start (`connections/` and `bots/` are wiped first and rebuilt from the secret files, so a secret you took away leaves no copy in the volume);
 `install-bridge.sh` never touches the state volume, it only makes the `inbox`, `marks` and `link` directories there (a hook stays
 silent where they are missing). The connection name (`AIA_BOT_CONNECTION`, default `main`) names the cursor file.
 `connection.env.example` shows the keys; it carries neutral values, and writes comments on lines of their own (ai-most does not cut a
@@ -144,7 +152,8 @@ sudo deploy/container/bin/aia-bot key <role> edge-secret
 `${CLAUDE_PLUGIN_ROOT}` replaced by the plugin's directory in the image: the aia engine's (`/opt/aia/bin/aia-hook`: stop, session start,
 budget, prompt, `rm` inside the home, Bash lint) and the bridge's (`/opt/aimost/bin/aimost-hook`: inbox, ask-guard, confirm-guard,
 quote-guard, peer-guard, session-mode, units, gitlab). Managed hooks run in every permission mode, also with `allowManagedHooksOnly`
-(allow-list mode), and the agent cannot remove the guards. The session also loads the bridge's commands and skill with
+(allow-list mode), and the agent cannot unregister them (it can still change the data they read, see "What this means for the agent").
+In allow-list mode the `rm-home` hook is left out: it answers "allow" for a plain `rm` in the home, past the command list. The session also loads the bridge's commands and skill with
 `--plugin-dir /opt/aimost-plugin` (`/ai-most:inbox`, `/inbox`, `/ai-most:session-mode`, `/ai-most:remind`; a copy of the plugin without its
 hooks and code, so no hook runs twice). The managed settings also carry `crossSessionInbound: accept`.
 `aimost setup --check` inside the container still prints the plugin-not-installed line: the bridge's checks look for a plugin installed
@@ -155,6 +164,16 @@ its home) lists the tmux session by name (`-n <role>`, window `agents:<role>`, k
 loopback courier sends it the inter-session message "N new in inbox - /inbox", which lands in the pane. `relaunch = "off"`: a closed session is not
 resumed by the bridge, the supervisor restarts it. The loopback rule of the firewall is what the courier needs.
 `tests/test_bridge_wake.sh` runs this with the real Claude Code binary and no model.
+
+**Allow-list mode and the bridge.** The bridge's `/inbox` command calls `aimost`, so
+`commands.allow` must let it through. The obvious line `aimost` becomes `Bash(aimost:*)`, which also opens `aimost inbox put-json` (write
+an event of any weight into the inbox), `aimost wake`, `aimost setup` and `aimost remind`: the model could then wake itself, set reminders and
+forge events. Prefer narrow lines: an entry may hold spaces and becomes `Bash(<entry>:*)`, so
+```
+aimost inbox unread
+```
+allows only that subcommand (what `/inbox` runs: `aimost inbox unread <role> --ack`); add one more narrow line for each other command your role
+needs, checking it in a real session as for any rule. Add a wider line only knowingly.
 
 **Network.** Outbound only; the bridge opens no port. REST and the websocket (`wss://<host>/api/v4/websocket`) go to the host and port of the
 connection's `URL`, so `<chat host>` (443) in `allowlist.txt` is enough, plus the model's host (`api.deepseek.com`). The edge address
@@ -177,13 +196,15 @@ container wakes the session as for any event. `docker exec` does not go through 
 weight included: whoever may run it can write an event of any weight into the inbox, so keep the ssh key of the sender to that one command.
 No port is opened in the container; the sender reaches it over the host's own ssh.
 
-**Moving a role's state in.** Stop the container, then copy into `/var/lib/aia-bot/<role>/state/` (owned by uid 1000, the entrypoint fixes
-the owner at start; keep the modes 600/700):
+**Moving a role's state in.** Stop the container, then copy into `/var/lib/aia-bot/<role>/state/` (the entrypoint runs `chown -R` to uid 1000 on the whole state
+volume at every start, so files copied in as root are fixed too; keep the modes 600/700):
 
 | From the old `~/.local/state/aimost/` | Why |
 | ---- | --- |
 | `link/<connection>.<role>.json` | the cursor: the new bridge continues from its `since` and loses no post of the switch window; without it `since` is "now" |
 | `link/<connection>.owner.json` | the owner's login and id (otherwise looked up again) |
+| `link/<connection>.{commands,delivered,loop-guard,unrouted}.json` | the command-post registry, delivered posts, the loop guard and unrouted posts (without them a post may be handled twice or a loop guard starts empty) |
+| `reminders/<role>.json` | the role's reminders (without it they are gone) |
 | `inbox/<role>.{jsonl,cursor,mode,mute,follow}` | the unread events and the session's inbox settings |
 | `asks/<role>.jsonl`, `marks/<role>*` | the question registry and the turn marks |
 

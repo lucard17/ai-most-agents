@@ -15,7 +15,7 @@ mkdir -p "$d/home/.claude/agents"
 printf -- '---\nname: alice\ndescription: test role\n---\nYou are a test role.\n' > "$d/home/.claude/agents/alice.md"
 docker run --rm -v "$d/home:/h" --entrypoint "" "$IMAGE" chown -R 1000:1000 /h
 c=$(newname wake); CONTAINERS+=("$c")
-docker run -d --name "$c" --cap-add NET_ADMIN --cap-add NET_RAW -e AIA_BOT_ROLE=alice -e AIA_BOT_CONNECTION=mp -e DEEPSEEK_BASE_URL=http://127.0.0.1:9 \
+docker run -d --name "$c" --cap-add NET_ADMIN --cap-add NET_RAW -e AIA_BOT_ROLE=alice -e AIA_BOT_CONNECTION=main -e DEEPSEEK_BASE_URL=http://127.0.0.1:9 \
   -v "$d/conf:/etc/aia-bot:ro" -v "$d/secrets:/run/secrets:ro" -v "$d/home:/home/agent" "$IMAGE" >/dev/null
 A() { docker exec "$c" /opt/aia-bot/run-as.sh agent -- "$@"; }
 up=0; for _ in $(seq 1 60); do

@@ -7,6 +7,8 @@ V=(-v "$d/conf:/etc/aia-bot:ro" -e AIA_BOT_PERMISSIONS=allowlist)
 S=/etc/claude-code/managed-settings.json
 
 check "the example list: dontAsk, tools and Bash rules, nothing broader" drun "${V[@]}" -- sh -c "/opt/aia-bot/install-settings.sh && jq -e '.permissions.defaultMode == \"dontAsk\" and .permissions.allow == [\"Read\",\"Glob\",\"Grep\",\"Bash(/opt/workspace/scripts/*)\",\"Bash(aipb:*)\"]' $S"
+check "allowlist mode leaves out the rm-home hook (it allows past the list); the other hooks stay" drun "${V[@]}" -- sh -c "/opt/aia-bot/install-settings.sh && ! grep -q 'aia-hook rm-home' $S && grep -q 'aia-hook bash-lint' $S && jq -e '(.hooks.PreToolUse | length) > 0' $S"
+check "the other modes keep the rm-home hook" drun -e AIA_BOT_PERMISSIONS=dontAsk -- sh -c "/opt/aia-bot/install-settings.sh && grep -q 'aia-hook rm-home' $S"
 check "no bypass anywhere, web tools and path escapes denied" drun "${V[@]}" -- sh -c "/opt/aia-bot/install-settings.sh && ! grep -q bypassPermissions $S && jq -e '(.permissions.deny | index(\"WebFetch\")) and (.permissions.deny | index(\"WebSearch\")) and (.permissions.deny | index(\"Bash(*../*)\"))' $S"
 check "no bare Bash, Edit or Write allow rule" drun "${V[@]}" -- sh -c "/opt/aia-bot/install-settings.sh && jq -e '(.permissions.allow | index(\"Bash\") | not) and (.permissions.allow | index(\"Edit\") | not) and (.permissions.allow | index(\"Write\") | not)' $S"
 check "the env of the base settings is kept" drun "${V[@]}" -- sh -c "/opt/aia-bot/install-settings.sh && jq -e '.env.DISABLE_AUTOUPDATER == \"1\"' $S"

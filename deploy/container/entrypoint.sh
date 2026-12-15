@@ -27,7 +27,7 @@ fi
 # data volumes: the agent owns its home and the tmux socket directory
 for d in /home/agent /var/lib/aia /var/lib/aimost; do
   [ -d "$d" ] || continue
-  [ "$(stat -c %u "$d")" = 1000 ] || chown -R 1000:1000 "$d"
+  chown -R 1000:1000 "$d"   # always: files copied in by hand as root (a state move) must not stay root-owned
 done
 chmod 750 /var/lib/aia 2>/dev/null || true
 chmod 700 /var/lib/aimost 2>/dev/null || true

@@ -9,7 +9,8 @@
 #              and the agent's ~/.claude/settings*.json are removed at start.
 # Hooks: the hooks.json of each plugin found under $AIA_BOT_HOOK_ROOTS (default: /opt/aia /opt/aimost, the aia engine and the ai-most
 #   bridge) are put into the managed settings as they are, ${CLAUDE_PLUGIN_ROOT} replaced by the plugin's directory. Managed hooks
-#   run in every mode (also with allowManagedHooksOnly) and the agent cannot remove them.
+#   run in every mode (also with allowManagedHooksOnly) and the agent cannot remove them. In allowlist mode the rm-home hook is left out:
+#   it answers "allow" for a plain rm in the home, past the list.
 # Command list: one entry per line, '#' comments. Read, Glob, Grep allow that tool (Edit, Write and the like are refused);
 # any other line is a Bash rule: `aipb` becomes Bash(aipb:*); a path rule with a trailing '*' (`/opt/workspace/scripts/*`)
 # must be an absolute path under /opt/<name>/ and is used as it is. Shells and interpreters are refused.
@@ -65,6 +66,8 @@ case "$mode" in
     text=$(rules_from_list)   # a failure here stops the script (set -e)
     [ -n "$text" ] || die "the command list $list has no entries"
     rules=$(jq -R . <<<"$text" | jq -s .)
+    # the rm-home hook answers "allow" for a plain rm inside the home, past the allow list: in this mode the list is the only judge
+    hooks=$(jq -c 'map_values(map(.hooks |= map(select((.command // "") | test("aia-hook rm-home") | not))) | map(select(.hooks | length > 0)))' <<<"$hooks")
     # managed rules and hooks only (nothing from the home, the project or the tree adds to them); bypass cannot be entered
     filter='.permissions = {defaultMode: "dontAsk", allow: $rules, deny: ["WebFetch", "WebSearch", "Bash(*../*)"], disableBypassPermissionsMode: "disable"}
             | .allowManagedPermissionRulesOnly = true | .allowManagedHooksOnly = true | .allowManagedMcpServersOnly = true'

@@ -21,8 +21,9 @@ case "$role$conn" in *[!A-Za-z0-9_-]*) die "the role and the connection name are
 [ -n "$role" ] && [ -n "$conn" ] || die "empty role or connection name"
 umask 077
 
-# the template: KEY=VALUE lines and comments; secrets belong in files, not here
-bad=$(grep -nE '^[[:space:]]*[A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD)[A-Za-z0-9_]*[[:space:]]*=' "$tpl" | cut -d: -f1 | paste -sd, - || true)
+# the template: KEY=VALUE lines and comments; secrets belong in files, not here (a name with SECRET, TOKEN, PASSWORD or ending in _KEY, any case;
+# EDGE_KEY_ID is an id, not a key, and passes)
+bad=$(grep -niE '^[[:space:]]*([A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD)[A-Za-z0-9_]*|([A-Za-z0-9_]*_)?KEY)[[:space:]]*=' "$tpl" | cut -d: -f1 | paste -sd, - || true)
 [ -z "$bad" ] || die "$tpl line $bad holds a secret: put it in a secret file (edge-secret for EDGE_SECRET), the template carries none"
 grep -qE '^[[:space:]]*URL=[^[:space:]]' "$tpl" || die "$tpl has no URL="
 sessions=$(sed -n -E 's/^[[:space:]]*SESSIONS=(.*)$/\1/p' "$tpl" | tail -1 | tr -d ' ')
@@ -31,7 +32,8 @@ case ",$sessions," in *",$role,"*) ;; *) die "SESSIONS in $tpl must name the rol
 secret() { [ -s "$sdir/$1" ] && tr -d '\r\n' < "$sdir/$1"; }   # a secret's value; fails when the file is missing or empty
 
 mkdir -p "$cfg" && chmod 700 "$cfg"
-rm -rf "$cfg/connections"; mkdir -p "$cfg/connections" "$cfg/bots/$conn"; chmod 700 "$cfg/connections" "$cfg/bots" "$cfg/bots/$conn"
+# connections/ and bots/ are rebuilt from the template and the secret files at every start: a removed secret leaves nothing behind
+rm -rf "$cfg/connections" "$cfg/bots"; mkdir -p "$cfg/connections" "$cfg/bots/$conn"; chmod 700 "$cfg/connections" "$cfg/bots" "$cfg/bots/$conn"
 out="$cfg/connections/$conn.env"
 { tr -d '\r' < "$tpl"; echo
   if v=$(secret edge-secret); then printf 'EDGE_SECRET=%s\n' "$v"; else echo "install-bridge: no edge-secret: buttons and command posts of the chat will not verify" >&2; fi
@@ -50,7 +52,7 @@ if [ -d "$extra" ]; then
   for f in "$extra"/*; do
     [ -f "$f" ] || continue
     n=$(basename "$f")
-    case "$n" in *[!a-z0-9._-]*|.*|default|wake.list) echo "install-bridge: skipped '$n' (not a name for a config file)" >&2; continue ;; esac
+    case "$n" in *[!a-z0-9._-]*|.*|default|wake.list|bots|connections) echo "install-bridge: skipped '$n' (not a name for a config file)" >&2; continue ;; esac
     rm -f "$cfg/$n"; install -m 600 "$f" "$cfg/$n"
   done
 fi

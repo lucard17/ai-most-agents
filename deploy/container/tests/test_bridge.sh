@@ -35,13 +35,13 @@ mkconf() {
   [ -n "${2:-}" ] && cp "$2" "$d/$1/connection.env"
   return 0
 }
-envs=(-e AIA_BOT_ROLE=alice -e AIA_BOT_CONNECTION=mp)
+envs=(-e AIA_BOT_ROLE=alice -e AIA_BOT_CONNECTION=main)
 mkconf conf "$d/template.env"
 V=(-v "$d/conf:/etc/aia-bot:ro" -v "$d/secrets:/run/secrets:ro" "${envs[@]}")
 setup='/opt/aia-bot/install-secrets.sh && /opt/aia-bot/run-as.sh agent -- /opt/aia-bot/install-bridge.sh'
-out=$(drun "${V[@]}" -- sh -c "$setup && cd /home/agent/.config/aimost && stat -c '%U:%a %n' connections/mp.env bots/mp/alice default props-prefix private-patterns /run/aia-secrets/bot-token /run/aia-secrets/edge-secret; ls -A; cat default; cat bots/mp/alice; echo; grep -E '^(EDGE_SECRET|URL|SESSIONS|OWNER)=' connections/mp.env; su bridge -s /bin/sh -c 'cat /home/agent/.config/aimost/bots/mp/alice /home/agent/.config/aimost/connections/mp.env /run/aia-secrets/bot-token' 2>&1 | grep -c 'bot-tok-111\\|edge-sec-222'" 2>&1)
-case "$out" in *"agent:600 connections/mp.env"*) ok "connections/mp.env: owned by the agent, mode 600" ;; *) fail "connection file rights: $out" ;; esac
-case "$out" in *"agent:400 bots/mp/alice"*) ok "the bot token file: mode 400, owned by the agent" ;; *) fail "bot token rights: $out" ;; esac
+out=$(drun "${V[@]}" -- sh -c "$setup && cd /home/agent/.config/aimost && stat -c '%U:%a %n' connections/main.env bots/main/alice default props-prefix private-patterns /run/aia-secrets/bot-token /run/aia-secrets/edge-secret; ls -A; cat default; cat bots/main/alice; echo; grep -E '^(EDGE_SECRET|URL|SESSIONS|OWNER)=' connections/main.env; su bridge -s /bin/sh -c 'cat /home/agent/.config/aimost/bots/main/alice /home/agent/.config/aimost/connections/main.env /run/aia-secrets/bot-token' 2>&1 | grep -c 'bot-tok-111\\|edge-sec-222'" 2>&1)
+case "$out" in *"agent:600 connections/main.env"*) ok "connections/main.env: owned by the agent, mode 600" ;; *) fail "connection file rights: $out" ;; esac
+case "$out" in *"agent:400 bots/main/alice"*) ok "the bot token file: mode 400, owned by the agent" ;; *) fail "bot token rights: $out" ;; esac
 case "$out" in *"agent:400 /run/aia-secrets/bot-token"*"agent:400 /run/aia-secrets/edge-secret"*) ok "the secret files: mode 400, owned by the agent" ;; *) fail "secret file rights: $out" ;; esac
 case "$out" in *"URL=https://chat.example.com"*"OWNER=alice"*"SESSIONS=alice"*"EDGE_SECRET=edge-sec-222"*) ok "the connection is the template plus EDGE_SECRET from its file (no trailing newline in the value)" ;; *) fail "connection content: $out" ;; esac
 case "$out" in *"bot-tok-111"*) ok "the token file holds the bot token" ;; *) fail "token content: $out" ;; esac
@@ -50,8 +50,15 @@ case "$out" in *".hidden"*) fail "a hidden file was copied into the config" ;; *
 case "$out" in *$'\n'0) ok "another user cannot read the token, the connection or the secret file" ;; *) fail "another user read a secret: $out" ;; esac
 check "wake.list names the role with the claude adapter and no relaunch" drun "${V[@]}" -- sh -c "$setup && /opt/aia-bot/run-as.sh agent -- aimost wake show | grep -q 'alice.*adapter=claude.*relaunch=off'"
 check "the inbox, marks and link state directories exist (the hooks look for them)" drun "${V[@]}" -- sh -c "$setup && [ -d /var/lib/aimost/inbox ] && [ -d /var/lib/aimost/marks ] && [ -d /var/lib/aimost/link ] && [ \"\$(stat -c %a /var/lib/aimost/inbox)\" = 700 ]"
-check "a second start rewrites the connection (no stale file stays)" drun "${V[@]}" -- sh -c "$setup && touch /home/agent/.config/aimost/connections/old.env && $setup && [ ! -e /home/agent/.config/aimost/connections/old.env ] && [ -e /home/agent/.config/aimost/connections/mp.env ]"
-check "state already in the volume is kept by a start" drun "${V[@]}" -- sh -c "mkdir -p /var/lib/aimost/link /var/lib/aimost/inbox && chown -R agent /var/lib/aimost && echo '{\"since\": 123, \"seen\": []}' > /var/lib/aimost/link/mp.alice.json && echo '{}' > /var/lib/aimost/inbox/alice.jsonl && $setup && grep -q 123 /var/lib/aimost/link/mp.alice.json && [ -s /var/lib/aimost/inbox/alice.jsonl ]"
+check "a second start rewrites the connection (no stale file stays)" drun "${V[@]}" -- sh -c "$setup && touch /home/agent/.config/aimost/connections/old.env && $setup && [ ! -e /home/agent/.config/aimost/connections/old.env ] && [ -e /home/agent/.config/aimost/connections/main.env ]"
+check "state already in the volume is kept by a start" drun "${V[@]}" -- sh -c "mkdir -p /var/lib/aimost/link /var/lib/aimost/inbox && chown -R agent /var/lib/aimost && echo '{\"since\": 123, \"seen\": []}' > /var/lib/aimost/link/main.alice.json && echo '{}' > /var/lib/aimost/inbox/alice.jsonl && $setup && grep -q 123 /var/lib/aimost/link/main.alice.json && [ -s /var/lib/aimost/inbox/alice.jsonl ]"
+
+# a secret taken away leaves no token in the volume: bots/ and connections/ are rebuilt at every start
+check "a removed bot-token leaves no token file in the config (bots/ is wiped at start)" drun "${V[@]}" -- sh -c "$setup && [ -s /home/agent/.config/aimost/bots/main/alice ] && rm -f /run/aia-secrets/bot-token && /opt/aia-bot/run-as.sh agent -- /opt/aia-bot/install-bridge.sh && [ ! -e /home/agent/.config/aimost/bots/main/alice ] && ! grep -rq bot-tok-111 /home/agent/.config/aimost"
+# a plain file of conf/aimost that would take the place of bots/ or connections/ is skipped with a warning
+mkconf clash "$d/template.env"; printf 'x\n' > "$d/clash/aimost/bots"; printf 'x\n' > "$d/clash/aimost/connections"
+out=$(drun -v "$d/clash:/etc/aia-bot:ro" -v "$d/secrets:/run/secrets:ro" "${envs[@]}" -- sh -c "$setup && [ -d /home/agent/.config/aimost/bots ] && [ -d /home/agent/.config/aimost/connections ] && echo dirs-ok" 2>&1)
+case "$out" in *"skipped 'bots'"*"skipped 'connections'"*"dirs-ok"*) ok "conf/aimost files named bots or connections are skipped with a warning" ;; *) fail "name clash: $out" ;; esac
 
 # a bad template stops the start; no template is a role without the bridge
 bad() {   # description, template text, the words the message must have
@@ -61,6 +68,8 @@ bad() {   # description, template text, the words the message must have
 }
 bad "a secret in the template is refused"          $'URL=https://chat.example.com\nSESSIONS=alice\nEDGE_SECRET=abc' "holds a secret"
 bad "a token in the template is refused"           $'URL=https://chat.example.com\nSESSIONS=alice\nTELEGRAM_TOKEN=abc' "holds a secret"
+bad "a key (API_KEY) in the template is refused"    $'URL=https://chat.example.com\nSESSIONS=alice\nAPI_KEY=abc' "holds a secret"
+bad "a lower-case key name is refused too"          $'URL=https://chat.example.com\nSESSIONS=alice\nmy_key=abc' "holds a secret"
 bad "a template without the role in SESSIONS"      $'URL=https://chat.example.com\nSESSIONS=bob' "must name the role 'alice'"
 bad "a template without a URL"                     $'SESSIONS=alice' "no URL"
 mkconf none
@@ -70,7 +79,7 @@ check "the container stops at start on a bad template" drun --cap-add NET_ADMIN 
 
 # ---- empty and missing secret files ------------------------------------------------------------------------------------------
 mkdir -p "$d/secrets-e"; : > "$d/secrets-e/bot-token"; printf 'k' > "$d/secrets-e/deepseek-key"
-check "an empty optional secret is skipped, the bridge services stay off" drun -v "$d/conf:/etc/aia-bot:ro" -v "$d/secrets-e:/run/secrets:ro" "${envs[@]}" -- sh -c "$setup && [ ! -e /run/aia-secrets/bot-token ] && [ ! -e /home/agent/.config/aimost/bots/mp/alice ]"
+check "an empty optional secret is skipped, the bridge services stay off" drun -v "$d/conf:/etc/aia-bot:ro" -v "$d/secrets-e:/run/secrets:ro" "${envs[@]}" -- sh -c "$setup && [ ! -e /run/aia-secrets/bot-token ] && [ ! -e /home/agent/.config/aimost/bots/main/alice ]"
 : > "$d/secrets-e/deepseek-key"
 check "an empty required secret is an error" drun -v "$d/conf:/etc/aia-bot:ro" -v "$d/secrets-e:/run/secrets:ro" -- sh -c '! /opt/aia-bot/install-secrets.sh'
 
@@ -84,7 +93,7 @@ docker run -d --name "$c" "${S[@]}" "$IMAGE" >/dev/null
 for _ in $(seq 1 30); do docker logs "$c" 2>&1 | grep -q 'did not come up' && break; sleep 1; done
 logs=$(docker logs "$c" 2>&1)
 case "$logs" in *"start link as agent"*"start dispatch as agent"*|*"start dispatch as agent"*"start link as agent"*) ok "link and dispatch start, both as the agent" ;; *) fail "services did not start: $logs" ;; esac
-case "$logs" in *"aimost link: [mp] did not come up:"*"retry in"*) ok "link reports the unreachable host and retries (it does not die silently)" ;; *) fail "link said nothing about the host: $logs" ;; esac
+case "$logs" in *"aimost link: [main] did not come up:"*"retry in"*) ok "link reports the unreachable host and retries (it does not die silently)" ;; *) fail "link said nothing about the host: $logs" ;; esac
 case "$logs" in *"link exited"*|*"dispatch exited"*) fail "a service exited: $logs" ;; *) ok "neither service exited" ;; esac
 users=$(docker exec "$c" sh -c 'for p in $(pgrep -f "aimost (link|dispatch) serve"); do ps -o user= -p $p; done | sort | uniq -c' 2>&1)
 case "$users" in *"agent"*) case "$users" in *root*|*bridge*) fail "bridge processes under another user: $users" ;; *) ok "the bridge processes run only as the agent" ;; esac ;; *) fail "no bridge process: $users" ;; esac
@@ -118,4 +127,10 @@ for s in good bad; do
 done
 case "$out_good" in *"is not on the server"*|*"HTTP Error"*) ok "the allowlisted host is reached by the bridge (the fake server answered, the bridge read the answer)" ;; *) fail "allowlisted host not reached: $out_good" ;; esac
 case "$out_bad" in *"HTTP Error"*|*"is not on the server"*) fail "the bridge reached a host that is not allowlisted: $out_bad" ;; *"rc=124"*|*"timed out"*|*"did not come up"*) ok "a host outside the allowlist is not reached by the bridge" ;; *) fail "unexpected answer for the unlisted host: $out_bad" ;; esac
+
+# the whole entrypoint: files copied into the state volume as root by hand are the agent's after the start
+mkdir -p "$d/state"; drun -v "$d/state:/var/lib/aimost" -- sh -c 'mkdir -p /var/lib/aimost/link && echo x > /var/lib/aimost/link/main.alice.json && chown root:root /var/lib/aimost/link/main.alice.json'
+out=$(docker run --rm --network "$net" --cap-add NET_ADMIN --cap-add NET_RAW "${envs[@]}" -v "$d/fw-good:/etc/aia-bot:ro" -v "$d/secrets:/run/secrets:ro" -v "$d/state:/var/lib/aimost" "$IMAGE" \
+      exec sh -c 'stat -c "%u %n" /var/lib/aimost/link/main.alice.json' 2>&1)
+case "$out" in *"1000 /var/lib/aimost/link/main.alice.json"*) ok "a root-owned file in the state volume is chowned to the agent at start" ;; *) fail "state ownership: $out" ;; esac
 exit "$FAILED"
