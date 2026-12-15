@@ -19,7 +19,8 @@ workdir=${AIA_BOT_WORKDIR:-$HOME/work}   # e.g. the read-only workspace tree; th
 # first start: skip the interactive onboarding of Claude Code (theme, bypass-mode notice)
 [ -f "$HOME/.claude.json" ] || printf '{"hasCompletedOnboarding":true}\n' > "$HOME/.claude.json"
 mkdir -p "$HOME/.claude"
-[ -f "$HOME/.claude/settings.json" ] || printf '{"skipDangerousModePermissionPrompt":true}\n' > "$HOME/.claude/settings.json"
+strict=$(jq -r '.allowManagedPermissionRulesOnly // false' /etc/claude-code/managed-settings.json 2>/dev/null || echo false)
+[ "$strict" = true ] || [ -f "$HOME/.claude/settings.json" ] || printf '{"skipDangerousModePermissionPrompt":true}\n' > "$HOME/.claude/settings.json"
 
 T kill-server 2>/dev/null || true; rm -f "$sock"
 cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key $(id -un) -- claude-deepseek --agent $role -n $role ${AIA_BOT_CLAUDE_ARGS:-}"

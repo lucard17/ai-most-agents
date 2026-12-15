@@ -27,7 +27,8 @@ entries() {
     echo "$host $port"; n=$((n + 1))
   done < "$allow"
   # the git host of the workspace layer comes from its config (workspace.conf / WORKSPACE_GIT_URL), never from this script
-  if [ "${AIA_BOT_WORKSPACE_SYNC:-}" = 1 ]; then
+  # (closed: WORKSPACE_FIREWALL_CLOSE_AFTER_SYNC=1 and the sync is done - the host is no longer allowed)
+  if [ "${AIA_BOT_WORKSPACE_SYNC:-}" = 1 ] && [ ! -e "${AIA_BOT_WORKSPACE_CLOSED:-/run/aia-workspace-closed}" ]; then
     local hp; hp=$("$(dirname "$0")/workspace-sync.sh" --print-host) || die "workspace sync is on but its git host is unknown"
     echo "${hp%%:*} ${hp##*:}"; n=$((n + 1))
   fi

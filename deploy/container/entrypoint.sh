@@ -16,6 +16,10 @@ export AIA_BOT_FIREWALL_LOOP=1
 # workspace layer: a tree from git (AIA_BOT_WORKSPACE_SYNC=1) or baked into the image; with a marker set, it must be there
 if [ "${AIA_BOT_WORKSPACE_SYNC:-}" = 1 ]; then
   "$here/workspace-sync.sh" sync
+  if [ "${WORKSPACE_FIREWALL_CLOSE_AFTER_SYNC:-}" = 1 ]; then   # the git host is not needed any more: drop it from the allowed set
+    touch "${AIA_BOT_WORKSPACE_CLOSED:-/run/aia-workspace-closed}"
+    "$here/init-firewall.sh" --refresh
+  fi
 elif [ -n "${WORKSPACE_MARKER:-}" ]; then
   "$here/workspace-sync.sh" --check
 fi

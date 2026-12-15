@@ -105,17 +105,26 @@ scratch directory). Two ways to fill it:
 
 1. **Baked into a derived image** (the tree is in your private repository): copy `workspace/Dockerfile.example` next to the tree and build
    `docker build -f Dockerfile.workspace --build-arg BASE_IMAGE=aia-bot:latest --build-arg WORKSPACE_SRC=tree -t my-role .`.
-   It copies the tree, `chown`s it to root, removes every write bit, fails the build when the marker file (`WORKSPACE_MARKER`,
+   It copies the tree, drops its `.git` (the tree is a snapshot; add `.git` to the `.dockerignore` of your context too), fails when a
+   symlink of the tree leads outside it (`workspace-sync.sh --check-links`: `find -type l` and `readlink -f`), `chown`s it to root,
+   removes every write bit, fails the build when the marker file (`WORKSPACE_MARKER`,
    default `CLAUDE.md`) is not in the tree root, and sets `WORKSPACE_DIR`, `WORKSPACE_MARKER` and `AIA_BOT_WORKDIR` (the start
    directory of the agent session). With a marker set, the entrypoint refuses to start when the marker is missing.
 2. **Synced from git at start**: set `AIA_BOT_WORKSPACE_SYNC=1`, mount `workspace.conf` (see `workspace.example.conf`: https URL,
    pinned branch, marker, optional CA file for a private host), list the token as `git-token root` in `secrets.conf`, and give
    `/opt/workspace` a tmpfs or a volume (the root filesystem is read-only). `workspace-sync.sh` runs as root after the firewall and
-   the secrets: shallow fetch of the pinned branch, checkout, `chown` root, no write bits; a failure stops the container.
-   The token goes to git through `GIT_ASKPASS` only (not in the URL, argv or `.git/config`), and the file is root-only: the agent
+   the secrets: shallow fetch of the pinned branch (git runs without hooks and fsmonitor), checkout, the same symlink check,
+   `chown` root, no write bits; a failure stops the container. `git` is told `safe.directory` for `/opt/workspace` only.
+   The token goes to git through `GIT_ASKPASS` only (not in the URL, argv or `.git/config`; a URL with `user:password@` is refused; the user name is `[A-Za-z0-9._-]+`), and the file is root-only: the agent
    cannot read it. The host of `WORKSPACE_GIT_URL` is added to the firewall's allowed set from this config (and refreshed with the
    rest), so it is not written in `allowlist.txt` and not in a script. The tree is fetched at start only: restart the container
    to take a new commit. Only https is accepted.
+   **Known limit:** the git host stays in the firewall's allowed set for the whole life of the container, so the agent can reach it
+   (it has no token, but it is one more open host). `WORKSPACE_FIREWALL_CLOSE_AFTER_SYNC=1` removes it right after the first sync
+   (and keeps it out of the periodic refresh); then a restart of the container is the only way to sync again.
+
+Symlinks: a link that leads outside the tree would turn the read-only tree into a door to other files, so both ways refuse a tree
+with such a link. The check is made when the tree is built or synced, not later.
 
 Not covered: the agent can still write wherever its volumes and `/tmp` allow, and everything the workspace scripts do with the
 agent's rights (a script that writes outside the tree is the script's business). The tree is trusted code: a branch someone else can push to
@@ -126,17 +135,26 @@ is a way to run their commands as the role.
 `AIA_BOT_PERMISSIONS=allowlist` is `dontAsk` with a generated allow list: the entrypoint writes the managed settings (to the tmpfs
 `/etc/claude-code`, root-owned, 644) from the file `/etc/aia-bot/commands.allow` (see `commands.allow.example`). One entry per line:
 
-- `Read`, `Glob`, `Grep`, `Edit`, `Write` allow that tool;
+- `Read`, `Glob`, `Grep` allow that tool. `Edit`, `Write`, `NotebookEdit`, `MultiEdit`, bare `Bash` and other whole tools are refused
+  (the role writes only in its volumes);
 - `aipb` becomes `Bash(aipb:*)` (the command and its arguments);
-- a line with `*` is used as written: `/opt/workspace/scripts/*` becomes `Bash(/opt/workspace/scripts/*)`.
+- a path rule with a trailing `*` is used as written: `/opt/workspace/scripts/*` becomes `Bash(/opt/workspace/scripts/*)`. It must be an
+  absolute path of the form `/opt/<name>/<something>/*`, with no spaces, no `..` and the `*` only at the end; `*`, `**`, `/opt/*` and
+  `/opt/<name>/*` are refused;
+- shells and interpreters (`bash`, `sh`, `env`, `python3`, `find`, `xargs` and similar) are refused: they run anything, the list would mean nothing;
+- parentheses and control characters are refused.
 
 Everything not listed is refused without a prompt; `WebFetch`, `WebSearch` and `Bash(*../*)` (a path that climbs out of the
-listed directory) are denied. The launcher does not add the bypass flag. A missing or empty list, or an entry with parentheses,
-stops the container. The example list is the role that rolls out by scripts: it reads the workspace, runs the scripts of one
-directory and `aipb`, nothing else.
+listed directory) are denied. The launcher does not add the bypass flag. A missing or empty list, or any refused entry, stops the container.
+
+The generated file also sets `allowManagedPermissionRulesOnly`, `allowManagedHooksOnly` and `allowManagedMcpServersOnly` to `true`, and
+`permissions.disableBypassPermissionsMode` to `"disable"`. So only the managed rules and hooks count: the user settings in the agent's home,
+and the `.claude/settings*.json` of the project or of the workspace tree cannot add rules, hooks or servers, and bypass mode cannot be entered.
+At start the entrypoint also deletes `~/.claude/settings.json` and `settings.local.json` in the home volume (leftovers of a bypass run).
+The example list is the role that rolls out by scripts: it reads the workspace, runs the scripts of one directory and `aipb`, nothing else.
 
 Limits: the rules are matched by Claude Code on the command text, so keep the directory of scripts root-owned (the workspace
-layer does that) and the scripts themselves careful about their arguments. The tests check the generated settings and that the
+layer does that) and free of symlinks that leave it (the layer checks that too) and the scripts themselves careful about their arguments. The tests check the generated settings and that the
 launcher runs without bypass; they do not run Claude Code's own rule matcher against the rules, so check a new rule in a
 real session before relying on it. The firewall stays the limit on where data can go.
 

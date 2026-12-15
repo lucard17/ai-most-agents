@@ -9,6 +9,7 @@ trap 'docker rmi -f "$wimg" >/dev/null 2>&1; cleanup' EXIT
 
 # --- baked tree
 mkdir -p "$d/tree/scripts"
+mkdir "$d/tree/.git"; echo "[core]" > "$d/tree/.git/config"
 printf '# workspace\n' > "$d/tree/CLAUDE.md"; printf '#!/bin/sh\necho run-v1\n' > "$d/tree/scripts/run.sh"; chmod 755 "$d/tree/scripts/run.sh"
 EX="$ROOT/deploy/container/workspace/Dockerfile.example"
 if docker build -q -f "$EX" --build-arg "BASE_IMAGE=$IMAGE" --build-arg WORKSPACE_SRC=tree -t "$wimg" "$d" >/dev/null 2>&1; then ok "Dockerfile.example builds on the base image"
@@ -19,7 +20,14 @@ check "the tree is root-owned and has no write bit" W --entrypoint "" "$wimg" sh
 check "the agent reads the tree and runs a script of it" W --user agent --entrypoint "" "$wimg" sh -c 'cat /opt/workspace/CLAUDE.md >/dev/null && [ "$(/opt/workspace/scripts/run.sh)" = run-v1 ]'
 check "the agent cannot change, add or remove files in the tree" W --user agent --entrypoint "" "$wimg" sh -c '! (echo x >> /opt/workspace/CLAUDE.md) 2>/dev/null && ! touch /opt/workspace/new 2>/dev/null && ! touch /opt/workspace/scripts/new 2>/dev/null && ! rm -f /opt/workspace/scripts/run.sh 2>/dev/null && [ -e /opt/workspace/scripts/run.sh ]'
 check "the marker and the work directory are set in the image" W --entrypoint "" "$wimg" sh -c '[ "$WORKSPACE_MARKER" = CLAUDE.md ] && [ "$AIA_BOT_WORKDIR" = /opt/workspace ] && /opt/aia-bot/workspace-sync.sh --check'
-check "git in the tree works for the agent (safe.directory)" W --user agent --entrypoint "" "$wimg" sh -c 'git -C /opt/workspace rev-parse 2>&1 | grep -qv dubious'
+check "the baked tree has no .git (a snapshot, not a repository)" W --entrypoint "" "$wimg" sh -c '[ ! -e /opt/workspace/.git ]'
+# a symlink out of the tree stops the build; one inside is fine
+mkdir -p "$d/bad/scripts" "$d/good/scripts"
+for t in bad good; do printf '# w\n' > "$d/$t/CLAUDE.md"; done
+ln -s /etc/passwd "$d/bad/scripts/leak"; ln -s ../CLAUDE.md "$d/good/scripts/inside"
+check "the build fails when a symlink leads out of the tree" sh -c "! docker build -q -f '$EX' --build-arg 'BASE_IMAGE=$IMAGE' --build-arg WORKSPACE_SRC=bad -t $wimg-bad '$d' >/dev/null 2>&1"
+check "a symlink inside the tree is accepted" sh -c "docker build -q -f '$EX' --build-arg 'BASE_IMAGE=$IMAGE' --build-arg WORKSPACE_SRC=good -t $wimg-good '$d' >/dev/null 2>&1"
+docker rmi -f "$wimg-good" >/dev/null 2>&1
 check "the check fails when the marker is missing" W --entrypoint "" -e WORKSPACE_MARKER=absent.md "$wimg" sh -c '! /opt/aia-bot/workspace-sync.sh --check'
 check "run-as passes the work directory to the agent" W --entrypoint "" -e AIA_BOT_WORKDIR=/opt/workspace "$wimg" sh -c '/opt/aia-bot/run-as.sh agent -- env | grep -q "^AIA_BOT_WORKDIR=/opt/workspace\$"'
 
@@ -60,6 +68,8 @@ docker run -d --rm --name "$s" --network "$net" --network-alias git.test --netwo
   set -e; git init -q --bare -b main /srv/ws.git; git init -q -b main /w; cd /w; mkdir scripts
   echo "# ws" > CLAUDE.md; printf "#!/bin/sh\necho run-v1\n" > scripts/run.sh; git add -A
   git -c user.name=t -c user.email=t@t commit -qm v1; git push -q /srv/ws.git main
+  git init -q -b main /b; cd /b; echo m > CLAUDE.md; ln -s /etc/passwd leak; git add -A
+  git -c user.name=t -c user.email=t@t commit -qm bad; git init -q --bare -b main /srv/bad.git; git push -q /srv/bad.git main
   exec python3 /cfg/server.py' >/dev/null
 for _ in $(seq 1 20); do docker exec "$s" sh -c 'curl -sk -o /dev/null https://localhost:8443/' 2>/dev/null && break; sleep 1; done
 
@@ -77,6 +87,8 @@ C=(--network "$net" --cap-add NET_ADMIN --cap-add NET_RAW -v "$d/conf:/etc/aia-b
 
 check "without the sync variable the git host is not reachable" drun "${C[@]}" -- sh -c '/opt/aia-bot/init-firewall.sh && ! curl -sk -m 4 -o /dev/null https://git.test:8443/'
 check "with the sync variable the host from the config is in the allowed set" drun "${C[@]}" -e AIA_BOT_WORKSPACE_SYNC=1 -- sh -c '/opt/aia-bot/init-firewall.sh && curl -sk -m 4 -o /dev/null -w "%{http_code}" https://git.test:8443/ | grep -q 401 && /opt/aia-bot/init-firewall.sh --selftest'
+check "a git URL with credentials is refused" drun -e WORKSPACE_GIT_URL=https://user:pw@git.test/x.git -- sh -c '! /opt/aia-bot/workspace-sync.sh --print-host'
+check "a bad WORKSPACE_GIT_USER is refused" drun "${C[@]}" -e WORKSPACE_GIT_USER="a'b;id" -- sh -c '/opt/aia-bot/install-secrets.sh && ! /opt/aia-bot/workspace-sync.sh sync'
 check "a non-https git URL is refused" drun -e WORKSPACE_GIT_URL=http://git.test/x.git -- sh -c '! /opt/aia-bot/workspace-sync.sh --print-host'
 
 out=$(drun "${C[@]}" -e AIA_BOT_WORKSPACE_SYNC=1 -- /opt/aia-bot/entrypoint.sh exec sh -c '
@@ -88,6 +100,11 @@ case "$out" in *CAN_WRITE*|*CAN_READ_TOKEN*|*TOKEN_IN_REPO*) fail "the agent can
 case "$out" in *"
 1
 "*) ok "the pinned branch is fetched shallow (one commit)" ;; *) fail "history depth: $out" ;; esac
+
+# the git host can be closed once the tree is in place
+out=$(drun "${C[@]}" -e AIA_BOT_WORKSPACE_SYNC=1 -e WORKSPACE_FIREWALL_CLOSE_AFTER_SYNC=1 -- /opt/aia-bot/entrypoint.sh exec sh -c 'cat /opt/workspace/CLAUDE.md; curl -sk -m 4 -o /dev/null -w "git=%{http_code}\n" https://git.test:8443/' 2>&1)
+case "$out" in *"# ws"*"git=000"*) ok "close after sync: the tree is there and the git host is no longer reachable" ;; *) fail "close after sync: $out" ;; esac
+check "a symlink out of a synced tree stops the sync" drun "${C[@]}" -e AIA_BOT_WORKSPACE_SYNC=1 -e WORKSPACE_GIT_URL=https://git.test:8443/bad.git -- sh -c '/opt/aia-bot/init-firewall.sh && /opt/aia-bot/install-secrets.sh && ! /opt/aia-bot/workspace-sync.sh sync'
 
 # a wrong token stops the container (fail closed)
 mkdir "$d/secrets2"; printf 'k' > "$d/secrets2/deepseek-key"; printf 'wrong' > "$d/secrets2/git-token"

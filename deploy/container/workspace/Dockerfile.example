@@ -11,10 +11,12 @@ ARG WORKSPACE_DIR=/opt/workspace
 # a file that must exist in the tree root: the entrypoint refuses to start without it
 ARG WORKSPACE_MARKER=CLAUDE.md
 
+# the tree comes as a snapshot: no .git (add `.git` to the .dockerignore of your context as well), no symlink out of the tree
 COPY ${WORKSPACE_SRC}/ ${WORKSPACE_DIR}/
-RUN chown -R root:root "${WORKSPACE_DIR}" \
+RUN rm -rf "${WORKSPACE_DIR}/.git" \
+ && WORKSPACE_DIR="${WORKSPACE_DIR}" /opt/aia-bot/workspace-sync.sh --check-links \
+ && chown -R root:root "${WORKSPACE_DIR}" \
  && chmod -R a-w "${WORKSPACE_DIR}" \
- && test -e "${WORKSPACE_DIR}/${WORKSPACE_MARKER}" \
- && git config --system --add safe.directory "${WORKSPACE_DIR}"
+ && test -e "${WORKSPACE_DIR}/${WORKSPACE_MARKER}"
 
 ENV WORKSPACE_DIR=${WORKSPACE_DIR} WORKSPACE_MARKER=${WORKSPACE_MARKER} AIA_BOT_WORKDIR=${WORKSPACE_DIR}
