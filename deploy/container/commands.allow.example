@@ -1,0 +1,10 @@
+# Command list for AIA_BOT_PERMISSIONS=allowlist: /etc/aia-bot/commands.allow (mounted read-only).
+# Everything not listed here is refused (no prompt). One entry per line.
+# A bare tool name allows the tool; any other line is a Bash command prefix: `aipb` allows `aipb ...`;
+# a line with '*' is used as written (a directory of scripts).
+# Example: a role that rolls out by scripts only - it reads the workspace, runs the scripts of one directory, and `aipb`.
+Read
+Glob
+Grep
+/opt/workspace/scripts/*
+aipb

@@ -32,7 +32,7 @@ Does not protect:
   (for example `github.com`) is a possible way out of data too. Keep the list short.
 - **`bypass` mode.** The default `AIA_BOT_PERMISSIONS=bypass` starts Claude Code with `--dangerously-skip-permissions`: the
   agent does not ask before running a command. The roles of this repository are written for that mode, and the container
-  with its firewall is the boundary that replaces the prompts. The stricter option is `dontAsk`: the managed settings deny
+  with its firewall is the boundary that replaces the prompts. The stricter option is `dontAsk` (or `allowlist`, below): the managed settings deny
   `WebFetch` and `WebSearch`, and the launcher no longer adds the bypass flag. The allow list in `install-settings.sh`
   (`Read Glob Grep Edit Write Bash`) is a starting point: tune it to the role. Both modes leave the firewall as the only
   limit on where data can go.
@@ -81,6 +81,7 @@ Config files:
   role running `claude-deepseek --agent <role> -n <role>`, restarted by the supervisor when it exits (pause 1 s doubling to 60 s).
   The optional `bridge` service starts only when `/run/aia-secrets/mm-token` exists. The ai-most bridge is not in the image:
   derive an image that adds `aimost`, and set the variable name your bridge reads.
+- `commands.allow` (allow-list mode) and `workspace.conf` (workspace from git): see the two sections below.
 - `pass-env`: names of container environment variables that may reach the agent. Everything else is dropped:
   the agent's environment is `PATH`, `HOME`, `USER`, `TERM`, `LANG`, the provider variables (`DEEPSEEK_MODEL`,
   `DEEPSEEK_SUBAGENT_MODEL`, `DEEPSEEK_BASE_URL`) and those names.
@@ -95,6 +96,49 @@ documentation-range addresses refused).
 The tmux socket is in a volume: `tmux -S /var/lib/aia-bot/<role>/run/tmux.sock attach -t agents` (this is `aia-bot attach`).
 The socket is owned by uid 1000 (the agent in the image): attach as a host user with uid 1000, or adjust the socket
 group and mode yourself. A host-side `aia` or the panel that can be pointed at a tmux socket uses the same path.
+
+## Workspace layer
+
+A role often works inside a repository (scripts, rules, notes). The layer gives it that tree **read-only and root-owned** in
+`/opt/workspace`: the role reads it and runs its scripts, and writes only in its volumes (the home with memory and state, a
+scratch directory). Two ways to fill it:
+
+1. **Baked into a derived image** (the tree is in your private repository): copy `workspace/Dockerfile.example` next to the tree and build
+   `docker build -f Dockerfile.workspace --build-arg BASE_IMAGE=aia-bot:latest --build-arg WORKSPACE_SRC=tree -t my-role .`.
+   It copies the tree, `chown`s it to root, removes every write bit, fails the build when the marker file (`WORKSPACE_MARKER`,
+   default `CLAUDE.md`) is not in the tree root, and sets `WORKSPACE_DIR`, `WORKSPACE_MARKER` and `AIA_BOT_WORKDIR` (the start
+   directory of the agent session). With a marker set, the entrypoint refuses to start when the marker is missing.
+2. **Synced from git at start**: set `AIA_BOT_WORKSPACE_SYNC=1`, mount `workspace.conf` (see `workspace.example.conf`: https URL,
+   pinned branch, marker, optional CA file for a private host), list the token as `git-token root` in `secrets.conf`, and give
+   `/opt/workspace` a tmpfs or a volume (the root filesystem is read-only). `workspace-sync.sh` runs as root after the firewall and
+   the secrets: shallow fetch of the pinned branch, checkout, `chown` root, no write bits; a failure stops the container.
+   The token goes to git through `GIT_ASKPASS` only (not in the URL, argv or `.git/config`), and the file is root-only: the agent
+   cannot read it. The host of `WORKSPACE_GIT_URL` is added to the firewall's allowed set from this config (and refreshed with the
+   rest), so it is not written in `allowlist.txt` and not in a script. The tree is fetched at start only: restart the container
+   to take a new commit. Only https is accepted.
+
+Not covered: the agent can still write wherever its volumes and `/tmp` allow, and everything the workspace scripts do with the
+agent's rights (a script that writes outside the tree is the script's business). The tree is trusted code: a branch someone else can push to
+is a way to run their commands as the role.
+
+## Allow-list mode
+
+`AIA_BOT_PERMISSIONS=allowlist` is `dontAsk` with a generated allow list: the entrypoint writes the managed settings (to the tmpfs
+`/etc/claude-code`, root-owned, 644) from the file `/etc/aia-bot/commands.allow` (see `commands.allow.example`). One entry per line:
+
+- `Read`, `Glob`, `Grep`, `Edit`, `Write` allow that tool;
+- `aipb` becomes `Bash(aipb:*)` (the command and its arguments);
+- a line with `*` is used as written: `/opt/workspace/scripts/*` becomes `Bash(/opt/workspace/scripts/*)`.
+
+Everything not listed is refused without a prompt; `WebFetch`, `WebSearch` and `Bash(*../*)` (a path that climbs out of the
+listed directory) are denied. The launcher does not add the bypass flag. A missing or empty list, or an entry with parentheses,
+stops the container. The example list is the role that rolls out by scripts: it reads the workspace, runs the scripts of one
+directory and `aipb`, nothing else.
+
+Limits: the rules are matched by Claude Code on the command text, so keep the directory of scripts root-owned (the workspace
+layer does that) and the scripts themselves careful about their arguments. The tests check the generated settings and that the
+launcher runs without bypass; they do not run Claude Code's own rule matcher against the rules, so check a new rule in a
+real session before relying on it. The firewall stays the limit on where data can go.
 
 ## Update Claude Code
 

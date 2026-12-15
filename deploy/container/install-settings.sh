@@ -1,18 +1,49 @@
 #!/usr/bin/env bash
 # Write the managed settings (root-owned, 644: the agent cannot edit them) for the permission mode.
-# Mode: $AIA_BOT_PERMISSIONS, else the build-time default. bypass | dontAsk.
+# Mode: $AIA_BOT_PERMISSIONS, else the build-time default. bypass | dontAsk | allowlist.
+#   bypass     the settings file as it is (the container and its firewall replace the prompts)
+#   dontAsk    ask nothing, a fixed allow list (Read Glob Grep Edit Write Bash), web tools denied
+#   allowlist  dontAsk, and the allow rules are generated here from the command list $AIA_BOT_COMMANDS_ALLOW
+#              (default /etc/aia-bot/commands.allow); everything not listed is refused. A missing or empty list is an error.
+# Command list: one entry per line, '#' comments. A bare tool name (Read Glob Grep Edit Write) allows that tool;
+# any other line is a Bash rule: `aipb` becomes Bash(aipb:*), a line with a '*' (`/opt/workspace/scripts/*`) is used as it is.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 mode=${AIA_BOT_PERMISSIONS:-$(cat "$here/default-permissions" 2>/dev/null || echo bypass)}
 dest=${AIA_BOT_SETTINGS_DIR:-/etc/claude-code}
+list=${AIA_BOT_COMMANDS_ALLOW:-/etc/aia-bot/commands.allow}
+die() { echo "install-settings: $*" >&2; exit 2; }
+
+# the allow rules of the command list, one per line
+rules_from_list() {
+  [ -f "$list" ] || die "allowlist mode needs the command list $list"
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line#"${line%%[![:space:]]*}"}; line=${line%"${line##*[![:space:]]}"}
+    case "$line" in ''|'#'*) continue ;; esac
+    case "$line" in *'('*|*')'*|*[[:cntrl:]]*) die "bad entry (parentheses and control characters are not allowed): $line" ;; esac
+    case "$line" in
+      Read|Glob|Grep|Edit|Write) echo "$line" ;;
+      *'*'*) echo "Bash($line)" ;;
+      *) echo "Bash($line:*)" ;;
+    esac
+  done < "$list"
+}
+
+rules='[]'
 case "$mode" in
   bypass)  filter='.' ;;
   dontAsk) filter='.permissions = {defaultMode: "dontAsk", allow: ["Read", "Glob", "Grep", "Edit", "Write", "Bash"], deny: ["WebFetch", "WebSearch"]}' ;;
-  *) echo "install-settings: AIA_BOT_PERMISSIONS must be bypass or dontAsk, got '$mode'" >&2; exit 2 ;;
+  allowlist)
+    text=$(rules_from_list)   # a failure here stops the script (set -e)
+    [ -n "$text" ] || die "the command list $list has no entries"
+    rules=$(jq -R . <<<"$text" | jq -s .)
+    filter='.permissions = {defaultMode: "dontAsk", allow: $rules, deny: ["WebFetch", "WebSearch", "Bash(*../*)"]}' ;;
+  *) die "AIA_BOT_PERMISSIONS must be bypass, dontAsk or allowlist, got '$mode'" ;;
 esac
 mkdir -p "$dest"
 tmp=$(mktemp "$dest/.managed.XXXXXX")
-jq "$filter" "$here/managed-settings.json" > "$tmp"
+jq --argjson rules "$rules" "$filter" "$here/managed-settings.json" > "$tmp"
 chown root:root "$tmp"; chmod 644 "$tmp"
 mv -f "$tmp" "$dest/managed-settings.json"
 chmod 755 "$dest"
