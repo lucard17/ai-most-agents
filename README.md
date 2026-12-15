@@ -83,7 +83,7 @@ User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.js
   ~/.local/bin/`, then `"providers": {"deepseek": "claude-deepseek"}`). The key is never in the repo: `DEEPSEEK_API_KEY`, or
   `"deepseek": {"key_file": "<a KEY=value file>", "key_var_template": "DEEPSEEK_KEY_{AGENT}", "model": "deepseek-flash"}` (one key per agent by its name: `DEEPSEEK_KEY_CHAT_STEWARD` for `chat-steward`; an agent without its own key gets none) or one shared `key_var`. Every agent may have its own:
   `"agents": {"<name>": {"deepseek": {"model": "deepseek-v4-pro", "key_var": "OTHER_KEY"}}}` overrides the default for that agent
-  (keys: `key_file`, `key_var`, `key_env`, `model`, `subagent_model`, `base_url`). `claude-deepseek --aia-show -n <name>` prints
+  (keys: `key_file`, `key_var`, `key_env`, `model`, `subagent_model`, `base_url`). `aia key set <agent>` saves an agent's token into the key file (hidden prompt, never printed; `aia key ls` shows who has one, `aia key rm` removes it). `claude-deepseek --aia-show -n <name>` prints
   what would run, never the key.
 - `protected_launcher_prefixes` — a session whose recipe launcher starts with one of these refuses a provider change (the wrapper
   carries an identity, e.g. a git account, that another launcher would drop). Empty by default.
