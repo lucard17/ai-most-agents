@@ -1,0 +1,2 @@
+# names of container environment variables that may reach the agent (one per line); nothing else gets through
+# GIT_AUTHOR_NAME

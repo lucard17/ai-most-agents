@@ -1,0 +1,18 @@
+[Unit]
+Description=aia agent role %i in a container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=AIA_BOT_ROLE=%i
+EnvironmentFile=-/etc/aia-bot/%i/env
+WorkingDirectory=/etc/aia-bot/%i
+ExecStart=/usr/bin/docker compose -f /etc/aia-bot/%i/compose.yaml up --remove-orphans
+ExecStop=/usr/bin/docker compose -f /etc/aia-bot/%i/compose.yaml down
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

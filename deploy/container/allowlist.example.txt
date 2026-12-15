@@ -1,0 +1,5 @@
+# one host[:port] per line; port 443 by default. Resolved at start and every 10 minutes.
+api.deepseek.com
+chat.example.com
+github.com
+# git over ssh:  github.com:22
