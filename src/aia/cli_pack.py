@@ -287,6 +287,10 @@ def build(agent: str) -> Tuple[Kit, dict]:
         launcher = clean.get("launcher")
         has["recipe"] = kit.add("recipe.json", _jdump(clean))
         hd = home.home_of(cfg, rec.get("session_id") or "") if rec.get("session_id") else None
+        if not (hd and os.path.isdir(hd)):
+            # no pin: the work home is the session's own directory when it holds a context.md (a role living in its folder)
+            cwd = rec.get("cwd") or ""
+            hd = cwd if cwd and os.path.isfile(os.path.join(cwd, "context.md")) else hd
         if hd and os.path.isdir(hd):
             before = len(kit.files)
             kit.add_tree(hd, "home")

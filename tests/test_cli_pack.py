@@ -93,6 +93,17 @@ class Pack(unittest.TestCase):
         self.assertIn("DEPLOY_TOKEN", inst)
         self.assertIn("credentials.json", inst)
 
+    def test_without_a_pin_the_home_is_the_cwd_holding_a_context(self):
+        os.unlink(os.path.join(self.tmp, "data", "pins", "SID123"))
+        folder = os.path.join(self.hm, "role-folder")
+        os.makedirs(folder)
+        self.w("hm/alice/role-folder/context.md", "# folder home\n")
+        self.rec["cwd"] = folder
+        self.w("data/recipes/bob.json", json.dumps(self.rec))
+        rc, out, _ = self.run_cmd(["bob", "--out", self.out])
+        self.assertEqual(rc, 0)
+        self.assertIn("home/context.md", self.kit_files())
+
     def test_exclusions(self):
         self.w("hm/alice/proj/.work/bob/.git/config", "x")
         self.w("hm/alice/proj/.work/bob/node_modules/a/b.js", "x")
