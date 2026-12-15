@@ -3,7 +3,7 @@
 FROM ubuntu:24.04
 
 ARG CLAUDE_CODE_VERSION=2.1.345
-# bypass | dontAsk - the permission mode written into the managed settings (can be overridden per container at run time)
+# bypass | dontAsk | allowlist - the permission mode written into the managed settings (can be overridden per container at run time)
 ARG AIA_BOT_PERMISSIONS=bypass
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -37,7 +37,7 @@ COPY bin/aia bin/aia-hook bin/claude-deepseek /opt/aia/bin/
 COPY deploy/container/bin/claude-capped /opt/aia/bin/claude-capped
 COPY deploy/container/entrypoint.sh deploy/container/init-firewall.sh deploy/container/supervise.sh \
      deploy/container/run-as.sh deploy/container/install-secrets.sh deploy/container/install-settings.sh \
-     deploy/container/agent-session.sh /opt/aia-bot/
+     deploy/container/agent-session.sh deploy/container/workspace-sync.sh /opt/aia-bot/
 COPY deploy/container/managed-settings.json /opt/aia-bot/managed-settings.json
 COPY deploy/container/services.default.conf /opt/aia-bot/services.default.conf
 RUN chown -R root:root /opt/aia /opt/aia-bot \
@@ -45,6 +45,7 @@ RUN chown -R root:root /opt/aia /opt/aia-bot \
  && chmod 755 /opt/aia/bin/* /opt/aia-bot/*.sh \
  && for b in aia aia-hook claude-deepseek claude-capped; do ln -s "/opt/aia/bin/$b" "/usr/local/bin/$b"; done \
  && echo "${AIA_BOT_PERMISSIONS}" > /opt/aia-bot/default-permissions \
+ && git config --system --add safe.directory /opt/workspace \
  && mkdir -p /etc/claude-code /etc/aia-bot /var/lib/aia \
  && chown agent:agent /var/lib/aia \
  && /opt/aia-bot/install-settings.sh

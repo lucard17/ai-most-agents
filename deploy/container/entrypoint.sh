@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Container entry (under tini), as root: settings -> firewall (fail closed) -> secrets -> data dirs -> command.
+# Container entry (under tini), as root: settings -> firewall (fail closed) -> secrets -> workspace -> data dirs -> command.
 #   entrypoint.sh supervise            run the services (default)
 #   entrypoint.sh exec <command...>    one-shot: run the command as the agent, with the DeepSeek key, then exit with its status
 #   entrypoint.sh selftest             prove the firewall and exit
@@ -12,6 +12,13 @@ mode=${1:-supervise}; [ $# -gt 0 ] && shift
 "$here/init-firewall.sh" apply
 export AIA_BOT_FIREWALL_LOOP=1
 "$here/install-secrets.sh"
+
+# workspace layer: a tree from git (AIA_BOT_WORKSPACE_SYNC=1) or baked into the image; with a marker set, it must be there
+if [ "${AIA_BOT_WORKSPACE_SYNC:-}" = 1 ]; then
+  "$here/workspace-sync.sh" sync
+elif [ -n "${WORKSPACE_MARKER:-}" ]; then
+  "$here/workspace-sync.sh" --check
+fi
 
 # data volumes: the agent owns its home and the tmux socket directory
 for d in /home/agent /var/lib/aia; do

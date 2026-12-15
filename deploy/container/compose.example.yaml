@@ -27,12 +27,16 @@ services:
       AIA_BOT_ROLE: ${AIA_BOT_ROLE}
       AIA_BOT_PERMISSIONS: ${AIA_BOT_PERMISSIONS:-bypass}   # bypass | dontAsk
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-}
+      # workspace layer from git (see workspace.example.conf); a derived image with a baked tree needs none of these:
+      # AIA_BOT_WORKSPACE_SYNC: "1"
+      # AIA_BOT_WORKDIR: /opt/workspace
     tmpfs:
       - /tmp:mode=1777,size=512m
       - /run:mode=755,size=64m
       - /etc/claude-code:mode=755,size=1m   # the entrypoint writes the managed settings here as root
+      # - /opt/workspace:mode=755,size=256m   # the tree synced from git at start (root writes it, then makes it read-only)
     volumes:
-      - /etc/aia-bot/${AIA_BOT_ROLE}/conf:/etc/aia-bot:ro          # allowlist.txt, secrets.conf, services.conf, pass-env
+      - /etc/aia-bot/${AIA_BOT_ROLE}/conf:/etc/aia-bot:ro          # allowlist.txt, secrets.conf, services.conf, pass-env, commands.allow, workspace.conf
       - /etc/aia-bot/${AIA_BOT_ROLE}/secrets:/run/secrets:ro       # deepseek-key, mm-token
       - /var/lib/aia-bot/${AIA_BOT_ROLE}/home:/home/agent          # transcripts, work home, memory, claude config
       - /var/lib/aia-bot/${AIA_BOT_ROLE}/run:/var/lib/aia          # tmux.sock: the host attaches here

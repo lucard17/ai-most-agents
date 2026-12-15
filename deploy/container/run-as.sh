@@ -16,7 +16,7 @@ IFS=: read -r _ _ uid gid _ home _ <<<"$pw"
 sdir=${AIA_BOT_SECRETS_DST:-/run/aia-secrets}
 
 env_args=(PATH=/opt/aia/bin:/usr/local/bin:/usr/bin:/bin "HOME=$home" "USER=$user" "TERM=${TERM:-xterm-256color}" "LANG=${LANG:-C.UTF-8}")
-for v in AIA_BOT_ROLE AIMOST_ROLE DEEPSEEK_MODEL DEEPSEEK_SUBAGENT_MODEL DEEPSEEK_BASE_URL DEEPSEEK_NO_BYPASS AIA_BOT_CLAUDE_ARGS AIA_BOT_TMUX_SOCKET; do
+for v in AIA_BOT_ROLE AIMOST_ROLE DEEPSEEK_MODEL DEEPSEEK_SUBAGENT_MODEL DEEPSEEK_BASE_URL DEEPSEEK_NO_BYPASS AIA_BOT_CLAUDE_ARGS AIA_BOT_TMUX_SOCKET AIA_BOT_WORKDIR WORKSPACE_DIR; do
   [ -n "${!v:-}" ] && env_args+=("$v=${!v}")
 done
 if [ -r "${AIA_BOT_PASS_ENV:-/etc/aia-bot/pass-env}" ]; then

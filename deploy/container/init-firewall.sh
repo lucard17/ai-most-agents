@@ -6,6 +6,7 @@
 #   init-firewall.sh --loop     --refresh every $AIA_BOT_REFRESH_SECONDS (600)
 #   init-firewall.sh --selftest prove the rules: policy DROP, the allowed set present, an unlisted address unreachable
 # Allowlist (/etc/aia-bot/allowlist.txt): one `host[:port]` per line, '#' comments, port 443 by default.
+# With AIA_BOT_WORKSPACE_SYNC=1 the host of WORKSPACE_GIT_URL is added to the allowed set (see workspace-sync.sh).
 set -euo pipefail
 allow=${AIA_BOT_ALLOWLIST:-/etc/aia-bot/allowlist.txt}
 resolv=${AIA_BOT_RESOLV:-/etc/resolv.conf}
@@ -25,6 +26,11 @@ entries() {
     case "$host" in ''|*[!A-Za-z0-9._-]*) die "bad host in '$line'" ;; esac
     echo "$host $port"; n=$((n + 1))
   done < "$allow"
+  # the git host of the workspace layer comes from its config (workspace.conf / WORKSPACE_GIT_URL), never from this script
+  if [ "${AIA_BOT_WORKSPACE_SYNC:-}" = 1 ]; then
+    local hp; hp=$("$(dirname "$0")/workspace-sync.sh" --print-host) || die "workspace sync is on but its git host is unknown"
+    echo "${hp%%:*} ${hp##*:}"; n=$((n + 1))
+  fi
   [ "$n" -gt 0 ] || die "allowlist $allow has no entries"
 }
 

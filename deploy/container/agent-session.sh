@@ -5,6 +5,7 @@
 #   AIA_BOT_ROLE              role name (required)
 #   AIA_BOT_CLAUDE_ARGS       extra arguments for claude
 #   AIA_BOT_TMUX_SOCKET       socket path
+#   AIA_BOT_WORKDIR           start directory of the session (default ~/work)
 set -euo pipefail
 role=${AIA_BOT_ROLE:?AIA_BOT_ROLE is not set}
 sock=${AIA_BOT_TMUX_SOCKET:-/var/lib/aia/tmux.sock}
@@ -13,6 +14,8 @@ case "$role" in *[!A-Za-z0-9_-]*|'') echo "agent-session: bad role name" >&2; ex
 T() { tmux -S "$sock" "$@"; }
 
 mkdir -p "$HOME/work"
+workdir=${AIA_BOT_WORKDIR:-$HOME/work}   # e.g. the read-only workspace tree; the role writes only in its volumes
+[ -d "$workdir" ] || workdir=$HOME/work
 # first start: skip the interactive onboarding of Claude Code (theme, bypass-mode notice)
 [ -f "$HOME/.claude.json" ] || printf '{"hasCompletedOnboarding":true}\n' > "$HOME/.claude.json"
 mkdir -p "$HOME/.claude"
@@ -20,7 +23,7 @@ mkdir -p "$HOME/.claude"
 
 T kill-server 2>/dev/null || true; rm -f "$sock"
 cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key $(id -un) -- claude-deepseek --agent $role -n $role ${AIA_BOT_CLAUDE_ARGS:-}"
-T new-session -d -s "$session" -n "$role" -c "$HOME/work" -x 200 -y 50 "$cmd"
+T new-session -d -s "$session" -n "$role" -c "$workdir" -x 200 -y 50 "$cmd"
 T set-option -t "$session" remain-on-exit on
 chmod 660 "$sock" 2>/dev/null || true
 trap 'T kill-server 2>/dev/null' TERM INT
