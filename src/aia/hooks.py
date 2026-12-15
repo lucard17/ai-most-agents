@@ -3,6 +3,7 @@
 stop          — compact spec: execute this session's self-compaction request, if any.
 session-start — home spec: tell the session its pinned home.
 budget        — context spec: real context size; advice / require /self-compact at the session's thresholds.
+bash-lint     — refuse a Bash command with `${` inside double quotes (it would stop for a permission prompt).
 rm-home       — home spec (hygiene): allow a plain `rm` inside the session's own folders, silent elsewhere.
 Every hook exits 0; output only as hook JSON on stdout.
 """
@@ -13,7 +14,7 @@ import json
 import os
 import sys
 
-from . import claude, compact, config, home, procs, recipe, rm_home, state, tiers
+from . import bash_lint, claude, compact, config, home, procs, recipe, rm_home, state, tiers
 
 
 def _emit(event: str, text: str) -> None:
@@ -141,7 +142,7 @@ def main(argv: list) -> int:
     except ValueError:
         data = {}
     fn = {"stop": stop, "session-start": session_start, "budget": budget, "prompt": prompt,
-          "rm-home": rm_home.handle}.get(argv[0] if argv else "")
+          "rm-home": rm_home.handle, "bash-lint": bash_lint.handle}.get(argv[0] if argv else "")
     if fn:
         try:
             fn(data if isinstance(data, dict) else {})
