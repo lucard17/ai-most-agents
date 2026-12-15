@@ -62,4 +62,10 @@ export ANTHROPIC_DEFAULT_HAIKU_MODEL="$SUB"
 export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export AIA_LAUNCHER=claude-deepseek
-exec claude-capped "$@"
+# the sessions this launcher replaces ran in bypass mode (the guards are hooks): keep that unless told otherwise
+# (DEEPSEEK_NO_BYPASS=1, or the flag already given)
+extra=()
+if [ "${DEEPSEEK_NO_BYPASS:-}" != 1 ]; then
+  case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) extra=(--dangerously-skip-permissions) ;; esac
+fi
+exec claude-capped "${extra[@]}" "$@"

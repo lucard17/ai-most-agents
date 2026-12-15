@@ -63,5 +63,29 @@ class Show(unittest.TestCase):
         self.assertIn("key=found(env)", out)
 
 
+class Bypass(unittest.TestCase):
+    """The sessions the launcher replaces ran in bypass mode: it keeps that, once, unless a mode is given or it is turned off."""
+
+    def run_with(self, args, extra_env=None):
+        tmp = tempfile.mkdtemp(prefix="aia-ds-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        os.makedirs(os.path.join(tmp, "b"))
+        stub = os.path.join(tmp, "b", "claude-capped")
+        with open(stub, "w") as f:
+            f.write('#!/bin/sh\necho "ARGS: $*"\n')
+        os.chmod(stub, 0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DEEPSEEK_")}
+        env.update(PATH=os.path.join(tmp, "b") + ":" + env["PATH"], DEEPSEEK_API_KEY="k", HOME=tmp, XDG_CONFIG_HOME=tmp, **(extra_env or {}))
+        return subprocess.run([LAUNCHER] + args, capture_output=True, text=True, env=env).stdout.strip()
+
+    def test_bypass_is_added_once(self):
+        self.assertEqual(self.run_with(["-n", "x"]), "ARGS: --dangerously-skip-permissions -n x")
+        self.assertEqual(self.run_with(["--dangerously-skip-permissions", "-n", "x"]), "ARGS: --dangerously-skip-permissions -n x")
+
+    def test_a_given_mode_or_the_switch_keeps_it_out(self):
+        self.assertEqual(self.run_with(["--permission-mode", "plan"]), "ARGS: --permission-mode plan")
+        self.assertEqual(self.run_with(["-n", "x"], {"DEEPSEEK_NO_BYPASS": "1"}), "ARGS: -n x")
+
+
 if __name__ == "__main__":
     unittest.main()
