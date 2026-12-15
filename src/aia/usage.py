@@ -84,6 +84,75 @@ def weights(cfg: dict | None = None) -> dict:
     return out
 
 
+def _pos(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 and v == v and v != float("inf")
+
+
+class Pricing:
+    """What a model costs, from the config (`usage.prices`, `usage.price_aliases`, `usage.peak_utc`): the price key of a
+    model name (longest prefix wins, an alias maps a legacy name to the entry it is billed as), the limit-share weights that
+    follow the price ratio, and the money of a bucket of tokens with the peak / off-peak rule. A model without a price has
+    no key: no money for it, never zero."""
+
+    def __init__(self, cfg: dict | None = None) -> None:
+        cfg = cfg if cfg is not None else config.load()
+        u = cfg.get("usage", {}) if isinstance(cfg.get("usage"), dict) else {}
+        self.prices = {}
+        for name, p in (u.get("prices") or {}).items():
+            if isinstance(p, dict) and all(_pos(p.get(k)) for k in ("hit", "miss", "out")) and p["miss"] > 0:
+                self.prices[str(name).lower()] = {k: float(p[k]) for k in ("hit", "miss", "out")}
+        self.prefixes = {n: n for n in self.prices}
+        for alias, target in (u.get("price_aliases") or {}).items():
+            if isinstance(target, str) and target.lower() in self.prices:
+                self.prefixes[str(alias).lower()] = target.lower()
+        f = u.get("off_peak_factor", 0.5)
+        self.factor = float(f) if _pos(f) else 0.5
+        pk = u.get("peak_utc") if isinstance(u.get("peak_utc"), dict) else {}
+        self.hours = [(int(a), int(b)) for a, b in (pk.get("hours") or []) if isinstance(a, int) and isinstance(b, int)]
+        self.weekdays = {d for d in (pk.get("weekdays") or []) if isinstance(d, int)}
+        self._keys: dict = {}
+
+    def key(self, model) -> str:
+        """The price key of a model name, '' when the model has no price."""
+        if not isinstance(model, str) or not model:
+            return ""
+        got = self._keys.get(model)
+        if got is None:
+            m, got = model.lower(), ""
+            for pre in sorted(self.prefixes, key=len, reverse=True):
+                if m.startswith(pre):
+                    got = self.prefixes[pre]
+                    break
+            self._keys[model] = got
+        return got
+
+    def weights(self, key: str, base: dict) -> dict:
+        """Limit-share weights: Claude's (`base`) for an unpriced model, the price ratio (a miss token is 1) for a priced one."""
+        if not key:
+            return base
+        p = self.prices[key]
+        return {"inp": 1.0, "out": p["out"] / p["miss"], "cw1h": 1.0, "cw5m": 1.0, "cr": p["hit"] / p["miss"]}
+
+    def peak(self, ts: float) -> bool:
+        t = dt.datetime.fromtimestamp(ts, dt.timezone.utc)
+        return t.weekday() in self.weekdays and any(a <= t.hour < b for a, b in self.hours)
+
+    def cost(self, key: str, inp=0, out=0, cr=0, cw=0, ts: float = 0) -> float:
+        """USD for the tokens of one answer (or a quarter-hour of them) answered at `ts`."""
+        p = self.prices[key]
+        usd = (cr * p["hit"] + (inp + cw) * p["miss"] + out * p["out"]) / 1e6
+        return usd if self.peak(ts) else usd * self.factor
+
+    def sql_eq(self, w: dict) -> str:
+        """The weighted sum over events as an SQL expression (grouped queries); needs `fam(model)` registered."""
+        def one(x):
+            return "inp*%r+out*%r+cw1h*%r+cw5m*%r+cr*%r" % (x["inp"], x["out"], x["cw1h"], x["cw5m"], x["cr"])
+        if not self.prices:
+            return "SUM(inp)*%r+SUM(out)*%r+SUM(cw1h)*%r+SUM(cw5m)*%r+SUM(cr)*%r" % (w["inp"], w["out"], w["cw1h"], w["cw5m"], w["cr"])
+        cases = "".join(" WHEN '%s' THEN %s" % (k.replace("'", "''"), one(self.weights(k, w))) for k in sorted(set(self.prefixes.values())))
+        return "SUM(CASE fam(model)%s ELSE %s END)" % (cases, one(w))
+
+
 class Busy(Exception):
     """Another process is updating the database right now."""
 
@@ -475,17 +544,19 @@ def _new_role() -> dict:
 
 
 def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = None, now: float | None = None,
-            w: dict | None = None) -> dict:
+            w: dict | None = None, pr: Pricing | None = None) -> dict:
     now = state.now() if now is None else now
-    w = w or weights()
+    pr = pr or Pricing()
+    base = w = w or weights()
     since = now - days * DAY
     role_of = {}
     for sid, title, atitle in con.execute("SELECT sid,title,atitle FROM files WHERE side=0"):
         role_of[sid] = atitle or title or UNNAMED
     roles = defaultdict(_new_role)
-    for sid, side, t, gap, waker, inp, out, cw1h, cw5m, cr in con.execute(
-            "SELECT sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr FROM events WHERE ts>=? ORDER BY ts", (since,)):
+    for sid, side, t, gap, waker, inp, out, cw1h, cw5m, cr, model in con.execute(
+            "SELECT sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model FROM events WHERE ts>=? ORDER BY ts", (since,)):
         a = roles[role_of.get(sid) or UNNAMED]
+        w = pr.weights(pr.key(model), base)
         eq = weighted(inp, out, cw1h, cw5m, cr, w)
         if side:                      # a sub-agent's spend belongs to its parent's role; it never wakes anything
             a["side_eq"] += eq
@@ -537,7 +608,7 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
     total["causes"] = dict(total["causes"])
     total["cold"] = {k: {"n": v[0], "cache_write": v[1],
                          "share_pct": 100 * v[2] / grand} for k, v in total["cold"].items()}
-    return {"days": days, "tz": tz_label(tz_spec, tz), "generated": int(now), "weights": dict(w),
+    return {"days": days, "tz": tz_label(tz_spec, tz), "generated": int(now), "weights": dict(base),
             "total": total, "roles": rows}
 
 
@@ -600,13 +671,52 @@ def _eq(sums, w) -> float:
     return weighted(*[v or 0 for v in sums], w=w)
 
 
+def _by_key(con, where, wp, pr, w, keycol, keys=None, side=None):
+    """{key: eq} and {key: USD} per session / file: the weighted sum follows each answer's model family, the money is summed
+    per quarter-hour (the peak rule). `cost` has a key only where a priced model took part."""
+    cond, par = where, list(wp)
+    if side is not None:
+        cond += " AND side=%d" % side
+    if keys is not None:
+        cond += " AND %s IN (%s)" % (keycol, ",".join("?" * len(keys)))
+        par += keys
+    eq: dict = defaultdict(float)
+    for k, f, *s in con.execute("SELECT %s,fam(model),%s FROM events WHERE %s GROUP BY %s,fam(model)" % (keycol, SUMS, cond, keycol), par):
+        eq[k] += _eq(s, pr.weights(f, w))
+    cost: dict = {}
+    if pr.prices:
+        for k, b, f, inp, o, cw1h, cw5m, cr in con.execute(
+                "SELECT %s,CAST(ts/%d AS INTEGER),fam(model),%s FROM events WHERE %s AND fam(model)<>'' GROUP BY 1,2,3"
+                % (keycol, BUCKET, SUMS, cond), par):
+            cost[k] = cost.get(k, 0.0) + pr.cost(f, inp or 0, o or 0, cr or 0, (cw1h or 0) + (cw5m or 0), b * BUCKET)
+    return eq, cost
+
+
+def cost_between(con: sqlite3.Connection, since: float, until: float, pr: Pricing | None = None):
+    """USD of the priced models' answers (parents and sub-agents, every role) with since <= ts < until; None when none of
+    them answered in that time."""
+    pr = pr or Pricing()
+    con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
+    total, seen = 0.0, False
+    if pr.prices:
+        for b, f, inp, o, cw1h, cw5m, cr in con.execute(
+                "SELECT CAST(ts/%d AS INTEGER),fam(model),%s FROM events WHERE ts>=? AND ts<? AND fam(model)<>'' GROUP BY 1,2"
+                % (BUCKET, SUMS), (since, until)):
+            seen = True
+            total += pr.cost(f, inp or 0, o or 0, cr or 0, (cw1h or 0) + (cw5m or 0), b * BUCKET)
+    return total if seen else None
+
+
 def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, cause: str | None = None,
               cold: bool = False, wake: bool = False, part: str = "all", tz=None, tz_spec: str | None = None,
-              now: float | None = None, w: dict | None = None) -> dict:
+              now: float | None = None, w: dict | None = None, pr: Pricing | None = None) -> dict:
     """Everything the page of one role shows. Every figure is an SQL aggregate or one page of rows: a role with
-    hundreds of thousands of answers is never loaded into memory. `part='feed'` answers only the event feed."""
+    hundreds of thousands of answers is never loaded into memory. `part='feed'` answers only the event feed.
+    Where a priced model took part, `cost_usd` appears next to the weighted figures; otherwise the key is absent."""
     now = state.now() if now is None else now
     w = w or weights()
+    pr = pr or Pricing()
+    con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
     since = now - days * DAY
     rs, rp = _of_role(name)
     where = "%s AND ts>=?" % rs
@@ -638,12 +748,16 @@ def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, ca
     if part == "feed":
         return out
     # ---- the totals, parent and sub-agents apart
-    main, n_main, n_side, eq_main, eq_side = _toks(), 0, 0, 0.0, 0.0
-    for side, n, *s in con.execute("SELECT side,COUNT(*),%s FROM events WHERE %s GROUP BY side" % (SUMS, where), wp):
+    n_main, n_side, eq_main, eq_side, sums = 0, 0, 0.0, 0.0, [0, 0, 0, 0, 0]
+    for side, f, n, *s in con.execute("SELECT side,fam(model),COUNT(*),%s FROM events WHERE %s GROUP BY side,fam(model)" % (SUMS, where), wp):
         if side:
-            n_side, eq_side = n, _eq(s, w)
+            n_side += n
+            eq_side += _eq(s, pr.weights(f, w))
         else:
-            n_main, eq_main, main = n, _eq(s, w), _toks(*s)
+            n_main += n
+            eq_main += _eq(s, pr.weights(f, w))
+            sums = [x + (y or 0) for x, y in zip(sums, s)]
+    main = _toks(*sums)
     out["summary"] = {"requests": n_main, "subagent_requests": n_side, "tokens": main, "eq": eq_main,
                       "eq_subagents": eq_side,
                       "sessions": con.execute("SELECT COUNT(DISTINCT sid) FROM events WHERE %s AND side=0" % where, wp).fetchone()[0]}
@@ -664,31 +778,52 @@ def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, ca
         daily[d0.isoformat()] = {"day": d0.isoformat(), "eq": 0.0, "eq_subagents": 0.0, "requests": 0}
         d0 += dt.timedelta(days=1)
     hourly = [{"hour": h, "eq": 0.0, "eq_subagents": 0.0, "requests": 0} for h in range(24)]
-    for b, side, n, *s in con.execute(
-            "SELECT CAST(ts/%d AS INTEGER) b,side,COUNT(*),%s FROM events WHERE %s GROUP BY b,side" % (BUCKET, SUMS, where), wp):
+    step = HOUR if days <= 3 else 6 * HOUR
+    flow: dict = {}
+    cost_main = cost_side = None
+    for b, side, f, n, *s in con.execute(
+            "SELECT CAST(ts/%d AS INTEGER) b,side,fam(model) f,COUNT(*),%s FROM events WHERE %s GROUP BY b,side,f" % (BUCKET, SUMS, where), wp):
         local = dt.datetime.fromtimestamp(b * BUCKET + BUCKET / 2, tz)
         key = "eq_subagents" if side else "eq"
+        eq = _eq(s, pr.weights(f, w))
+        usd = pr.cost(f, s[0] or 0, s[1] or 0, s[4] or 0, (s[2] or 0) + (s[3] or 0), b * BUCKET) if f else None
+        ckey = "cost_usd_subagents" if side else "cost_usd"
         for cell in (daily.get(local.date().isoformat()), hourly[local.hour]):
             if cell is not None:
-                cell[key] += _eq(s, w)
+                cell[key] += eq
                 cell["requests"] += 0 if side else n
+        cell = daily.get(local.date().isoformat())
+        if usd is not None:
+            if cell is not None:
+                cell[ckey] = cell.get(ckey, 0.0) + usd
+            if side:
+                cost_side = (cost_side or 0.0) + usd
+            else:
+                cost_main = (cost_main or 0.0) + usd
+        if not side:      # the token flow of the parent's answers per hour (up to 3 days) or per 6 hours
+            row = flow.setdefault(int(b * BUCKET // step * step), [0, 0, 0, 0, 0, None])
+            for i in range(5):
+                row[i] += s[i] or 0
+            if usd is not None:
+                row[5] = (row[5] or 0.0) + usd
     out["daily"] = list(daily.values())
     out["hourly"] = hourly
-    # ---- token flow of the parent's answers per hour (up to 3 days) or per 6 hours: the quarter-hour sums folded in SQL
-    step = HOUR if days <= 3 else 6 * HOUR
+    if cost_main is not None:
+        out["summary"]["cost_usd"] = cost_main
+    if cost_side is not None:
+        out["summary"]["cost_usd_subagents"] = cost_side
     series = []
-    for t, inp, o, cw1h, cw5m, cr in con.execute(
-            "SELECT CAST(b*%d/%d AS INTEGER)*%d t,SUM(i),SUM(o),SUM(w1),SUM(w5),SUM(c) FROM "
-            "(SELECT CAST(ts/%d AS INTEGER) b,SUM(inp) i,SUM(out) o,SUM(cw1h) w1,SUM(cw5m) w5,SUM(cr) c FROM events "
-            "WHERE %s AND side=0 GROUP BY b) GROUP BY t ORDER BY t" % (BUCKET, step, step, BUCKET, where), wp):
+    for t, (inp, o, cw1h, cw5m, cr, usd) in sorted(flow.items()):
         prompt = inp + cw1h + cw5m + cr
-        series.append({"t": int(t), "input": inp, "output": o, "cache_write": cw1h + cw5m, "cache_read": cr,
-                       "hit": cr / prompt if prompt else None})
+        item = {"t": int(t), "input": inp, "output": o, "cache_write": cw1h + cw5m, "cache_read": cr,
+                "hit": cr / prompt if prompt else None}
+        if usd is not None:
+            item["cost_usd"] = usd
+        series.append(item)
     out["series"] = series
     # ---- sessions and sub-agents
-    side_eq = {sid: _eq(s, w) for sid, *s in con.execute(
-        "SELECT sid,%s FROM events WHERE %s AND side=1 GROUP BY sid" % (SUMS, where), wp)}
-    sessions, keys = [], []
+    side_eq, side_cost = _by_key(con, where, wp, pr, w, "sid", side=1)
+    sessions, keys, raw = [], [], []
     for sid, first_t, last_t, n, mx, models, *s in con.execute(
             "SELECT sid,MIN(ts),MAX(ts),COUNT(*),MAX(%s),GROUP_CONCAT(DISTINCT model),%s FROM events WHERE %s AND side=0 "
             "GROUP BY sid ORDER BY MAX(ts) DESC LIMIT %d" % (CTX, SUMS, where, TOP), wp):
@@ -696,10 +831,18 @@ def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, ca
         sessions.append({"session": sid[:8], "first": int(first_t), "last": int(last_t),
                          "first_at": _at(first_t, tz), "last_at": _at(last_t, tz), "requests": n, "max_ctx": mx,
                          "models": sorted(m for m in (models or "").split(",") if m), "tokens": _toks(*s),
-                         "eq": _eq(s, w), "eq_subagents": side_eq.get(sid, 0.0)})
+                         "eq": 0.0, "eq_subagents": side_eq.get(sid, 0.0)})
+    if keys:
+        s_eq, s_cost = _by_key(con, where, wp, pr, w, "sid", keys, side=0)
+        for sid, sess in zip(keys, sessions):
+            sess["eq"] = s_eq[sid]
+            if sid in s_cost:
+                sess["cost_usd"] = s_cost[sid]
+            if sid in side_cost:
+                sess["cost_usd_subagents"] = side_cost[sid]
     out["sessions"] = sessions
     out["sessions_total"] = out["summary"]["sessions"]
-    expr = "SUM(inp)*%r+SUM(out)*%r+SUM(cw1h)*%r+SUM(cw5m)*%r+SUM(cr)*%r" % (w["inp"], w["out"], w["cw1h"], w["cw5m"], w["cr"])
+    expr = pr.sql_eq(w)
     subs = [(f, sid, n, first_t, last_t, [*s]) for f, sid, n, first_t, last_t, *s in con.execute(
         "SELECT file,sid,COUNT(*),MIN(ts),MAX(ts),%s FROM events WHERE %s AND side=1 GROUP BY file ORDER BY %s DESC LIMIT %d"
         % (SUMS, where, expr, TOP), wp)]
@@ -711,10 +854,11 @@ def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, ca
             "SELECT file,rn FROM (SELECT file,ROW_NUMBER() OVER (PARTITION BY sid ORDER BY first) rn FROM "
             "(SELECT file,sid,MIN(ts) first FROM events WHERE side=1 AND sid IN (SELECT sid FROM events WHERE file IN (%s)) "
             "GROUP BY file)) WHERE file IN (%s)" % (marks, marks), [x[0] for x in subs] * 2))
+    f_eq, f_cost = _by_key(con, where, wp, pr, w, "file", [x[0] for x in subs], side=1) if subs else ({}, {})
     out["subagents"] = [
         {"agent": "sub-agent %d of %s" % (nth.get(f, 0), sid[:8]), "session": sid[:8], "first": int(first_t),
          "first_at": _at(first_t, tz), "last": int(last_t), "last_at": _at(last_t, tz), "requests": n, "tokens": _toks(*s),
-         "eq": _eq(s, w)} for f, sid, n, first_t, last_t, s in subs]
+         "eq": f_eq[f], **({"cost_usd": f_cost[f]} if f in f_cost else {})} for f, sid, n, first_t, last_t, s in subs]
     out["subagents_total"] = con.execute("SELECT COUNT(DISTINCT file) FROM events WHERE %s AND side=1" % where, wp).fetchone()[0]
     # ---- the context of the newest sessions over their run, thinned to a few points
     ctx = []

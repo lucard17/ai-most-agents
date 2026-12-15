@@ -5,6 +5,7 @@ import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
 import { PROVIDERS } from '/ui/actions.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
+const money = v => '$' + v.toFixed(v < 1 ? 3 : 2);
 const ago = s => s == null ? '—' : fmtIdle(s) + ' назад';
 
 // Управление: те же команды, что у человека (`aia up|restart run|close`); сначала показ (--dry), выполнение — после подтверждения.
@@ -39,6 +40,7 @@ export function Agent({ name, onClose }) {
   const items = tree.groups.flatMap(g => g.items.map(i => ({ ...i, group: g.name })));
   const it = items.find(i => i.name === name);
   const has = r && r.summary;
+  const cost = has && r.summary.cost_usd != null ? r.summary.cost_usd + (r.summary.cost_usd_subagents || 0) : null;   // есть только если отвечала модель с прайсом (DeepSeek)
   const win = a && a.window && a.window.tokens || null;       // предел окна контекста процесса — отдельной линией и верхней границей графика
   const ctx = has && (r.context || []).flatMap(c => c.points);
   const rows = has ? r.feed.rows : [];
@@ -56,7 +58,7 @@ export function Agent({ name, onClose }) {
     <div class="cards">
       <div class="card"><b>Сессия</b>${a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
       <div class="card"><b>Модель и контекст</b><div>${it && it.model || (has && r.models[0] && r.models[0].model) || '—'} ${it && it.launcher ? html`<span class="lc">${it.launcher.replace('claude-', '')}</span>` : null}</div>${it && it.ctx != null ? html`<div>контекст занят на ${it.ctx}%</div>` : null}${has ? html`<div class="dim">сжатий за ${days} д: ${r.compacts_total}</div>` : null}</div>
-      <div class="card"><b>Расход за ${days} д</b>${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>
+      <div class="card"><b>Расход за ${days} д</b>${has && cost != null ? html`<div title="по прайсу провайдера (пик и непик по времени ответа); баланс на сайте провайдера обновляется с задержкой">расход за ${days} д: ${money(cost)} по прайсу</div>` : null}${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>
       <${Controls} name=${name} live=${a.live} mux=${it && it.mux} />
       <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div></div>
     </div>
@@ -68,7 +70,7 @@ export function Agent({ name, onClose }) {
       <h3>Доля кэша <small class="dim">% промпта, прочитанного из кэша; штрих — 80%</small></h3>
       <${Lines} xs=${series.map(x => x.t + half)} lines=${hitLines} ymax=${100} yfmt=${v => v + '%'} height=${110} />
       <${Legend} items=${[{ label: 'доля кэша', color: '#8a909c' }, { label: 'порог 80%', color: '#e0933a' }]} />` : null}
-    ${daily.length ? html`<h3>Расход по дням <small class="dim">взвешенные токены (как в дашборде)</small></h3><table class="tbl"><tbody>${daily.map(d => html`<tr><td>${d.day}</td><td>${fmtTok(Math.round(d.eq))}</td><td class="dim">ответов ${d.requests}</td></tr>`)}</tbody></table>` : null}
+    ${daily.length ? html`<h3>Расход по дням <small class="dim">взвешенные токены (как в дашборде)</small></h3><table class="tbl"><tbody>${daily.map(d => html`<tr><td>${d.day}</td><td>${fmtTok(Math.round(d.eq))}</td><td class="dim">ответов ${d.requests}</td>${cost != null ? html`<td class="dim">${d.cost_usd != null || d.cost_usd_subagents != null ? money((d.cost_usd || 0) + (d.cost_usd_subagents || 0)) : ''}</td>` : null}</tr>`)}</tbody></table>` : null}
     ${rows.length ? html`<h3>Пробуждения <small class="dim">последние ${Math.min(rows.length, 25)} из ${r.feed.total}</small></h3>
       <table class="tbl"><thead><tr><th>когда</th><th>причина</th><th>простой</th><th>вывод</th><th>кэш</th><th>контекст</th></tr></thead><tbody>${rows.slice(0, 25).map(w => html`<tr><td>${w.at}</td><td style="text-align:left">${CAUSE[w.cause] || w.cause}</td><td>${idleFmt(w.idle)}</td><td>${fmtTok(w.tokens.output)}</td><td>${w.cold ? 'холодный' : '—'}</td><td>${fmtTok(w.ctx)}</td></tr>`)}</tbody></table>` : null}
     <h3>Лента ящика <small class="dim">последние ${a.inbox.events.length}</small></h3>

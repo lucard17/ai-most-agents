@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek
 import store
 import urllib.request
 
@@ -250,6 +250,11 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, "bad name", "text/plain")
                 days = min(int(q.get("days", "3")), 30)
                 return self._send(200, cached(("role", name, days), 15, lambda: role_data(name, days)))
+            if path == "/api/deepseek":                     # баланс DeepSeek и расход за 24 ч: по балансу и по нашему счёту; без ключа сеть не трогаем
+                def ds():
+                    cdeepseek.sample(DB)
+                    return json.dumps(cdeepseek.data(DB))
+                return self._send(200, cached("ds", 30, ds))
             if path == "/api/providers":                    # алиасы для кнопок «поднять / перезапустить на …»
                 return self._send(200, json.dumps(actions.providers()))
             if path == "/api/actions":                      # журнал действий панели
@@ -324,4 +329,14 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     DB = store.connect()
     registry.init(DB)
+    cdeepseek.init(DB)
+
+    def _ds_loop():                                        # замер баланса раз в 10 минут, пока панель жива (без ключа — ничего)
+        while True:
+            try:
+                cdeepseek.sample(DB)
+            except Exception:
+                pass
+            time.sleep(cdeepseek.EVERY)
+    threading.Thread(target=_ds_loop, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

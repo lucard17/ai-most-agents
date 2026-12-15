@@ -61,6 +61,8 @@ DEFAULTS = {
         "env_from_pane": [],
         "env_drop": [],
     },
+    "deepseek": {},   # key source for the balance check, as for bin/claude-deepseek: key_file + key_var, or key_env; per agent under "agents"
+    "agents": {},     # {"<name>": {"deepseek": {...}}} overrides of the above for one agent
     "providers": {"claude": "claude"},  # `--provider <alias>` -> launcher program; add your own wrappers in the user config
     "protected_launcher_prefixes": [],  # a recipe with such a launcher refuses a provider change
     "close": {
@@ -88,6 +90,18 @@ DEFAULTS = {
         # for the current model; change them when the provider changes its prices.
         "hosts": [],  # extra exact Host names the dashboard answers to behind a local reverse proxy (see `aia dashboard`)
         "weights": {"input": 1.0, "output": 5.0, "cache_write_1h": 2.0, "cache_write_5m": 1.25, "cache_read": 0.05},
+        # Priced models (not Claude): USD per 1M tokens at the PEAK price, keyed by a model-name prefix (longest prefix wins);
+        # off-peak is `off_peak_factor` of it. hit = cached prompt tokens, miss = uncached prompt tokens, out = output (with
+        # thinking). A model with no price shows no money. The limit-share weights of a priced model follow its price ratio.
+        "prices": {
+            "deepseek-flash": {"hit": 0.006, "miss": 0.30, "out": 1.20},
+            "deepseek-v4-pro": {"hit": 0.044, "miss": 1.32, "out": 3.96},
+        },
+        "price_aliases": {"deepseek-v4-flash": "deepseek-flash"},  # prefix -> the price key it is billed as
+        # Peak hours, UTC: [from, to) hours on the given weekdays (0 = Monday). All other time is off-peak.
+        # Public holidays of the provider are off-peak too; they are not modelled.
+        "peak_utc": {"hours": [[1, 4], [6, 10]], "weekdays": [0, 1, 2, 3, 4]},
+        "off_peak_factor": 0.5,
     },
     "context": {
         "tiers": [],
