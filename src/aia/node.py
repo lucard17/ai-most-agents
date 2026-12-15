@@ -1,0 +1,172 @@
+"""aia node tree --json — what this machine's agents look like, for a panel that polls it over ssh (read-only).
+
+  aia node tree --json     one JSON object on stdout:
+      {"node": <name>, "ts": <unix time>, "items": [{name, mark, status, model, ctx, idle, unread, cwd, window, launcher}]}
+
+The command takes no other arguments and writes nothing: it reads the tmux windows, the live session files and the tail
+of each transcript, and prints only these fields (never message text, environment values or keys). At most MAX_ITEMS
+items and MAX_BYTES of output.
+
+Environment (tests and odd layouts): `$AIA_NODE_NAME` (else the host name), `$AIA_TMUX` (tmux binary),
+`$AIA_SESSIONS` (replaces ~/.claude/sessions), `$AIA_INBOX` (replaces ~/.local/state/aimost/inbox), `$AIA_PROC`,
+`$AIA_PROJECTS` (as everywhere in aia).
+
+TODO: panel/server.py still has its own copy of this reading (sess_index, tmux_items, ctx_pct); fold the panel onto
+these functions once the node format has settled.
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from typing import Dict, List, Optional
+
+from . import claude, config, procs
+
+MAX_ITEMS = 200
+MAX_BYTES = 256 * 1024
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
+WINDOW_RE = re.compile(r"^@[0-9]{1,9}\Z")
+# the mark a hook puts in front of a tmux window name -> neutral status word
+MARKS = {"\U0001F528": "working", "✋": "waiting-you", "\U0001F4A4": "idle", "⏳": "waiting-others"}
+SESSION_STATUS = {"busy": "\U0001F528", "shell": "\U0001F528", "idle": "\U0001F4A4", "waiting": "✋"}
+SHELLS = ("bash", "shell", "zsh", "sh")
+
+
+def node_name() -> str:
+    name = os.environ.get("AIA_NODE_NAME") or socket.gethostname()
+    return re.sub(r"[^A-Za-z0-9._-]", "-", name)[:40] or "node"
+
+
+def _sessions_dir() -> str:
+    return os.environ.get("AIA_SESSIONS") or os.path.expanduser("~/.claude/sessions")
+
+
+def _inbox_dir() -> str:
+    return os.environ.get("AIA_INBOX") or os.path.expanduser("~/.local/state/aimost/inbox")
+
+
+def session_index() -> Dict[str, dict]:
+    """name -> {status, updated (ms), pid, sid} from the live session files (a file whose process is gone is skipped)."""
+    out = {}
+    for f in sorted(glob.glob(os.path.join(_sessions_dir(), "*.json"))):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                j = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(j, dict):
+            continue
+        pid = j.get("pid")
+        if j.get("name") and isinstance(pid, int) and os.path.exists(os.path.join(procs.root(), str(pid))):
+            out[str(j["name"])] = {"status": j.get("status"), "updated": j.get("statusUpdatedAt") or j.get("updatedAt"),
+                                   "pid": pid, "sid": j.get("sessionId"), "cwd": j.get("cwd")}
+    return out
+
+
+def tmux_windows() -> List[tuple]:
+    """[(session, window id, window name)] of every tmux session; `view-*` sessions are browser views, not agents."""
+    try:
+        out = subprocess.run([os.environ.get("AIA_TMUX") or "tmux", "list-windows", "-a", "-F",
+                              "#{session_name}\t#{window_id}\t#{window_name}"],
+                             capture_output=True, text=True, timeout=4, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = []
+    for line in out.splitlines():
+        sname, wid, wname = (line.split("\t") + ["", "", ""])[:3]
+        if sname and not sname.startswith("view-"):
+            rows.append((sname, wid, wname))
+    return rows
+
+
+def _unread(name: str) -> int:
+    base = os.path.join(_inbox_dir(), name)
+    try:
+        with open(base + ".jsonl", "rb") as f:
+            n = sum(1 for _ in f)
+    except OSError:
+        return 0
+    try:
+        with open(base + ".cursor", encoding="utf-8") as f:
+            cur = int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        cur = 0
+    return max(0, n - cur)
+
+
+def _short_model(m: str) -> str:
+    for k in ("opus", "sonnet", "haiku", "fable"):
+        if k in m.lower():
+            return k
+    return m.split("/")[-1][:24]
+
+
+def _split(wname: str) -> tuple:
+    """Window name -> (mark, agent name): the hook's mark (one emoji) in front of the name, or none."""
+    raw = wname.strip()
+    mark = raw[:1] if raw[:1] in MARKS else ""
+    return mark, (raw[1:].strip() if mark else raw)
+
+
+def _item(wid: str, mark: str, name: str, si: Optional[dict], cfg: dict, now: float) -> dict:
+    if not mark and si:  # no mark (the hook did not run): the status from the session file
+        mark = SESSION_STATUS.get(si.get("status") or "", "")
+    it = {"name": name, "mark": mark, "status": MARKS.get(mark, "unknown"), "model": "", "ctx": None, "idle": None,
+          "unread": _unread(name), "cwd": "", "window": wid if WINDOW_RE.match(wid) else "", "launcher": ""}
+    if si:
+        pid = si["pid"]
+        sid = si.get("sid") if isinstance(si.get("sid"), str) else ""
+        it["cwd"] = str(si.get("cwd") or "")[:200]
+        it["launcher"] = str(procs.environ(pid).get("AIA_LAUNCHER", ""))[:40]
+        model = procs.model_arg(pid)
+        if isinstance(si.get("updated"), (int, float)) and si["updated"]:
+            it["idle"] = max(0, int(now - si["updated"] / 1000))
+        path = claude.transcript(sid) if claude.UUID.match(sid) else None
+        if path:
+            u = claude.last_usage(path)
+            model = u["model"] if u["model"] and not u["model"].startswith("<") else model
+            if u["tokens"]:
+                win, _ = claude.session_window(cfg, sid, pid, u["tokens"], u["model"])
+                it["ctx"] = round(100 * u["tokens"] / win) if win else None
+        it["model"] = _short_model(model) if model else ""
+    return it
+
+
+def tree(now: Optional[float] = None) -> dict:
+    now = time.time() if now is None else now
+    cfg = config.load(os.path.expanduser("~"))
+    idx = session_index()
+    items, seen = [], set()
+    for _sname, wid, wname in tmux_windows():
+        mark, name = _split(wname)
+        if not NAME_RE.match(name) or name in SHELLS or name in seen:
+            continue
+        seen.add(name)
+        items.append(_item(wid, mark, name, idx.get(name), cfg, now))
+        if len(items) >= MAX_ITEMS:
+            break
+    return {"node": node_name(), "ts": int(now), "items": items}
+
+
+def render(data: dict) -> str:
+    """JSON text within MAX_BYTES: items are dropped from the end until it fits."""
+    while True:
+        text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        if len(text.encode("utf-8")) <= MAX_BYTES or not data["items"]:
+            return text
+        data["items"] = data["items"][: len(data["items"]) // 2]
+
+
+def main(argv: List[str]) -> int:
+    if argv != ["tree", "--json"]:
+        print("usage: aia node tree --json", file=sys.stderr)
+        return 2
+    print(render(tree()))
+    return 0

@@ -1,0 +1,141 @@
+"""aia node tree --json: the read-only view of this machine's agents for a polling panel."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import stat
+import time
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+from helpers import Isolated
+
+from aia import cli, node
+
+SID = "11111111-2222-3333-4444-555555555555"
+NODE_KEYS = ("AIA_NODE_NAME", "AIA_SESSIONS", "AIA_INBOX")
+
+
+class NodeTree(Isolated):
+    def setUp(self):
+        super().setUp()
+        self._node_env = {k: os.environ.get(k) for k in NODE_KEYS}
+        self.sessions = os.path.join(self.tmp, "sessions")
+        self.inbox = os.path.join(self.tmp, "inbox")
+        os.makedirs(self.sessions)
+        os.makedirs(self.inbox)
+        os.environ.update({"AIA_NODE_NAME": "host-a", "AIA_SESSIONS": self.sessions, "AIA_INBOX": self.inbox})
+        self.fake_tmux()
+
+    def tearDown(self):
+        for k, v in self._node_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        super().tearDown()
+
+    def fake_tmux(self):
+        """A tmux that answers `list-windows -a -F …` with the rows set by set_windows and fails on anything else."""
+        path = os.path.join(self.tmp, "tmux-list")
+        with open(path, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport sys\n"
+                    "if sys.argv[1:3] != ['list-windows', '-a']: sys.exit(1)\n"
+                    "for l in open(%r): print(l.rstrip('\\n'))\n" % os.path.join(self.tmp, "windows.txt"))
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        os.environ["AIA_TMUX"] = path
+
+    def set_windows(self, rows):
+        with open(os.path.join(self.tmp, "windows.txt"), "w") as f:
+            f.write("\n".join("\t".join(r) for r in rows) + "\n")
+
+    def live_session(self, name, pid, status="idle", updated_ago=120, sid=SID, tokens=None, model="claude-opus-4-7"):
+        os.makedirs(os.path.join(self.tmp, "proc", str(pid)), exist_ok=True)
+        with open(os.path.join(self.tmp, "proc", str(pid), "cmdline"), "wb") as f:
+            f.write(b"claude\0--model\0" + model.encode() + b"\0")
+        with open(os.path.join(self.tmp, "proc", str(pid), "environ"), "wb") as f:
+            f.write(b"AIA_LAUNCHER=claude-x\0SECRET_TOKEN=do-not-print\0")
+        with open(os.path.join(self.sessions, "%d.json" % pid), "w") as f:
+            json.dump({"name": name, "pid": pid, "status": status, "sessionId": sid, "cwd": "/work/dir",
+                       "statusUpdatedAt": int((time.time() - updated_ago) * 1000)}, f)
+        if tokens:
+            with open(os.path.join(self.tmp, "projects", "p", sid + ".jsonl"), "w") as f:
+                f.write(json.dumps({"type": "assistant", "timestamp": "2026-12-15T10:00:00.000Z", "message": {
+                    "model": model, "content": "SECRET MESSAGE TEXT",
+                    "usage": {"input_tokens": 1, "cache_read_input_tokens": tokens - 1, "cache_creation_input_tokens": 0}}}) + "\n")
+
+    def test_item_fields_from_tmux_session_and_transcript(self):
+        self.set_windows([("agents", "@3", "\U0001F528 builder"), ("agents", "@4", "bash"), ("view-x", "@5", "builder")])
+        self.live_session("builder", 4242, tokens=250_000)
+        with open(os.path.join(self.inbox, "builder.jsonl"), "w") as f:
+            f.write('{"text":"a"}\n{"text":"b"}\n{"text":"c"}\n')
+        with open(os.path.join(self.inbox, "builder.cursor"), "w") as f:
+            f.write("1")
+        d = node.tree(now=time.time())
+        self.assertEqual(d["node"], "host-a")
+        self.assertEqual(len(d["items"]), 1)
+        it = d["items"][0]
+        self.assertEqual((it["name"], it["mark"], it["status"], it["window"]), ("builder", "\U0001F528", "working", "@3"))
+        self.assertEqual((it["model"], it["ctx"], it["unread"], it["cwd"], it["launcher"]), ("opus", 25, 2, "/work/dir", "claude-x"))
+        self.assertTrue(115 <= it["idle"] <= 130)
+
+    def test_output_never_carries_message_text_or_environment_values(self):
+        self.set_windows([("agents", "@1", "builder")])
+        self.live_session("builder", 4243, tokens=1000)
+        text = node.render(node.tree())
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("do-not-print", text)
+
+    def test_status_from_session_file_when_the_window_has_no_mark(self):
+        self.set_windows([("agents", "@1", "builder")])
+        self.live_session("builder", 4244, status="waiting")
+        self.assertEqual(node.tree()["items"][0]["status"], "waiting-you")
+
+    def test_window_without_a_live_process_has_no_session_fields(self):
+        self.set_windows([("agents", "@1", "\U0001F4A4 ghost")])
+        with open(os.path.join(self.sessions, "9.json"), "w") as f:
+            json.dump({"name": "ghost", "pid": 999999, "status": "idle"}, f)   # no /proc entry: the process is gone
+        it = node.tree()["items"][0]
+        self.assertEqual((it["status"], it["model"], it["ctx"], it["idle"], it["cwd"]), ("idle", "", None, None, ""))
+
+    def test_bad_names_and_duplicates_are_skipped(self):
+        self.set_windows([("a", "@1", "ok"), ("a", "@2", "bad name;rm"), ("b", "@3", "ok"), ("a", "@4", "zsh"), ("a", "@5", "x" * 61)])
+        self.assertEqual([i["name"] for i in node.tree()["items"]], ["ok"])
+
+    def test_item_count_and_size_are_capped(self):
+        self.set_windows([("a", "@%d" % n, "agent-%d" % n) for n in range(node.MAX_ITEMS + 50)])
+        d = node.tree()
+        self.assertEqual(len(d["items"]), node.MAX_ITEMS)
+        old = node.MAX_BYTES
+        node.MAX_BYTES = 3000
+        try:
+            out = json.loads(node.render(d))
+        finally:
+            node.MAX_BYTES = old
+        self.assertTrue(0 < len(out["items"]) < node.MAX_ITEMS)
+
+    def test_no_tmux_means_empty_items(self):
+        os.environ["AIA_TMUX"] = os.path.join(self.tmp, "no-such-binary")
+        self.assertEqual(node.tree()["items"], [])
+
+    def test_node_name_falls_back_to_the_host_name_and_is_sanitized(self):
+        os.environ["AIA_NODE_NAME"] = "my node/1"
+        self.assertEqual(node.node_name(), "my-node-1")
+        del os.environ["AIA_NODE_NAME"]
+        self.assertRegex(node.node_name(), r"^[A-Za-z0-9._-]+$")
+
+    def test_cli_prints_json_and_refuses_other_arguments(self):
+        self.set_windows([("agents", "@1", "builder")])
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(cli.main(["node", "tree", "--json"]), 0)
+            self.assertEqual(cli.main(["node", "tree", "--json", "--extra"]), 2)
+            self.assertEqual(cli.main(["node", "kill", "builder"]), 2)
+        self.assertEqual(json.loads(out.getvalue().splitlines()[0])["items"][0]["name"], "builder")
+        self.assertIn("usage", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
