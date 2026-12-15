@@ -59,7 +59,7 @@ export function Agent({ name, onClose }) {
         <small>${statusLabel(x.status)} · узел ${x.node}</small>
         <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
       <div class="cards">
-        <div class="card"><b>Удалённый агент</b><div>узел ${x.node}: только чтение</div>${x.stale ? html`<div class="bad">данные устарели — узел давно не отвечал</div>` : null}<div class="dim">управление и терминал отключены; расход и график появятся, когда узел начнёт их отдавать</div></div>
+        <div class="card"><b>Удалённый агент</b><div>узел ${x.node}: только чтение</div>${x.down ? html`<div class="bad">узел недоступен — показан последний ответ</div>` : null}${x.stale ? html`<div class="bad">данные устарели — узел давно не отвечал</div>` : null}<div class="dim">управление и терминал отключены; расход и график появятся, когда узел начнёт их отдавать</div></div>
         <div class="card"><b>Модель и контекст</b><div>${x.model || '—'} ${x.launcher ? html`<span class="lc">${x.launcher.replace('claude-', '')}</span>` : null}</div>${x.ctx != null ? html`<div>контекст занят на ${x.ctx}%</div>` : null}</div>
         <div class="card"><b>Сессия</b>${x.idle != null ? html`<div>статус сменился ${ago(x.idle)}</div>` : null}${x.cwd ? html`<div class="dim">${x.cwd}</div>` : null}<div>непрочитано в ящике: ${x.unread || 0}</div></div>
       </div></div>`;

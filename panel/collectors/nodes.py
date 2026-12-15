@@ -121,7 +121,9 @@ class Poller:
             res = {"ok": True, "error": "", "ts": self.clock(), "items": items}
         except Exception as e:                     # any failure (and a poll never takes the thread down): unavailable
             msg = str(e)[:80] if isinstance(e, (RuntimeError, ValueError)) else type(e).__name__
-            res = {"ok": False, "error": msg, "ts": None, "items": []}
+            with self.lock:                        # the last good answer stays (marked stale by its age); none yet — no items
+                old = self.state[name]
+                res = {"ok": False, "error": msg, "ts": old["ts"], "items": old["items"]}
         with self.lock:
             self.state[name] = res
 
@@ -135,28 +137,29 @@ class Poller:
             time.sleep(self.nodes[name]["interval"])
 
     def snapshot(self):
-        """[{name, ok, stale, error, age, items}] in name order; stale = the last good answer is older than 3 intervals."""
+        """[{name, ok, stale, error, age, items}] in name order; stale = the last SUCCESSFUL answer is older than 3 intervals (a failed poll keeps it)."""
         now, out = self.clock(), []
         with self.lock:
             for name in sorted(self.nodes):
                 s = self.state[name]
                 age = int(now - s["ts"]) if s["ts"] else None
                 out.append({"name": name, "ok": s["ok"], "error": s["error"], "age": age,
-                            "stale": bool(s["ok"] and age is not None and age > STALE_AFTER * self.nodes[name]["interval"]), "items": list(s["items"])})
+                            "stale": bool(age is not None and age > STALE_AFTER * self.nodes[name]["interval"]), "items": list(s["items"])})
         return out
 
 
 def merge(snapshot, taken):
-    """Remote cards for the tree and node statuses. `taken` — names already used locally; a clash becomes `name@node`."""
+    """Remote cards for the tree and node statuses. A remote agent is ALWAYS `name@node` (no clash with a local agent or another node's);
+    `taken` — names already used locally (a card never replaces one). A node whose last poll failed keeps its last good cards (`down`)."""
     items, nodes, used = [], [], set(taken)
     for s in snapshot:
         nodes.append({"name": s["name"], "ok": s["ok"], "stale": s["stale"], "error": s["error"], "age": s["age"], "count": len(s["items"])})
         for r in s["items"]:
-            name = r["name"] if r["name"] not in used else "%s@%s" % (r["name"], s["name"])
+            name = "%s@%s" % (r["name"], s["name"])
             if name in used:
                 continue
             used.add(name)
             it = dict(r)
-            it.update(name=name, remote_name=r["name"], node=s["name"], remote=True, stale=s["stale"], live=True, mux="node:" + s["name"], kind="node")
+            it.update(name=name, remote_name=r["name"], node=s["name"], remote=True, stale=s["stale"], down=not s["ok"], live=True, mux="node:" + s["name"], kind="node")
             items.append(it)
     return items, nodes

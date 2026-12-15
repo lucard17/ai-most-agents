@@ -1,4 +1,4 @@
-import json, os, sqlite3, sys, tempfile, unittest
+import http.server, json, os, sqlite3, sys, tempfile, unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from collectors import nodes, registry, agent
 
@@ -122,14 +122,31 @@ class Poll(unittest.TestCase):
         p.poll_once("n1")
         self.assertFalse(p.snapshot()[0]["stale"])
 
-    def test_failure_after_success_drops_the_items(self):
-        p = poller(fake("print(%r)" % tree_json(ITEM)))
+    def test_failure_after_success_keeps_the_last_answer_and_marks_it(self):
+        now = [1000.0]
+        p = poller(fake("print(%r)" % tree_json(ITEM)), interval=10, clock=lambda: now[0])
         p.poll_once("n1")
         p.nodes["n1"]["cmd"] = fake("import sys; sys.exit(1)")
+        now[0] += 5
         p.poll_once("n1")
         s = p.snapshot()[0]
-        self.assertFalse(s["ok"])
-        self.assertEqual(s["items"], [])
+        self.assertFalse(s["ok"])                                      # unavailable ...
+        self.assertFalse(s["stale"])                                   # ... but the answer is young
+        self.assertEqual([i["name"] for i in s["items"]], ["builder"])  # ... and still there
+        now[0] += 40                                                   # the last SUCCESS is now older than 3 intervals
+        p.poll_once("n1")
+        s = p.snapshot()[0]
+        self.assertTrue(s["stale"] and not s["ok"])
+        self.assertEqual(len(s["items"]), 1)
+        p.nodes["n1"]["cmd"] = fake("print(%r)" % tree_json())        # the node recovers with an empty list
+        p.poll_once("n1")
+        self.assertEqual(p.snapshot()[0]["items"], [])
+
+    def test_no_success_at_all_means_no_items(self):
+        p = poller(fake("import sys; sys.exit(1)"))
+        p.poll_once("n1")
+        s = p.snapshot()[0]
+        self.assertEqual((s["ok"], s["stale"], s["items"], s["age"]), (False, False, [], None))
 
 
 class Merge(unittest.TestCase):
@@ -137,21 +154,21 @@ class Merge(unittest.TestCase):
         return {"name": node, "ok": ok, "stale": stale, "error": "" if ok else "timeout", "age": 1,
                 "items": [dict(nodes.parse(tree_json(dict(ITEM, name=n)).encode())[0]) for n in names]}
 
-    def test_remote_card_fields_and_name_clash(self):
+    def test_remote_name_is_always_name_at_node(self):
         items, state = nodes.merge([self.snap("n1", "builder", "solo")], {"builder"})
         by = {i["name"]: i for i in items}
-        self.assertEqual(sorted(by), ["builder@n1", "solo"])
+        self.assertEqual(sorted(by), ["builder@n1", "solo@n1"])        # no suffix-only-on-clash: the identity does not depend on who else exists
         c = by["builder@n1"]
-        self.assertEqual((c["node"], c["remote"], c["mux"], c["remote_name"], c["live"]), ("n1", True, "node:n1", "builder", True))
+        self.assertEqual((c["node"], c["remote"], c["mux"], c["remote_name"], c["live"], c["down"]), ("n1", True, "node:n1", "builder", True, False))
         self.assertEqual(state, [{"name": "n1", "ok": True, "stale": False, "error": "", "age": 1, "count": 2}])
 
     def test_two_nodes_same_name(self):
         items, _ = nodes.merge([self.snap("n1", "x"), self.snap("n2", "x")], set())
-        self.assertEqual([i["name"] for i in items], ["x", "x@n2"])
+        self.assertEqual([i["name"] for i in items], ["x@n1", "x@n2"])
 
-    def test_unavailable_node_has_status_and_no_cards(self):
-        items, state = nodes.merge([self.snap("n1", ok=False)], set())
-        self.assertEqual(items, [])
+    def test_unavailable_node_keeps_its_cards_marked_down(self):
+        items, state = nodes.merge([self.snap("n1", "a", ok=False, stale=True)], set())
+        self.assertEqual([(i["name"], i["down"], i["stale"]) for i in items], [("a@n1", True, True)])
         self.assertFalse(state[0]["ok"])
         self.assertEqual(state[0]["error"], "timeout")
 
@@ -169,6 +186,8 @@ class Tree(unittest.TestCase):
     def setUp(self):
         import server
         self.server = server
+        self.real_tmux_items = server.tmux_items
+        self.real_run = server.actions.run
         self.old = (server.DB, server.POLL, server.tmux_items, server.sess_index)
         server._cache.clear()
         server.DB = sqlite3.connect(":memory:", check_same_thread=False)
@@ -188,13 +207,41 @@ class Tree(unittest.TestCase):
         p.poll_once("n1")
         self.server.POLL = p
         t = self.server.build_tree()
-        self.assertEqual(sorted(self.names(t)), ["builder", "builder@n1", "other"])
+        self.assertEqual(sorted(self.names(t)), ["builder", "builder@n1", "other@n1"])
         rem = [i for g in t["groups"] for i in g["items"] if i.get("remote")]
         self.assertTrue(all(i["mux"] == "node:n1" and i["node"] == "n1" for i in rem))
         self.assertNotIn("tsession", rem[0])                         # no terminal for a remote agent
         self.assertEqual(t["nodes"][0]["ok"], True)
-        self.assertEqual(self.server.remote_item("other")["remote_name"], "other")
+        self.assertEqual(self.server.remote_item("other@n1")["remote_name"], "other")
         self.assertIsNone(self.server.remote_item("builder"))        # the local one
+
+    def test_local_window_named_like_a_remote_agent_does_not_hide_it(self):
+        s = self.server
+        real = self.real_tmux_items
+        import subprocess
+        old = subprocess.run
+        subprocess.run = lambda *a, **k: type("R", (), {"stdout": "agents\t@1\tbuilder@n1\nagents\t@2\tbuilder\n"})()
+        try:
+            local = real({})
+        finally:
+            subprocess.run = old
+        self.assertEqual([i["name"] for i in local], ["builder"])    # '@' is reserved for remote agents
+        s.tmux_items = lambda idx: local
+        p = poller(fake("print(%r)" % tree_json(ITEM)))
+        p.poll_once("n1")
+        s.POLL = p
+        self.assertEqual(sorted(self.names(s.build_tree())), ["builder", "builder@n1"])
+
+    def test_failed_poll_keeps_cards_in_the_tree_marked_down(self):
+        p = poller(fake("print(%r)" % tree_json(ITEM)))
+        p.poll_once("n1")
+        p.nodes["n1"]["cmd"] = fake("import sys; sys.exit(1)")
+        p.poll_once("n1")
+        self.server.POLL = p
+        t = self.server.build_tree()
+        card = self.server.remote_item("builder@n1")
+        self.assertTrue(card["down"])
+        self.assertFalse(t["nodes"][0]["ok"])
 
     def test_broken_node_does_not_break_the_tree(self):
         p = poller(fake("print('garbage')"))
@@ -209,21 +256,47 @@ class Tree(unittest.TestCase):
         p.poll_once("n1")
         self.server.POLL = p
         self.server.build_tree()
+        self.server.build_tree()
         self.assertNotIn("builder@n1", registry.agents(self.server.DB))
+        p2 = poller(fake("print(%r)" % tree_json(dict(ITEM, name="other"))))   # an agent that clashes with nothing
+        p2.poll_once("n1")
+        self.server.POLL = p2
+        self.server.build_tree()
+        self.assertNotIn("other@n1", registry.agents(self.server.DB))
+        self.assertNotIn("other", registry.agents(self.server.DB))
 
     def test_no_nodes_configured(self):
         self.server.POLL = None
         t = self.server.build_tree()
         self.assertEqual((self.names(t), t["nodes"]), (["builder"], []))
 
-    def test_action_on_a_remote_agent_is_refused_before_anything_runs(self):
-        p = poller(fake("print(%r)" % tree_json(ITEM)))
+    def post(self, body):
+        import http.client, threading
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.server.H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1])
+            c.request("POST", "/api/action", json.dumps(body), {"Host": "localhost", "Content-Type": "application/json"})
+            r = c.getresponse()
+            return r.status, json.loads(r.read())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_action_on_a_remote_agent_is_refused_by_the_handler(self):
+        p = poller(fake("print(%r)" % tree_json(dict(ITEM, name="other"))))     # `other` exists only on the node
         p.poll_once("n1")
         self.server.POLL = p
-        self.server.build_tree()
-        self.assertTrue(self.server.remote_item("builder@n1"))
-        from collectors import actions
-        self.assertRaises(ValueError, actions.build, "restart", "builder@n1", "", True, {"builder"})   # unknown to the actions' own list too
+        calls = []
+        self.server.actions.run = lambda *a, **k: calls.append(a) or {"cmd": "", "rc": 0, "out": ""}
+        try:
+            for dry in (True, False):
+                code, body = self.post({"action": "close", "name": "other@n1", "dry": dry})
+                self.assertEqual(code, 400)
+                self.assertIn("удалённый агент", body["error"])               # the remote_item guard, not the generic "unknown name"
+        finally:
+            self.server.actions.run = self.real_run
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

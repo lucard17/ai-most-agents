@@ -54,7 +54,7 @@ def card(name):
 
 def remote_card(it):
     """Card of an agent on another node (read-only): what the node's tree says, no usage, no inbox, no process data."""
-    keys = ("name", "remote_name", "node", "status", "mark", "model", "ctx", "idle", "unread", "cwd", "launcher", "stale")
+    keys = ("name", "remote_name", "node", "status", "mark", "model", "ctx", "idle", "unread", "cwd", "launcher", "stale", "down")
     return dict({k: it.get(k) for k in keys}, remote=True, live=True)
 
 

@@ -173,7 +173,7 @@ def tmux_items(idx):
         if not sname or sname.startswith("view-"):
             continue
         name, mark, si = _mark_name(wname, idx)
-        if not name or name in ("bash", "shell", "zsh"):
+        if not name or name in ("bash", "shell", "zsh") or "@" in name:      # «имя@узел» — имена удалённых агентов; локальное окно с «@» их не заслоняет
             continue
         items.append(_enrich({"name": name, "mark": mark, "status": MARKS.get(mark, "—"), "mux": "tmux", "kind": "tmux", "tsession": sname, "window": wid}, si))
     return items

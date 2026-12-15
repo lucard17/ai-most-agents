@@ -91,9 +91,11 @@ On the panel machine, add to `~/.config/ai-most-agents/config.json`:
 - `cmd` is an argument list, run without a shell with stdin closed; the panel appends nothing to it. `interval` — seconds between
   polls (5–3600, default 15); optional `timeout` — hard limit of one poll in seconds (2–30, default 10 or the interval if smaller).
 - Polling runs in the background; `/api/tree` only reads the last answer, so a dead node never slows the page.
-- Remote agents appear as ordinary cards in their categories with a `⬡ <node>` badge. A name that clashes with a local (or earlier
-  node's) agent is shown as `name@node`. A failed command, a timeout, output over 512 KB or an answer that is not the expected JSON
-  makes the node "unavailable" (a line above the list); an answer older than 3 intervals is marked "устарело".
+- Remote agents appear as ordinary cards in their categories with a `⬡ <node>` badge. A remote agent is always named `name@node` (in the
+  list, the address `&a=`, categories, slots and saved layouts), so it never clashes with a local agent or another node's; local tmux
+  windows with `@` in the name are ignored for that reason. A failed command, a timeout, output over 512 KB or an answer that is not the
+  expected JSON marks the node "unavailable" (a line above the list, a badge on its cards) but the last good answer stays on screen;
+  once that answer is older than 3 intervals the cards are marked "устарело". A node that never answered has no cards.
 - Security: use `ssh -o BatchMode=yes` with a key that may run only that command (`command="…"` in `authorized_keys`, or a user that can
   only `docker exec` it); the panel passes no arguments, so the node command cannot be steered from the page. The reply is validated field by field before it is shown.
 

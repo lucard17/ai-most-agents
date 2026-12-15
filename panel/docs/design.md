@@ -74,15 +74,15 @@ agents-web/
 ## Remote agents (nodes) — read-only (15.12.2026)
 Goal: see the agents of another machine (server, container) in the same list, without opening a port on it and without controls.
 - **Node side.** `aia node tree --json` (`src/aia/node.py`): the tmux windows of this machine joined with the live session files and the
-  transcript tail -> `{node, ts, items[{name, mark, status, model, ctx, idle, unread, cwd, window, launcher}]}`. Status words are neutral
+  transcript tail (last 64 KB per agent) -> `{node, ts, items[{name, mark, status, model, ctx, idle, unread, cwd, window, launcher}]}`. Status words are neutral
   (`working`, `waiting-you`, `idle`, `waiting-others`); the panel maps them to its labels. No arguments beyond `tree --json`, no writes, no
   message text, no env values; at most 200 items and 256 KB.
 - **Panel side.** `collectors/nodes.py`: config `nodes.<name>.cmd` (argument list, no shell, stdin closed) + `interval` + optional `timeout`;
   a background thread per node runs it, hard timeout, output cap 512 KB, strict field-by-field validation; `Poller.snapshot()` is what
-  `build_tree` reads (never a live call). A failure drops the node's items and the node shows "unavailable"; an answer older than 3 intervals
-  is "stale". The tree gets `nodes: [{name, ok, stale, error, age, count}]` next to `groups`.
-- **Cards.** Remote items are ordinary tree items with `remote: true`, `node`, `mux: "node:<name>"`, `remote_name`; a clash with a local name
-  becomes `name@node` (so `groups.AGENT` allows `@`). They have no `tsession`: no terminal. `/api/action` refuses them (400) before any command;
+  `build_tree` reads (never a live call). A failure keeps the last good answer: the node shows "unavailable" (`down` on its cards) and the cards are "stale" once the last
+  SUCCESS is older than 3 intervals; with no success yet there are no items. The tree gets `nodes: [{name, ok, stale, error, age, count}]` next to `groups`.
+- **Cards.** Remote items are ordinary tree items with `remote: true`, `node`, `mux: "node:<name>"`, `remote_name`; the name is ALWAYS `name@node` (so
+  `groups.AGENT` allows `@`; identity never depends on who else exists; local windows with `@` are ignored by `tmux_items`, so none hides a remote card). They have no `tsession`: no terminal. `/api/action` refuses them (400) before any command;
   `/api/agent` returns `remote_card` (the tree fields only); `agent.js` shows a reduced card and does not ask `/api/role`.
 - **Not yet.** Spend and charts (the node will serve usage), actions, a terminal over ssh, a long-lived connection instead of a poll per interval.
 - **Debt.** `node.py` re-implements the reading that `server.py` does (`sess_index`, `tmux_items`, `ctx_pct`, `log_model`); the two should be folded

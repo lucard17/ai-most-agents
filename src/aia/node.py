@@ -31,6 +31,7 @@ from . import claude, config, procs
 
 MAX_ITEMS = 200
 MAX_BYTES = 256 * 1024
+USAGE_TAIL = 64 * 1024   # how much of a transcript's end is read per agent
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
 WINDOW_RE = re.compile(r"^@[0-9]{1,9}\Z")
 # the mark a hook puts in front of a tmux window name -> neutral status word
@@ -130,7 +131,7 @@ def _item(wid: str, mark: str, name: str, si: Optional[dict], cfg: dict, now: fl
             it["idle"] = max(0, int(now - si["updated"] / 1000))
         path = claude.transcript(sid) if claude.UUID.match(sid) else None
         if path:
-            u = claude.last_usage(path)
+            u = claude.last_usage(path, tail=USAGE_TAIL)
             model = u["model"] if u["model"] and not u["model"].startswith("<") else model
             if u["tokens"]:
                 win, _ = claude.session_window(cfg, sid, pid, u["tokens"], u["model"])

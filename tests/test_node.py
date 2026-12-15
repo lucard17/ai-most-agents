@@ -81,6 +81,27 @@ class NodeTree(Isolated):
         self.assertEqual((it["model"], it["ctx"], it["unread"], it["cwd"], it["launcher"]), ("opus", 25, 2, "/work/dir", "claude-x"))
         self.assertTrue(115 <= it["idle"] <= 130)
 
+    def test_only_the_transcript_tail_is_read(self):
+        self.set_windows([("agents", "@1", "builder")])
+        self.live_session("builder", 4245, tokens=300_000)
+        path = os.path.join(self.tmp, "projects", "p", SID + ".jsonl")
+        with open(path) as f:
+            last = f.read()
+        pad = json.dumps({"type": "user", "message": {"content": "x" * 900}}) + "\n"
+        with open(path, "w") as f:
+            f.write(last * 1 + pad * 400 + last)          # ~360 KB: an old answer far from the end, the real one at the end
+        self.assertGreater(os.path.getsize(path), 300_000)
+        seen = []
+        orig = node.claude.last_usage
+        node.claude.last_usage = lambda p, tail=1024 * 1024: seen.append(tail) or orig(p, tail)
+        try:
+            it = node.tree()["items"][0]
+        finally:
+            node.claude.last_usage = orig
+        self.assertEqual(seen, [node.USAGE_TAIL])
+        self.assertLessEqual(node.USAGE_TAIL, 64 * 1024)
+        self.assertEqual(it["ctx"], 30)
+
     def test_output_never_carries_message_text_or_environment_values(self):
         self.set_windows([("agents", "@1", "builder")])
         self.live_session("builder", 4243, tokens=1000)
