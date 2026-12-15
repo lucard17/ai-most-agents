@@ -3,17 +3,19 @@
 # Usage: deploy/install.sh [--nginx <dir>] [--no-start]
 #   --nginx <dir>  also render the nginx site files (agents.localhost, usage.localhost) into <dir> and print how to include them
 #   --no-start     write the units and enable them, but do not start anything
+#   --no-tmux-conf do not add the Ctrl+Z guard (deploy/tmux.conf) to ~/.tmux.conf
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-NGINX_DIR=""; START=1
+NGINX_DIR=""; START=1; TMUXCONF=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --nginx) [ $# -ge 2 ] || { echo "install: --nginx needs a directory" >&2; exit 2; }; NGINX_DIR="$2"; shift 2 ;;
     --no-start) START=0; shift ;;
-    -h|--help) sed -n '2,5p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    --no-tmux-conf) TMUXCONF=0; shift ;;
+    -h|--help) sed -n '2,6p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "install: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -57,6 +59,8 @@ if [ "$START" = 1 ]; then
 else
   systemctl --user enable tmux-agents ttyd-agents agents-web aia-dashboard
 fi
+
+if [ "$TMUXCONF" = 1 ]; then "$REPO/deploy/install-tmux-conf.sh"; fi
 
 if [ -n "$NGINX_DIR" ]; then
   mkdir -p "$NGINX_DIR"

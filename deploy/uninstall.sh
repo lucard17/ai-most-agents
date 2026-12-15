@@ -20,4 +20,5 @@ for u in "${NAMES[@]}"; do
   echo "removed $u"
 done
 systemctl --user daemon-reload
+"$(dirname "${BASH_SOURCE[0]}")/install-tmux-conf.sh" --remove
 echo "nginx: remove the copied agents-web.conf / usage.conf yourself and reload nginx."

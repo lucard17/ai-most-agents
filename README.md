@@ -36,7 +36,8 @@ deploy/install.sh --nginx ~/.config/ai-most-agents/nginx     # any directory you
 `deploy/install.sh` checks `python3`, `tmux`, `ttyd`; renders the units from `deploy/systemd/*.service` (the `@REPO@` placeholder
 becomes this checkout) into `~/.config/systemd/user`; enables and starts `tmux-agents` (the tmux session `agents`),
 `ttyd-agents` (terminals, 127.0.0.1:7682), `agents-web` (the panel, 127.0.0.1:8767) and `aia-dashboard` (spend, 127.0.0.1:8765).
-It is idempotent: run it again after `git pull`. Flags: `--nginx <dir>` (write the site files there), `--no-start`.
+It also adds one line to `~/.tmux.conf` that includes `deploy/tmux.conf`: Ctrl+Z is turned off in panes running `claude` (it would suspend the session with no way back; the key only shows a message). The line is marked, added once, and removed by `deploy/uninstall.sh`.
+It is idempotent: run it again after `git pull`. Flags: `--nginx <dir>` (write the site files there), `--no-start`, `--no-tmux-conf`.
 Remove everything with `deploy/uninstall.sh` (`--keep-tmux` keeps the tmux server, and so your running agents).
 
 ### Why nginx
