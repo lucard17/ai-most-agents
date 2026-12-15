@@ -1,0 +1,67 @@
+"""bin/claude-deepseek: the per-agent settings it resolves (`--aia-show`: what would run, never the key)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+
+LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "claude-deepseek")
+
+
+class Show(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aia-ds-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.keys = os.path.join(self.tmp, "keys.env")
+        with open(self.keys, "w") as f:
+            f.write('# keys\nexport MAIN_KEY="sk-main-secret"\nOTHER_KEY=sk-other-secret # note\n')
+        os.makedirs(os.path.join(self.tmp, "ai-most-agents"))
+
+    def config(self, c):
+        with open(os.path.join(self.tmp, "ai-most-agents", "config.json"), "w") as f:
+            json.dump(c, f)
+
+    def show(self, *args, env=None):
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("DEEPSEEK_", "AIMOST_ROLE"))}
+        e.update(XDG_CONFIG_HOME=self.tmp, HOME=self.tmp, **(env or {}))
+        p = subprocess.run([LAUNCHER, "--aia-show"] + list(args), capture_output=True, text=True, env=e)
+        return p.returncode, p.stdout.strip(), p.stderr
+
+    def test_the_default_comes_from_the_deepseek_object(self):
+        self.config({"deepseek": {"key_file": self.keys, "key_var": "MAIN_KEY"}})
+        rc, out, _ = self.show("-n", "alice")
+        self.assertEqual(rc, 0)
+        self.assertIn("agent=alice model=deepseek-flash subagent=deepseek-flash", out)
+        self.assertIn("key=found(%s:MAIN_KEY)" % self.keys, out)
+        self.assertNotIn("secret", out)
+
+    def test_an_agent_overrides_model_and_key_source(self):
+        self.config({"deepseek": {"key_file": self.keys, "key_var": "MAIN_KEY"},
+                     "agents": {"bob": {"deepseek": {"model": "deepseek-v4-pro", "key_var": "OTHER_KEY"}}}})
+        _, out, _ = self.show("-n", "bob")
+        self.assertIn("model=deepseek-v4-pro", out)
+        self.assertIn("OTHER_KEY", out)
+        _, other, _ = self.show("-n", "alice")           # another agent keeps the default
+        self.assertIn("model=deepseek-flash", other)
+        self.assertIn("MAIN_KEY", other)
+
+    def test_the_environment_wins_and_a_missing_key_is_said(self):
+        self.config({"deepseek": {"model": "deepseek-v4-pro"}})
+        _, out, _ = self.show("-n", "alice")
+        self.assertIn("key=missing", out)
+        _, out, _ = self.show("-n", "alice", env={"DEEPSEEK_API_KEY": "x", "DEEPSEEK_MODEL": "deepseek-flash"})
+        self.assertIn("key=found(env)", out)
+        self.assertIn("model=deepseek-flash", out)
+        self.assertNotIn("model=deepseek-v4-pro", out)
+
+    def test_a_key_in_a_named_environment_variable(self):
+        self.config({"agents": {"carol": {"deepseek": {"key_env": "CAROL_KEY"}}}})
+        _, out, _ = self.show("-n", "carol", env={"CAROL_KEY": "sk-x"})
+        self.assertIn("key=found(env)", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

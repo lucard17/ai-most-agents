@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# claude-deepseek — run Claude Code against DeepSeek's Anthropic-compatible endpoint (https://api.deepseek.com/anthropic).
+# A launcher for `aia up --provider deepseek` / `aia restart run <name> --provider deepseek`; the same Claude Code, the same
+# hooks and plugin, only the model behind it changes. Claude model names are remapped by DeepSeek: opus -> deepseek-v4-pro,
+# sonnet / haiku / anything else starting with "claude" -> deepseek-flash.
+#
+# The key is never stored here: DEEPSEEK_API_KEY, or the user config (~/.config/ai-most-agents/config.json) — see below.
+# Settings are per agent: the "deepseek" object of the user config is the default, "agents": {"<name>": {"deepseek": {...}}}
+# overrides it for one agent (the name comes from -n/--name). Keys: key_file + key_var (a KEY=value file, read never
+# sourced, and the variable in it), key_env (name of an environment variable holding the key), model (default
+# deepseek-flash), subagent_model, base_url. DEEPSEEK_API_KEY / DEEPSEEK_MODEL / DEEPSEEK_SUBAGENT_MODEL / DEEPSEEK_BASE_URL
+# in the environment win. `claude-deepseek --aia-show -n <name>` prints what would run (never the key).
+# AIA_LAUNCHER is set so a restart returns the session through this launcher.
+# Run: claude-deepseek [claude args]   (install: ln -sf "$REPO/bin/claude-deepseek" ~/.local/bin/claude-deepseek)
+set -euo pipefail
+
+# The agent this session is (for its own settings): -n/--name, else AIMOST_ROLE.
+role="${AIMOST_ROLE:-}"; args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in -n|--name) role="${args[i+1]:-$role}" ;; esac
+done
+
+# Settings: the user config's "deepseek" object, overridden per agent by "agents": {"<name>": {"deepseek": {...}}}.
+# Keys: key_file + key_var (a KEY=value file and the variable in it), key_env (name of an environment variable),
+# model, subagent_model, base_url. An environment variable DEEPSEEK_* still wins over the config.
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/ai-most-agents/config.json"
+kf=""; kv=""; ke=""; model=""; sub=""; base=""
+if [ -r "$cfg" ] && command -v python3 >/dev/null; then
+  IFS=$'\t' read -r kf kv ke model sub base < <(python3 -I - "$cfg" "$role" <<'PY' 2>/dev/null || true
+import json, sys
+c = json.load(open(sys.argv[1]))
+d = dict(c.get("deepseek") or {})
+d.update(((c.get("agents") or {}).get(sys.argv[2]) or {}).get("deepseek") or {})
+print("\t".join(str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url")))
+PY
+)
+  for v in kf kv ke model sub base; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
+fi
+key="${DEEPSEEK_API_KEY:-}"
+if [ -z "$key" ] && [ -n "$ke" ]; then key="${!ke:-}"; fi
+src="env"
+if [ -z "$key" ] && [ -n "$kf" ] && [ -n "$kv" ] && [ -r "$kf" ]; then
+  # KEY=value or export KEY=value, optional quotes; the first match wins; read, never sourced
+  key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${kv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
+  src="$kf:$kv"
+fi
+MODEL="${DEEPSEEK_MODEL:-${model:-deepseek-flash}}"
+SUB="${DEEPSEEK_SUBAGENT_MODEL:-${sub:-deepseek-flash}}"
+BASE="${DEEPSEEK_BASE_URL:-${base:-https://api.deepseek.com/anthropic}}"
+if [ "${1:-}" = "--aia-show" ]; then   # what would run, the key never printed
+  echo "agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
+fi
+[ -n "$key" ] || { echo "claude-deepseek: no key — set DEEPSEEK_API_KEY, or \"deepseek\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
+
+export ANTHROPIC_BASE_URL="$BASE"
+export ANTHROPIC_API_KEY="$key"
+unset ANTHROPIC_AUTH_TOKEN
+export ANTHROPIC_MODEL="$MODEL"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="$SUB"
+export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+export AIA_LAUNCHER=claude-deepseek
+exec claude-capped "$@"

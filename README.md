@@ -79,6 +79,12 @@ User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.js
 
 - `providers` — aliases for `aia up <name> --provider <alias>` and `aia restart run <name> --provider <alias>` (and the provider
   choice in the panel): alias -> launcher program. Only `claude` -> `claude` is built in; your entries are added to it.
+- DeepSeek: `bin/claude-deepseek` runs Claude Code against DeepSeek's Anthropic-compatible endpoint (`ln -sf "$REPO/bin/claude-deepseek"
+  ~/.local/bin/`, then `"providers": {"deepseek": "claude-deepseek"}`). The key is never in the repo: `DEEPSEEK_API_KEY`, or
+  `"deepseek": {"key_file": "<a KEY=value file>", "key_var": "<name in it>", "model": "deepseek-flash"}`. Every agent may have its own:
+  `"agents": {"<name>": {"deepseek": {"model": "deepseek-v4-pro", "key_var": "OTHER_KEY"}}}` overrides the default for that agent
+  (keys: `key_file`, `key_var`, `key_env`, `model`, `subagent_model`, `base_url`). `claude-deepseek --aia-show -n <name>` prints
+  what would run, never the key.
 - `protected_launcher_prefixes` — a session whose recipe launcher starts with one of these refuses a provider change (the wrapper
   carries an identity, e.g. a git account, that another launcher would drop). Empty by default.
 - `close.wrapper_markers` — substrings of command lines of wrapper processes that `aia close` stops together with `claude`.
