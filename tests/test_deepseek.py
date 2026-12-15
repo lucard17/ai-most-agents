@@ -142,3 +142,15 @@ class AnyKey(unittest.TestCase):
     def test_a_default_key_wins_for_the_balance(self):
         cfg = {"deepseek": {"key_env": "KD"}, "agents": {"a": {"deepseek": {"key_env": "KA"}}}}
         self.assertEqual(deepseek.any_key(cfg, {"KA": "ka", "KD": "kd"}), "kd")
+
+
+class PerAgentTemplate(unittest.TestCase):
+    def test_the_key_var_follows_the_agent_name(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".env", delete=False) as f:
+            f.write("DEEPSEEK_KEY_CHAT_STEWARD=aaa\nDEEPSEEK_KEY_OTHER=bbb\n")
+        self.addCleanup(lambda: __import__("os").unlink(f.name))
+        cfg = {"deepseek": {"key_file": f.name, "key_var_template": "DEEPSEEK_KEY_{AGENT}"}}
+        self.assertEqual(deepseek.find_key(cfg, "chat-steward", {}), "aaa")
+        self.assertEqual(deepseek.find_key(cfg, "nobody", {}), "")
+        self.assertEqual(deepseek.find_key(cfg, None, {}), "")

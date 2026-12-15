@@ -57,6 +57,15 @@ class Show(unittest.TestCase):
         self.assertIn("model=deepseek-flash", out)
         self.assertNotIn("model=deepseek-v4-pro", out)
 
+    def test_one_key_per_agent_by_name(self):
+        with open(self.keys, "a") as f:
+            f.write("DEEPSEEK_KEY_CHAT_STEWARD=sk-cs\n")
+        self.config({"deepseek": {"key_file": self.keys, "key_var_template": "DEEPSEEK_KEY_{AGENT}"}})
+        _, out, _ = self.show("-n", "chat-steward")
+        self.assertIn("key=found(%s:DEEPSEEK_KEY_CHAT_STEWARD)" % self.keys, out)
+        _, other, _ = self.show("-n", "someone-else")      # no key of its own, no default: none
+        self.assertIn("key=missing", other)
+
     def test_a_key_in_a_named_environment_variable(self):
         self.config({"agents": {"carol": {"deepseek": {"key_env": "CAROL_KEY"}}}})
         _, out, _ = self.show("-n", "carol", env={"CAROL_KEY": "sk-x"})

@@ -81,7 +81,7 @@ User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.js
   choice in the panel): alias -> launcher program. Only `claude` -> `claude` is built in; your entries are added to it.
 - DeepSeek: `bin/claude-deepseek` runs Claude Code against DeepSeek's Anthropic-compatible endpoint (`ln -sf "$REPO/bin/claude-deepseek"
   ~/.local/bin/`, then `"providers": {"deepseek": "claude-deepseek"}`). The key is never in the repo: `DEEPSEEK_API_KEY`, or
-  `"deepseek": {"key_file": "<a KEY=value file>", "key_var": "<name in it>", "model": "deepseek-flash"}`. Every agent may have its own:
+  `"deepseek": {"key_file": "<a KEY=value file>", "key_var_template": "DEEPSEEK_KEY_{AGENT}", "model": "deepseek-flash"}` (one key per agent by its name: `DEEPSEEK_KEY_CHAT_STEWARD` for `chat-steward`; an agent without its own key gets none) or one shared `key_var`. Every agent may have its own:
   `"agents": {"<name>": {"deepseek": {"model": "deepseek-v4-pro", "key_var": "OTHER_KEY"}}}` overrides the default for that agent
   (keys: `key_file`, `key_var`, `key_env`, `model`, `subagent_model`, `base_url`). `claude-deepseek --aia-show -n <name>` prints
   what would run, never the key.

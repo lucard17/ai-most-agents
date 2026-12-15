@@ -49,6 +49,10 @@ def find_key(cfg: dict | None = None, agent: str | None = None, env=None) -> str
     key = env.get("DEEPSEEK_API_KEY") or ""
     if not key and d.get("key_env"):
         key = env.get(str(d["key_env"])) or ""
+    if not key and agent and d.get("key_file") and d.get("key_var_template"):
+        # one key per agent by name: "DEEPSEEK_KEY_{AGENT}" -> DEEPSEEK_KEY_CHAT_STEWARD (upper case, non-alphanumerics -> _)
+        var = str(d["key_var_template"]).replace("{AGENT}", re.sub(r"[^A-Za-z0-9]", "_", agent).upper())
+        key = _from_file(str(d["key_file"]), var)
     if not key and d.get("key_file") and d.get("key_var"):
         key = _from_file(str(d["key_file"]), str(d["key_var"]))
     return key

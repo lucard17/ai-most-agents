@@ -6,7 +6,7 @@
 #
 # The key is never stored here: DEEPSEEK_API_KEY, or the user config (~/.config/ai-most-agents/config.json) — see below.
 # Settings are per agent: the "deepseek" object of the user config is the default, "agents": {"<name>": {"deepseek": {...}}}
-# overrides it for one agent (the name comes from -n/--name). Keys: key_file + key_var (a KEY=value file, read never
+# overrides it for one agent (the name comes from -n/--name). Keys: key_file + key_var_template ("DEEPSEEK_KEY_{AGENT}": one key per agent by its name, looked up in key_file), key_file + key_var (a KEY=value file, read never
 # sourced, and the variable in it), key_env (name of an environment variable holding the key), model (default
 # deepseek-flash), subagent_model, base_url. DEEPSEEK_API_KEY / DEEPSEEK_MODEL / DEEPSEEK_SUBAGENT_MODEL / DEEPSEEK_BASE_URL
 # in the environment win. `claude-deepseek --aia-show -n <name>` prints what would run (never the key).
@@ -24,21 +24,27 @@ done
 # Keys: key_file + key_var (a KEY=value file and the variable in it), key_env (name of an environment variable),
 # model, subagent_model, base_url. An environment variable DEEPSEEK_* still wins over the config.
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/ai-most-agents/config.json"
-kf=""; kv=""; ke=""; model=""; sub=""; base=""
+kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""
 if [ -r "$cfg" ] && command -v python3 >/dev/null; then
-  IFS=$'\t' read -r kf kv ke model sub base < <(python3 -I - "$cfg" "$role" <<'PY' 2>/dev/null || true
+  IFS=$'\t' read -r kf kv ke model sub base kt < <(python3 -I - "$cfg" "$role" <<'PY' 2>/dev/null || true
 import json, sys
 c = json.load(open(sys.argv[1]))
 d = dict(c.get("deepseek") or {})
 d.update(((c.get("agents") or {}).get(sys.argv[2]) or {}).get("deepseek") or {})
-print("\t".join(str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url")))
+print("\t".join(str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template")))
 PY
 )
-  for v in kf kv ke model sub base; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
+  for v in kf kv ke model sub base kt; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
 fi
 key="${DEEPSEEK_API_KEY:-}"
 if [ -z "$key" ] && [ -n "$ke" ]; then key="${!ke:-}"; fi
 src="env"
+if [ -z "$key" ] && [ -n "$kf" ] && [ -n "$kt" ] && [ -n "$role" ] && [ -r "$kf" ]; then
+  # one key per agent by name: key_var_template "DEEPSEEK_KEY_{AGENT}" -> DEEPSEEK_KEY_CHAT_STEWARD
+  tv="${kt//\{AGENT\}/$(printf '%s' "$role" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')}"
+  key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${tv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
+  [ -n "$key" ] && src="$kf:$tv"
+fi
 if [ -z "$key" ] && [ -n "$kf" ] && [ -n "$kv" ] && [ -r "$kf" ]; then
   # KEY=value or export KEY=value, optional quotes; the first match wins; read, never sourced
   key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${kv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
