@@ -25,7 +25,7 @@ def sample(c, now=None, fetch=None, key=None):
     """Один замер, не чаще раза в EVERY секунд (в том числе после неудачи); без ключа сеть не трогается. True — замер записан."""
     global _last_try
     now = time.time() if now is None else now
-    key = deepseek.find_key() if key is None else key
+    key = deepseek.any_key() if key is None else key
     if not key or now - _last_try < EVERY:
         return False
     _last_try = now
@@ -66,5 +66,5 @@ def data(c, now=None, usage_db=None):
     spent = None
     if len(rows) >= 2:
         spent = sum(max(0.0, a[1] - b[1]) for a, b in zip(rows, rows[1:]))
-    return {"configured": deepseek.configured(), "balance_usd": last[0] if last else None, "samples": rows,
+    return {"configured": bool(deepseek.any_key()), "balance_usd": last[0] if last else None, "samples": rows,
             "spent_24h_balance": spent, "spent_24h_counted": counted(now, usage_db)}

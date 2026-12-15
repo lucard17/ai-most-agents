@@ -54,6 +54,18 @@ def find_key(cfg: dict | None = None, agent: str | None = None, env=None) -> str
     return key
 
 
+def any_key(cfg: dict | None = None, env=None) -> str:
+    """A key for what belongs to the account, not to an agent (the balance is the account's): the default one, else the
+    first agent's own. Never used to start a session: a session without its own or a default key gets none."""
+    cfg = cfg if cfg is not None else config.load()
+    key = find_key(cfg, None, env)
+    for name in sorted((cfg.get("agents") or {})):
+        if key:
+            break
+        key = find_key(cfg, name, env)
+    return key
+
+
 def configured(cfg: dict | None = None, agent: str | None = None, env=None) -> bool:
     return bool(find_key(cfg, agent, env))
 

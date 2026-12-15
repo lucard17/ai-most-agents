@@ -127,3 +127,18 @@ class Keys(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnyKey(unittest.TestCase):
+    """The balance belongs to the account: any configured key reads it, but a session never gets a key it was not given."""
+
+    def test_the_balance_takes_the_first_agent_key_when_there_is_no_default(self):
+        cfg = {"agents": {"b": {"deepseek": {"key_env": "KB"}}, "a": {"deepseek": {"key_env": "KA"}}}}
+        env = {"KA": "ka", "KB": "kb"}
+        self.assertEqual(deepseek.any_key(cfg, env), "ka")
+        self.assertEqual(deepseek.find_key(cfg, None, env), "")     # no default: a session without its own gets none
+        self.assertEqual(deepseek.find_key(cfg, "zzz", env), "")
+
+    def test_a_default_key_wins_for_the_balance(self):
+        cfg = {"deepseek": {"key_env": "KD"}, "agents": {"a": {"deepseek": {"key_env": "KA"}}}}
+        self.assertEqual(deepseek.any_key(cfg, {"KA": "ka", "KD": "kd"}), "kd")
