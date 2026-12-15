@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The image: claude and the managed settings are root-owned and the agent cannot change them.
+. "$(dirname "$0")/lib.sh"; skip_without_docker; ensure_image
+check "claude --version runs" drun -- claude --version
+check "claude is owned by root" drun -- sh -c '[ "$(stat -c %U:%a /opt/claude/claude)" = root:755 ]'
+check "the agent cannot write the claude binary" drun --user agent -- sh -c '! (echo x >> /opt/claude/claude) 2>/dev/null && [ ! -w /opt/claude/claude ]'
+check "the agent cannot replace /opt/claude" drun --user agent -- sh -c '! rm -f /opt/claude/claude 2>/dev/null; [ -e /opt/claude/claude ]'
+check "the agent cannot replace the symlink in /usr/local/bin" drun --user agent -- sh -c '! ln -sf /bin/true /usr/local/bin/claude 2>/dev/null'
+check "managed settings: root, 644" drun -- sh -c '[ "$(stat -c %U:%a /etc/claude-code/managed-settings.json)" = root:644 ]'
+check "managed settings: env and bypass mode" drun -- sh -c 'jq -e ".env.DISABLE_AUTOUPDATER == \"1\" and .env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC == \"1\" and .permissions.defaultMode == \"bypassPermissions\"" /etc/claude-code/managed-settings.json'
+check "the agent cannot edit the managed settings" drun --user agent -- sh -c '! (echo {} > /etc/claude-code/managed-settings.json) 2>/dev/null && ! rm -f /etc/claude-code/managed-settings.json 2>/dev/null'
+check "dontAsk mode: no web tools, strict mode" drun -e AIA_BOT_PERMISSIONS=dontAsk -- sh -c '/opt/aia-bot/install-settings.sh && jq -e ".permissions.defaultMode == \"dontAsk\" and (.permissions.deny | index(\"WebFetch\"))" /etc/claude-code/managed-settings.json'
+check "a bad mode is refused" drun -e AIA_BOT_PERMISSIONS=whatever -- sh -c '! /opt/aia-bot/install-settings.sh'
+check "aia and claude-deepseek are on PATH" drun --user agent -- sh -c 'aia --help >/dev/null && command -v claude-deepseek claude-capped aia-hook'
+check "the engine files are not writable by the agent" drun --user agent -- sh -c '! touch /opt/aia/src/aia/x 2>/dev/null && ! touch /opt/aia-bot/x 2>/dev/null'
+exit "$FAILED"

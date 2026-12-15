@@ -64,6 +64,12 @@ Open http://agents.localhost (or http://127.0.0.1:8767 without nginx) and use th
 
 All engine commands: `aia --help`.
 
+## Run an agent in a container
+
+One role in a Docker container on an ordinary Ubuntu server (Docker Engine + systemd): Claude Code on DeepSeek with its own
+token, an outbound firewall with a per-role allowlist, secrets by owner, a tmux socket in a volume that the host tools can attach to.
+See [`deploy/container/README.md`](deploy/container/README.md).
+
 ## Configuration
 
 User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.json`); a project file
