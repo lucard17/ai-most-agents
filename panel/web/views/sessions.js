@@ -101,8 +101,11 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
   useEffect(() => {
     if (!open) { setPos(null); return; }
     const f = () => setOpen(false);
-    setTimeout(() => addEventListener('click', f), 0); addEventListener('resize', f); addEventListener('scroll', f, true);
-    return () => { removeEventListener('click', f); removeEventListener('resize', f); removeEventListener('scroll', f, true); };
+    // снаружи меню: нажатие в захвате (до чужих stopPropagation), уход фокуса (клик в iframe терминала), Esc; внутри меню и на ⋯ — не закрывать
+    const out = e => { if ((menu.current && menu.current.contains(e.target)) || (btn.current && btn.current.contains(e.target))) return; setOpen(false); };
+    const esc = e => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', out, true); addEventListener('blur', f); addEventListener('keydown', esc); addEventListener('resize', f); addEventListener('scroll', f, true);
+    return () => { document.removeEventListener('pointerdown', out, true); removeEventListener('blur', f); removeEventListener('keydown', esc); removeEventListener('resize', f); removeEventListener('scroll', f, true); };
   }, [open]);
   useLayoutEffect(() => {                                     // меню целиком во viewport: вниз, если не влезает — вверх, иначе прижать и дать прокрутку
     if (!open || !btn.current || !menu.current) return;
