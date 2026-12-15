@@ -70,9 +70,20 @@ def scan_text(data: bytes) -> Optional[str]:
         if rx.search(text):
             return name
     for line in text.splitlines():
-        if BLOB_LINE.search(line) and BLOB.search(line):
+        if BLOB_LINE.search(line) and any(_secret_like(m) for m in BLOB.findall(line)):
             return "blob"
     return None
+
+
+def _secret_like(run: str) -> bool:
+    """A long run that looks like a key and not like a hash or a path: letters AND digits; not a hex digest (40/64/128 hex
+    characters: git and sha-2 hashes); not a slug or path (several short segments split by - / _)."""
+    if not (re.search(r"[A-Za-z]", run) and re.search(r"[0-9]", run)):
+        return False
+    if re.fullmatch(r"[0-9a-fA-F]+", run) and len(run) in (40, 64, 128):
+        return False
+    segs = [x for x in re.split(r"[-/_]", run) if x]
+    return not (len(segs) >= 3 and max(len(x) for x in segs) <= 16)
 
 
 class Kit:
@@ -290,7 +301,10 @@ def build(agent: str) -> Tuple[Kit, dict]:
         if not (hd and os.path.isdir(hd)):
             # no pin: the work home is the session's own directory when it holds a context.md (a role living in its folder)
             cwd = rec.get("cwd") or ""
-            hd = cwd if cwd and os.path.isfile(os.path.join(cwd, "context.md")) else hd
+            for cand in (cwd, os.path.join(cwd, "temp", agent), os.path.join(cwd, ".work", agent)):
+                if cwd and os.path.isfile(os.path.join(cand, "context.md")):
+                    hd = cand
+                    break
         if hd and os.path.isdir(hd):
             before = len(kit.files)
             kit.add_tree(hd, "home")

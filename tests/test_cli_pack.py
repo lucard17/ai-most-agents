@@ -104,6 +104,13 @@ class Pack(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("home/context.md", self.kit_files())
 
+    def test_hashes_and_paths_are_not_blobs(self):
+        from aia.cli_pack import scan_text
+        sha = "a1" * 32                                              # a sha-256 digest on a line that says "key"
+        self.assertIsNone(scan_text(("cache key " + sha).encode()))
+        self.assertIsNone(scan_text(b"token file: /var/lib/some-service/releases/2026-11-24/main-branch/build-7f3a"))
+        self.assertEqual(scan_text(("cache key " + "A1b2C3d4" * 6).encode()), "blob")    # 48 mixed characters, not a digest
+
     def test_exclusions(self):
         self.w("hm/alice/proj/.work/bob/.git/config", "x")
         self.w("hm/alice/proj/.work/bob/node_modules/a/b.js", "x")
