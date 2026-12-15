@@ -65,6 +65,38 @@ Open http://agents.localhost (or http://127.0.0.1:8767 without nginx) and use th
 
 All engine commands: `aia --help`.
 
+## Remote agents (nodes, read-only)
+
+The panel can list the agents of another machine (a server, a container) next to the local ones. It only **reads**: no
+terminal, no restart/close/compact, no spend chart. Nothing listens on the node: the panel runs a command you configure — usually
+`ssh` — that prints the node's agents once and exits.
+
+On the node, `aia node tree --json` prints one JSON object (`node`, `ts`, `items` with name, mark, status, model, context %, idle
+seconds, unread count, cwd, tmux window id, launcher). It takes no other arguments, writes nothing, never prints message text, keys
+or environment values, and is capped at 200 items / 256 KB. `AIA_NODE_NAME` sets the node's name (else the host name).
+
+On the panel machine, add to `~/.config/ai-most-agents/config.json`:
+
+```json
+{
+  "nodes": {
+    "host-a": {
+      "cmd": ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "host-a", "docker", "exec", "-u", "agent", "agents", "aia", "node", "tree", "--json"],
+      "interval": 15
+    }
+  }
+}
+```
+
+- `cmd` is an argument list, run without a shell with stdin closed; the panel appends nothing to it. `interval` — seconds between
+  polls (5–3600, default 15); optional `timeout` — hard limit of one poll in seconds (2–30, default 10 or the interval if smaller).
+- Polling runs in the background; `/api/tree` only reads the last answer, so a dead node never slows the page.
+- Remote agents appear as ordinary cards in their categories with a `⬡ <node>` badge. A name that clashes with a local (or earlier
+  node's) agent is shown as `name@node`. A failed command, a timeout, output over 512 KB or an answer that is not the expected JSON
+  makes the node "unavailable" (a line above the list); an answer older than 3 intervals is marked "устарело".
+- Security: use `ssh -o BatchMode=yes` with a key that may run only that command (`command="…"` in `authorized_keys`, or a user that can
+  only `docker exec` it); the panel passes no arguments, so the node command cannot be steered from the page. The reply is validated field by field before it is shown.
+
 ## Run an agent in a container
 
 One role in a Docker container on an ordinary Ubuntu server (Docker Engine + systemd): Claude Code on DeepSeek with its own
@@ -111,8 +143,8 @@ User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.js
 
 ## Direction
 
-Agents are local tmux windows today. Running agents in containers and on other servers is a planned direction; nothing in the
-panel supports it yet.
+Agents are local tmux windows; agents on other machines are visible read-only (see "Remote agents"). Controlling them from the
+panel is a planned direction.
 
 ## Troubleshooting
 

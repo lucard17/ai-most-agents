@@ -1,0 +1,162 @@
+"""Remote nodes (read-only): the panel polls `aia node tree --json` on another machine through a command from the user's config.
+
+Config (`~/.config/ai-most-agents/config.json`, or `$AIA_CONFIG_HOME/config.json`):
+    "nodes": {"<name>": {"cmd": ["ssh", "-o", "BatchMode=yes", "<host>", "aia", "node", "tree", "--json"], "interval": 15}}
+`cmd` is an argument list run without a shell, stdin closed; the panel adds nothing to it. A hard timeout and an output
+cap bound every poll. Polling runs in the background (one thread per node); /api/tree only reads the last answer, so a
+dead node never blocks the page. A bad answer, a failed command or a timeout make the node "unavailable"; the rest lives on.
+"""
+import json, os, re, select, subprocess, threading, time
+
+NAME = re.compile(r"^[A-Za-z0-9._-]{1,40}\Z")
+AGENT = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
+MARKS = {"\U0001F528", "✋", "\U0001F4A4", "⏳"}
+# neutral status words of `aia node tree` -> the panel's own labels
+STATUS = {"working": "работает", "waiting-you": "ждёт вас", "idle": "простой", "waiting-others": "ждёт других"}
+MAX_ITEMS = 200
+MAX_BYTES = 512 * 1024
+DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL = 15, 5, 3600
+DEFAULT_TIMEOUT, MAX_TIMEOUT = 10, 30
+STALE_AFTER = 3          # intervals
+
+
+def config_path():
+    home = os.environ.get("AIA_CONFIG_HOME") or os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ai-most-agents")
+    return os.path.join(home, "config.json")
+
+
+def _num(v, lo, hi, default):
+    return min(max(v, lo), hi) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+
+
+def load_config(path=None):
+    """-> {name: {"cmd": [...], "interval": s, "timeout": s}}; entries that are not valid are dropped. Missing file — {}."""
+    try:
+        with open(path or config_path(), encoding="utf-8") as f:
+            raw = (json.load(f) or {}).get("nodes")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    out = {}
+    for name, spec in (raw.items() if isinstance(raw, dict) else ()):
+        cmd = spec.get("cmd") if isinstance(spec, dict) else None
+        if not NAME.match(str(name)) or not isinstance(cmd, list) or not 0 < len(cmd) <= 40 \
+                or any(not isinstance(a, str) or not a or len(a) > 500 or "\0" in a for a in cmd):
+            continue
+        interval = _num(spec.get("interval"), MIN_INTERVAL, MAX_INTERVAL, DEFAULT_INTERVAL)
+        out[name] = {"cmd": cmd, "interval": interval, "timeout": _num(spec.get("timeout"), 2, MAX_TIMEOUT, min(DEFAULT_TIMEOUT, interval))}
+    return out
+
+
+def _run(cmd, timeout, limit=MAX_BYTES):
+    """stdout of the command (bytes). Raises RuntimeError on a failed start, nonzero exit, timeout or output over `limit`."""
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        raise RuntimeError("command did not start")
+    end, buf = time.monotonic() + timeout, b""
+    try:
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise RuntimeError("timeout")
+            if select.select([p.stdout], [], [], min(left, 0.5))[0]:
+                chunk = os.read(p.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                buf += chunk
+                if len(buf) > limit:
+                    raise RuntimeError("output too large")
+        p.wait(timeout=max(0.1, end - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("timeout")
+    finally:
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, 9)
+            except OSError:
+                p.kill()
+            p.wait()
+        p.stdout.close()
+    if p.returncode != 0:
+        raise RuntimeError("exit code %s" % p.returncode)
+    return buf
+
+
+def _str(v, n):
+    return v[:n] if isinstance(v, str) else ""
+
+
+def _int(v, lo, hi):
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def parse(data):
+    """JSON bytes from a node -> list of clean items. Raises ValueError for anything that is not the expected shape."""
+    j = json.loads(data.decode("utf-8", "replace"))
+    if not isinstance(j, dict) or not isinstance(j.get("items"), list):
+        raise ValueError("no items")
+    items, seen = [], set()
+    for r in j["items"][:MAX_ITEMS]:
+        if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not AGENT.match(r["name"]) or r["name"] in seen:
+            continue
+        seen.add(r["name"])
+        mark = r.get("mark") if r.get("mark") in MARKS else ""
+        items.append({"name": r["name"], "mark": mark, "status": STATUS.get(r.get("status"), "—"), "model": _str(r.get("model"), 24),
+                      "ctx": _int(r.get("ctx"), 0, 999), "idle": _int(r.get("idle"), 0, 10**9), "unread": _int(r.get("unread"), 0, 10**6) or 0,
+                      "cwd": _str(r.get("cwd"), 200), "launcher": _str(r.get("launcher"), 40)})
+    return items
+
+
+class Poller:
+    """Last answer of every configured node. `poll_once` is one synchronous poll (tests); `start` runs a thread per node."""
+
+    def __init__(self, nodes, clock=time.time):
+        self.nodes, self.clock, self.lock = nodes, clock, threading.Lock()
+        self.state = {n: {"ok": False, "error": "not polled yet", "ts": None, "items": []} for n in nodes}
+
+    def poll_once(self, name):
+        spec = self.nodes[name]
+        try:
+            items = parse(_run(spec["cmd"], spec["timeout"]))
+            res = {"ok": True, "error": "", "ts": self.clock(), "items": items}
+        except Exception as e:                     # any failure (and a poll never takes the thread down): unavailable
+            msg = str(e)[:80] if isinstance(e, (RuntimeError, ValueError)) else type(e).__name__
+            res = {"ok": False, "error": msg, "ts": None, "items": []}
+        with self.lock:
+            self.state[name] = res
+
+    def start(self):
+        for name in self.nodes:
+            threading.Thread(target=self._loop, args=(name,), daemon=True).start()
+
+    def _loop(self, name):
+        while True:
+            self.poll_once(name)
+            time.sleep(self.nodes[name]["interval"])
+
+    def snapshot(self):
+        """[{name, ok, stale, error, age, items}] in name order; stale = the last good answer is older than 3 intervals."""
+        now, out = self.clock(), []
+        with self.lock:
+            for name in sorted(self.nodes):
+                s = self.state[name]
+                age = int(now - s["ts"]) if s["ts"] else None
+                out.append({"name": name, "ok": s["ok"], "error": s["error"], "age": age,
+                            "stale": bool(s["ok"] and age is not None and age > STALE_AFTER * self.nodes[name]["interval"]), "items": list(s["items"])})
+        return out
+
+
+def merge(snapshot, taken):
+    """Remote cards for the tree and node statuses. `taken` — names already used locally; a clash becomes `name@node`."""
+    items, nodes, used = [], [], set(taken)
+    for s in snapshot:
+        nodes.append({"name": s["name"], "ok": s["ok"], "stale": s["stale"], "error": s["error"], "age": s["age"], "count": len(s["items"])})
+        for r in s["items"]:
+            name = r["name"] if r["name"] not in used else "%s@%s" % (r["name"], s["name"])
+            if name in used:
+                continue
+            used.add(name)
+            it = dict(r)
+            it.update(name=name, remote_name=r["name"], node=s["name"], remote=True, stale=s["stale"], live=True, mux="node:" + s["name"], kind="node")
+            items.append(it)
+    return items, nodes

@@ -36,10 +36,11 @@ const idleFmt = s => s == null ? '' : s < 90 ? Math.round(s) + ' с' : s < 5400 
 export function Agent({ name, onClose }) {
   const [days, setDays] = useState(3);
   const a = usePoll(name ? `/api/agent?name=${enc(name)}` : null, 5000, null);
-  const r = usePoll(name ? `/api/role?name=${enc(name)}&days=${days}` : null, 20000, null);
   const tree = usePoll('/api/tree', 3000, { groups: [] });
   const items = tree.groups.flatMap(g => g.items.map(i => ({ ...i, group: g.name })));
   const it = items.find(i => i.name === name);
+  const remote = !!(it && it.remote) || !!(a && a.remote);
+  const r = usePoll(name && !remote ? `/api/role?name=${enc(name)}&days=${days}` : null, 20000, null);   // расхода удалённого агента пока нет: узел его не отдаёт
   const has = r && r.summary;
   const cost = has && r.summary.cost_usd != null ? r.summary.cost_usd + (r.summary.cost_usd_subagents || 0) : null;   // есть только если отвечала модель с прайсом (DeepSeek)
   const win = a && a.window && a.window.tokens || null;       // предел окна контекста процесса — отдельной линией и верхней границей графика
@@ -51,6 +52,18 @@ export function Agent({ name, onClose }) {
   const flowBars = [{ label: 'кэш: чтение', color: '#8a909c', ys: series.map(x => x.cache_read) }, { label: 'кэш: запись', color: '#e0933a', ys: series.map(x => x.cache_write) },
     { label: 'вход', color: '#6a8ad0', ys: series.map(x => x.input) }, { label: 'вывод', color: '#4ec07a', ys: series.map(x => x.output) }];
   const hitLines = [{ label: 'доля кэша, %', color: '#8a909c', ys: series.map(x => x.hit == null ? null : Math.round(x.hit * 1000) / 10) }, { label: 'порог 80%', color: '#e0933a', dash: [6, 4], width: 1, ys: series.map(() => 80) }];
+  if (remote) {                                               // удалённый агент: только то, что отдал узел; управления, расхода и ящика нет
+    const x = a || it || {};
+    return html`<div class="drawer">
+      <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${x.mark ? x.mark + ' ' : ''}${name}
+        <small>${statusLabel(x.status)} · узел ${x.node}</small>
+        <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
+      <div class="cards">
+        <div class="card"><b>Удалённый агент</b><div>узел ${x.node}: только чтение</div>${x.stale ? html`<div class="bad">данные устарели — узел давно не отвечал</div>` : null}<div class="dim">управление и терминал отключены; расход и график появятся, когда узел начнёт их отдавать</div></div>
+        <div class="card"><b>Модель и контекст</b><div>${x.model || '—'} ${x.launcher ? html`<span class="lc">${x.launcher.replace('claude-', '')}</span>` : null}</div>${x.ctx != null ? html`<div>контекст занят на ${x.ctx}%</div>` : null}</div>
+        <div class="card"><b>Сессия</b>${x.idle != null ? html`<div>статус сменился ${ago(x.idle)}</div>` : null}${x.cwd ? html`<div class="dim">${x.cwd}</div>` : null}<div>непрочитано в ящике: ${x.unread || 0}</div></div>
+      </div></div>`;
+  }
   return html`<div class="drawer">
     <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${it && it.mark ? it.mark + ' ' : ''}${name}
       ${it && html`<small>${statusLabel(it.status)} · ${it.group} · ${it.mux}</small>`}

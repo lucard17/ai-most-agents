@@ -110,7 +110,7 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
     let top = r.bottom + 4; if (top + h > innerHeight - M) top = r.top - h - 4;
     setPos({ left: clamp(r.right - w, M, Math.max(M, innerWidth - w - M)), top: clamp(top, M, Math.max(M, innerHeight - h - M)) });   // в любом случае целиком во viewport
   }, [open]);
-  const live = item.live !== false;
+  const live = item.live !== false, remote = !!item.remote;
   // «Спросить про сессию»: копируем строку с именем и ссылкой — её вставляют в вопрос другой сессии, та по имени читает /api/agent
   const copyRef = e => {
     e.stopPropagation(); setOpen(false);
@@ -121,7 +121,8 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
   const catItems = html`<hr /><div class="lbl">В категорию</div>${cats.filter(c => c !== cur).map(c => html`<div class="sub" onClick=${mv(c)}>→ ${c}</div>`)}${cur && html`<div class="sub" onClick=${mv('')}>→ Без категории</div>`}`;
   const go = (a, label, provider = '', ask = true) => e => { e.stopPropagation(); setOpen(false); onAct(a, item.name, label, provider, ask); };
   return html`<span class="rm" ref=${btn} onClick=${e => { e.stopPropagation(); setOpen(!open); }}>⋯${open && html`<div class="menu" ref=${menu} style=${pos ? `left:${pos.left}px;top:${pos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
-    ${!live ? html`<div onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
+    ${remote ? html`<div class="lbl">узел ${item.node}: только чтение</div>${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
+      : !live ? html`<div onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
         ${PROVIDERS.map(p => html`<div class="sub" onClick=${go('up', 'Поднять на ' + p, p)}>▶ на ${p}</div>`)}
         ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${go('forget', 'Убрать из списка')}>Убрать из списка</div>`
       : html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>
@@ -164,7 +165,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
       <hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
     ${cardOpen && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
-    ${item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    ${item && item.remote ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминала и действий нет; данные — в карточке ⓘ</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
 }
@@ -296,11 +297,11 @@ export function Sessions({ route, onTitle }) {
           ${!Object.keys(layouts).length && html`<div class="dim lay-e">пока нет сохранённых</div>`}
           <div class="lay-i add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = (prompt('Название раскладки') || '').trim(); if (!n) return; if (layouts[n] && !confirm(`Раскладка «${n}» есть — заменить?`)) return; saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить текущую</div></div>`}</div>
       ${(() => { const missing = all.filter(i => i.live === false); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
-      ${(() => { const live = all.filter(i => i.live !== false && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
+      ${(() => { const live = all.filter(i => i.live !== false && !i.remote && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}
       <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
       </div>
-      <div id="tree">${tree.groups.map(g => {
+      <div id="tree">${(tree.nodes || []).filter(n => !n.ok || n.stale).map(n => html`<div class="nodebad" title=${n.error || ''}>⬡ узел ${n.name}: ${n.ok ? 'данные устарели (' + fmtIdle(n.age) + ')' : 'недоступен'}</div>`)}${tree.groups.map(g => {
         const real = g.name !== UNGROUPED;
         const its = g.items.filter(i => i.name.toLowerCase().includes(ql)); if (!its.length && (ql || !real)) return null;
         const col = collapsed.has(g.name) && !ql; const wait = g.items.filter(i => i.status === 'ждёт вас').length, work = g.items.filter(i => i.status === 'работает').length;
@@ -319,7 +320,7 @@ export function Sessions({ route, onTitle }) {
               ${i.live === false ? html`<span class="play" title="поднять в один клик (tmux)" onClick=${e => { e.stopPropagation(); act('up', i.name, 'Поднять', '', false); }}>▶</span>`  : null}
               <${RowMenu} item=${i} cats=${gd ? gd.order : []} cur=${real ? g.name : ''} onMove=${moveAgent} onAct=${act} onCard=${() => openCard(i.name)} />
 
-              <div class="mt">${i.live === false ? html`<span class="dim">не запущен${i.seen ? ' · был ' + fmtIdle(Math.round(Date.now() / 1000 - i.seen)) + ' назад' : ''}</span>` : html`${i.mux && i.mux !== 'tmux' ? html`<span class=${'mx ' + i.mux}>${i.mux}</span>` : null}<${Meta} i=${i} />`}</div></div>`)}`;
+              <div class="mt">${i.live === false ? html`<span class="dim">не запущен${i.seen ? ' · был ' + fmtIdle(Math.round(Date.now() / 1000 - i.seen)) + ' назад' : ''}</span>` : html`${i.remote ? html`<span class="mx node" title=${'удалённый узел ' + i.node + ', только чтение'}>⬡ ${i.node}</span>` : i.mux && i.mux !== 'tmux' ? html`<span class=${'mx ' + i.mux}>${i.mux}</span>` : null}${i.stale ? html`<span class="mx stale" title="узел давно не отвечал: данные устарели">устарело</span>` : null}<${Meta} i=${i} />`}</div></div>`)}`;
       }) || null}${!tree.groups.length && html`<div class="grp">никого нет</div>`}
         <div class="grp addg" onClick=${addGroup}>+ новая категория</div></div></div>
     <div class="gutter" title="потяните, чтобы изменить ширину списка" onPointerDown=${e => { const w0 = sideW; startDrag(e, dx => setSideW(clamp(w0 + dx, 200, 560))); }}></div>

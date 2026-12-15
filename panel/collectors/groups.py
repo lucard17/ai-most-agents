@@ -7,7 +7,7 @@ import re
 
 UNGROUPED = "Без категории"
 NAME = re.compile(r"^[^\x00-\x1f]{1,40}\Z")
-AGENT = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
+AGENT = re.compile(r"^[A-Za-z0-9._@-]{1,110}\Z")      # `name@node` — an agent of a remote node whose name clashes
 
 
 def validate(d):

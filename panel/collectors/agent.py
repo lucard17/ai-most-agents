@@ -52,7 +52,13 @@ def card(name):
     return out
 
 
+def remote_card(it):
+    """Card of an agent on another node (read-only): what the node's tree says, no usage, no inbox, no process data."""
+    keys = ("name", "remote_name", "node", "status", "mark", "model", "ctx", "idle", "unread", "cwd", "launcher", "stale")
+    return dict({k: it.get(k) for k in keys}, remote=True, live=True)
+
+
 def flat(tree):
     """Плоский список для API агентов: имя, группа, где живёт (mux), статус, ctx %, модель, непрочитанное, простой (с) — без путей и панелей."""
-    keys = ("name", "status", "mux", "ctx", "model", "launcher", "unread", "idle")
+    keys = ("name", "status", "mux", "ctx", "model", "launcher", "unread", "idle", "node", "remote")
     return [dict({k: i.get(k) for k in keys}, group=g["name"]) for g in tree["groups"] for i in g["items"]]

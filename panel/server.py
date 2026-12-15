@@ -10,16 +10,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, models as cmodels
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, models as cmodels, nodes as cnodes
 import store
 import urllib.request
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8767
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 8767
 WEB = os.path.join(HERE, "web")
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 HOSTS = {"agents.localhost", "localhost", "127.0.0.1"}
 MARKS = {"🔨": "работает", "✋": "ждёт вас", "💤": "простой", "⏳": "ждёт других"}
+DB = None                                             # SQLite of the panel (opened in __main__)
+POLL = None                                           # cnodes.Poller of the configured remote nodes (started in __main__); None — no nodes
 _cache = {}
 _lock = threading.Lock()
 
@@ -196,8 +198,19 @@ def build_tree():
     for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶
         if n not in present:
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "seen": a["seen"]})
+    remote, node_state = cnodes.merge(POLL.snapshot() if POLL else [], {i["name"] for i in items})   # remote nodes: last answers only, never a live call
+    items += remote
     d = {"order": d["order"], "assign": d["assign"], "rank": d.get("rank", [])}
-    return {"groups": groups.arrange(items, d), "ts": time.time()}
+    return {"groups": groups.arrange(items, d), "nodes": node_state, "ts": time.time()}
+
+
+def remote_item(name):
+    """The tree item of a remote agent by its (display) name, else None."""
+    for g in cached("tree", 2, build_tree)["groups"]:
+        for i in g["items"]:
+            if i["name"] == name and i.get("remote"):
+                return i
+    return None
 
 
 def read_layouts():
@@ -277,6 +290,8 @@ class H(BaseHTTPRequestHandler):
                 known = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
                 if name not in known:
                     return self._send(404, "no such agent", "text/plain")
+                if remote_item(name):
+                    return self._send(200, json.dumps(agent_card.remote_card(remote_item(name)), ensure_ascii=False))
                 return self._send(200, json.dumps(agent_card.card(name), ensure_ascii=False))
             if path == "/api/layouts":
                 return self._send(200, json.dumps(read_layouts(), ensure_ascii=False))
@@ -302,6 +317,8 @@ class H(BaseHTTPRequestHandler):
             try:
                 b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 2000)) or b"{}")
                 try:
+                    if remote_item(str(b.get("name"))):
+                        raise ValueError("удалённый агент: только чтение, действия отключены")
                     names = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
                     r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()))
                     _cache.pop("tree", None)
@@ -335,6 +352,8 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     DB = store.connect()
     registry.init(DB)
+    POLL = cnodes.Poller(cnodes.load_config())
+    POLL.start()
     cdeepseek.init(DB)
 
     def _ds_loop():                                        # замер баланса раз в 10 минут, пока панель жива (без ключа — ничего)
