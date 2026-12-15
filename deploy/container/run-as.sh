@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# run-as.sh [--secret VAR=file]... <user> -- <command...>
+# run-as.sh [--secret VAR=file]... [--cd <dir>] <user> -- <command...>
 # Run a command as <user> in a CLEAN environment: PATH, HOME, TERM, LANG, the provider variables and the names listed in
 # /etc/aia-bot/pass-env - nothing else of the caller's environment. --secret puts /run/aia-secrets/<file> into VAR for
 # this command only. From root it drops to the user (no new privileges, empty capability set); from the user itself it
 # only cleans the environment.
 set -euo pipefail
-secrets=()
-while [ "${1:-}" = --secret ]; do secrets+=("$2"); shift 2; done
+secrets=(); startdir=
+while :; do
+  case "${1:-}" in
+    --secret) secrets+=("$2"); shift 2 ;;
+    --cd) startdir=$2; shift 2 ;;   # start directory of the command (default: the user's home)
+    *) break ;;
+  esac
+done
 user=${1:?usage: run-as.sh [--secret VAR=file]... <user> -- <command...>}; shift
 [ "${1:-}" = -- ] && shift
 [ $# -gt 0 ] || { echo "run-as: no command" >&2; exit 2; }
@@ -40,7 +46,7 @@ for s in "${secrets[@]}"; do
   env_args+=("$var=$(cat "$sdir/$file")")
 done
 
-cd "$home" 2>/dev/null || cd /
+{ [ -n "$startdir" ] && cd "$startdir"; } 2>/dev/null || cd "$home" 2>/dev/null || cd /
 if [ "$(id -u)" = 0 ]; then
   exec env -i "${env_args[@]}" setpriv --reuid="$uid" --regid="$gid" --init-groups \
        --bounding-set=-all --inh-caps=-all --no-new-privs -- "$@"

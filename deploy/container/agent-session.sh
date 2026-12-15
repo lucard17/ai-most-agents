@@ -18,12 +18,20 @@ workdir=${AIA_BOT_WORKDIR:-$HOME/work}   # e.g. the read-only workspace tree; th
 [ -d "$workdir" ] || workdir=$HOME/work
 # first start: skip the interactive onboarding of Claude Code (theme, bypass-mode notice)
 [ -f "$HOME/.claude.json" ] || printf '{"hasCompletedOnboarding":true}\n' > "$HOME/.claude.json"
+# the folder trust dialog ("Is this a project you trust?") would stop the session at its first prompt: the start directory is trusted
+# by the operator's choice of workdir, so mark it (a merge: the rest of the file stays)
+cfgf=$HOME/.claude.json; tmpf=$(mktemp "$HOME/.claude.json.XXXXXX")
+if jq --arg d "$workdir" '.hasCompletedOnboarding = true | .projects[$d].hasTrustDialogAccepted = true' "$cfgf" > "$tmpf" 2>/dev/null; then
+  mv -f "$tmpf" "$cfgf"
+else
+  rm -f "$tmpf"; jq -n --arg d "$workdir" '{hasCompletedOnboarding: true, projects: {($d): {hasTrustDialogAccepted: true}}}' > "$cfgf"
+fi
 mkdir -p "$HOME/.claude"
 strict=$(jq -r '.allowManagedPermissionRulesOnly // false' /etc/claude-code/managed-settings.json 2>/dev/null || echo false)
 [ "$strict" = true ] || [ -f "$HOME/.claude/settings.json" ] || printf '{"skipDangerousModePermissionPrompt":true}\n' > "$HOME/.claude/settings.json"
 
 T kill-server 2>/dev/null || true; rm -f "$sock"
-cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key $(id -un) -- claude-deepseek --agent $role -n $role ${AIA_BOT_CLAUDE_ARGS:-}"
+cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key --cd $workdir $(id -un) -- claude-deepseek --agent $role -n $role ${AIA_BOT_CLAUDE_ARGS:-}"
 T new-session -d -s "$session" -n "$role" -c "$workdir" -x 200 -y 50 "$cmd"
 T set-option -t "$session" remain-on-exit on
 chmod 660 "$sock" 2>/dev/null || true
