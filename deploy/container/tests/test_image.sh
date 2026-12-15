@@ -13,4 +13,6 @@ check "dontAsk mode: no web tools, strict mode" drun -e AIA_BOT_PERMISSIONS=dont
 check "a bad mode is refused" drun -e AIA_BOT_PERMISSIONS=whatever -- sh -c '! /opt/aia-bot/install-settings.sh'
 check "aia and claude-deepseek are on PATH" drun --user agent -- sh -c 'aia --help >/dev/null && command -v claude-deepseek claude-capped aia-hook'
 check "the engine files are not writable by the agent" drun --user agent -- sh -c '! touch /opt/aia/src/aia/x 2>/dev/null && ! touch /opt/aia-bot/x 2>/dev/null'
+# the build default may be allowlist: the command list is mounted at run time, so the build must not need it
+check "build with AIA_BOT_PERMISSIONS=allowlist succeeds" sh -c "docker build -q ${HTTPS_PROXY:+--network host --build-arg HTTPS_PROXY=$HTTPS_PROXY --build-arg HTTP_PROXY=${HTTP_PROXY:-$HTTPS_PROXY}} --build-arg AIA_BOT_PERMISSIONS=allowlist -f '$ROOT/deploy/container/Dockerfile' -t ${IMAGE}-al '$ROOT' && docker rmi ${IMAGE}-al"
 exit "$FAILED"

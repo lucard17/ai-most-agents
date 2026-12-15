@@ -48,7 +48,7 @@ RUN chown -R root:root /opt/aia /opt/aia-bot \
  && git config --system --add safe.directory /opt/workspace \
  && mkdir -p /etc/claude-code /etc/aia-bot /var/lib/aia \
  && chown agent:agent /var/lib/aia \
- && /opt/aia-bot/install-settings.sh
+ && AIA_BOT_PERMISSIONS=bypass /opt/aia-bot/install-settings.sh   # placeholder file; allowlist needs the command list, so the entrypoint writes the real one at start
 
 ENV AIA_BOT_ROLE=agent
 WORKDIR /home/agent
