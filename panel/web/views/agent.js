@@ -3,6 +3,7 @@ import { html, usePoll, navigate, enc, dec, fmtIdle, statusClass, statusLabel, p
 import { useState } from 'preact/hooks';
 import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
 import { PROVIDERS } from '/ui/actions.js';
+import { ModelSpend } from '/ui/models.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 const money = v => '$' + v.toFixed(v < 1 ? 3 : 2);
@@ -70,6 +71,7 @@ export function Agent({ name, onClose }) {
       <h3>Доля кэша <small class="dim">% промпта, прочитанного из кэша; штрих — 80%</small></h3>
       <${Lines} xs=${series.map(x => x.t + half)} lines=${hitLines} ymax=${100} yfmt=${v => v + '%'} height=${110} />
       <${Legend} items=${[{ label: 'доля кэша', color: '#8a909c' }, { label: 'порог 80%', color: '#e0933a' }]} />` : null}
+    ${has && r.by_model ? html`<${ModelSpend} byModel=${r.by_model} series=${r.series_by_model} days=${days} />` : null}
     ${daily.length ? html`<h3>Расход по дням <small class="dim">взвешенные токены (как в дашборде)</small></h3><table class="tbl"><tbody>${daily.map(d => html`<tr><td>${d.day}</td><td>${fmtTok(Math.round(d.eq))}</td><td class="dim">ответов ${d.requests}</td>${cost != null ? html`<td class="dim">${d.cost_usd != null || d.cost_usd_subagents != null ? money((d.cost_usd || 0) + (d.cost_usd_subagents || 0)) : ''}</td>` : null}</tr>`)}</tbody></table>` : null}
     ${rows.length ? html`<h3>Пробуждения <small class="dim">последние ${Math.min(rows.length, 25)} из ${r.feed.total}</small></h3>
       <table class="tbl"><thead><tr><th>когда</th><th>причина</th><th>простой</th><th>вывод</th><th>кэш</th><th>контекст</th></tr></thead><tbody>${rows.slice(0, 25).map(w => html`<tr><td>${w.at}</td><td style="text-align:left">${CAUSE[w.cause] || w.cause}</td><td>${idleFmt(w.idle)}</td><td>${fmtTok(w.tokens.output)}</td><td>${w.cold ? 'холодный' : '—'}</td><td>${fmtTok(w.ctx)}</td></tr>`)}</tbody></table>` : null}

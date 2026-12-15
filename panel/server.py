@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, models as cmodels
 import store
 import urllib.request
 
@@ -255,6 +255,12 @@ class H(BaseHTTPRequestHandler):
                     cdeepseek.sample(DB)
                     return json.dumps(cdeepseek.data(DB))
                 return self._send(200, cached("ds", 30, ds))
+            if path == "/api/models":                       # расход всех ролей по моделям: база расхода aia, только чтение; кэш 60 с
+                try:
+                    days = min(max(int(q.get("days", "3")), 1), 30)
+                except ValueError:
+                    return self._send(400, "bad days", "text/plain")
+                return self._send(200, cached(("models", days), 60, lambda: json.dumps(cmodels.data(days))))
             if path == "/api/providers":                    # алиасы для кнопок «поднять / перезапустить на …»
                 return self._send(200, json.dumps(actions.providers()))
             if path == "/api/actions":                      # журнал действий панели

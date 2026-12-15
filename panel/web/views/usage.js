@@ -1,7 +1,8 @@
 // Раздел «Расходы»: готовый дашборд aia (ai-most-agents) внутри панели — его не дублируем, он и есть источник цифр.
 // Сверху — блок DeepSeek (баланс и расход за 24 ч двумя способами), только если ключ настроен.
-import { html, usePoll } from '/ui/kit.js';
+import { html, usePoll, useRoute, navigate } from '/ui/kit.js';
 import { Lines } from '/ui/chart.js';
+import { ModelSpend } from '/ui/models.js';
 
 const usd = v => v == null ? '—' : '$' + v.toFixed(v < 1 ? 3 : 2);
 
@@ -20,7 +21,16 @@ export function DeepSeek() {
   </div>`;
 }
 
+// Все роли вместе по моделям: /api/models (база расхода aia, только чтение, кэш 60 с); период — в адресе (#/usage?d=N).
+export function Models() {
+  const r = useRoute(), q = +(r.params && r.params.d), days = [1, 3, 7, 14].includes(q) ? q : 3;
+  const setDays = n => navigate('/usage', { d: n });
+  const d = usePoll(`/api/models?days=${days}`, 60000, null);
+  return html`<div style="margin:10px 14px 0"><div class="seg">${[1, 3, 7, 14].map(n => html`<span class=${'chip' + (n === days ? ' on' : '')} onClick=${() => setDays(n)}>${n} д</span>`)}</div>
+    ${d && d.by_model ? html`<${ModelSpend} byModel=${d.by_model} series=${d.series_by_model} days=${days} />` : html`<div class="dim">загрузка…</div>`}</div>`;
+}
+
 export function Usage() {
-  return html`<div style="flex:1;display:flex;flex-direction:column;min-width:0;min-height:0"><${DeepSeek} />
-    <iframe class="term" src="http://usage.localhost/" title="Расход агентов (aia dashboard)"></iframe></div>`;
+  return html`<div style="flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto"><${DeepSeek} /><${Models} />
+    <iframe class="term" style="min-height:70vh" src="http://usage.localhost/" title="Расход агентов (aia dashboard)"></iframe></div>`;
 }

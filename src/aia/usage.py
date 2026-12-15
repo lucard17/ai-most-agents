@@ -707,6 +707,78 @@ def cost_between(con: sqlite3.Connection, since: float, until: float, pr: Pricin
     return total if seen else None
 
 
+TOP_MODELS = 8        # models drawn apart in the by-model breakdown; the rest is folded into OTHER
+OTHER = "other"
+
+
+def model_breakdown(con: sqlite3.Connection, where: str, wp: list, days: int, pr: Pricing, w: dict) -> dict:
+    """The parent's answers by model: {"by_model": [...], "series_by_model": [...]}. SQL sums per quarter-hour and model,
+    folded here into the buckets of `series` (1 h up to 3 days, else 6 h). The weights are each model's own; `cost_usd`
+    only where the model has a price. The top TOP_MODELS by weighted spend stay apart, the rest is one "other"."""
+    step = HOUR if days <= 3 else 6 * HOUR
+    tot: dict = {}
+    ser: dict = {}
+    for b, model, f, n, *s in con.execute(
+            "SELECT CAST(ts/%d AS INTEGER) b,model,fam(model) f,COUNT(*),%s FROM events WHERE %s AND side=0 GROUP BY b,model"
+            % (BUCKET, SUMS, where), wp):
+        name = model or "(unknown)"
+        s = [x or 0 for x in s]
+        eq = _eq(s, pr.weights(f, w))
+        usd = pr.cost(f, s[0], s[1], s[4], s[2] + s[3], b * BUCKET) if f else None
+        m = tot.setdefault(name, {"requests": 0, "sums": [0] * 5, "eq": 0.0, "cost": None})
+        m["requests"] += n
+        m["sums"] = [x + y for x, y in zip(m["sums"], s)]
+        m["eq"] += eq
+        cell = ser.setdefault(int(b * BUCKET // step * step), {}).setdefault(name, [0.0, None])
+        cell[0] += eq
+        if usd is not None:
+            m["cost"] = (m["cost"] or 0.0) + usd
+            cell[1] = (cell[1] or 0.0) + usd
+    order = sorted(tot, key=lambda k: (-tot[k]["eq"], k))
+    keep = set(order[:TOP_MODELS])
+    rest = order[TOP_MODELS:]
+
+    def fold(a, b):
+        return None if a is None and b is None else (a or 0.0) + (b or 0.0)
+    rows = []
+    for k in order[:TOP_MODELS]:
+        rows.append((k, tot[k]))
+    if rest:
+        o = {"requests": 0, "sums": [0] * 5, "eq": 0.0, "cost": None}
+        for k in rest:
+            o["requests"] += tot[k]["requests"]
+            o["sums"] = [x + y for x, y in zip(o["sums"], tot[k]["sums"])]
+            o["eq"] += tot[k]["eq"]
+            o["cost"] = fold(o["cost"], tot[k]["cost"])
+        rows.append((OTHER, o))
+    by_model = []
+    for k, m in rows:
+        item = {"model": k, "requests": m["requests"], "tokens": _toks(*m["sums"]), "eq": m["eq"]}
+        if m["cost"] is not None:
+            item["cost_usd"] = m["cost"]
+        by_model.append(item)
+    series = []
+    for t in sorted(ser):
+        cells: dict = {}
+        for k, (eq, usd) in ser[t].items():
+            key = k if k in keep else OTHER
+            c = cells.setdefault(key, [0.0, None])
+            c[0] += eq
+            c[1] = fold(c[1], usd)
+        series.append({"t": t, "models": {k: ({"eq": e, "cost_usd": u} if u is not None else {"eq": e}) for k, (e, u) in cells.items()}})
+    return {"by_model": by_model, "series_by_model": series}
+
+
+def models_view(con: sqlite3.Connection, days: int, now: float | None = None, w: dict | None = None, pr: Pricing | None = None) -> dict:
+    """The same breakdown for every role together (the usage tab)."""
+    now = state.now() if now is None else now
+    pr = pr or Pricing()
+    con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
+    out = {"days": days, "generated": int(now)}
+    out.update(model_breakdown(con, "ts>=?", [now - days * DAY], days, pr, w or weights()))
+    return out
+
+
 def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, cause: str | None = None,
               cold: bool = False, wake: bool = False, part: str = "all", tz=None, tz_spec: str | None = None,
               now: float | None = None, w: dict | None = None, pr: Pricing | None = None) -> dict:
@@ -821,6 +893,7 @@ def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, ca
             item["cost_usd"] = usd
         series.append(item)
     out["series"] = series
+    out.update(model_breakdown(con, where, wp, days, pr, w))
     # ---- sessions and sub-agents
     side_eq, side_cost = _by_key(con, where, wp, pr, w, "sid", side=1)
     sessions, keys, raw = [], [], []
