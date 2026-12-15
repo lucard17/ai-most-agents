@@ -6,6 +6,7 @@
   aia idle set|unset|ls|once|check …   compact idle sessions before their prompt cache expires (check: token threshold, exit 10 when acted)
   aia restart ls|ask|answer|run <name> [--provider P] [--dry] …   restart sessions one by one, idle and asked first
   aia key set|rm|ls|path             one DeepSeek token per agent in the key file (hidden prompt, never printed)
+  aia pack <agent> [--out D] [--tar] [--check] [--strict]   a clean move kit of one agent for another machine
   aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)
   aia usage update|rebuild|report      spend and wake-ups per session from the transcripts (local database)
   aia dashboard [--port N] [--tz Z] [--allow-host NAME]   the same as a local page on 127.0.0.1
@@ -30,7 +31,7 @@ import sys
 from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
-           "key": "cli_key", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe",
+           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe",
            "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")

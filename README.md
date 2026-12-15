@@ -85,6 +85,10 @@ User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.js
   `"agents": {"<name>": {"deepseek": {"model": "deepseek-v4-pro", "key_var": "OTHER_KEY"}}}` overrides the default for that agent
   (keys: `key_file`, `key_var`, `key_env`, `model`, `subagent_model`, `base_url`). `aia key set <agent>` saves an agent's token into the key file (hidden prompt, never printed; `aia key ls` shows who has one, `aia key rm` removes it). `claude-deepseek --aia-show -n <name>` prints
   what would run, never the key.
+- `aia pack <agent> [--out <dir>] [--tar] [--check] [--strict]` builds a clean move kit of one agent (role, pinned work home,
+  memory, recipe and config with placeholders, launchers, `INSTALL.md`, `manifest.json` with sha256). A deterministic scan refuses
+  files that look like secrets (skipped, only name and rule recorded; exit 3; `--strict` writes nothing then); `--check` prints the
+  plan and writes nothing. The token is never in the kit: write it on the new machine with `aia key set <agent>`.
 - `protected_launcher_prefixes` — a session whose recipe launcher starts with one of these refuses a provider change (the wrapper
   carries an identity, e.g. a git account, that another launcher would drop). Empty by default.
 - `close.wrapper_markers` — substrings of command lines of wrapper processes that `aia close` stops together with `claude`.
