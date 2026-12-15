@@ -2,6 +2,7 @@
 !src/aia
 !bin/aia
 !bin/aia-hook
+!hooks/hooks.json
 !bin/claude-deepseek
 !deploy/container/*.sh
 !deploy/container/*.json

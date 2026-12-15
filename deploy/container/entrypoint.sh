@@ -25,11 +25,16 @@ elif [ -n "${WORKSPACE_MARKER:-}" ]; then
 fi
 
 # data volumes: the agent owns its home and the tmux socket directory
-for d in /home/agent /var/lib/aia; do
+for d in /home/agent /var/lib/aia /var/lib/aimost; do
   [ -d "$d" ] || continue
   [ "$(stat -c %u "$d")" = 1000 ] || chown -R 1000:1000 "$d"
 done
 chmod 750 /var/lib/aia 2>/dev/null || true
+chmod 700 /var/lib/aimost 2>/dev/null || true
+
+# the chat bridge's config (ai-most) from the mounted template and the secret files, written by the agent into its own home
+# (a no-op without /etc/aia-bot/connection.env); a bad template stops the container
+[ "$mode" = selftest ] || "$here/run-as.sh" agent -- "$here/install-bridge.sh"
 
 case "$mode" in
   supervise) exec "$here/supervise.sh" ;;

@@ -27,6 +27,7 @@ services:
       AIA_BOT_ROLE: ${AIA_BOT_ROLE}
       AIA_BOT_PERMISSIONS: ${AIA_BOT_PERMISSIONS:-bypass}   # bypass | dontAsk
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-}
+      AIA_BOT_CONNECTION: ${AIA_BOT_CONNECTION:-main}      # the chat bridge's connection name: the cursor file is link/<name>.<role>.json
       # workspace layer from git (see workspace.example.conf); a derived image with a baked tree needs none of these:
       # AIA_BOT_WORKSPACE_SYNC: "1"
       # AIA_BOT_WORKDIR: /opt/workspace
@@ -36,9 +37,9 @@ services:
       - /etc/claude-code:mode=755,size=1m   # the entrypoint writes the managed settings here as root
       # - /opt/workspace:mode=755,size=256m   # the tree synced from git at start (root writes it, then makes it read-only)
     volumes:
-      - /etc/aia-bot/${AIA_BOT_ROLE}/conf:/etc/aia-bot:ro          # allowlist.txt, secrets.conf, services.conf, pass-env, commands.allow, workspace.conf
-      - /etc/aia-bot/${AIA_BOT_ROLE}/secrets:/run/secrets:ro       # deepseek-key, mm-token
+      - /etc/aia-bot/${AIA_BOT_ROLE}/conf:/etc/aia-bot:ro          # allowlist.txt, secrets.conf, services.conf, pass-env, commands.allow, workspace.conf, connection.env, aimost/
+      - /etc/aia-bot/${AIA_BOT_ROLE}/secrets:/run/secrets:ro       # deepseek-key, bot-token, edge-secret
       - /var/lib/aia-bot/${AIA_BOT_ROLE}/home:/home/agent          # transcripts, work home, memory, claude config
       - /var/lib/aia-bot/${AIA_BOT_ROLE}/run:/var/lib/aia          # tmux.sock: the host attaches here
-      - /var/lib/aia-bot/${AIA_BOT_ROLE}/bridge:/home/bridge       # bridge state
+      - /var/lib/aia-bot/${AIA_BOT_ROLE}/state:/var/lib/aimost     # the chat bridge's state: inbox, cursors link/<name>.<role>.json, question registry, marks
     # no docker.sock, no host home

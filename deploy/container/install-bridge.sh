@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Write the ai-most (chat bridge) config of this role, as the agent user, at every container start:
+#   <config>/connections/<name>.env   the mounted template /etc/aia-bot/connection.env (no secrets) + EDGE_SECRET from the secret file
+#   <config>/bots/<name>/<role>       the bot token, from the secret file bot-token
+#   <config>/default                  the connection name
+#   <config>/wake.list                the role, adapter claude, relaunch off (the supervisor keeps the session; set AIA_BOT_WAKE_RELAUNCH)
+#   <config>/<file>                   every plain file of /etc/aia-bot/aimost/ (props-prefix, private-patterns, confirm-patterns, ...)
+# Names: AIA_BOT_ROLE (the role), AIA_BOT_CONNECTION (default "main": it names the cursor file link/<name>.<role>.json).
+# The state (inbox, cursors, question registry) is in AIMOST_STATE_DIR (a volume) and is never touched here, only its directories made.
+# Without the template nothing is done (a role without the bridge). Secrets only come from files in /run/aia-secrets, mode 400.
+set -euo pipefail
+tpl=${AIA_BOT_CONNECTION_TEMPLATE:-/etc/aia-bot/connection.env}
+extra=${AIA_BOT_AIMOST_CONFIG_SRC:-/etc/aia-bot/aimost}
+sdir=${AIA_BOT_SECRETS_DST:-/run/aia-secrets}
+role=${AIA_BOT_ROLE:?AIA_BOT_ROLE is not set}
+conn=${AIA_BOT_CONNECTION:-main}
+cfg=${AIMOST_CONFIG_DIR:-$HOME/.config/aimost}
+die() { echo "install-bridge: $*" >&2; exit 2; }
+[ -f "$tpl" ] || { echo "install-bridge: no $tpl, the chat bridge is not configured for this role" >&2; exit 0; }
+case "$role$conn" in *[!A-Za-z0-9_-]*) die "the role and the connection name are letters, digits, '_' and '-' only" ;; esac
+[ -n "$role" ] && [ -n "$conn" ] || die "empty role or connection name"
+umask 077
+
+# the template: KEY=VALUE lines and comments; secrets belong in files, not here
+bad=$(grep -nE '^[[:space:]]*[A-Za-z0-9_]*(SECRET|TOKEN|PASSWORD)[A-Za-z0-9_]*[[:space:]]*=' "$tpl" | cut -d: -f1 | paste -sd, - || true)
+[ -z "$bad" ] || die "$tpl line $bad holds a secret: put it in a secret file (edge-secret for EDGE_SECRET), the template carries none"
+grep -qE '^[[:space:]]*URL=[^[:space:]]' "$tpl" || die "$tpl has no URL="
+sessions=$(sed -n -E 's/^[[:space:]]*SESSIONS=(.*)$/\1/p' "$tpl" | tail -1 | tr -d ' ')
+case ",$sessions," in *",$role,"*) ;; *) die "SESSIONS in $tpl must name the role '$role' (it is '$sessions')" ;; esac
+
+secret() { [ -s "$sdir/$1" ] && tr -d '\r\n' < "$sdir/$1"; }   # a secret's value; fails when the file is missing or empty
+
+mkdir -p "$cfg" && chmod 700 "$cfg"
+rm -rf "$cfg/connections"; mkdir -p "$cfg/connections" "$cfg/bots/$conn"; chmod 700 "$cfg/connections" "$cfg/bots" "$cfg/bots/$conn"
+out="$cfg/connections/$conn.env"
+{ tr -d '\r' < "$tpl"; echo
+  if v=$(secret edge-secret); then printf 'EDGE_SECRET=%s\n' "$v"; else echo "install-bridge: no edge-secret: buttons and command posts of the chat will not verify" >&2; fi
+} > "$out"
+chmod 600 "$out"
+printf '%s\n' "$conn" > "$cfg/default"
+
+if [ -s "$sdir/bot-token" ]; then
+  rm -f "$cfg/bots/$conn/$role"; cp "$sdir/bot-token" "$cfg/bots/$conn/$role"; chmod 400 "$cfg/bots/$conn/$role"
+else
+  echo "install-bridge: no bot-token: link and dispatch stay off" >&2
+fi
+
+# plain files of the bridge's config (no secrets): the props prefix, the guards' patterns, ...
+if [ -d "$extra" ]; then
+  for f in "$extra"/*; do
+    [ -f "$f" ] || continue
+    n=$(basename "$f")
+    case "$n" in *[!a-z0-9._-]*|.*|default|wake.list) echo "install-bridge: skipped '$n' (not a name for a config file)" >&2; continue ;; esac
+    rm -f "$cfg/$n"; install -m 600 "$f" "$cfg/$n"
+  done
+fi
+
+# the wake registry: this role, the claude adapter; a closed session is not resumed by the bridge (the supervisor restarts it)
+rm -f "$cfg/wake.list"
+aimost wake add "$role" --adapter claude --relaunch "${AIA_BOT_WAKE_RELAUNCH:-off}" >/dev/null
+
+# the directories the hooks look for (a hook stays silent where the state directory has no inbox or marks)
+st=${AIMOST_STATE_DIR:-$HOME/.local/state/aimost}
+mkdir -p "$st/inbox" "$st/marks" "$st/link"; chmod 700 "$st" "$st/inbox" "$st/marks" "$st/link" 2>/dev/null || true
+
+echo "install-bridge: connection $conn for $role written to $cfg" >&2

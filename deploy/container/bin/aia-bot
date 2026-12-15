@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 root=$(cd "$here/../.." && pwd)
 etc=${AIA_BOT_ETC:-/etc/aia-bot}; var=${AIA_BOT_VAR:-/var/lib/aia-bot}
 image=${AIA_BOT_IMAGE:-aia-bot:latest}
-usage() { echo "usage: aia-bot build | up|down|logs|attach|status|key <role>" >&2; exit 2; }
+usage() { echo "usage: aia-bot build | up|down|logs|attach|status <role> | key <role> [secret-file]" >&2; exit 2; }
 cmd=${1:-}; [ -n "$cmd" ] || usage; shift
 if [ "$cmd" = build ]; then
   args=(); [ -n "${CLAUDE_CODE_VERSION:-}" ] && args+=(--build-arg "CLAUDE_CODE_VERSION=$CLAUDE_CODE_VERSION")
@@ -28,12 +28,14 @@ case "$cmd" in
   attach) sock="$var/$role/run/tmux.sock"
           [ -S "$sock" ] || { echo "no tmux socket at $sock (is the container running?)" >&2; exit 1; }
           exec tmux -S "$sock" attach -t agents ;;
-  key)    dir="$etc/$role/secrets"; mkdir -p "$dir"; chmod 700 "$etc/$role" "$dir" 2>/dev/null || true
-          [ -t 0 ] || { echo "run it in a terminal: the token is typed hidden" >&2; exit 1; }
-          read -r -s -p "DeepSeek token for $role (hidden): " key; echo
+  key)    name=${2:-deepseek-key}   # deepseek-key (default), or another secret file: bot-token, edge-secret, plan-env, ...
+          case "$name" in *[!a-z0-9-]*|'') echo "bad secret file name" >&2; exit 2 ;; esac
+          dir="$etc/$role/secrets"; mkdir -p "$dir"; chmod 700 "$etc/$role" "$dir" 2>/dev/null || true
+          [ -t 0 ] || { echo "run it in a terminal: the secret is typed hidden" >&2; exit 1; }
+          read -r -s -p "$name for $role (hidden): " key; echo
           [ -n "$key" ] || { echo "empty, nothing written" >&2; exit 1; }
-          ( umask 077; printf '%s' "$key" > "$dir/deepseek-key.new" )
-          mv -f "$dir/deepseek-key.new" "$dir/deepseek-key"; chmod 600 "$dir/deepseek-key"
-          unset key; echo "written: $dir/deepseek-key (mode 600)" ;;
+          ( umask 077; printf '%s' "$key" > "$dir/$name.new" )
+          mv -f "$dir/$name.new" "$dir/$name"; chmod 600 "$dir/$name"
+          unset key; echo "written: $dir/$name (mode 600)" ;;
   *) usage ;;
 esac

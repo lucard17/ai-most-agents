@@ -7,6 +7,9 @@
 #              (default /etc/aia-bot/commands.allow); everything not listed is refused. A missing or empty list is an error.
 #              Only managed rules and hooks count (allowManagedPermissionRulesOnly, allowManagedHooksOnly), bypass mode is disabled,
 #              and the agent's ~/.claude/settings*.json are removed at start.
+# Hooks: the hooks.json of each plugin found under $AIA_BOT_HOOK_ROOTS (default: /opt/aia /opt/aimost, the aia engine and the ai-most
+#   bridge) are put into the managed settings as they are, ${CLAUDE_PLUGIN_ROOT} replaced by the plugin's directory. Managed hooks
+#   run in every mode (also with allowManagedHooksOnly) and the agent cannot remove them.
 # Command list: one entry per line, '#' comments. Read, Glob, Grep allow that tool (Edit, Write and the like are refused);
 # any other line is a Bash rule: `aipb` becomes Bash(aipb:*); a path rule with a trailing '*' (`/opt/workspace/scripts/*`)
 # must be an absolute path under /opt/<name>/ and is used as it is. Shells and interpreters are refused.
@@ -46,6 +49,14 @@ rules_from_list() {
   done < "$list"
 }
 
+# the hooks of the plugins in the image, merged per event (a root without hooks/hooks.json adds nothing)
+hooks='{}'
+for root in ${AIA_BOT_HOOK_ROOTS:-/opt/aia /opt/aimost}; do
+  [ -f "$root/hooks/hooks.json" ] || continue
+  one=$(sed "s#\${CLAUDE_PLUGIN_ROOT}#$root#g" "$root/hooks/hooks.json" | jq -c '.hooks // {}') || die "$root/hooks/hooks.json is not valid"
+  hooks=$(jq -nc --argjson a "$hooks" --argjson b "$one" 'reduce ($b | to_entries[]) as $e ($a; .[$e.key] += $e.value)')
+done
+
 rules='[]'
 case "$mode" in
   bypass)  filter='.' ;;
@@ -63,7 +74,7 @@ case "$mode" in
 esac
 mkdir -p "$dest"
 tmp=$(mktemp "$dest/.managed.XXXXXX")
-jq --argjson rules "$rules" "$filter" "$here/managed-settings.json" > "$tmp"
+jq --argjson rules "$rules" --argjson hooks "$hooks" "$filter | if \$hooks == {} then . else .hooks = \$hooks end" "$here/managed-settings.json" > "$tmp"
 chown root:root "$tmp"; chmod 644 "$tmp"
 mv -f "$tmp" "$dest/managed-settings.json"
 chmod 755 "$dest"

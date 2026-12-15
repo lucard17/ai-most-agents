@@ -20,7 +20,8 @@ Protects:
 - **The tooling.** The Claude Code binary and the managed settings are root-owned and not writable by the agent; the engine
   (`/opt/aia`) and the scripts (`/opt/aia-bot`) too. The root filesystem can be read-only (see the compose example).
 - **Secrets.** Mounted read-only, copied at start to `/run/aia-secrets` (a root-created directory nobody can list), each file
-  mode 400 owned by the one user that needs it. The chat bridge cannot read the agent's token, the agent cannot read the bridge's.
+  mode 400 owned by the one user that needs it. A service that must stay apart from the agent (user `bridge` exists in the image
+  for it) gets its own secret files the agent cannot read. The chat bridge (below) is not such a service: it runs as the agent.
 - **The host.** No Docker socket, no host home, no privileged mode; memory and process limits from compose.
 
 Does not protect:
@@ -59,7 +60,7 @@ deploy/container/bin/aia-bot status alice
 deploy/container/bin/aia-bot attach alice
 ```
 
-`aia-bot` subcommands: `build`, `up`, `down`, `logs`, `attach`, `status`, `key <role>` (`up`/`down` are for hand use without systemd).
+`aia-bot` subcommands: `build`, `up`, `down`, `logs`, `attach`, `status`, `key <role> [secret-file]` (the file is `deepseek-key` by default; `up`/`down` are for hand use without systemd).
 
 ## Layout
 
@@ -68,11 +69,11 @@ On the host, per role `<role>`:
 | Path | What |
 | ---- | ---- |
 | `/etc/aia-bot/<role>/compose.yaml` | the compose file (from `compose.example.yaml`) |
-| `/etc/aia-bot/<role>/conf/` | mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `pass-env` |
-| `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key`, `mm-token` (mode 600, root) |
+| `/etc/aia-bot/<role>/conf/` | mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `pass-env`, and for the chat bridge `connection.env` and `aimost/` |
+| `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key`, and for the chat bridge `bot-token`, `edge-secret` (mode 600, root) |
 | `/var/lib/aia-bot/<role>/home` | the agent's home: Claude transcripts and config, work home, memory, `work/` |
 | `/var/lib/aia-bot/<role>/run` | `tmux.sock`, the way in for the host |
-| `/var/lib/aia-bot/<role>/bridge` | state of the bridge user |
+| `/var/lib/aia-bot/<role>/state` | mounted at `/var/lib/aimost` (`AIMOST_STATE_DIR`): the chat bridge's state, see below |
 
 Config files:
 
@@ -80,8 +81,8 @@ Config files:
 - `secrets.conf`: `<file> <owner> [optional]`; a missing required file stops the container.
 - `services.conf`: `name[?secret-file] user command`. Default: `agent`, the tmux session `agents` with one window named after the
   role running `claude-deepseek --agent <role> -n <role>`, restarted by the supervisor when it exits (pause 1 s doubling to 60 s).
-  The optional `bridge` service starts only when `/run/aia-secrets/mm-token` exists. The ai-most bridge is not in the image:
-  derive an image that adds `aimost`, and set the variable name your bridge reads.
+  The services `link` and `dispatch` of the chat bridge (ai-most is in the image) start only when `/run/aia-secrets/bot-token` exists;
+  both run as the agent. See "Chat bridge in the container".
 - `commands.allow` (allow-list mode) and `workspace.conf` (workspace from git): see the two sections below.
 - `pass-env`: names of container environment variables that may reach the agent. Everything else is dropped:
   the agent's environment is `PATH`, `HOME`, `USER`, `TERM`, `LANG`, the provider variables (`DEEPSEEK_MODEL`,
@@ -97,6 +98,102 @@ documentation-range addresses refused).
 The tmux socket is in a volume: `tmux -S /var/lib/aia-bot/<role>/run/tmux.sock attach -t agents` (this is `aia-bot attach`).
 The socket is owned by uid 1000 (the agent in the image): attach as a host user with uid 1000, or adjust the socket
 group and mode yourself. A host-side `aia` or the panel that can be pointed at a tmux socket uses the same path.
+
+## Chat bridge in the container
+
+The image carries the ai-most bridge: `aimost` and `aimost-hook` on `PATH`, from the public repository at a pinned commit
+(build argument `AIMOST_REF`, default a full commit sha; a release tag also works, with `AIMOST_COMMIT` naming the commit it must point at, and the
+build stops when it does not). `/opt/aimost/VERSION` says what was built. The code
+is in `/opt/aimost`, root-owned, not writable by the agent. A role that runs the bridge needs three more things: a connection template,
+two secret files and a state volume.
+
+**Who reads what.** One user, `agent`, for everything of the bridge: ai-most keeps one unix user's inbox, marks, question registry and
+tokens, and its courier needs the same user as the session. So `aimost link serve`, `aimost dispatch serve` and the Claude Code session
+are three processes of one user; this gives up the separation between the session and the bridge that the older `bridge` service had.
+What stays: no other user reads the files (mode 400 / 600, directories 700), the container's environment never holds a secret, and the
+services get theirs from files, not variables.
+
+| What | Where | Who writes it | Who reads it |
+| ---- | ----- | ------------- | ------------ |
+| bot token | secret file `bot-token` -> `~/.config/aimost/bots/<connection>/<role>` (400) | you, once | `link`, `dispatch`, the session's `aimost post` |
+| `EDGE_SECRET` | secret file `edge-secret` -> a line of `~/.config/aimost/connections/<connection>.env` (600) | you, once | the same |
+| the connection | `conf/connection.env` (template, **no secrets**; start fails when a key has `SECRET`, `TOKEN` or `PASSWORD`) | you | `install-bridge.sh` at every start |
+| guard and prefix files | `conf/aimost/*`: `props-prefix`, `private-patterns`, `confirm-patterns`, `confirm-deny`, `peer-writable` -> `~/.config/aimost/` | you | the bridge and its hooks |
+| the wake registry | `~/.config/aimost/wake.list`: the role, adapter `claude`, `relaunch = "off"` (`AIA_BOT_WAKE_RELAUNCH`) | the start | `dispatch` |
+| inbox, marks, cursors, questions | `/var/lib/aimost` = `/var/lib/aia-bot/<role>/state` on the host | the bridge | the bridge, the session's hooks |
+
+`~/.config/aimost` is in the home volume and is rewritten at every start (`connections/` is wiped first, so no stale file stays);
+`install-bridge.sh` never touches the state volume, it only makes the `inbox`, `marks` and `link` directories there (a hook stays
+silent where they are missing). The connection name (`AIA_BOT_CONNECTION`, default `main`) names the cursor file.
+`connection.env.example` shows the keys; it carries neutral values, and writes comments on lines of their own (ai-most does not cut a
+trailing comment off a value). The template must name this role in `SESSIONS` (the start fails otherwise); `SESSIONS_CWD`, `RELAY`,
+`BOT_SHARED`, `THREAD_ROUTE` and `HOOK_URL` do not belong in it.
+
+Setup for a role `<role>` on the host:
+
+```bash
+sudo install -m 644 connection.env /etc/aia-bot/<role>/conf/connection.env     # from deploy/container/connection.env.example, filled in
+sudo install -d /etc/aia-bot/<role>/conf/aimost                               # optional plain files: props-prefix, private-patterns, ...
+sudo deploy/container/bin/aia-bot key <role> bot-token                        # typed hidden, written 600
+sudo deploy/container/bin/aia-bot key <role> edge-secret
+# secrets.conf: the lines of secrets.example.conf (bot-token, edge-secret agent optional); services.conf: the default has link and dispatch
+# compose: AIA_BOT_CONNECTION=<name of the connection on the machine the role comes from>, so the cursor file name matches
+```
+
+**Hooks.** `install-settings.sh` writes the hooks of both plugins into the managed settings (root-owned, 644), each
+`${CLAUDE_PLUGIN_ROOT}` replaced by the plugin's directory in the image: the aia engine's (`/opt/aia/bin/aia-hook`: stop, session start,
+budget, prompt, `rm` inside the home, Bash lint) and the bridge's (`/opt/aimost/bin/aimost-hook`: inbox, ask-guard, confirm-guard,
+quote-guard, peer-guard, session-mode, units, gitlab). Managed hooks run in every permission mode, also with `allowManagedHooksOnly`
+(allow-list mode), and the agent cannot remove the guards. The session also loads the bridge's commands and skill with
+`--plugin-dir /opt/aimost-plugin` (`/ai-most:inbox`, `/inbox`, `/ai-most:session-mode`, `/ai-most:remind`; a copy of the plugin without its
+hooks and code, so no hook runs twice). The managed settings also carry `crossSessionInbound: accept`.
+`aimost setup --check` inside the container still prints the plugin-not-installed line: the bridge's checks look for a plugin installed
+by Claude Code under `~/.claude/plugins`, and here the plugin comes from the image. Take the other lines as they are.
+
+**Alarm.** `dispatch` wakes the idle session like on a workstation, with no systemd needed: `claude agents --json` (run as the agent, in
+its home) lists the tmux session by name (`-n <role>`, window `agents:<role>`, kind `interactive`, status `idle`); the dispatcher's
+loopback courier sends it the inter-session message "N new in inbox - /inbox", which lands in the pane. `relaunch = "off"`: a closed session is not
+resumed by the bridge, the supervisor restarts it. The loopback rule of the firewall is what the courier needs.
+`tests/test_bridge_wake.sh` runs this with the real Claude Code binary and no model.
+
+**Network.** Outbound only; the bridge opens no port. REST and the websocket (`wss://<host>/api/v4/websocket`) go to the host and port of the
+connection's `URL`, so `<chat host>` (443) in `allowlist.txt` is enough, plus the model's host (`api.deepseek.com`). The edge address
+`EDGE_PUBLIC` is what the chat server uses to reach its edge and is not needed from the container. 
+
+**No plan client.** The bridge needs no `plan` command or plan token: the image has neither, and the template does not enable the `plan`
+plugin (`PLUGINS=plan`). A role that does not use `plan` needs nothing here.
+
+**Events forwarded from another machine.** A role that now lives in a container still gets the events other sessions write into
+"its" inbox on their machine. The sender forwards them (`docs/forwarding.md` of ai-most): on the sending machine
+`~/.config/aimost/remote/<role>.json` names a command that runs the far side, for example
+
+```json
+{"cmd": ["ssh", "host-a", "docker", "exec", "-i", "aia-bot-alice", "/opt/aia-bot/run-as.sh", "agent", "--", "aimost", "inbox", "put-json", "alice"]}
+```
+
+and the far side is `aimost inbox put-json <role>` (one event as JSON on stdin) inside the container, as the agent; the dispatcher in the
+container wakes the session as for any event. `docker exec` does not go through `run-as.sh`, so use it (it gives the agent's environment and
+`AIMOST_STATE_DIR`) or `docker exec -u agent -i <container> aimost inbox put-json <role>`. `put-json` takes the event as it comes, its
+weight included: whoever may run it can write an event of any weight into the inbox, so keep the ssh key of the sender to that one command.
+No port is opened in the container; the sender reaches it over the host's own ssh.
+
+**Moving a role's state in.** Stop the container, then copy into `/var/lib/aia-bot/<role>/state/` (owned by uid 1000, the entrypoint fixes
+the owner at start; keep the modes 600/700):
+
+| From the old `~/.local/state/aimost/` | Why |
+| ---- | --- |
+| `link/<connection>.<role>.json` | the cursor: the new bridge continues from its `since` and loses no post of the switch window; without it `since` is "now" |
+| `link/<connection>.owner.json` | the owner's login and id (otherwise looked up again) |
+| `inbox/<role>.{jsonl,cursor,mode,mute,follow}` | the unread events and the session's inbox settings |
+| `asks/<role>.jsonl`, `marks/<role>*` | the question registry and the turn marks |
+
+The role's home (`context.md`, memory, agent definition `~/.claude/agents/<role>.md`) goes into the home volume. Two bridges must never run with
+one token (every post would be delivered twice): turn the old one off first (`EXCLUDE=<role>` in its connection, remove the token from its `bots/`,
+`aimost wake rm <role>`, restart its `link` and `dispatch`), then start the container.
+
+**Rollback.** Stop the container (`systemctl stop aia-bot@<role>`), copy `link/<connection>.<role>.json`, the inbox and the registry back to the old
+machine's state directory, put the token back, remove `EXCLUDE`, `aimost wake add <role> --adapter claude`, restart its `link` and `dispatch`.
+Anything the container's session did is in its home volume; nothing in the image changes.
 
 ## Workspace layer
 

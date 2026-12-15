@@ -1,5 +1,7 @@
 # one host[:port] per line; port 443 by default. Resolved at start and every 10 minutes.
 api.deepseek.com
+# the chat server of the bridge (ai-most): REST and the websocket (wss) go to the same host and port as the URL of connection.env, so this
+# one line is enough; a chat on another port needs chat.example.com:<port>. Nothing listens in the container: no inbound rule.
 chat.example.com
 github.com
 # git over ssh:  github.com:22

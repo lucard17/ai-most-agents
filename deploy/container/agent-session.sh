@@ -13,6 +13,7 @@ session=agents
 case "$role" in *[!A-Za-z0-9_-]*|'') echo "agent-session: bad role name" >&2; exit 2 ;; esac
 T() { tmux -S "$sock" "$@"; }
 
+export AIMOST_ROLE=${AIMOST_ROLE:-$role}   # the role the bridge knows this session by (its hooks and `aimost post` read it)
 mkdir -p "$HOME/work"
 workdir=${AIA_BOT_WORKDIR:-$HOME/work}   # e.g. the read-only workspace tree; the role writes only in its volumes
 [ -d "$workdir" ] || workdir=$HOME/work
@@ -31,7 +32,8 @@ strict=$(jq -r '.allowManagedPermissionRulesOnly // false' /etc/claude-code/mana
 [ "$strict" = true ] || [ -f "$HOME/.claude/settings.json" ] || printf '{"skipDangerousModePermissionPrompt":true}\n' > "$HOME/.claude/settings.json"
 
 T kill-server 2>/dev/null || true; rm -f "$sock"
-cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key --cd $workdir $(id -un) -- claude-deepseek --agent $role -n $role ${AIA_BOT_CLAUDE_ARGS:-}"
+plugin=; [ -d /opt/aimost-plugin ] && plugin="--plugin-dir /opt/aimost-plugin"   # the bridge's commands (/inbox, /ai-most:inbox); its hooks are managed settings
+cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key --cd $workdir $(id -un) -- claude-deepseek --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-}"
 T new-session -d -s "$session" -n "$role" -c "$workdir" -x 200 -y 50 "$cmd"
 T set-option -t "$session" remain-on-exit on
 chmod 660 "$sock" 2>/dev/null || true
