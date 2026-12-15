@@ -53,8 +53,9 @@ fi
 [ -n "$key" ] || { echo "claude-deepseek: no key — set DEEPSEEK_API_KEY, or \"deepseek\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
 
 export ANTHROPIC_BASE_URL="$BASE"
-export ANTHROPIC_API_KEY="$key"
-unset ANTHROPIC_AUTH_TOKEN
+# a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
+export ANTHROPIC_AUTH_TOKEN="$key"
+unset ANTHROPIC_API_KEY
 export ANTHROPIC_MODEL="$MODEL"
 export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="$SUB"
