@@ -115,6 +115,34 @@ class Up(Base):
         self.assertEqual(recipe.read("plain")["launcher"], "claude-go")
         self.assertIn("wrapper check passed", out)
 
+    def test_a_role_with_a_recipe_resumes_its_conversation_wherever_aia_runs(self):
+        """The panel runs aia from its own directory: a role without `workdir:` would start NEW in that directory.
+        The recipe knows the conversation — resume it (tab open then moves to the transcript's own directory)."""
+        seen = []
+
+        def opened(argv):
+            seen.append(argv)
+            self.live("harness", pid=300)
+            return 0
+        self.recipe("harness")
+        with mock.patch.object(tab, "role_file", return_value="/x/harness.md"), \
+                mock.patch.object(tab, "transcript_cwd", return_value=self.project), \
+                mock.patch.object(tab, "cmd_open", side_effect=opened):
+            rc, out = out_of(sessions.up, ["harness"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(seen, [["harness", "--session", "agents", "--resume", SID]])
+
+    def test_a_role_with_a_recipe_but_no_transcript_or_with_new_is_not_forced(self):
+        self.recipe("harness")
+        for extra, cwd in ((["--", "--new"], self.project), ([], "")):
+            seen = []
+            with mock.patch.object(tab, "role_file", return_value="/x/harness.md"), \
+                    mock.patch.object(tab, "transcript_cwd", return_value=cwd), \
+                    mock.patch.object(tab, "cmd_open", side_effect=lambda a, seen=seen: seen.append(a) or 0), \
+                    mock.patch.object(sessions, "check_wrapper", return_value=0):
+                out_of(sessions.up, ["harness"] + extra)
+            self.assertNotIn("--resume", seen[0])
+
     def test_new_flag_drops_resume(self):
         self.recipe("plain")
         self.assertEqual(sessions.no_role_args("plain", ["--new"]), ["--cwd", self.project])

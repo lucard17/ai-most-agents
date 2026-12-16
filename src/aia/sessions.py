@@ -124,6 +124,12 @@ def up(argv: List[str]) -> int:
         if rc:
             return rc
     args = [name] + extra
+    rec = recipe.read(name) or {}
+    if tab.role_file(cfg, name) and rec.get("session_id") and not {"--new", "--resume", "--cwd"} & set(extra) \
+            and tab.transcript_cwd(rec["session_id"]):
+        # a role's directory comes from where aia runs (the panel runs it from its own): without this a role without
+        # `workdir:` started a NEW conversation there; the recipe names the conversation, and tab open goes to its directory
+        args = [name, "--resume", rec["session_id"]] + extra
     if not tab.role_file(cfg, name) and "--cwd" not in extra:
         more = no_role_args(name, extra)
         if more is None:

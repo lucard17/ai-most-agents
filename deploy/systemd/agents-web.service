@@ -5,7 +5,7 @@ Description=agents-web: панель агентов (сессии tmux, терм
 ExecStart=@PYTHON@ @REPO@/panel/server.py 8767
 Restart=on-failure
 RestartSec=5
-MemoryMax=200M
+MemoryMax=512M
 
 [Install]
 WantedBy=default.target
