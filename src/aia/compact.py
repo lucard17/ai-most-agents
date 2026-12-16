@@ -256,7 +256,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
             return ""
         bg_args = list(cfg["tab"].get("bg_args") or [])
         built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
-                             requested_window=claude.session_setting(sid),
+                             requested_window=claude.session_setting(sid), cwd=cwd,
                              extra_args=["--resume", sid, prompt])
         if built.errors:
             log("launch refused: %s" % "; ".join(built.errors))

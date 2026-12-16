@@ -301,7 +301,7 @@ def cmd_open(argv: List[str]) -> int:
     program, (kept, own) = (args[0] if args else ""), launch.split_settings(args[1:])
     built = launch.build(cfg, name, program, requested_window=claude.session_setting(sid) if sid else None,
                          extra_args=[x for v in own for x in ("--settings", v)] + (["--resume", sid] if sid else []) + list(extra),
-                         have=kept, via_shell=True)
+                         have=kept, via_shell=True, cwd=wd)
     _launch_check(built)
     args = ([program] if program else []) + kept + built.args
     # the tab stays after the session ends: what it ended with is visible
@@ -431,7 +431,7 @@ def cmd_bg(argv: List[str]) -> int:
     program = (recipe.read(name) or {}).get("launcher") or "claude"  # the provider of this session, not plain claude
     bg_args = list(cfg["tab"].get("bg_args") or [])
     built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
-                         requested_window=claude.session_setting(resume) if resume else None,
+                         requested_window=claude.session_setting(resume) if resume else None, cwd=wd,
                          extra_args=(["--resume", resume] if resume else []) + (["--model", model] if model else []))
     _launch_check(built)
     args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + ["--agent", role, "-n", name] + built.args + [prompt]
