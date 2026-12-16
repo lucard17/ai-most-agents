@@ -74,15 +74,43 @@ class Provider(RestartWorld):
 
 
 class ReturnProgram(Provider):
-    def test_a_provider_launcher_without_the_bypass_is_refused_before_anything_is_stopped(self):
-        """The builder's static check stops `restart run`: the session keeps running (nothing typed)."""
+    def test_an_interactive_provider_session_without_the_bypass_restarts(self):
         on_path(self, "claude-go")
         self.provider("go")
         self.live({"AIA_LAUNCHER": "claude-go"})
         rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+
+    def test_a_restart_that_lost_the_bypass_is_refused_before_anything_is_stopped(self):
+        on_path(self, "claude-go")
+        self.provider("go")
+        self.proc(100, 1, ["/usr/bin/claude", "--dangerously-skip-permissions", "--agent", "probe-role", "-n", "probe",
+                           "--resume", "probe"], dict(TENV, AIA_LAUNCHER="claude-go"), start="500")
+        real = restart.return_command
+        with mock.patch.object(restart, "return_command",
+                               side_effect=lambda *a, **k: [x for x in real(*a, **k) if x != "--dangerously-skip-permissions"]):
+            rc, _, err = run("run", "probe")
         self.assertNotEqual(rc, 0)
         self.assertIn("--dangerously-skip-permissions", err)
         self.assertFalse([c for c in self.calls("tmux") if "send-keys" in c and "/exit" in c])
+
+    def test_the_live_model_picks_the_ceiling_of_the_return(self):
+        self.provider("go", aia={"max_context": {"m1": 500000, "m2": 100000}}, model="m1")
+        self.config({"context": {"tiers": [["probe", 20, 35, 50]]}})
+        self.proc(100, 1, ["claude-go", "--model", "m2", "-n", "probe"], dict(TENV))
+        got = restart.return_command(config.load(), 100, OLD, "probe", program="claude-go")
+        env = json.loads(got[got.index("--settings") + 1])["env"]
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "100000")
+
+    def test_a_settings_of_the_roles_launch_line_is_merged_not_doubled(self):
+        self.write(os.path.join(self.project, ".claude", "agents", "probe-role.md"),
+                   "---\nname: probe-role\nlaunch: wrapper-x --settings '{\"env\":{\"MINE\":\"1\"}}' --agent {role} -n {name}\n---\nx\n")
+        self.proc(100, 1, ["wrapper-x", "--agent", "probe-role", "-n", "probe"], dict(TENV))
+        got = restart.return_command(config.load(), 100, OLD, "probe", program="wrapper-x")
+        self.assertEqual(got.count("--settings"), 1, got)
+        s = json.loads(got[got.index("--settings") + 1])
+        self.assertEqual(s["env"]["MINE"], "1")
+        self.assertIn("AIA_CONTEXT_TIERS", s["env"])
 
     def test_subscription_role_stays_plain_claude_with_its_model(self):
         self.live()  # no AIA_LAUNCHER, no ANTHROPIC_BASE_URL
