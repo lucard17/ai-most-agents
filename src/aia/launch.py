@@ -76,7 +76,7 @@ def _without_settings(args: Sequence[str]) -> tuple:
 def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int] = None,
           extra_args: Sequence[str] = (), bypass: Optional[bool] = None) -> Launch:
     """`bypass`: True — the session needs `--dangerously-skip-permissions` (added once, unless the launcher's wrapper adds
-    it: `restart.wrapper_adds`); False — it must run without; a provider launcher that does not add it itself is then an
+    it: `restart.wrapper_adds`, plain `claude` only); False — it must run without; a provider launcher that does not add it itself is then an
     error; None — not decided here (the flag stays as `extra_args` has it)."""
     b = Launch()
     base = os.path.basename(program or "") or "claude"
@@ -130,7 +130,9 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
     if b.settings:
         b.args += ["--settings", b.settings]
     b.args += extra
-    covered = BYPASS in extra or BYPASS in set((cfg.get("restart") or {}).get("wrapper_adds") or [])
+    # the shell's `claude` wrapper stands for plain `claude` only: another launcher does not add the flag (restart.py)
+    adds = base == "claude" and BYPASS in set((cfg.get("restart") or {}).get("wrapper_adds") or [])
+    covered = BYPASS in extra or adds
     if BYPASS in extra:
         b.layer("bypass", "on", "flag")
     elif bypass and not covered:

@@ -149,12 +149,17 @@ class StaticChecks(Base):
         b = launch.build(self.cfg(), "x", "claude-go", bypass=False)
         self.assertTrue(any("bypass" in e or BYPASS in e for e in b.errors), b.errors)
 
-    def test_wrapper_adds_satisfies_it(self):
+    def test_wrapper_adds_satisfies_it_for_the_shell_claude(self):
+        cfg = self.cfg(restart={"wrapper_adds": [BYPASS]})
+        self.assertNotIn(BYPASS, launch.build(cfg, "x", "claude", bypass=True).args)
+        self.assertEqual(launch.build(cfg, "x", "claude", bypass=False).errors, [])
+
+    def test_wrapper_adds_does_not_stand_for_a_provider_launcher(self):
+        """restart.py: claude-deepseek adds the flag itself, claude-go does not — the shell wrapper is for `claude` only."""
         self.profile()
         cfg = self.cfg(restart={"wrapper_adds": [BYPASS]})
-        b = launch.build(cfg, "x", "claude-go", bypass=False)
-        self.assertEqual(b.errors, [])
-        self.assertNotIn(BYPASS, launch.build(cfg, "x", "claude-go", bypass=True).args)
+        self.assertIn(BYPASS, launch.build(cfg, "x", "claude-go", bypass=True).args)
+        self.assertTrue(launch.build(cfg, "x", "claude-go", bypass=False).errors)
 
     def test_anthropic_claude_needs_no_bypass_check(self):
         self.assertEqual(launch.build(self.cfg(), "x", "claude", bypass=False).errors, [])
