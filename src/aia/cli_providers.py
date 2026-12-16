@@ -9,19 +9,18 @@ import sys
 import urllib.request
 from typing import Callable, Optional, Tuple
 
-from . import config, providers, tiers
+from . import config, launch, providers, tiers
 
 
-def models_url(profile: dict) -> str:
+def models_url(program: str, profile: dict) -> str:
     """`aia.models_url` of the profile, else the base address without its `/anthropic` or `/v1` tail + `/v1/models`
     (Go: …/inference/go/anthropic -> …/inference/go/v1/models)."""
-    block = profile.get("aia") if isinstance(profile.get("aia"), dict) else {}
+    block = launch.aia_of(program, profile)
     if block.get("models_url"):
         return str(block["models_url"])
     base = str((profile.get("env") or {}).get("ANTHROPIC_BASE_URL") or "").rstrip("/")
-    for tail in ("/v1", "/anthropic"):
-        if base.endswith(tail):
-            base = base[:-len(tail)]
+    while base.endswith(("/v1", "/anthropic")):
+        base = base[:base.rindex("/")]
     return "" if not base else base + "/v1/models"
 
 
@@ -55,7 +54,7 @@ def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int
     if not profile or program == "claude":
         print("aia providers: no profile for %r (%s)" % (alias, program), file=sys.stderr)
         return 2
-    url = models_url(profile)
+    url = models_url(program, profile)
     if not url:
         print("aia providers: the profile of %s has no ANTHROPIC_BASE_URL" % alias, file=sys.stderr)
         return 2
@@ -63,7 +62,7 @@ def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int
     if err or not isinstance(data, dict):
         print("aia providers: %s: %s" % (url, err or "not a JSON object"), file=sys.stderr)
         return 1
-    block = profile.get("aia") if isinstance(profile.get("aia"), dict) else {}
+    block = launch.aia_of(program, profile)
     mine = dict(block.get("max_context") or {}) if isinstance(block.get("max_context"), dict) else {}
     print("%s (%s)\n%-34s %-10s %-10s %s" % (alias, url, "model", "reported", "profile", ""))
     seen = set()
@@ -83,4 +82,7 @@ def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int
     for mid, have in mine.items():
         if mid not in seen:
             print("%-34s %-10s %-10s %s" % (mid, "-", have, "not reported"))
+    print("ceilings are read from ~/.claude/providers/%s.aia.json first, then the aia block of the profile; keep them in "
+          "the file — a wrapper passes the profile itself on, with any block in it" % program[len("claude-"):]
+          if program.startswith("claude-") else "")
     return 0
