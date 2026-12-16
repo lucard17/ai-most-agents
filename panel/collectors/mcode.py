@@ -9,9 +9,11 @@ import base64, glob, json, os, re, subprocess, threading, time
 COMMAND = "minimax-code"
 TAIL = 64 * 1024
 TTL = 2.0
+STALE = 600
 MARK = {"работает": "🔨", "простой": "💤"}
 _open = open
 _cache = {}
+_paths = {}
 _lock = threading.Lock()
 
 
@@ -56,43 +58,86 @@ def find_journal(sid, root=None):
     return max(hits, key=lambda p: os.path.getmtime(p)) if hits else None
 
 
+def _tail_lines(path, size_cap=1024 * 1024):
+    """Lines of the file's tail, growing the window (64 KB up to ~1 MB) until a full line is inside; (lines, mtime)."""
+    with _open(path, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        n = TAIL
+        while True:
+            f.seek(max(0, size - n))
+            data = f.read(n)
+            lines = data.decode("utf-8", "replace").splitlines()
+            if size <= n or n >= size_cap or len(lines) > 1 or (lines and _parse(lines[-1])):
+                break
+            n *= 2
+    return lines, os.path.getmtime(path)
+
+
+def _parse(ln):
+    try:
+        v = json.loads(ln)
+        return v if isinstance(v, dict) else None
+    except ValueError:
+        return None
+
+
 def journal_status(path, now=None):
-    """{status, idle} from the tail of a journal: user / toolUse / no stopReason last → работает; stop → простой + idle (s)."""
+    """{status, idle} from the tail of a journal. Assistant with any stopReason but toolUse → простой + idle (s), the raw value in `detail`. Anything else last (user, toolResult,
+    toolUse, no stopReason) → работает while the file is fresher than STALE seconds, else unknown (the session likely died)."""
     none = {"status": None, "idle": None}
     if not path:
         return none
     try:
-        with _open(path, "rb") as f:
-            f.seek(0, 2)
-            size = f.tell()
-            f.seek(max(0, size - TAIL))
-            data = f.read(TAIL)
-        mtime = os.path.getmtime(path)
+        lines, mtime = _tail_lines(path)
     except OSError:
         return none
-    for ln in reversed(data.decode("utf-8", "replace").splitlines()):
-        try:
-            msg = json.loads(ln).get("message") or {}
-        except (ValueError, AttributeError):
+    age = max(0, int((now if now is not None else time.time()) - mtime))
+    for ln in reversed(lines):
+        msg = (_parse(ln) or {}).get("message")
+        if not isinstance(msg, dict):
             continue
         role = msg.get("role")
-        if role == "assistant" and msg.get("stopReason") == "stop":
-            return {"status": "простой", "idle": max(0, int((now if now is not None else time.time()) - mtime))}
-        if role in ("user", "assistant"):
-            return {"status": "работает", "idle": None}
+        reason = msg.get("stopReason")
+        if role == "assistant" and isinstance(reason, str) and reason and reason != "toolUse":
+            return {"status": "простой", "idle": age, "detail": reason[:40]}      # stop, length, error, aborted, unknown: the turn is over
+        if role in ("user", "assistant", "toolResult"):
+            return {"status": "работает", "idle": None} if age <= STALE else none
     return none
 
 
-def info(name, pane_text=None, map_path=None, root=None, now=None):
+def find_journal_cached(wid, sid, root=None):
+    """find_journal, remembered per window and session id (the glob runs once, not on every tree build)."""
+    hit = _paths.get(wid)
+    if hit and hit[0] == sid and hit[1] and os.path.exists(hit[1]):
+        return hit[1]
+    p = find_journal(sid, root=root)
+    _paths[wid] = (sid, p)
+    return p
+
+
+def forget_except(wids):
+    for w in [w for w in _paths if w not in wids]:
+        _paths.pop(w, None)
+    for w in [w for w in _cache if w not in wids]:
+        _cache.pop(w, None)
+
+
+def info(name, pane_text=None, map_path=None, root=None, now=None, wid=None):
     out = dict(parse_pane(pane_text))
     try:
         sid = session_id(name, path=map_path)
-        out.update(journal_status(find_journal(sid, root=root), now=now))
+        if not sid:
+            out["detail"] = "нет сессии"
+        out.update(journal_status(find_journal_cached(wid, sid, root=root) if wid else find_journal(sid, root=root), now=now))
     except Exception:
         out.update(status=None, idle=None)
     out.setdefault("status", None)
     out.setdefault("idle", None)
-    return {"status": out["status"], "idle": out["idle"], "model": out["model"], "ctx": out["ctx"]}
+    res = {"status": out["status"], "idle": out["idle"], "model": out["model"], "ctx": out["ctx"]}
+    if out.get("detail"):
+        res["detail"] = out["detail"]
+    return res
 
 
 def capture(wid):
@@ -108,7 +153,7 @@ def cached_info(name, wid, ttl=TTL):
         hit = _cache.get(wid)
         if hit and time.time() - hit[0] < ttl:
             return hit[1]
-    val = info(name, pane_text=capture(wid))
+    val = info(name, pane_text=capture(wid), wid=wid)
     with _lock:
         _cache[wid] = (time.time(), val)
     return val
@@ -124,6 +169,8 @@ def apply(it, d):
         it["model"] = d["model"]
     if d.get("ctx") is not None:
         it["ctx"] = d["ctx"]
+    if d.get("detail"):
+        it["detail"] = d["detail"]
     if d.get("idle") is not None:
         it["idle"] = d["idle"]
     return it

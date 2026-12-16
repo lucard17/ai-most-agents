@@ -189,10 +189,11 @@ def build_tree():
     for it in tmux_items(idx):
         items[it["name"]] = it
     items = list(items.values())
-    live = [i["name"] for i in items if i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx]   # настоящие агенты (есть процесс claude)
+    live = [i["name"] for i in items if i.get("launcher") != "mcode" and (i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx)]   # настоящие агенты (есть процесс claude); mcode — не агент Claude, в реестр не попадает
+    cmcode.forget_except({i.get("window") for i in items if i.get("launcher") == "mcode"})
     registry.touch(DB, live)
     known = registry.agents(DB)                           # вкладка/окно известного агента без живого процесса — это «не запущен», а не живой агент
-    items = [i for i in items if i["name"] in idx or i.get("launcher") == "mcode" or i["name"] not in known]
+    items = [i for i in items if i["name"] in idx or i.get("launcher") == "mcode" or i["name"] not in known]   # a live mcode window is shown even if a Claude role once had its name
     d = registry.get_groups(DB)
     if not registry.seeded(DB):                           # первый запуск: категории = где агенты стоят сейчас
         d = groups.seed(items)

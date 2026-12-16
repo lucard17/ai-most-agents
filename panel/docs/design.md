@@ -100,8 +100,8 @@ Goal: see the agents of another machine (server, container) in the same list, wi
 ## MiniMax Code in the list (16.12.2026, step 1: read only)
 `tmux_items` asks tmux for `#{pane_current_command}`; a window running `minimax-code` and not matched to a Claude session gets
 `collectors/mcode.py` facts: model and context from the pane's bottom line, status and idle from the tail of the session journal
-(see `CLAUDE.md`, "MiniMax Code"). Pure functions over paths and text, cached per window for 2 s, never raising. The item carries
-`launcher: "mcode"` (shown in the row tooltip) and passes the "known but not running" filter. Start/stop from the panel (`aia up`) is step 2.
+(see `CLAUDE.md`, "MiniMax Code"); the raw stopReason (or "нет сессии" when the window has no entry in the sessions map) is in `detail`, shown in the row tooltip. Pure functions over paths and text, cached per window for 2 s, never raising. The item carries
+`launcher: "mcode"` (shown in the row tooltip) and is not a Claude agent: it is kept out of the registry (no ▶ after it closes), its Claude-only actions are hidden in the UI. Only the local active pane is recognised (remote nodes and non-active panes are not). Start/stop from the panel (`aia up`) is step 2.
 
 ## Конструктор — «Новый агент» (16.12.2026)
 - Адрес = состояние формы: `#/builder?t=role|dir&r=<роль>&n=<имя>&d=<папка>`; правка адреса (в том числе «назад») сбрасывает показанную команду.
