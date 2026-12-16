@@ -67,6 +67,11 @@ export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_OPUS_
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="$SUB"
 export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+# An OpenCode Go endpoint refuses a request without a session header (400 MissingSessionID): one id per launch.
+case "$BASE" in
+  https://opencode.ai/inference/go/*)
+    [ -n "${ANTHROPIC_CUSTOM_HEADERS:-}" ] || export ANTHROPIC_CUSTOM_HEADERS="x-opencode-session: ${role:-agent}-$(cat /proc/sys/kernel/random/uuid)" ;;
+esac
 export AIA_LAUNCHER=claude-deepseek
 # the sessions this launcher replaces ran in bypass mode (the guards are hooks): keep that unless told otherwise
 # (DEEPSEEK_NO_BYPASS=1, or the flag already given)

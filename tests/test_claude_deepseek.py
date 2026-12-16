@@ -95,6 +95,22 @@ class Bypass(unittest.TestCase):
         self.assertEqual(self.run_with(["--permission-mode", "plan"]), "ARGS: --permission-mode plan")
         self.assertEqual(self.run_with(["-n", "x"], {"DEEPSEEK_NO_BYPASS": "1"}), "ARGS: -n x")
 
+    def test_a_go_endpoint_gets_a_session_header_and_others_do_not(self):
+        stub_env = 'echo "H: ${ANTHROPIC_CUSTOM_HEADERS:-none}"\n'
+        def run(base):
+            tmp = tempfile.mkdtemp(prefix="aia-ds-")
+            self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+            os.makedirs(os.path.join(tmp, "b"))
+            stub = os.path.join(tmp, "b", "claude-capped")
+            with open(stub, "w") as f:
+                f.write("#!/bin/sh\n" + stub_env)
+            os.chmod(stub, 0o755)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("DEEPSEEK_", "ANTHROPIC_"))}
+            env.update(PATH=os.path.join(tmp, "b") + ":" + env["PATH"], DEEPSEEK_API_KEY="k", DEEPSEEK_BASE_URL=base, HOME=tmp, XDG_CONFIG_HOME=tmp)
+            return subprocess.run([LAUNCHER, "-n", "alice"], capture_output=True, text=True, env=env).stdout.strip()
+        self.assertRegex(run("https://opencode.ai/inference/go/anthropic"), r"^H: x-opencode-session: alice-[0-9a-f-]{36}$")
+        self.assertEqual(run("https://api.deepseek.com/anthropic"), "H: none")
+
 
 if __name__ == "__main__":
     unittest.main()
