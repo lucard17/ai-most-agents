@@ -195,10 +195,11 @@ def build_tree():
         d = groups.seed(items)
         registry.set_groups(DB, d)
     present = {i["name"] for i in items}
+    remote, node_state = cnodes.merge(POLL.snapshot() if POLL else [], present)   # remote nodes: last answers only, never a live call
+    present |= {i["name"] for i in remote}                # a remote card is a live agent: no "not running" stand-in under its name
     for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶
         if n not in present:
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "seen": a["seen"]})
-    remote, node_state = cnodes.merge(POLL.snapshot() if POLL else [], {i["name"] for i in items})   # remote nodes: last answers only, never a live call
     items += remote
     d = {"order": d["order"], "assign": d["assign"], "rank": d.get("rank", [])}
     return {"groups": groups.arrange(items, d), "nodes": node_state, "ts": time.time()}
