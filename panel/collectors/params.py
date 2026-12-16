@@ -315,6 +315,23 @@ def recipe_argv(rec):
 
 # ---------- build ----------
 
+_LAYER_LABELS = {"provider": "Провайдер", "model": "Модель", "window": "Окно контекста", "thresholds": "Пороги", "bypass": "Без вопросов о правах"}
+
+
+def _launch_rows(extras):
+    """From the launch builder: «value (layer)» per known key, then its warnings and errors. Unknown keys are never shown."""
+    rows = []
+    for key, label in _LAYER_LABELS.items():
+        for l in extras.get("layers") or []:
+            if isinstance(l, dict) and l.get("key") == key:
+                rows.append((label, "%s (%s)" % (clean(l.get("value")), clean(l.get("layer")))))
+    if extras.get("launch_warnings"):
+        rows.append(("Предупреждения", [clean(w, 200) for w in extras["launch_warnings"]]))
+    if extras.get("launch_errors"):
+        rows.append(("Ошибки", [clean(w, 200) for w in extras["launch_errors"]]))
+    return rows
+
+
 def _lst(v):
     return list(v) if v else None
 
@@ -372,6 +389,9 @@ def build(name, item, sess, argv, env, recipe, settings, extras, mcode=None):
     groups.append(_grp("Рецепт", [("Команда", safe_command(rec.get("command"))), ("Программа (launcher)", clean(rec["launcher"]) if rec.get("launcher") else None),
                                   ("Заданы вручную", _lst(rec.get("user_set"))), ("Окружение прочитано", {True: "да", False: "нет"}.get(rec.get("env_read"))),
                                   ("Обновлён", rec.get("updated"))]))
+    ln = _launch_rows(extras)
+    if ln:
+        groups.append(_grp("Сборка запуска", ln))
     groups.append(_grp("Прочее", [("Дом (pin)", extras.get("home")), ("Пороги контекста", extras.get("tiers")),
                                   ("Напоминаний", None if extras.get("reminders") is None else str(extras["reminders"])), ("Флаги рецепта", _lst(flags))]))
     return {"source": "live" if live else "recipe", "by_recipe": not live, "groups": groups}
@@ -388,8 +408,10 @@ def extras_for(name, sid):
     try:
         if _SRC not in sys.path:
             sys.path.insert(0, _SRC)
-        from aia import config, home, tiers
+        from aia import config, home, launch, recipe, tiers
         cfg = config.load()
+        built = launch.build(cfg, name, (recipe.read(name) or {}).get("launcher") or "claude")
+        out["layers"], out["launch_warnings"], out["launch_errors"] = built.layers, built.warnings, built.errors
         if sid:
             out["home"] = home.home_of(cfg, sid)
         t = tiers.get(cfg, name)

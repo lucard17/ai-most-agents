@@ -309,6 +309,26 @@ class Build(unittest.TestCase):
         self.assertEqual(r["Пороги контекста"], "60 75 80")
         self.assertIn("launcher_unknown", r["Флаги рецепта"])
 
+    def test_launch_layers_and_warnings(self):
+        """«Сборка запуска»: which layer set provider/model/window/thresholds; a window clamp is a visible warning."""
+        layers = [{"key": "provider", "value": "claude-go", "layer": "provider"}, {"key": "model", "value": "m-flash", "layer": "provider"},
+                  {"key": "window", "value": "1000000", "layer": "tiers"}, {"key": "thresholds", "value": "15 25 35", "layer": "tiers"},
+                  {"key": "apiKeyHelper", "value": SECRET, "layer": "provider"}]
+        p = self.live(extras={"layers": layers, "launch_warnings": ["window 2000000 requested, 1000000 applied: ceiling of m-flash"],
+                              "launch_errors": ["claude-x: no provider profile"]})
+        g = group(p, "Сборка запуска")
+        self.assertEqual(g["Окно контекста"], "1000000 (tiers)")
+        self.assertEqual(g["Пороги"], "15 25 35 (tiers)")
+        self.assertEqual(g["Модель"], "m-flash (provider)")
+        self.assertEqual(g["Провайдер"], "claude-go (provider)")
+        self.assertIn("ceiling of m-flash", dump(g["Предупреждения"]))
+        self.assertIn("no provider profile", dump(g["Ошибки"]))
+        self.assertNotIn(SECRET, dump(p))            # only the known keys are shown, masked as everything else
+        self.assertNotIn("apiKeyHelper", dump(g))
+
+    def test_no_layers_no_group(self):
+        self.assertNotIn("Сборка запуска", [g["title"] for g in self.live()["groups"]])
+
 
 if __name__ == "__main__":
     unittest.main()
