@@ -22,6 +22,24 @@ def run(fn, *a):
     return rc, out.getvalue(), err.getvalue()
 
 
+class TierWindow(Isolated):
+    """A fifth value of a tiers row is the session's context window: it goes into the launch settings as the model's limit."""
+
+    def test_the_fifth_value_is_the_window(self):
+        from aia import tiers
+        cfg = {"context": {"tiers": [["big", 15, 25, 35, 1000000], ["plain", 20, 35, 50]]}}
+        self.assertEqual(tiers.get(cfg, "big"), (15, 25, 35))
+        env = json.loads(tiers.settings(cfg, "big"))["env"]
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
+        self.assertEqual(env["AIA_CONTEXT_TIERS"], "15 25 35")
+        self.assertNotIn("CLAUDE_CODE_MAX_CONTEXT_TOKENS", json.loads(tiers.settings(cfg, "plain"))["env"])
+
+    def test_a_bad_window_is_ignored(self):
+        from aia import tiers
+        cfg = {"context": {"tiers": [["x", 15, 25, 35, "lots"]]}}
+        self.assertNotIn("CLAUDE_CODE_MAX_CONTEXT_TOKENS", json.loads(tiers.settings(cfg, "x"))["env"])
+
+
 def hook(name, stdin):
     old = sys.stdin
     sys.stdin = io.StringIO(stdin if isinstance(stdin, str) else json.dumps(stdin))
