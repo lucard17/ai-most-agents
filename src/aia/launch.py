@@ -41,9 +41,17 @@ def _int(v) -> Optional[int]:
     return n if n > 0 else None
 
 
-def ceiling(profile: dict, model: str) -> Optional[int]:
+def aia_of(program: str, profile: dict) -> dict:
+    """Our block of a provider: `<provider>.aia.json` first, else the `aia` block of the profile (the fallback)."""
+    own = tiers.provider_aia(program)
+    if own:
+        return own
     block = profile.get("aia")
-    table = block.get("max_context") if isinstance(block, dict) else None
+    return block if isinstance(block, dict) else {}
+
+
+def ceiling(aia: dict, model: str) -> Optional[int]:
+    table = aia.get("max_context") if isinstance(aia, dict) else None
     return _int(table.get(model)) if isinstance(table, dict) and model else None
 
 
@@ -75,22 +83,36 @@ def split_settings(args: Sequence[str]) -> tuple:
     return out, vals
 
 
-def _load(value: str) -> dict:
-    """An explicit `--settings`: inline json or a json file. ValueError when it is neither."""
+def _load(value: str, cwd: str = "") -> dict:
+    """An explicit `--settings`: inline json or a json file (a relative path is the session's, from `cwd`). ValueError when
+    it is neither; the text of an inline value is never repeated (it may hold a key)."""
     text = value.strip()
     if not text.startswith("{"):
+        path = os.path.expanduser(value)
+        if cwd and not os.path.isabs(path):
+            path = os.path.join(cwd, path)
         try:
-            with open(os.path.expanduser(value), encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 text = f.read()
         except OSError as e:
             raise ValueError("--settings %s: %s" % (value[:60], e.strerror or e))
+        what = "--settings %s" % value[:60]
+    else:
+        what = "--settings inline json (%d characters)" % len(value)
     try:
         data = json.loads(text)
     except ValueError as e:
-        raise ValueError("--settings %s: not json (%s)" % (value[:60], e))
+        raise ValueError("%s: not json (invalid at position %s)" % (what, getattr(e, "pos", "?")))
     if not isinstance(data, dict):
-        raise ValueError("--settings %s: not a json object" % value[:60])
+        raise ValueError("%s: not a json object" % what)
     return data
+
+
+def _raw(value: str, cwd: str) -> dict:
+    try:
+        return _load(value, cwd)
+    except ValueError:
+        return {}
 
 
 def _merge(base: dict, top: dict) -> dict:
@@ -120,9 +142,9 @@ def real_bypass(cfg: dict, rec: Optional[dict]) -> Optional[bool]:
 
 def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int] = None,
           extra_args: Sequence[str] = (), bypass: Optional[bool] = None, via_shell: bool = False,
-          strict: bool = False, have: Sequence[str] = ()) -> Launch:
+          strict: bool = False, have: Sequence[str] = (), cwd: str = "") -> Launch:
     """`extra_args` — the caller's flags (the explicit layer): every `--settings` in them is merged into the one, the
-    explicit one winning; `--model` there picks the ceiling. `have` — flags already on the command line that the caller
+    explicit one winning; `--model` there picks the ceiling. `cwd` — the session's directory (a relative `--settings` file is looked up there). `have` — flags already on the command line that the caller
     keeps itself (not emitted): they count for the `--model` and bypass checks.
     `bypass`: True — the session needs `--dangerously-skip-permissions`: added once, unless `extra_args` has it or
     `via_shell` and `restart.wrapper_adds` says the shell's `claude` wrapper adds it (a command typed in a shell, plain
@@ -154,7 +176,7 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         env_over[tiers.ENV] = "%d %d %d" % t
         b.layer("thresholds", "%d %d %d" % t, "tiers")
     # window: request (recipe) > tiers row > the model's ceiling > the profile's own
-    ceil = ceiling(profile, model)
+    ceil = ceiling(aia_of(program, profile), model)
     own = _int((profile.get("env") or {}).get(WINDOW))
     window, layer = None, ""
     if requested_window and _int(requested_window):
@@ -178,10 +200,11 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
     parsed = []
     for v in explicit:
         try:
-            parsed.append(_load(v))
+            parsed.append(strip(_load(v, cwd)))
         except ValueError as e:
             b.errors.append(str(e))
-    merge_needed = bool(env_over or "aia" in profile or (parsed and (profile or env_over)) or len(parsed) > 1)
+    merge_needed = bool(env_over or (parsed and profile) or len(parsed) > 1 or
+                        any("aia" in _raw(v, cwd) for v in explicit))
     if merge_needed:  # nothing to add -> no --settings: a provider launcher passes its own profile
         data = strip(profile)
         data["env"] = dict(data.get("env") or {}, **env_over)
@@ -192,6 +215,9 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         b.settings = json.dumps(data, separators=(",", ":"))
         b.args += ["--settings", b.settings]
     else:
+        if "aia" in profile and not explicit:
+            b.warnings.append("the wrapper passes the raw profile with the aia block of %s — keep ours in %s.aia.json" %
+                              (base, base[len("claude-"):]))
         for v in explicit:  # one explicit settings and nothing to merge: as the caller gave it
             b.args += ["--settings", v]
         if parsed:

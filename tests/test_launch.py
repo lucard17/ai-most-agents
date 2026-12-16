@@ -120,13 +120,58 @@ class Layers(Base):
             b = launch.build(self.cfg(), "x", "claude", extra_args=["--settings", bad])
             self.assertTrue(b.errors, bad)
 
-    def test_a_profile_with_an_aia_block_always_gets_our_stripped_settings(self):
-        """Nothing to add, but a wrapper would pass the raw profile (with the aia key) — ours replaces it."""
+    def test_an_aia_block_alone_does_not_make_us_emit_settings(self):
+        """A wrapper that reads the profile itself keeps its own proxy settings: nothing to add, nothing emitted — and the
+        warning says the raw profile (with the aia block) goes through."""
         self.profile(aia={"note": "x"})
-        b = launch.build(self.cfg(), "x", "claude-go")
-        self.assertTrue(b.settings)
+        b = launch.build(self.cfg(), "x", "claude-go", bypass=True)
+        self.assertEqual(b.settings, "")
+        self.assertTrue(any("raw profile with the aia block" in w for w in b.warnings), b.warnings)
+
+    def test_the_aia_block_is_cut_whenever_we_do_emit(self):
+        self.profile(aia={"max_context": {"m-flash": 500000}})
+        b = launch.build(self.cfg([["x", 1, 2, 3]]), "x", "claude-go", bypass=True)
         self.assertNotIn("aia", json.loads(b.settings))
-        self.assertEqual(json.loads(b.settings)["apiKeyHelper"], "helper go")
+        self.assertFalse(any("raw profile" in w for w in b.warnings))
+
+    def test_the_aia_block_of_an_explicit_settings_is_cut_too(self):
+        self.profile()
+        explicit = json.dumps({"env": {"M": "1"}, "aia": {"max_context": {"z": 1}}})
+        for args in (["--settings", explicit], ["--settings", explicit, "--settings", '{"a":1}']):
+            b = launch.build(self.cfg(), "x", "claude", extra_args=args)
+            self.assertNotIn("aia", b.args[b.args.index("--settings") + 1], b.args)
+            self.assertEqual(b.args.count("--settings"), 1)
+
+    def test_ceilings_come_from_the_aia_file_first_then_the_block(self):
+        self.profile(aia={"max_context": {"m-flash": 111111}})
+        b = launch.build(self.cfg([["x", 1, 2, 3, 900000]]), "x", "claude-go", bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "111111")           # the block: the fallback
+        with open(os.path.join(self.dir, "go.aia.json"), "w") as f:
+            json.dump({"max_context": {"m-flash": 222222}}, f)
+        b = launch.build(self.cfg([["x", 1, 2, 3, 900000]]), "x", "claude-go", bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "222222")           # the file wins
+        self.assertFalse(any("raw profile" in w for w in b.warnings))
+
+    def test_a_relative_settings_file_is_looked_up_from_the_session_cwd(self):
+        sub = os.path.join(self.dir, "wd")
+        os.makedirs(sub)
+        with open(os.path.join(sub, "rel.json"), "w") as f:
+            json.dump({"env": {"REL": "1"}}, f)
+        b = launch.build(self.cfg([["x", 1, 2, 3]]), "x", "claude", extra_args=["--settings", "rel.json"], cwd=sub)
+        self.assertEqual(self.env(b)["REL"], "1")
+        self.assertTrue(launch.build(self.cfg(), "x", "claude", extra_args=["--settings", "rel.json"]).errors)
+
+    def test_a_broken_inline_json_error_does_not_print_the_value(self):
+        b = launch.build(self.cfg(), "x", "claude", extra_args=["--settings", '{"token":"sk-SECRET-VALUE" oops}'])
+        self.assertTrue(b.errors)
+        self.assertNotIn("SECRET", " ".join(b.errors))
+        self.assertNotIn("oops", " ".join(b.errors))
+        self.assertIn("position", " ".join(b.errors))
+
+    def test_a_model_flag_in_have_picks_the_ceiling(self):
+        self.profile(aia={"max_context": {"m1": 500000, "m2": 100000}})
+        b = launch.build(self.cfg([["x", 1, 2, 3]]), "x", "claude-go", have=["--model", "m2"], bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "100000")
 
 
 class Ceiling(Base):
@@ -201,6 +246,11 @@ class StaticChecks(Base):
         self.assertTrue(any(BYPASS in e for e in s.errors), s.errors)
         self.assertEqual(launch.build(self.cfg(), "x", "claude-go", strict=True, extra_args=[BYPASS]).errors, [])
         self.assertEqual(launch.build(self.cfg(), "x", "claude-go", strict=True, bypass=True).errors, [])
+
+    def test_a_missing_flag_that_the_live_command_had_is_the_strict_case(self):
+        self.profile()
+        self.assertTrue(launch.build(self.cfg(), "x", "claude-go", strict=True).errors)
+        self.assertEqual(launch.build(self.cfg(), "x", "claude-go", strict=False).errors, [])
 
     def test_no_complaint_where_the_config_does_not_want_bypass_or_there_is_no_profile(self):
         self.profile()
@@ -285,6 +335,21 @@ class Cli(Base):
         asked = []
         self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda url, key: asked.append(url) or ({"data": []}, None))
         self.assertEqual(asked, ["https://opencode.ai/inference/go/v1/models"])
+        self.profile(env={"ANTHROPIC_BASE_URL": "https://h.example/x/v1/anthropic"})
+        asked.clear()
+        self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda url, key: asked.append(url) or ({"data": []}, None))
+        self.assertEqual(asked, ["https://h.example/x/v1/models"])
+
+    def test_limits_hints_at_the_aia_file_and_reads_it(self):
+        from aia import cli_providers
+        self.profile()
+        remote = {"data": [{"id": "m-flash", "limit": {"context": 1000000}}]}
+        rc, out, _ = self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda u, k: (remote, None))
+        self.assertIn("go.aia.json", out)
+        with open(os.path.join(self.dir, "go.aia.json"), "w") as f:
+            json.dump({"max_context": {"m-flash": 7}}, f)
+        rc, out, _ = self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda u, k: (remote, None))
+        self.assertIn("differs", out)
 
     def test_an_explicit_models_url_in_the_profile_wins(self):
         from aia import cli_providers

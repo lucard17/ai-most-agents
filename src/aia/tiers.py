@@ -54,6 +54,21 @@ def provider_settings(program: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def provider_aia(program: str) -> dict:
+    """Our own block for a provider — `<provider>.aia.json` next to its profile (the profile itself is passed to Claude Code
+    by a wrapper, so a key of ours inside it would reach it): {} when the file is absent or unreadable."""
+    base = os.path.basename(program or "")
+    if not base.startswith("claude-") or base == "claude-":
+        return {}
+    d = os.environ.get("AI_DELEGATE_PROVIDERS_DIR") or os.path.expanduser("~/.claude/providers")
+    try:
+        with open(os.path.join(d, base[len("claude-"):] + ".aia.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def settings(cfg: dict, name: str, program: str = "") -> str:
     """The one `--settings` json of the launch builder (see launch.py); "" — nothing to pass."""
     from . import launch
