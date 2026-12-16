@@ -293,7 +293,8 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
     args = procs.cmdline(pid)[1:] if pid else []
     fresh = tiers.settings_args(cfg, name)
-    wrapper = set(cfg[C].get("wrapper_adds") or [])
+    # the shell's `claude` wrapper stands for plain `claude` only: another launcher (claude-go…) does not add these flags
+    wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     out = [program]
     i = 0
     while i < len(args):

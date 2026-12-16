@@ -631,6 +631,15 @@ class ReturnCommand(Isolated):
         got = self.cmd(["claude", "--dangerously-skip-permissions", "-n", "probe"])
         self.assertEqual(got, ["claude", "-n", "probe", "--resume", "S-ID"])
 
+    def test_wrapper_flags_are_kept_for_a_program_that_is_not_the_shell_claude(self):
+        """Switching an agent from claude-deepseek (adds the flag itself) to claude-go (does not) lost the bypass: the
+        flag is left out only for the program the shell wrapper stands for — any other launcher gets it as it was."""
+        self.config({"restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
+        self.proc(100, 1, ["claude", "--dangerously-skip-permissions", "-n", "probe"])
+        self.config({"context": {"tiers": []}, "restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        self.assertEqual(got, ["claude-go", "--dangerously-skip-permissions", "-n", "probe", "--resume", "S-ID"])
+
     def test_bare_resume_does_not_eat_the_next_flag(self):
         own = '{"env":{}}'
         got = self.cmd(["claude", "-n", "probe", "--resume", "--settings", own])
