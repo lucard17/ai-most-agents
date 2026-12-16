@@ -640,6 +640,21 @@ class ReturnCommand(Isolated):
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
         self.assertEqual(got, ["claude-go", "--dangerously-skip-permissions", "-n", "probe", "--resume", "S-ID"])
 
+    def test_a_provider_return_carries_the_profile_once_and_keeps_the_bypass(self):
+        """The fresh arguments come from the builder: the provider's profile merged in ONE --settings (live one dropped)."""
+        self.provider("go")
+        D = "--dangerously-skip-permissions"
+        self.proc(100, 1, ["claude-go", D, "--agent", "r", "-n", "probe", "--settings", '{"env":{}}'])
+        self.config({"context": {"tiers": TIERS}})
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        self.assertEqual(got.count("--settings"), 1)
+        self.assertEqual(got.count(D), 1)
+        settings = json.loads(got[got.index("--settings") + 1])
+        self.assertEqual(settings["apiKeyHelper"], "helper go")
+        self.assertEqual(settings["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
+        self.assertNotIn("aia", settings)
+        self.assertEqual(got[-2:], ["--resume", "S-ID"])
+
     def test_bare_resume_does_not_eat_the_next_flag(self):
         own = '{"env":{}}'
         got = self.cmd(["claude", "-n", "probe", "--resume", "--settings", own])
