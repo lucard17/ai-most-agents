@@ -55,7 +55,7 @@ pre.res{margin:6px 0 0;padding:6px;background:#1f1f1f;border:1px solid var(--lin
 
 /* категории — заметные полосы; агенты — одна компактная строка */
 .grp{margin:10px 6px 2px;padding:8px 10px;background:#252526;border-left:3px solid #0078d4;border-radius:0;color:#e6e6e6;font-size:13px;font-weight:600;letter-spacing:.01em;text-transform:none;display:flex;align-items:center;gap:6px}
-.grp:hover{background:#2d2d30;color:#fff}.grp.over{background:#04395e}.grp .bd{margin-left:4px}.grp.addg{background:transparent;border-left-color:transparent;font-weight:normal;color:var(--dim)}
+.grp:hover{background:#2d2d30;color:#fff}.grp.over{background:#04395e}.grp .bd{margin-left:4px;background:none;color:#fff;padding:0 2px}.grp.addg{background:transparent;border-left-color:transparent;font-weight:normal;color:var(--dim)}
 .gtools{margin-left:auto}
 .it{flex-wrap:wrap;padding:3px 8px 3px 12px;gap:0 6px;min-height:0;line-height:1.25}.it .nm{flex:1;min-width:0}.it small{font-size:11px}.it .play{margin-left:0}.it .mvg{margin-left:0}
 .it .mt{padding-left:15px;font-size:10.5px;gap:5px;margin-top:0;line-height:1.2}.it .mt .cx,.it .mt .ub,.it .mt .mx{font-size:10px;padding:0 3px;line-height:1.3}
