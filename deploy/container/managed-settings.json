@@ -4,6 +4,10 @@
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
   },
   "crossSessionInbound": "accept",
+  "statusLine": {
+    "type": "command",
+    "command": "bash /opt/aia-bot/statusline.sh"
+  },
   "permissions": {
     "defaultMode": "bypassPermissions"
   }

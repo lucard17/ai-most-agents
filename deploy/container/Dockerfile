@@ -74,7 +74,7 @@ COPY deploy/container/bin/claude-capped /opt/aia/bin/claude-capped
 COPY deploy/container/entrypoint.sh deploy/container/init-firewall.sh deploy/container/supervise.sh \
      deploy/container/run-as.sh deploy/container/install-secrets.sh deploy/container/install-settings.sh \
      deploy/container/install-bridge.sh \
-     deploy/container/agent-session.sh deploy/container/workspace-sync.sh /opt/aia-bot/
+     deploy/container/agent-session.sh deploy/container/workspace-sync.sh deploy/container/statusline.sh /opt/aia-bot/
 COPY deploy/container/managed-settings.json /opt/aia-bot/managed-settings.json
 COPY deploy/container/services.default.conf /opt/aia-bot/services.default.conf
 RUN chown -R root:root /opt/aia /opt/aia-bot /opt/aia-plugin \
