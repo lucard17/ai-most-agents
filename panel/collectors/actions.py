@@ -143,8 +143,6 @@ def build_new(kind, name, role="", dir="", provider="", taken=(), roles=None):
     """argv of `aia tab open` for a new agent, or ValueError with the reason. `taken` — names of the tree and live windows; `roles` — role names."""
     if provider and provider not in providers():
         raise ValueError("провайдер не из списка")
-    if provider:
-        raise ValueError("провайдер для нового агента пока не задаётся: поднимите агента и перезапустите его на нужном провайдере")
     if not NEW_NAME.match(name or ""):
         raise ValueError("имя: строчные латинские буквы, цифры и дефис, не длиннее 60 знаков, начинается с буквы или цифры")
     if name in taken:
@@ -153,12 +151,12 @@ def build_new(kind, name, role="", dir="", provider="", taken=(), roles=None):
         names = [r["name"] for r in list_roles()] if roles is None else list(roles)
         if role not in names:
             raise ValueError("такой роли нет")
-        return [AIA, "tab", "open", role, "--session", "agents", "--name", name, "--new"]
+        return [AIA, "tab", "open", role, "--session", "agents", "--name", name, "--new"] + (["--provider", provider] if provider else [])
     if kind == "dir":
         d = os.path.expanduser(dir or "")
         if not dir or "\0" in d or not os.path.isabs(d) or not os.path.isdir(d):
             raise ValueError("папки нет: нужен существующий абсолютный путь (можно с ~)")
-        return [AIA, "tab", "open", name, "--session", "agents", "--cwd", os.path.normpath(d), "--new"]
+        return [AIA, "tab", "open", name, "--session", "agents", "--cwd", os.path.normpath(d), "--new"] + (["--provider", provider] if provider else [])
     raise ValueError("вид нового агента: role или dir")
 
 

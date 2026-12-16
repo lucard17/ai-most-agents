@@ -1,6 +1,6 @@
 """Named sessions in a multiplexer tab or in the background (tab spec): `aia tab open|bg|attach|ls`.
 
-  aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--session <s>] [--no-verify] [-- <claude args>…]
+  aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--session <s>] [--no-verify] [-- <claude args>…]
   aia tab open <name> --cwd <dir> …        a session without a role: `claude -n <name>` in that directory
   aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]
                                               background (`claude --bg`); with --resume the prompt defaults to /wake-up
@@ -26,7 +26,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, home, recipe, state, terminal, tiers
+from . import claude, config, home, providers, recipe, state, terminal, tiers
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 MODEL = re.compile(r"^[a-z0-9][a-z0-9.\[\]-]*$")
@@ -207,7 +207,7 @@ def launch_args(cfg: dict, role: str, name: str) -> List[str]:
 
 def cmd_open(argv: List[str]) -> int:
     cfg = config.load()
-    first = name = sid = sess = cwd = home_dir = ""
+    first = name = sid = sess = cwd = home_dir = provider = ""
     mode, verify_on, extra = "auto", True, []
     i = 0
     while i < len(argv):
@@ -228,6 +228,9 @@ def cmd_open(argv: List[str]) -> int:
             i += 1
         elif a == "--cwd":
             cwd = _need(argv, i, a)
+            i += 1
+        elif a == "--provider":
+            provider = _need(argv, i, a)
             i += 1
         elif a == "--no-verify":
             verify_on = False
@@ -281,6 +284,11 @@ def cmd_open(argv: List[str]) -> int:
     rec = recipe.read(name)
     if rec and "launcher" in (rec.get("user_set") or []) and args:  # the person's word on the provider beats the role's
         args[0] = rec.get("launcher") or "claude"
+    if provider:  # a new session on another provider: the program of an alias (`aia up --provider` does it by the recipe)
+        launcher = providers.resolve(cfg, provider)
+        if launcher is None:
+            raise Fail(providers.unknown(cfg, provider), 2)
+        args[0] = launcher
     args += tiers.settings_args(cfg, name) + (["--resume", sid] if sid else []) + list(extra)
     # the tab stays after the session ends: what it ended with is visible
     # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)

@@ -128,10 +128,11 @@ class New(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.b("dir", "scratch", dir=self.d, provider="evil")
 
-    def test_provider_known_is_not_applied_yet(self):
-        with self.assertRaises(ValueError) as c:
-            self.b("dir", "scratch", dir=self.d, provider="go")
-        self.assertIn("провайдер", str(c.exception))
+    def test_a_known_provider_rides_as_a_flag_of_tab_open(self):
+        self.assertEqual(self.b("dir", "scratch", dir=self.d, provider="go"),
+                         [A, "tab", "open", "scratch", "--session", "agents", "--cwd", os.path.normpath(self.d), "--new", "--provider", "go"])
+        self.assertEqual(self.b("role", "builder-2", role="builder", provider="go")[-2:], ["--provider", "go"])
+        self.assertNotIn("--provider", self.b("role", "builder-3", role="builder"))
 
     def test_run_dry_shows_the_command_and_does_not_run(self):
         calls = []

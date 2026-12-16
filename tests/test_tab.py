@@ -213,6 +213,17 @@ class Open(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(self.tab_command("reviewer"), "cd %s && my-agent reviewer; exec bash" % self.project)
 
+    def test_provider_alias_swaps_the_program_of_a_new_session(self):
+        self.config({"providers": {"go": "claude-go"}}, user=True)
+        rc, _, err = run(["open", "reviewer", "--new", "--no-verify", "--provider", "go"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("&& claude-go --agent reviewer -n reviewer", self.tab_command("reviewer"))
+
+    def test_unknown_provider_alias_is_refused_and_no_tab(self):
+        rc, _, err = run(["open", "reviewer", "--new", "--no-verify", "--provider", "nope"])
+        self.assertEqual(rc, 2)
+        self.assertIn("unknown", err)
+
     def test_extra_args_after_dashes(self):
         rc, _, _ = run(["open", "reviewer", "--new", "--no-verify", "--", "--model", "opus", "a b"])
         self.assertEqual(rc, 0)

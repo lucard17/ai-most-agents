@@ -1,6 +1,7 @@
 // Раздел «Конструктор»: форма «Новый агент». Адрес = состояние формы: #/builder?t=role|dir&r=<роль>&n=<имя>&d=<папка>
-// Два шага, как у действий над агентами: «Показать команду» (dry) → «Создать» (выполнение). Провайдер для нового агента пока не задаётся (panel/docs/design.md, «Конструктор»).
+// Два шага, как у действий над агентами: «Показать команду» (dry) → «Создать» (выполнение). Провайдер (p=) записывается в рецепт нового агента до запуска.
 import { html, usePoll, navigate, dec, enc, post } from '/ui/kit.js';
+import { PROVIDERS } from '/ui/actions.js';
 import { useState, useEffect } from 'preact/hooks';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
@@ -8,21 +9,21 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
 export function Builder({ route }) {
   const p = route.params;
   const t = p.t === 'dir' ? 'dir' : 'role';
-  const role = p.r ? dec(p.r) : '', name = p.n ? dec(p.n) : '', dir = p.d ? dec(p.d) : '';
+  const role = p.r ? dec(p.r) : '', name = p.n ? dec(p.n) : '', dir = p.d ? dec(p.d) : '', provider = p.p ? dec(p.p) : '';
   const roles = usePoll('/api/roles', 60000, []);
   const ag = usePoll('/api/agents', 5000, { agents: [] });
   const taken = new Set(ag.agents.map(a => a.name));
   const [shown, setShown] = useState(null);                 // {cmd, out} — ответ dry; сбрасывается при любой правке формы
   const [res, setRes] = useState(null);                     // итог выполнения
   const [busy, setBusy] = useState(false);
-  const key = [t, role, name, dir].join('\n');
+  const key = [t, role, name, dir, provider].join('\n');
   useEffect(() => { setShown(null); setRes(null); }, [key]);    // any change of the address (typing, back button, hand-edited URL) drops the shown command
   const set = (k, v) => navigate('/builder', { ...p, [k]: v === '' ? '' : enc(v) });
   const pickRole = r => {                                   // имя по умолчанию — первое свободное «роль-2», «роль-3»…
     let n = 2; while (taken.has(`${r}-${n}`)) n++;
     navigate('/builder', { ...p, r: enc(r), n: r ? enc(`${r}-${n}`) : '' });
   };
-  const body = dry => ({ kind: t, role, name, dir, dry });
+  const body = dry => ({ kind: t, role, name, dir, provider, dry });
   const problem = !NAME_RE.test(name) ? 'имя: строчные латинские буквы, цифры и дефис' : taken.has(name) ? `имя «${name}» занято` : t === 'role' && !role ? 'выберите роль' : t === 'dir' && !dir ? 'укажите папку' : '';
   const call = async dry => {
     setBusy(true);
@@ -34,7 +35,7 @@ export function Builder({ route }) {
     setBusy(false);
   };
   useEffect(() => { if (res && res.rc === 0) { const to = setTimeout(() => navigate('/sessions', { s: '2h', o: enc(name) }), 1500); return () => clearTimeout(to); } }, [res]);
-  const tab = (k, label) => html`<a href=${'#/builder?' + [`t=${k}`, p.r && `r=${p.r}`, p.n && `n=${p.n}`, p.d && `d=${p.d}`].filter(Boolean).join('&')} class=${'tab' + (t === k ? ' on' : '')}>${label}</a>`;
+  const tab = (k, label) => html`<a href=${'#/builder?' + [`t=${k}`, p.r && `r=${p.r}`, p.n && `n=${p.n}`, p.d && `d=${p.d}`, p.p && `p=${p.p}`].filter(Boolean).join('&')} class=${'tab' + (t === k ? ' on' : '')}>${label}</a>`;
   return html`<div class="page" style="padding:14px;overflow:auto;flex:1">
     <h3 style="margin:0 0 10px">Новый агент</h3>
     <div class="row" style="margin-bottom:10px">${tab('role', 'Из роли')}${tab('dir', 'В папке без роли')}</div>
@@ -44,6 +45,8 @@ export function Builder({ route }) {
           <option value="">— выберите —</option>${roles.map(r => html`<option value=${r.name}>${r.name}${r.description ? ' — ' + r.description : ''}</option>`)}</select></label>
         <div class="dim">Роль сама знает свою папку. Начнётся новый разговор.</div>`
         : html`<label>Папка (существующая, можно с ~)<br /><input id="b-dir" value=${dir} onInput=${e => set('d', e.target.value)} style="width:100%" placeholder="~/p/project" /></label>`}
+      <label>Провайдер<br /><select id="b-provider" value=${provider} onChange=${e => set('p', e.target.value)} style="width:100%">
+        <option value="">по умолчанию (как у роли)</option>${PROVIDERS.map(x => html`<option value=${x}>${x}</option>`)}</select></label>
       <label>Имя агента<br /><input id="b-name" value=${name} onInput=${e => set('n', e.target.value)} style="width:100%" placeholder="например, scratch" /></label>
       ${problem && (name || role || dir) ? html`<div class="dim" id="b-problem" style="color:#e5c07b">${problem}</div>` : null}
       <div class="row"><button id="b-show" disabled=${busy || !!problem} onClick=${() => call(true)}>Показать команду</button>
