@@ -173,8 +173,17 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
   </div>`;
 }
 
+// Последнее непустое состояние слотов — в localStorage: вкладка зависла или закрыта, адрес потерян — страница без параметров поднимает его сама.
+const LAST = 'lastSessions';
+const loadLast = () => { try { const v = JSON.parse(localStorage.getItem(LAST) || 'null'); return v && typeof v.o === 'string' && v.o ? v : null; } catch { return null; } };
+
 export function Sessions({ route, onTitle }) {
   const { scheme, T, slots, collapsed, card } = readState(route.params);
+  const { s: ps, o: po, c: pc } = route.params;
+  useEffect(() => {
+    if (po) { try { localStorage.setItem(LAST, JSON.stringify({ s: ps || '', o: po, c: pc || '' })); } catch { } return; }
+    if (!ps && !route.params.a) { const l = loadLast(); if (l) navigate('/sessions', { s: l.s, o: l.o, c: l.c }); }   // чистый адрес — вернуть прошлое; осознанно пустое (есть s) не трогаем
+  }, [ps, po, pc]);
   const allTabs = T.flatMap(S => S.tabs);
   const tree = usePoll('/api/tree', 3000, { groups: [] });
   const [layouts, setLayouts] = useState({}); const [active, setActive] = useState(0); const [q, setQ] = useState('');
