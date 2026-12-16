@@ -142,3 +142,4 @@ body.dragging .dropz{display:flex}
 /* «Конструктор» */
 .page .row a.tab{padding:4px 10px;border:1px solid var(--line);color:var(--dim);text-decoration:none}.page .row a.tab.on{background:#1f1f1f;color:var(--fg);border-color:#0078d4}
 .card input,.card select{background:#1f1f1f;border:1px solid var(--line);color:var(--fg);padding:4px 6px;border-radius:0;font:inherit;box-sizing:border-box}
+.params{grid-column:1/-1}.params h4{margin:6px 0 2px;color:var(--dim);font-size:11px;font-weight:normal}.params table{border-collapse:collapse;width:100%}.params td{padding:1px 8px 1px 0;vertical-align:top;border:0}.params td:first-child{color:var(--dim);white-space:nowrap;width:1%}.params td:last-child{font-family:ui-monospace,monospace;word-break:break-all}.params .unset{color:var(--dim);font-family:inherit}.params .by{color:#e0a030}

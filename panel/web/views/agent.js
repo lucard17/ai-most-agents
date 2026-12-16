@@ -49,6 +49,14 @@ function Controls({ name, live, mux }) {
     ${res && html`<pre class=${'res' + (res.rc ? ' bad' : '')}>${res.out}</pre>`}</div>`;
 }
 
+// Параметры сессии: только чтение; данные собирает collectors/params.py (группы строк «название — значение», пустое — «не задано»)
+function Params({ p }) {
+  if (!p || !(p.groups || []).length) return html`<div class="card params"><b>Параметры сессии</b><div class="dim">${p && p.error ? 'не удалось прочитать' : 'нет данных (ни процесса, ни рецепта)'}</div></div>`;
+  const val = v => v == null || v === '' || (Array.isArray(v) && !v.length) ? html`<span class="unset">не задано</span>` : Array.isArray(v) ? v.join(', ') : String(v);
+  return html`<div class="card params"><b>Параметры сессии${p.by_recipe ? html` <span class="by">· по рецепту (процесса нет)</span>` : null}</b>
+    ${p.groups.map(g => html`<h4>${g.title}</h4><table><tbody>${g.rows.map(r => html`<tr><td>${r.label}</td><td>${val(r.value)}</td></tr>`)}</tbody></table>`)}</div>`;
+}
+
 const CAUSE = { mailbox: 'ящик', background: 'фон', 'tool-wait': 'после инструмента', user: 'вы', unknown: '?' };
 const idleFmt = s => s == null ? '' : s < 90 ? Math.round(s) + ' с' : s < 5400 ? Math.round(s / 60) + ' мин' : (s / 3600).toFixed(1) + ' ч';
 
@@ -95,6 +103,7 @@ export function Agent({ name, onClose }) {
       <div class="card"><b>Расход за ${days} д</b>${has && cost != null ? html`<div title="по прайсу провайдера (пик и непик по времени ответа); баланс на сайте провайдера обновляется с задержкой">расход за ${days} д: ${money(cost)} по прайсу</div>` : null}${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>
       ${it && it.launcher === 'mcode' ? html`<div class="card"><b>Управление</b><div class="dim">mcode: управление — позже</div></div>` : html`<${Controls} name=${name} live=${a.live} mux=${it && it.mux} />`}
       <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div></div>
+      <${Params} p=${a.params} />
     </div>
     <div class="seg">${[1, 3, 7, 14].map(d => html`<span class=${'chip' + (d === days ? ' on' : '')} onClick=${() => setDays(d)}>${d} д</span>`)}</div>
     ${has && ctx.length ? html`<h3>Контекст сессии <small class="dim">токенов в окне; провалы — сжатия; красная линия — предел окна${win ? ' ' + fmtTok(win) : ''}</small></h3><${Lines} xs=${ctx.map(p => p[0])} ymax=${win} lines=${[{ label: 'контекст', color: '#6a8ad0', ys: ctx.map(p => p[1]), fill: '#6a8ad022' }, ...(win ? [{ label: 'предел окна', color: '#f14c4c', dash: [6, 4], width: 1, ys: ctx.map(() => win) }] : [])]} />` : null}

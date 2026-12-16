@@ -299,7 +299,12 @@ class H(BaseHTTPRequestHandler):
                     return self._send(404, "no such agent", "text/plain")
                 if remote_item(name):
                     return self._send(200, json.dumps(agent_card.remote_card(remote_item(name)), ensure_ascii=False))
-                return self._send(200, json.dumps(agent_card.card(name), ensure_ascii=False))
+                it = next((i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"] if i["name"] == name), {})
+                mc = None
+                if it.get("launcher") == "mcode":
+                    sid = cmcode.session_id(name)
+                    mc = {"sid": sid, "journal": cmcode.find_journal_cached(it.get("window"), sid) if sid else None}
+                return self._send(200, json.dumps(agent_card.card(name, it, mc), ensure_ascii=False))
             if path == "/api/layouts":
                 return self._send(200, json.dumps(read_layouts(), ensure_ascii=False))
         except Exception as e:                           # сервер не падает от одного запроса

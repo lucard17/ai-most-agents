@@ -1,7 +1,9 @@
 """Карточка одного агента: сессия (pid, версия, когда запущена, статус), лента ящика (от кого, когда, непрочитанное).
 Расход и пробуждения — не здесь: их даёт дашборд aia (server.py, /api/role)."""
-from collectors import window
-import glob, json, os, time
+from collectors import window, params
+import glob, json, os, sys, time
+
+_SRC = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src")
 
 INBOX = os.path.expanduser("~/.local/state/aimost/inbox")
 
@@ -40,15 +42,39 @@ def session_json(name):
     return None
 
 
-def card(name):
+def _params(name, item, sess, mcode, win):
+    """`params` of the card; a failure here must not break the card."""
+    try:
+        if _SRC not in sys.path:
+            sys.path.insert(0, _SRC)
+        from aia import recipe, procs
+        argv = env = None
+        if sess:
+            argv = procs.cmdline(sess["pid"])
+            env = dict(params.settings_env(argv), **procs.environ(sess["pid"]))
+        rec = recipe.read(name)
+        ex = params.extras_for(name, (sess or {}).get("sid") or (rec or {}).get("session_id"))
+        if win and win.get("tokens"):
+            ex["window"] = "%s (%s)" % (format(win["tokens"], ","), win.get("source"))
+        files = params.read_settings_files(params.settings_paths(argv, (sess or {}).get("cwd") or (rec or {}).get("cwd")))
+        return params.build(name, item, sess, argv, env, rec, files, ex, mcode)
+    except Exception as e:
+        return {"source": "none", "by_recipe": False, "groups": [], "error": type(e).__name__}
+
+
+def card(name, item=None, mcode=None):
+    """The agent card. `item` — the agent's tree item (model, tmux session), `mcode` — {"sid", "journal"} of a MiniMax Code window."""
     j = session_json(name)
     out = {"name": name, "live": bool(j), "inbox": inbox_events(name)}
+    sess = None
     if j:
         now = time.time()
         out.update(pid=j.get("pid"), sid=j.get("sessionId"), cwd=j.get("cwd"), version=j.get("version"), status=j.get("status"),
                    started_ago=int(now - j["startedAt"] / 1000) if j.get("startedAt") else None,
                    status_ago=int(now - j["statusUpdatedAt"] / 1000) if j.get("statusUpdatedAt") else None,
                    window=window.context_window(j.get("pid")))
+        sess = {k: out[k] for k in ("pid", "sid", "cwd", "version", "started_ago", "status_ago")}
+    out["params"] = _params(name, item, sess, mcode, out.get("window"))
     return out
 
 

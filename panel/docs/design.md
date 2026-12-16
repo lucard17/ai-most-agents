@@ -103,6 +103,15 @@ Goal: see the agents of another machine (server, container) in the same list, wi
 (see `CLAUDE.md`, "MiniMax Code"); the raw stopReason (or "нет сессии" when the window has no entry in the sessions map) is in `detail`, shown in the row tooltip. Pure functions over paths and text, cached per window for 2 s, never raising. The item carries
 `launcher: "mcode"` (shown in the row tooltip) and is not a Claude agent: it is kept out of the registry (no ▶ after it closes), its Claude-only actions are hidden in the UI. Only the local active pane is recognised (remote nodes and non-active panes are not). Start/stop from the panel (`aia up`) is step 2.
 
+## Session parameters in the agent card (16.12.2026)
+`/api/agent` carries `params`, built by `collectors/params.py` from pure functions over what the server already reads: the process argv
+(`procs.cmdline`), its environment merged with the `--settings` env (`procs.environ`, `params.settings_env`), the recipe (`recipe.read`),
+the settings files (cached 5 s), the tree item (model, tmux session) and the pin/tiers/reminders (`params.extras_for`). The environment is
+filtered by an allowlist of prefixes plus a deny rule on name segments that always wins; values are cut, JSON/token-like values masked,
+the base URL reduced to its host. A stopped agent is rendered from the recipe's command line (same parser, no pid/environment);
+a `mcode` window gets its own short group. The shape is rows in groups, so the UI knows no parameter by name — add a row in `build`.
+No new endpoint, no subprocess per request.
+
 ## Конструктор — «Новый агент» (16.12.2026)
 - Адрес = состояние формы: `#/builder?t=role|dir&r=<роль>&n=<имя>&d=<папка>`; правка адреса (в том числе «назад») сбрасывает показанную команду.
 - Два вида: из роли (`aia tab open <роль> --session agents --name <имя> --new`; роли — `*.md` из `tab.agent_dirs`, первая папка побеждает, имя с `-` в начале пропускается) и в папке без роли (`aia tab open <имя> --session agents --cwd <папка> --new`).
