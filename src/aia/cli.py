@@ -11,6 +11,8 @@
   aia usage update|rebuild|report      spend and wake-ups per session from the transcripts (local database)
   aia dashboard [--port N] [--tz Z] [--allow-host NAME]   the same as a local page on 127.0.0.1
   aia tiers settings|get|ls [<name>]   context thresholds per session
+  aia launch show <name>               how the launch of a session is built: layers, warnings, errors
+  aia providers limits <provider>      a provider's reported context limits against the profile's ceilings (read-only)
   aia steps pre-compact|wake-up       the project's extra steps for a skill, if any
   aia up <name> [--provider P] [--dry] [-- <tab args>]   start a named session in tmux (refuses a live one), check its wrapper
   aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
@@ -32,7 +34,7 @@ import sys
 from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
-           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "node": "node",
+           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "node": "node",
            "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")

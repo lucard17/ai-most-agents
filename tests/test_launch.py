@@ -163,3 +163,66 @@ class StaticChecks(Base):
 
     def test_anthropic_claude_needs_no_bypass_check(self):
         self.assertEqual(launch.build(self.cfg(), "x", "claude", bypass=False).errors, [])
+
+
+class Cli(Base):
+    def run_cli(self, mod, argv, **kw):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = mod.main(argv, **kw)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_launch_show_prints_layers_and_warnings_without_secrets(self):
+        from unittest import mock
+        from aia import cli_launch, config
+        self.profile()
+        cfg = self.cfg([["big", 15, 25, 35, 2000000]])
+        with mock.patch.object(config, "load", return_value=cfg), \
+                mock.patch("aia.recipe.read", return_value={"launcher": "claude-go"}):
+            rc, out, _ = self.run_cli(cli_launch, ["show", "big"])
+        self.assertEqual(rc, 0)
+        self.assertIn("window", out)
+        self.assertIn("1000000", out)
+        self.assertIn("ceiling of m-flash", out)
+        self.assertNotIn("helper go", out)
+
+    def test_launch_show_of_a_broken_launcher_exits_1(self):
+        from unittest import mock
+        from aia import cli_launch, config
+        with mock.patch.object(config, "load", return_value=self.cfg()), \
+                mock.patch("aia.recipe.read", return_value={"launcher": "claude-go"}):
+            rc, out, _ = self.run_cli(cli_launch, ["show", "x"])
+        self.assertEqual(rc, 1)
+        self.assertIn("no provider profile", out)
+
+    def test_providers_limits_prints_a_diff_and_writes_nothing(self):
+        from aia import cli_providers
+        self.profile()
+        before = open(os.path.join(self.dir, "go.json")).read()
+        remote = {"data": [{"id": "m-flash", "limit": {"context": 1000000}}, {"id": "m-small", "limit": {"context": 131072}},
+                           {"id": "m-new", "limit": {"context": 64000}}]}
+        rc, out, _ = self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda url, key: (remote, None))
+        self.assertEqual(rc, 0)
+        lines = {l.split()[0]: l for l in out.splitlines() if l.split()}
+        self.assertIn("same", lines["m-flash"])
+        self.assertIn("differs", lines["m-small"])
+        self.assertIn("131072", lines["m-small"])
+        self.assertIn("missing", lines["m-new"])
+        self.assertEqual(open(os.path.join(self.dir, "go.json")).read(), before)
+
+    def test_providers_limits_asks_the_models_url_of_the_profile(self):
+        from aia import cli_providers
+        self.profile()
+        asked = []
+        self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda url, key: asked.append(url) or ({"data": []}, None))
+        self.assertEqual(asked, ["https://p.example/x/v1/models"])
+
+    def test_providers_limits_unknown_provider_and_fetch_error(self):
+        from aia import cli_providers
+        self.assertEqual(self.run_cli(cli_providers, ["limits", "nosuch"], cfg=self.cfg())[0], 2)
+        self.profile()
+        rc, _, err = self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda u, k: (None, "timeout"))
+        self.assertEqual(rc, 1)
+        self.assertIn("timeout", err)
