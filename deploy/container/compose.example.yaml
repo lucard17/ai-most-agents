@@ -28,6 +28,10 @@ services:
       AIA_BOT_PERMISSIONS: ${AIA_BOT_PERMISSIONS:-bypass}   # bypass | dontAsk
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-}
       AIA_BOT_CONNECTION: ${AIA_BOT_CONNECTION:-main}      # the chat bridge's connection name: the cursor file is link/<name>.<role>.json
+      # context window and thresholds for a model Claude Code does not know (DeepSeek and the like); empty = not set. run-as.sh lets exactly these names through:
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: ${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-}   # the model's window in tokens, e.g. 200000
+      AIA_CONTEXT_TIERS: ${AIA_CONTEXT_TIERS:-}                             # "advice require autocompact" in percent of the window, e.g. "50 70 80"
+      CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: ${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-}   # where Claude Code compacts by itself, e.g. 80
       # workspace layer from git (see workspace.example.conf); a derived image with a baked tree needs none of these:
       # AIA_BOT_WORKSPACE_SYNC: "1"
       # AIA_BOT_WORKDIR: /opt/workspace

@@ -86,7 +86,7 @@ Config files:
 - `commands.allow` (allow-list mode) and `workspace.conf` (workspace from git): see the two sections below.
 - `pass-env`: names of container environment variables that may reach the agent. Everything else is dropped:
   the agent's environment is `PATH`, `HOME`, `USER`, `TERM`, `LANG`, the provider variables (`DEEPSEEK_MODEL`,
-  `DEEPSEEK_SUBAGENT_MODEL`, `DEEPSEEK_BASE_URL`) and those names.
+  `DEEPSEEK_SUBAGENT_MODEL`, `DEEPSEEK_BASE_URL`), the three context variables (see "Skills and the context window") and those names.
 - `DEEPSEEK_API_KEY` appears only in the environment of the `claude-deepseek` command, put there by `run-as.sh --secret`.
 
 One-shot mode: `docker run ... aia-bot entrypoint.sh exec claude-deepseek -p "..."` runs one command as the agent, with the key,
@@ -276,6 +276,32 @@ Limits: the rules are matched by Claude Code on the command text, so keep the di
 layer does that) and free of symlinks that leave it (the layer checks that too) and the scripts themselves careful about their arguments. The tests check the generated settings and that the
 launcher runs without bypass; they do not run Claude Code's own rule matcher against the rules, so check a new rule in a
 real session before relying on it. The firewall stays the limit on where data can go.
+
+## Skills and the context window
+
+The image carries the aia skills (`/self-compact`, `/pre-compact`, `/wake-up`, `/home`, `/self-restart`, `/session-config`) as a
+plugin without hooks in `/opt/aia-plugin` (root-owned, not writable by the agent); the agent session loads it with `--plugin-dir`
+next to the bridge's `/opt/aimost-plugin`. The hooks come from the managed settings only, once.
+
+Claude Code knows the window of its own models. For a role on another model (DeepSeek and the like) set three optional variables in
+the `environment:` of the compose file (see `compose.example.yaml`; unset or empty means "not set"):
+
+| Variable | Meaning | Example |
+| ---- | ---- | ---- |
+| `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | the model's window in tokens: the percentages below and the context shown by `aia` count against it | `200000` |
+| `AIA_CONTEXT_TIERS` | three numbers, percent of the window: advice (the `aia-hook budget` hook suggests `/self-compact`), requirement (it demands it), automatic compaction | `"50 70 80"` |
+| `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | the percent at which Claude Code compacts by itself | `80` |
+
+The skills work as on a workstation: `/self-compact` files a request, and after the turn the Stop hook types `/compact ...` and then the
+wake-up into the role's own tmux pane (the socket in the run volume; `run-as.sh` passes `TMUX` and `TMUX_PANE` for that);
+`/self-restart` stops and resumes the same conversation in the same pane. For that the pane runs `bash -c 'claude-deepseek ...; exec bash'`:
+a shell stays after claude exits, and the return command is typed into it. A pane that has had no claude process for
+`AIA_BOT_PANE_GRACE` seconds (default 90; also passed to the service) counts as exited and the supervisor starts a new session. Pin the work home
+in the home volume (`aia home set ~/homes/<role>`): the default `<repo>/.work/` needs a git tree the role can write to, which the read-only
+workspace is not.
+
+They reach the `claude` process and its hooks because `run-as.sh` starts the session in a clean environment and passes these
+three names through (like the provider variables); other names need `pass-env`.
 
 ## Update Claude Code
 

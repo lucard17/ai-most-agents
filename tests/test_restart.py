@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import unittest
 import json
 import time
 import os
@@ -392,6 +393,27 @@ class WrappedLaunch(RestartWorld):
         rec = recipe.read("probe")
         self.assertEqual(rec["launcher"], "claude-local")
         self.assertTrue(rec["command"].startswith("cd %s && claude-local --wait " % shlex.quote(self.wd)), rec["command"])
+
+
+class FreshEnvironmentWindow(unittest.TestCase):
+    """The window of the model is a setting: a shell that has it (a container's pane shell) keeps it across a restart, the
+    markers of Claude Code do not."""
+
+    def build(self, fallback):
+        from unittest import mock
+        with mock.patch.object(freshenv, "manager_env", return_value={}):
+            return freshenv.build({}, {"PATH": "/usr/bin"}, fallback)
+
+    def test_window_of_the_shell_stays_and_markers_go(self):
+        env = self.build({"HOME": "/h", "PATH": "/usr/bin", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000",
+                          "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_SESSION_ID": "x"})
+        self.assertEqual(env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "200000")
+        self.assertNotIn("CLAUDE_CODE_CHILD_SESSION", env)
+        self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
+
+    def test_plain_claude_still_does_not_get_it(self):
+        env = freshenv.without_provider(self.build({"HOME": "/h", "PATH": "/usr/bin", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1"}))
+        self.assertNotIn("CLAUDE_CODE_MAX_CONTEXT_TOKENS", env)
 
 
 class FreshEnvironment(RestartWorld):

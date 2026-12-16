@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # run-as.sh [--secret VAR=file]... [--cd <dir>] <user> -- <command...>
 # Run a command as <user> in a CLEAN environment: PATH, HOME, TERM, LANG, the provider variables and the names listed in
-# /etc/aia-bot/pass-env - nothing else of the caller's environment. --secret puts /run/aia-secrets/<file> into VAR for
+# /etc/aia-bot/pass-env (and TMUX, TMUX_PANE when the command runs in a tmux pane: aia types into its own pane) - nothing else of the caller's environment. --secret puts /run/aia-secrets/<file> into VAR for
 # this command only. From root it drops to the user (no new privileges, empty capability set); from the user itself it
 # only cleans the environment.
 set -euo pipefail
@@ -22,7 +22,7 @@ IFS=: read -r _ _ uid gid _ home _ <<<"$pw"
 sdir=${AIA_BOT_SECRETS_DST:-/run/aia-secrets}
 
 env_args=(PATH=/opt/aia/bin:/usr/local/bin:/usr/bin:/bin "HOME=$home" "USER=$user" "TERM=${TERM:-xterm-256color}" "LANG=${LANG:-C.UTF-8}")
-for v in AIA_BOT_ROLE AIA_BOT_CONNECTION AIA_BOT_WAKE_RELAUNCH AIMOST_ROLE AIMOST_STATE_DIR AIMOST_CONFIG_DIR DEEPSEEK_MODEL DEEPSEEK_SUBAGENT_MODEL DEEPSEEK_BASE_URL DEEPSEEK_NO_BYPASS AIA_BOT_CLAUDE_ARGS AIA_BOT_TMUX_SOCKET AIA_BOT_WORKDIR WORKSPACE_DIR; do
+for v in AIA_BOT_ROLE AIA_BOT_CONNECTION AIA_BOT_WAKE_RELAUNCH AIMOST_ROLE AIMOST_STATE_DIR AIMOST_CONFIG_DIR DEEPSEEK_MODEL DEEPSEEK_SUBAGENT_MODEL DEEPSEEK_BASE_URL DEEPSEEK_NO_BYPASS CLAUDE_CODE_MAX_CONTEXT_TOKENS AIA_CONTEXT_TIERS CLAUDE_AUTOCOMPACT_PCT_OVERRIDE AIA_BOT_CLAUDE_ARGS AIA_BOT_TMUX_SOCKET AIA_BOT_WORKDIR AIA_BOT_PANE_GRACE WORKSPACE_DIR TMUX TMUX_PANE; do
   [ -n "${!v:-}" ] && env_args+=("$v=${!v}")
 done
 if [ -r "${AIA_BOT_PASS_ENV:-/etc/aia-bot/pass-env}" ]; then

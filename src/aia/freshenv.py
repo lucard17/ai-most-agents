@@ -22,6 +22,9 @@ PANE_KEYS = ["PATH", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"
              "SSH_AUTH_SOCK", "SSH_CONNECTION", "SSH_TTY"]
 # never passed on: Claude Code's markers of "a session runs here" (inherited, they break the new session)
 DROP = ["CLAUDECODE", "CLAUDE_CODE_*", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_PROJECT_DIR"]
+# a setting, not a marker: `build` keeps the window of the model when the shell the session comes back in has it (a
+# container's pane shell does); a launcher that sets it for itself overrides it, a plain claude gets it dropped (without_provider)
+KEEP = ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
 
 
 def manager_env() -> Dict[str, str]:
@@ -51,7 +54,7 @@ def build(cfg: dict, pane_env: Dict[str, str], fallback: Dict[str, str]) -> Dict
         if k in pane_env:
             base[k] = pane_env[k]
     drop = DROP + list(r.get("env_drop") or [])
-    out = {k: v for k, v in base.items() if not _dropped(k, drop)}
+    out = {k: v for k, v in base.items() if k in KEEP or not _dropped(k, drop)}
     if out.get("PATH"):
         out["PATH"] = clean_path(out["PATH"])
     return out

@@ -61,6 +61,11 @@ RUN set -eux; \
     echo "${AIMOST_REF} $sha" > /opt/aimost/VERSION; \
     /usr/local/bin/aimost --help >/dev/null
 
+# the aia skills (/self-compact, /wake-up, /pre-compact, /home, /self-restart, /session-config): /opt/aia-plugin is this repository's plugin
+# without hooks and code, loaded with --plugin-dir like /opt/aimost-plugin (the hooks come from the managed settings, once; `aia` is on PATH)
+COPY skills /opt/aia-plugin/skills
+COPY .claude-plugin/plugin.json /opt/aia-plugin/.claude-plugin/plugin.json
+
 # the aia engine (stdlib Python) and the launcher; claude-capped is a stand-in: the container's memory limit does its job
 COPY src/aia /opt/aia/src/aia
 COPY bin/aia bin/aia-hook bin/claude-deepseek /opt/aia/bin/
@@ -72,8 +77,8 @@ COPY deploy/container/entrypoint.sh deploy/container/init-firewall.sh deploy/con
      deploy/container/agent-session.sh deploy/container/workspace-sync.sh /opt/aia-bot/
 COPY deploy/container/managed-settings.json /opt/aia-bot/managed-settings.json
 COPY deploy/container/services.default.conf /opt/aia-bot/services.default.conf
-RUN chown -R root:root /opt/aia /opt/aia-bot \
- && chmod -R go-w /opt/aia /opt/aia-bot \
+RUN chown -R root:root /opt/aia /opt/aia-bot /opt/aia-plugin \
+ && chmod -R go-w /opt/aia /opt/aia-bot /opt/aia-plugin \
  && chmod 755 /opt/aia/bin/* /opt/aia-bot/*.sh \
  && for b in aia aia-hook claude-deepseek claude-capped; do ln -s "/opt/aia/bin/$b" "/usr/local/bin/$b"; done \
  && echo "${AIA_BOT_PERMISSIONS}" > /opt/aia-bot/default-permissions \

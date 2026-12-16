@@ -6,6 +6,10 @@
 #   AIA_BOT_CLAUDE_ARGS       extra arguments for claude
 #   AIA_BOT_TMUX_SOCKET       socket path
 #   AIA_BOT_WORKDIR           start directory of the session (default ~/work)
+#   AIA_BOT_PANE_GRACE        seconds the pane may stay without a claude process before the session counts as exited (default 90)
+# The pane runs `bash -c 'claude-deepseek ...; exec bash'`: a shell stays in the pane after claude exits, which is what
+# `aia restart` (/self-restart) needs - it types /exit, then the return command (`--resume <id>`) into that shell. With a
+# plain claude command the pane would die with the session and the supervisor would start a NEW conversation.
 set -euo pipefail
 role=${AIA_BOT_ROLE:?AIA_BOT_ROLE is not set}
 sock=${AIA_BOT_TMUX_SOCKET:-/var/lib/aia/tmux.sock}
@@ -33,11 +37,20 @@ strict=$(jq -r '.allowManagedPermissionRulesOnly // false' /etc/claude-code/mana
 
 T kill-server 2>/dev/null || true; rm -f "$sock"
 plugin=; [ -d /opt/aimost-plugin ] && plugin="--plugin-dir /opt/aimost-plugin"   # the bridge's commands (/inbox, /ai-most:inbox); its hooks are managed settings
-cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key --cd $workdir $(id -un) -- claude-deepseek --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-}"
+[ -d /opt/aia-plugin ] && plugin="$plugin --plugin-dir /opt/aia-plugin"   # the aia skills (/self-compact, /wake-up, ...); its hooks are managed settings too
+inner='claude-deepseek "$@"; exec bash'
+cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key --cd $workdir $(id -un) -- bash -c '$inner' aia-pane --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-}"
 T new-session -d -s "$session" -n "$role" -c "$workdir" -x 200 -y 50 "$cmd"
 T set-option -t "$session" remain-on-exit on
 chmod 660 "$sock" 2>/dev/null || true
 trap 'T kill-server 2>/dev/null' TERM INT
+
+# is there a claude process below the pane's shell? (the shell stays after claude exits, see above)
+has_claude() {
+  ps -e -o pid=,ppid=,comm= | awk -v root="$1" '{ pp[$1] = $2; c[$1] = $3 }
+    END { for (p in c) if (c[p] == "claude") { q = p; while (q > 1) { if (q == root) exit 0; q = pp[q] } } exit 1 }'
+}
+grace=${AIA_BOT_PANE_GRACE:-90}; seen=$SECONDS
 
 while :; do
   dead=$(T list-panes -t "$session:$role" -F '#{pane_dead}' 2>/dev/null) || { echo "agent-session: session is gone" >&2; exit 1; }
@@ -47,6 +60,14 @@ while :; do
     T capture-pane -p -t "$session:$role" | sed '/^[[:space:]]*$/d' | tail -15 >&2 || true
     T kill-server 2>/dev/null || true
     exit "${st:-1}"
+  fi
+  ppid=$(T list-panes -t "$session:$role" -F '#{pane_pid}' 2>/dev/null | head -1)
+  if [ -n "$ppid" ] && has_claude "$ppid"; then seen=$SECONDS
+  elif [ $((SECONDS - seen)) -gt "$grace" ]; then
+    echo "agent-session: no claude process in the pane of $role for ${grace}s; last lines:" >&2
+    T capture-pane -p -t "$session:$role" | sed '/^[[:space:]]*$/d' | tail -15 >&2 || true
+    T kill-server 2>/dev/null || true
+    exit 1
   fi
   sleep 2 & wait $!
 done
