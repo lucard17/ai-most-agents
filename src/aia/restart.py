@@ -293,7 +293,7 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     project's thresholds). Raises Refused."""
     program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
     args = procs.cmdline(pid)[1:] if pid else []
-    fresh = lb.build(cfg, name, program).args  # an error is the caller's to check (`run`); the hook never refuses
+    fresh = lb.build(cfg, name, program, via_shell=True, requested_window=claude.session_setting(sid)).args  # an error is the caller's to check (`run`); the hook never refuses
     # the shell's `claude` wrapper stands for plain `claude` only: another launcher (claude-go…) does not add these flags
     wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     out = [program]
@@ -519,7 +519,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
     except Refused as e:
         _log("run %s: refused: %s" % (name, e))
         return _fail("%r: %s" % (name, e))
-    bad = lb.build(cfg, name, launch[0]).errors if launch else []
+    bad = lb.build(cfg, name, launch[0], have=launch[1:], via_shell=True, strict=True).errors if launch else []
     if bad:
         _log("run %s: refused: %s" % (name, "; ".join(bad)))
         return _fail("%r: %s" % (name, "; ".join(bad)))

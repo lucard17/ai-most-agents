@@ -453,6 +453,37 @@ class Background(Base):
         self.assertEqual(settings["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
         self.assertEqual(args.count("--dangerously-skip-permissions"), 1)
 
+    def test_bg_and_open_keep_the_bypass_when_the_shell_wrapper_would_add_it(self):
+        """bg starts the binary itself, not through the shell's `claude` wrapper: the flag must stay (blind review)."""
+        self.config({"restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-8", "/inbox"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("--dangerously-skip-permissions", self.bg_calls()[0])
+
+    def test_bg_applies_the_window_of_session_config(self):
+        from aia import claude
+        self.provider("go", aia={"max_context": {"m-flash": 400000}})
+        from aia import recipe
+        recipe._write({"name": "reviewer-9", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": [], "launcher": self.launcher("claude-go"), "user_set": ["launcher"]})
+        claude.set_session_setting(SID_A, 900000)
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-9", "--resume", SID_A])
+        self.assertEqual(rc, 0, err)
+        args = self.bg_calls()[0]
+        env = json.loads(args[args.index("--settings") + 1])["env"]
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "400000")   # requested 900000, cut by the ceiling
+        self.assertIn("ceiling", err)
+
+    def test_open_merges_a_settings_of_the_roles_launch_line(self):
+        self.config({"tab": {"launch": ["claude", "--agent", "{role}", "--settings", '{"env":{"MINE":"1"}}', "-n", "{name}"]}})
+        self.config({"context": {"tiers": [["reviewer", 20, 35, 50]]}})
+        rc, _, err = run(["open", "reviewer", "--new", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        cmd = self.tab_command("reviewer")
+        self.assertEqual(cmd.count("--settings"), 1, cmd)
+        self.assertIn("MINE", cmd)
+        self.assertIn("AIA_CONTEXT_TIERS", cmd)
+
     def test_open_of_a_provider_session_carries_the_provider(self):
         from aia import recipe
         self.provider("go")

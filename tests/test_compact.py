@@ -269,6 +269,15 @@ class Background(Isolated):
         self.assertEqual(got[got.index("--settings") + 1], want[want.index("--settings") + 1])
         self.assertEqual(got.count("--dangerously-skip-permissions"), 1)
 
+    def test_the_bypass_stays_when_the_shell_wrapper_would_add_it(self):
+        """compact starts the binary through claude.run, not the shell's wrapper (blind review)."""
+        self.config({"restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
+        run(compact.request, ["f"])
+        stop_hook(SID)
+        resumes = [c for c in self.calls("claude") if "--resume" in c]
+        self.assertTrue(resumes)
+        self.assertIn("--dangerously-skip-permissions", resumes[0])
+
     def test_no_boundary_no_wake_up(self):
         self.world["compact_writes_boundary"] = False
         self.save_world()

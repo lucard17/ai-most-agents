@@ -74,6 +74,16 @@ class Provider(RestartWorld):
 
 
 class ReturnProgram(Provider):
+    def test_a_provider_launcher_without_the_bypass_is_refused_before_anything_is_stopped(self):
+        """The builder's static check stops `restart run`: the session keeps running (nothing typed)."""
+        on_path(self, "claude-go")
+        self.provider("go")
+        self.live({"AIA_LAUNCHER": "claude-go"})
+        rc, _, err = run("run", "probe")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("--dangerously-skip-permissions", err)
+        self.assertFalse([c for c in self.calls("tmux") if "send-keys" in c and "/exit" in c])
+
     def test_subscription_role_stays_plain_claude_with_its_model(self):
         self.live()  # no AIA_LAUNCHER, no ANTHROPIC_BASE_URL
         rc, _, err = run("run", "probe")
