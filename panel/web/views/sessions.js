@@ -58,8 +58,15 @@ function Meta({ i, show = {} }) {
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
 
+// Агент, переезжающий из слота в слот: пока старый терминал закрывает соединение, новый не открывается (иначе два клиента
+// одного окна подключаются одновременно и спорят за размер — терминалы чернеют, страница виснет). Пауза — заглушка вместо iframe.
+const held = new Set();
+const HOLD_MS = 700;
+const hold = name => { held.add(name); setTimeout(() => { held.delete(name); dispatchEvent(new Event('termhold')); }, HOLD_MS); };
+
 // Живой терминал окна tmux (ttyd за /term/): ввод как в настоящем терминале; фокус — при наведении мыши.
 function Term({ item, onEnter, active }) {
+  const [, tick] = useState(0); useEffect(() => { const h = () => tick(n => n + 1); addEventListener('termhold', h); return () => removeEventListener('termhold', h); }, []);
   const f = useRef(null); const enter = useRef(onEnter); enter.current = onEnter;
   // Клик/фокус внутри терминала (тот же origin — слушаем документ iframe) делает слот активным
   const watch = () => { try { const d = f.current.contentDocument; for (const ev of ['mousedown', 'focusin']) d.addEventListener(ev, () => enter.current && enter.current(), true); } catch { } };
@@ -86,6 +93,7 @@ function Term({ item, onEnter, active }) {
   // Клик внутри терминала (iframe) до страницы не доходит — но окно страницы теряет фокус, а activeElement становится этим iframe: так узнаём, что кликнули сюда.
   useEffect(() => { const h = () => setTimeout(() => { if (document.activeElement === f.current && onEnter) onEnter(); }, 0); addEventListener('blur', h); return () => removeEventListener('blur', h); }, [onEnter]);
   useEffect(() => { if (active) focus(); }, [active]);                // слот стал активным — ввод идёт в него (ttyd сам тоже любит забирать фокус при переподключении)
+  if (held.has(item.name)) return html`<div class="term dim" style="display:flex;align-items:center;justify-content:center">переносится…</div>`;
   return html`<iframe class="term" ref=${f} onLoad=${() => { hideOverlay(); keys(); watch(); if (active) focus(); }} title=${item.name}
     src=${item.remote ? '/term/?arg=' + enc('node:' + item.node) + '&arg=' + enc(item.remote_name) : '/term/?arg=' + enc(item.tsession) + '&arg=' + enc(item.window)}></iframe>`;
 }
@@ -268,6 +276,7 @@ export function Sessions({ route, onTitle }) {
   const dropTab = (idx, name, near = null, after = false) => { setTimeout(() => applyDrop(idx, name, near, after), DROP_DELAY_MS); };
   const applyDrop = (idx, name, near, after) => {
     const { scheme, T } = readState(parseHash().params);          // состояние на момент применения, не на момент броска
+    if (T.some((S, k) => k !== idx && S.tabs.includes(name))) hold(name);   // из другого слота: терминал в новом слоте откроется после закрытия старого
     go(scheme, T.map((S, k) => {
       const t = S.tabs.filter(n => n !== name), p0 = S.p || [];
       if (k !== idx) return { tabs: t, a: Math.min(S.a, Math.max(0, t.length - 1)), p: p0.filter(n => t.includes(n)) };
