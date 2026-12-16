@@ -408,9 +408,11 @@ def extras_for(name, sid):
     try:
         if _SRC not in sys.path:
             sys.path.insert(0, _SRC)
-        from aia import config, home, launch, recipe, tiers
+        from aia import claude, config, home, launch, recipe, tiers
         cfg = config.load()
-        built = launch.build(cfg, name, (recipe.read(name) or {}).get("launcher") or "claude")
+        rec = recipe.read(name) or {}
+        built = launch.build(cfg, name, rec.get("launcher") or "claude", bypass=launch.real_bypass(cfg, rec),
+                             requested_window=claude.session_setting(rec.get("session_id") or "") or None)
         out["layers"], out["launch_warnings"], out["launch_errors"] = built.layers, built.warnings, built.errors
         if sid:
             out["home"] = home.home_of(cfg, sid)
