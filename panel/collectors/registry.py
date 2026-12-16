@@ -93,6 +93,12 @@ def set_groups(c, d):
     """Заменить категории и привязку агентов целиком (в одной транзакции); d проходит проверку groups.validate."""
     d = G.validate(d)
     with LOCK:
+        # After the first save only agents the registry knows get a row: a page that has not heard of a forget
+        # (its copy of the groups still lists the name) must not bring the forgotten agent back.
+        known = {n for (n,) in c.execute("SELECT name FROM agents")} if c.execute("SELECT 1 FROM meta WHERE k='seeded'").fetchone() else None
+        if known is not None:
+            d = dict(d, assign={a: g for a, g in d["assign"].items() if a in known},
+                     **({"rank": [a for a in d["rank"] if a in known]} if "rank" in d else {}))
         c.execute("DELETE FROM categories")
         c.executemany("INSERT INTO categories VALUES(?,?)", [(n, i) for i, n in enumerate(d["order"])])
         c.execute("UPDATE agents SET category=NULL")

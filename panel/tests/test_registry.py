@@ -17,6 +17,14 @@ class T(unittest.TestCase):
         R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g"}, "rank": []})        # пустой rank — сброс
         self.assertEqual(R.get_groups(self.c)["rank"], [])
 
+    def test_a_forgotten_agent_is_not_brought_back_by_a_stale_save(self):
+        R.init(self.c, self.d)
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g", "b": "g"}, "rank": ["b", "a"]})
+        R.forget(self.c, "b")
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g", "b": "g"}, "rank": ["b", "a"]})   # a page that has not heard of the forget
+        self.assertEqual(sorted(R.agents(self.c)), ["a"])
+        self.assertEqual(R.get_groups(self.c)["rank"], ["a"])
+
     def test_migrates_old_json_once(self):
         json.dump({"order": ["g1", "g2"], "assign": {"a": "g1"}}, open(self.d + "/groups.json", "w"))
         json.dump({"два": {"scheme": "2h", "slots": ["a", "b"]}}, open(self.d + "/layouts.json", "w"))

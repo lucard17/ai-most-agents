@@ -195,6 +195,7 @@ export function Sessions({ route, onTitle }) {
   const act = async (action, name, label, provider = '', ask = true) => {
     const r = await runAction(action, name, { label, provider, ask, onStart: () => setToast({ text: `${label} «${name}»…`, wait: true }) });
     if (r === null) { setToast(null); return null; }
+    if (action === 'forget' && !r.rc) fetch('/api/groups').then(x => x.json()).then(setGd).catch(() => { });   // свои копии категорий без забытого
     setToast({ text: `${label} «${name}»: ${r.rc ? 'не удалось' : 'готово'}\n${(r.out || '').trim().slice(-500)}`, bad: !!r.rc });
     setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
     return r;
