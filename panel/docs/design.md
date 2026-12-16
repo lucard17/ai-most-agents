@@ -50,6 +50,7 @@ agents-web/
 | Внимание (главная) | ✋ сессии, непрочитанное, уведомления, тревоги argus | sessions, inbox, notif-log, argus |
 | Сессии | дерево со статусами, слоты, живой терминал (tmux) | sessions, ttyd |
 | Агент (`#/agent/<имя>`) | модель/провайдер, ctx %, когда разбудили, лента ящика (от кого, когда), график токенов, ход работы | журнал сессии, ящик, store |
+| Конструктор (`#/builder`) | форма «Новый агент» (16.12.2026), см. ниже | `/api/roles`, `/api/agent/new` |
 | Расходы | **готовый `aia dashboard`** в рамке (не дублируем): доля лимита, пробуждения, холодные перезаписи | iframe `usage.localhost` |
 
 ## Порядок работы (каждый шаг — рабочая страница, не заготовка)
@@ -95,3 +96,11 @@ Goal: see the agents of another machine (server, container) in the same list, wi
 - **Not yet.** Spend and charts (the node will serve usage), compact/start/forget for remote agents, a long-lived connection instead of a poll per interval.
 - **Debt.** `node.py` re-implements the reading that `server.py` does (`sess_index`, `tmux_items`, `ctx_pct`, `log_model`); the two should be folded
   onto `aia.node` once the format settles (TODO). The node's context % uses the engine's window rules (`claude.session_window`), the panel's own uses `collectors/window.py`.
+
+## Конструктор — «Новый агент» (16.12.2026)
+- Адрес = состояние формы: `#/builder?t=role|dir&r=<роль>&n=<имя>&d=<папка>`; правка адреса (в том числе «назад») сбрасывает показанную команду.
+- Два вида: из роли (`aia tab open <роль> --session agents --name <имя> --new`; роли — `*.md` из `tab.agent_dirs`, первая папка побеждает, имя с `-` в начале пропускается) и в папке без роли (`aia tab open <имя> --session agents --cwd <папка> --new`).
+- `GET /api/roles` — `[{name, description}]` (первая строка `description` из шапки, до 160 знаков). `POST /api/agent/new {kind, role, name, dir, provider, dry}` — dry по умолчанию; два шага как у `/api/action`: показ точной команды, затем выполнение с теми же параметрами; журнал — вид `new` (имя, `role=…` или `dir`; путь папки не пишется; таймаут — код 124); кэш дерева сбрасывается.
+- Имя: `^[a-z0-9][a-z0-9-]{0,59}$` (так требует сам `aia tab open`), не занятое ни в дереве, ни в живых сессиях, ни в окнах tmux. Папка: существует, абсолютная (или с `~`); всё идёт списком аргументов, без оболочки.
+- Новая папка: claude спрашивает «доверять ли папке», а `aia tab open` ждёт ответа около 40 с и возвращает ошибку, хотя вкладка открыта. Текст показа и ошибки напоминает: «проверьте вкладку»; код возврата в журнал пишется как есть.
+- **Известный пробел — провайдер.** Выбрать его для нового агента нельзя: `aia recipe set … launcher` требует рецепта, а он появляется только при старте сессии, значит, применить можно лишь перезапуском свежей сессии. Непустой провайдер сервер отклоняет с пояснением; агента поднимают, затем «Перезапустить на …» в карточке. Решение отложено (нужен способ записать рецепт до первого запуска).

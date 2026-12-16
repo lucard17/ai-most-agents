@@ -43,6 +43,15 @@ class Roles(unittest.TestCase):
         self.assertEqual(r["plain"], "")
         self.assertEqual(len(r["longone"]), 160)
 
+    def test_role_starting_with_a_dash_is_skipped(self):
+        d = tempfile.mkdtemp()
+        for n in ("-x.md", "ok.md", "bad name.md"):
+            open(os.path.join(d, n), "w").close()
+        try:
+            self.assertEqual([x["name"] for x in actions.list_roles([d])], ["ok"])
+        finally:
+            shutil.rmtree(d)
+
     def test_first_dir_wins_and_sorted(self):
         other = tempfile.mkdtemp()
         with open(os.path.join(other, "builder.md"), "w") as f:
@@ -134,6 +143,36 @@ class New(unittest.TestCase):
             actions._run = old
         self.assertEqual(calls, [])
         self.assertEqual(r["cmd"], "aia tab open scratch --session agents --cwd %s --new" % self.d)
+        self.assertIn("возможен вопрос о доверии папке", r["out"])
+
+    def test_failure_text_names_the_trust_question_and_logs_rc_as_is(self):
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        registry.init(db, tempfile.mkdtemp())
+        old = actions._run
+        actions._run = lambda argv, t: (1, "no live session after 40 s")
+        try:
+            r = actions.run_new("dir", "scratch", dir=self.d, dry=False, taken=TAKEN, db=db, roles=ROLES)
+        finally:
+            actions._run = old
+        self.assertEqual(r["rc"], 1)
+        self.assertIn("проверьте вкладку: возможен вопрос о доверии папке", r["out"])
+        self.assertEqual(registry.recent(db, 1)[0]["rc"], 1)
+
+    def test_timeout_is_journaled_and_raised(self):
+        import subprocess
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        registry.init(db, tempfile.mkdtemp())
+        def boom(argv, t):
+            raise subprocess.TimeoutExpired(argv, t)
+        old = actions._run
+        actions._run = boom
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                actions.run_new("dir", "scratch", dir=self.d, dry=False, taken=TAKEN, db=db, roles=ROLES)
+        finally:
+            actions._run = old
+        j = registry.recent(db, 1)[0]
+        self.assertEqual((j["kind"], j["name"], j["rc"]), ("new", "scratch", 124))
 
     def test_run_confirm_runs_and_writes_the_journal(self):
         db = sqlite3.connect(":memory:", check_same_thread=False)

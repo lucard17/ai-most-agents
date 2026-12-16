@@ -1,5 +1,5 @@
 // Раздел «Конструктор»: форма «Новый агент». Адрес = состояние формы: #/builder?t=role|dir&r=<роль>&n=<имя>&d=<папка>
-// Два шага, как у действий над агентами: «Показать команду» (dry) → «Создать» (выполнение). Провайдер — позже (см. docs).
+// Два шага, как у действий над агентами: «Показать команду» (dry) → «Создать» (выполнение). Провайдер для нового агента пока не задаётся (panel/docs/design.md, «Конструктор»).
 import { html, usePoll, navigate, dec, enc, post } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 
@@ -15,23 +15,26 @@ export function Builder({ route }) {
   const [shown, setShown] = useState(null);                 // {cmd, out} — ответ dry; сбрасывается при любой правке формы
   const [res, setRes] = useState(null);                     // итог выполнения
   const [busy, setBusy] = useState(false);
-  const set = (k, v) => { navigate('/builder', { ...p, [k]: v === '' ? '' : enc(v) }); setShown(null); setRes(null); };
+  const key = [t, role, name, dir].join('\n');
+  useEffect(() => { setShown(null); setRes(null); }, [key]);    // any change of the address (typing, back button, hand-edited URL) drops the shown command
+  const set = (k, v) => navigate('/builder', { ...p, [k]: v === '' ? '' : enc(v) });
   const pickRole = r => {                                   // имя по умолчанию — первое свободное «роль-2», «роль-3»…
     let n = 2; while (taken.has(`${r}-${n}`)) n++;
-    navigate('/builder', { ...p, r: enc(r), n: r ? enc(`${r}-${n}`) : '' }); setShown(null); setRes(null);
+    navigate('/builder', { ...p, r: enc(r), n: r ? enc(`${r}-${n}`) : '' });
   };
   const body = dry => ({ kind: t, role, name, dir, dry });
   const problem = !NAME_RE.test(name) ? 'имя: строчные латинские буквы, цифры и дефис' : taken.has(name) ? `имя «${name}» занято` : t === 'role' && !role ? 'выберите роль' : t === 'dir' && !dir ? 'укажите папку' : '';
   const call = async dry => {
     setBusy(true);
     try {
-      const r = await post('/api/agent/new', body(dry)); const j = await r.json();
-      if (j.error) { setShown(null); setRes({ rc: 1, out: j.error }); } else if (dry) { setShown(j); setRes(null); } else { setRes(j); }
+      const req = dry ? body(true) : { ...shown.req, dry: false };      // «Создать» sends exactly what the dry step showed
+      const r = await post('/api/agent/new', req); const j = await r.json();
+      if (j.error) { setShown(null); setRes({ rc: 1, out: j.error }); } else if (dry) { setShown({ ...j, req }); setRes(null); } else { setRes(j); }
     } catch (e) { setRes({ rc: 1, out: 'ошибка запроса к панели' }); }
     setBusy(false);
   };
-  useEffect(() => { if (res && res.rc === 0 && !res.dry) { const to = setTimeout(() => navigate('/sessions', { s: '2h', o: enc(name) }), 1500); return () => clearTimeout(to); } }, [res]);
-  const tab = (k, label) => html`<a href=${'#/builder?' + [`t=${k}`, p.n && `n=${p.n}`].filter(Boolean).join('&')} class=${'tab' + (t === k ? ' on' : '')}>${label}</a>`;
+  useEffect(() => { if (res && res.rc === 0) { const to = setTimeout(() => navigate('/sessions', { s: '2h', o: enc(name) }), 1500); return () => clearTimeout(to); } }, [res]);
+  const tab = (k, label) => html`<a href=${'#/builder?' + [`t=${k}`, p.r && `r=${p.r}`, p.n && `n=${p.n}`, p.d && `d=${p.d}`].filter(Boolean).join('&')} class=${'tab' + (t === k ? ' on' : '')}>${label}</a>`;
   return html`<div class="page" style="padding:14px;overflow:auto;flex:1">
     <h3 style="margin:0 0 10px">Новый агент</h3>
     <div class="row" style="margin-bottom:10px">${tab('role', 'Из роли')}${tab('dir', 'В папке без роли')}</div>
@@ -44,7 +47,7 @@ export function Builder({ route }) {
       <label>Имя агента<br /><input id="b-name" value=${name} onInput=${e => set('n', e.target.value)} style="width:100%" placeholder="например, scratch" /></label>
       ${problem && (name || role || dir) ? html`<div class="dim" id="b-problem" style="color:#e5c07b">${problem}</div>` : null}
       <div class="row"><button id="b-show" disabled=${busy || !!problem} onClick=${() => call(true)}>Показать команду</button>
-        ${shown ? html`<button id="b-go" disabled=${busy} onClick=${() => call(false)}>Создать</button>` : null}</div>
+        ${shown ? html`<button id="b-go" disabled=${busy || !!problem} onClick=${() => call(false)}>Создать</button>` : null}</div>
       ${shown ? html`<pre id="b-cmd" style="white-space:pre-wrap;margin:0">${shown.out}</pre>` : null}
       ${res ? html`<pre id="b-res" style=${'white-space:pre-wrap;margin:0;color:' + (res.rc ? '#f14c4c' : 'inherit')}>${res.rc ? 'Не удалось' : 'Готово'}\n${(res.out || '').trim().slice(-600)}</pre>
         ${res.rc === 0 ? html`<a href=${'#/sessions?s=2h&o=' + enc(name)}>Открыть «${name}» в сессиях</a>` : null}` : null}

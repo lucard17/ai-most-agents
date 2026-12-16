@@ -134,7 +134,7 @@ def list_roles(dirs=None):
             continue
         for fn in files:
             n = fn[:-3]
-            if fn.endswith(".md") and NAME.match(n) and n not in seen and os.path.isfile(os.path.join(d, fn)):
+            if fn.endswith(".md") and NAME.match(n) and not n.startswith("-") and n not in seen and os.path.isfile(os.path.join(d, fn)):
                 seen[n] = _description(os.path.join(d, fn))
     return [{"name": n, "description": seen[n]} for n in sorted(seen)]
 
@@ -162,14 +162,25 @@ def build_new(kind, name, role="", dir="", provider="", taken=(), roles=None):
     raise ValueError("вид нового агента: role или dir")
 
 
+TRUST_NOTE = "проверьте вкладку: возможен вопрос о доверии папке (claude спрашивает про новую папку, а aia ждёт ответа около 40 с и сообщает об ошибке, хотя вкладка открыта)"
+
+
 def run_new(kind, name, role="", dir="", provider="", dry=True, taken=(), db=None, roles=None):
     argv = build_new(kind, name, role, dir, provider, taken, roles)
     shown = " ".join(["aia"] + argv[1:])
     if dry:
-        return {"cmd": shown, "rc": 0, "out": "Будет выполнено (без оболочки):\n" + shown}
-    rc, out = _run(argv, 120)
+        return {"cmd": shown, "rc": 0, "out": "Будет выполнено (без оболочки):\n" + shown + "\n(" + TRUST_NOTE + ")"}
+    detail = "role=%s" % role if kind == "role" else "dir"
+    try:
+        rc, out = _run(argv, 120)
+    except subprocess.TimeoutExpired:
+        if db is not None:
+            registry.log(db, "new", name, detail + " timeout", 124)
+        raise
     if db is not None:
-        registry.log(db, "new", name, "role=%s" % role if kind == "role" else "dir", rc)
+        registry.log(db, "new", name, detail, rc)
+    if rc:
+        out = (out or "").rstrip() + "\n" + TRUST_NOTE
     return {"cmd": shown, "rc": rc, "out": out}
 
 
