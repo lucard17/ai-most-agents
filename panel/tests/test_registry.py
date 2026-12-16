@@ -25,6 +25,15 @@ class T(unittest.TestCase):
         self.assertEqual(sorted(R.agents(self.c)), ["a"])
         self.assertEqual(R.get_groups(self.c)["rank"], ["a"])
 
+    def test_a_window_shown_on_the_screen_can_be_placed_in_a_category_without_being_registered(self):
+        R.init(self.c, self.d)
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g"}, "rank": ["a"]})
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g", "m": "g"}, "rank": ["m", "a"]}, shown={"a", "m"})
+        self.assertEqual(R.get_groups(self.c)["assign"]["m"], "g")
+        self.assertEqual(R.get_groups(self.c)["rank"], ["m", "a"])
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g", "z": "g"}, "rank": ["z", "a"]}, shown={"a", "m"})   # z is neither registered nor shown
+        self.assertNotIn("z", R.get_groups(self.c)["assign"])
+
     def test_migrates_old_json_once(self):
         json.dump({"order": ["g1", "g2"], "assign": {"a": "g1"}}, open(self.d + "/groups.json", "w"))
         json.dump({"два": {"scheme": "2h", "slots": ["a", "b"]}}, open(self.d + "/layouts.json", "w"))

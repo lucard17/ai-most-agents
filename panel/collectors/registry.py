@@ -89,13 +89,14 @@ def get_groups(c):
     return {"order": order, "assign": assign, "rank": rank}
 
 
-def set_groups(c, d):
+def set_groups(c, d, shown=()):
     """Заменить категории и привязку агентов целиком (в одной транзакции); d проходит проверку groups.validate."""
     d = G.validate(d)
     with LOCK:
         # After the first save only agents the registry knows get a row: a page that has not heard of a forget
-        # (its copy of the groups still lists the name) must not bring the forgotten agent back.
-        known = {n for (n,) in c.execute("SELECT name FROM agents")} if c.execute("SELECT 1 FROM meta WHERE k='seeded'").fetchone() else None
+        # (its copy of the groups still lists the name) must not bring the forgotten agent back. `shown`: names on the
+        # screen right now (a window the registry does not track, e.g. MiniMax Code) may still be placed in a category.
+        known = ({n for (n,) in c.execute("SELECT name FROM agents")} | set(shown)) if c.execute("SELECT 1 FROM meta WHERE k='seeded'").fetchone() else None
         if known is not None:
             d = dict(d, assign={a: g for a, g in d["assign"].items() if a in known},
                      **({"rank": [a for a in d["rank"] if a in known]} if "rank" in d else {}))

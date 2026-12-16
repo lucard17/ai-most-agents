@@ -318,7 +318,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(403, "not allowed", "text/plain")
         if self.path == "/api/groups":
             try:
-                registry.set_groups(DB, json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}"))
+                registry.set_groups(DB, json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}"),
+                                    {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]})
                 _cache.pop("tree", None)
                 return self._send(200, "{}")
             except ValueError as e:
