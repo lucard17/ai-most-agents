@@ -69,7 +69,15 @@ function Term({ item, onEnter, active }) {
   const [, tick] = useState(0); useEffect(() => { const h = () => tick(n => n + 1); addEventListener('termhold', h); return () => removeEventListener('termhold', h); }, []);
   const f = useRef(null); const enter = useRef(onEnter); enter.current = onEnter;
   // Клик/фокус внутри терминала (тот же origin — слушаем документ iframe) делает слот активным
-  const watch = () => { try { const d = f.current.contentDocument; for (const ev of ['mousedown', 'focusin']) d.addEventListener(ev, () => enter.current && enter.current(), true); } catch { } };
+  // Слот становится активным от нажатия мыши в терминале, а не от фокуса: ttyd сам хватает фокус при (пере)подключении — такой фокус
+  // из неактивного слота сбрасываем, иначе ввод уходит в слот, который человек не выбирал (в том числе в тот, где tmux не открылся).
+  const activeRef = useRef(active); activeRef.current = active;
+  const hover = useRef(false);
+  const watch = () => { try {
+    const d = f.current.contentDocument; let down = 0;
+    d.addEventListener('mousedown', () => { down = Date.now(); enter.current && enter.current(); }, true);
+    d.addEventListener('focusin', () => { if (!activeRef.current && Date.now() - down > 800) { try { d.activeElement && d.activeElement.blur(); } catch { } try { f.current.blur(); } catch { } for (const ms of [0, 120, 500]) setTimeout(() => parent.dispatchEvent(new Event('termrefocus')), ms); } }, true);
+  } catch { } };
   // ttyd рисует серую плашку «80x24» при каждом изменении размера — прячем (у неё нет класса, узнаём по стилю)
   const hideOverlay = () => { try { const d = f.current.contentDocument, st = d.createElement('style'); st.textContent = 'div[style*="font-size: xx-large"]{display:none !important}' + '*{scrollbar-width:thin;scrollbar-color:#424242 transparent}::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#424242;border-radius:0;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:#4f4f4f;background-clip:padding-box}'; d.head.appendChild(st); } catch { } };
   // Браузерный xterm.js отдаёт Ctrl+Enter и Shift+Enter как обычный Enter — Claude не отличает отправку от новой строки.
@@ -91,10 +99,11 @@ function Term({ item, onEnter, active }) {
   };
   const focus = () => { try { const d = f.current.contentDocument; const t = d && d.querySelector('textarea'); (t || f.current.contentWindow).focus(); } catch { f.current && f.current.focus(); } };
   // Клик внутри терминала (iframe) до страницы не доходит — но окно страницы теряет фокус, а activeElement становится этим iframe: так узнаём, что кликнули сюда.
-  useEffect(() => { const h = () => setTimeout(() => { if (document.activeElement === f.current && onEnter) onEnter(); }, 0); addEventListener('blur', h); return () => removeEventListener('blur', h); }, [onEnter]);
-  useEffect(() => { if (active) focus(); }, [active]);                // слот стал активным — ввод идёт в него (ttyd сам тоже любит забирать фокус при переподключении)
+  useEffect(() => { const h = () => setTimeout(() => { if (document.activeElement === f.current && onEnter) { if (hover.current) onEnter(); else if (!activeRef.current) { try { f.current.blur(); } catch { } } } }, 0); addEventListener('blur', h); return () => removeEventListener('blur', h); }, [onEnter]);
+  useEffect(() => { if (active) focus(); }, [active]);
+  useEffect(() => { const h = () => { if (activeRef.current) focus(); }; addEventListener('termrefocus', h); return () => removeEventListener('termrefocus', h); }, []);                // слот стал активным — ввод идёт в него (ttyd сам тоже любит забирать фокус при переподключении)
   if (held.has(item.name)) return html`<div class="term dim" style="display:flex;align-items:center;justify-content:center">переносится…</div>`;
-  return html`<iframe class="term" ref=${f} onLoad=${() => { hideOverlay(); keys(); watch(); if (active) focus(); }} title=${item.name}
+  return html`<iframe class="term" ref=${f} onMouseEnter=${() => { hover.current = true; }} onMouseLeave=${() => { hover.current = false; }} onLoad=${() => { hideOverlay(); keys(); watch(); if (active) focus(); else { try { f.current.contentDocument.activeElement.blur(); } catch { } } }} title=${item.name}
     src=${item.remote ? '/term/?arg=' + enc('node:' + item.node) + '&arg=' + enc(item.remote_name) : '/term/?arg=' + enc(item.tsession) + '&arg=' + enc(item.window)}></iframe>`;
 }
 
