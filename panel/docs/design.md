@@ -71,7 +71,7 @@ agents-web/
 Не сделано: лимиты провайдеров (нет источника), перенос живых агентов в tmux (по одному, по слову владельца), кнопки «перенести/сжать/закрыть», метки статуса и compact в tmux.
 Урок: перед тем как строить раздел — искать, что уже есть (`aia dashboard` уже считал расход и пробуждения; свой сборщик пришлось снять).
 
-## Remote agents (nodes) — read-only (15.12.2026)
+## Remote agents (nodes) — read-only by default; terminal and restart/close when the operator configures them (15.12.2026, 16.12.2026)
 Goal: see the agents of another machine (server, container) in the same list, without opening a port on it and without controls.
 - **Node side.** `aia node tree --json` (`src/aia/node.py`): the tmux windows of this machine joined with the live session files and the
   transcript tail (last 64 KB per agent) -> `{node, ts, items[{name, mark, status, model, ctx, idle, unread, cwd, window, launcher}]}`. Status words are neutral
@@ -82,8 +82,16 @@ Goal: see the agents of another machine (server, container) in the same list, wi
   `build_tree` reads (never a live call). A failure keeps the last good answer: the node shows "unavailable" (`down` on its cards) and the cards are "stale" once the last
   SUCCESS is older than 3 intervals; with no success yet there are no items. The tree gets `nodes: [{name, ok, stale, error, age, count}]` next to `groups`.
 - **Cards.** Remote items are ordinary tree items with `remote: true`, `node`, `mux: "node:<name>"`, `remote_name`; the name is ALWAYS `name@node` (so
-  `groups.AGENT` allows `@`; identity never depends on who else exists; local windows with `@` are ignored by `tmux_items`, so none hides a remote card). They have no `tsession`: no terminal. `/api/action` refuses them (400) before any command;
+  `groups.AGENT` allows `@`; identity never depends on who else exists; local windows with `@` are ignored by `tmux_items`, so none hides a remote card). They have no `tsession`. `/api/action` never sends them to the local `aia` path: it refuses (400) unless the node has that action in its config (below);
   `/api/agent` returns `remote_card` (the tree fields only); `agent.js` shows a reduced card and does not ask `/api/role`.
-- **Not yet.** Spend and charts (the node will serve usage), actions, a terminal over ssh, a long-lived connection instead of a poll per interval.
+- **Terminal and actions (16.12.2026).** Config `nodes.<name>.attach` (argv) and `nodes.<name>.actions.{restart,close}` (argv); `load_config` drops
+  a template that is not a list of plain strings or has a `{...}` other than `{agent}`/`{window}`. `nodes.expand` substitutes inside arguments (never a shell),
+  after matching the agent name against `AGENT` and the window against `^@[0-9]{1,6}$` (`parse` keeps the node's `window` only if it matches). Tree items carry
+  `term` and `ops`, so the page shows a terminal / buttons only when configured. Terminal: the iframe loads `/term/?arg=node:<node>&arg=<agent>`; ttyd runs
+  `tmux-view`, whose `node:` branch execs `panel/remote-attach`, which re-checks node (has `attach`) and agent (present in the panel's own `/api/tree`
+  for that node; port from `AIA_PANEL_PORT`, default 8767) and execs the expanded argv — a forged URL cannot name an arbitrary command or agent.
+  Actions: `actions.run_remote` — same two steps as local (dry shows the command, confirm runs it with a 120 s limit and writes the journal row
+  `restart|close`, `name@node`, `node=<n>`, return code; output is not stored). The panel supplies no command of its own; what `restart` and `close` do is the operator's.
+- **Not yet.** Spend and charts (the node will serve usage), compact/start/forget for remote agents, a long-lived connection instead of a poll per interval.
 - **Debt.** `node.py` re-implements the reading that `server.py` does (`sess_index`, `tmux_items`, `ctx_pct`, `log_model`); the two should be folded
   onto `aia.node` once the format settles (TODO). The node's context % uses the engine's window rules (`claude.session_window`), the panel's own uses `collectors/window.py`.

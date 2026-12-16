@@ -299,5 +299,170 @@ class Tree(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+    def test_remote_action_through_the_handler_runs_only_configured_ones(self):
+        rec = os.path.join(tempfile.mkdtemp(), "calls")
+        spec = {"cmd": fake("print(%r)" % tree_json(ITEM)), "interval": 15, "timeout": 5, "attach": None,
+                "actions": {"restart": [PY, "-c", REC, rec, "restart", "{agent}"]}}
+        p = nodes.Poller({"n1": spec})
+        p.poll_once("n1")
+        self.server.POLL = p
+        code, body = self.post({"action": "restart", "name": "builder@n1", "dry": True})
+        self.assertEqual(code, 200)
+        self.assertFalse(os.path.exists(rec))
+        code, body = self.post({"action": "restart", "name": "builder@n1", "dry": False})
+        self.assertEqual((code, body["rc"], open(rec).read()), (200, 0, "restart builder\n"))
+        self.assertEqual([a["kind"] for a in registry.recent(self.server.DB, 5)], ["restart"])
+        code, body = self.post({"action": "close", "name": "builder@n1", "dry": False})      # not configured
+        self.assertEqual(code, 400)
+        code, body = self.post({"action": "restart", "name": "ghost@n1", "dry": False})      # not in the tree
+        self.assertEqual(code, 400)
+        self.assertEqual(open(rec).read(), "restart builder\n")
+        self.server._cache.clear()
+        self.server.build_tree()
+        self.assertEqual(self.server.remote_item("builder@n1")["ops"], ["restart"])
+
+
+REC = "import sys; open(sys.argv[1], 'a').write(' '.join(sys.argv[2:]) + '\\n')"      # a fake node command: records its arguments in a file
+
+
+class RemoteConfig(unittest.TestCase):
+    def cfg(self, **node):
+        p = os.path.join(tempfile.mkdtemp(), "config.json")
+        with open(p, "w") as f:
+            json.dump({"nodes": {"n1": dict({"cmd": ["x"]}, **node)}}, f)
+        return nodes.load_config(p)["n1"]
+
+    def test_no_attach_or_actions_means_read_only(self):
+        c = self.cfg()
+        self.assertEqual((c["attach"], c["actions"]), (None, {}))
+
+    def test_attach_and_actions_are_read(self):
+        c = self.cfg(attach=["ssh", "-t", "host-a", "tmux", "attach", "-t", "agents:{window}"],
+                     actions={"restart": ["docker", "restart", "container-a"], "close": ["ssh", "host-a", "kill", "{agent}"], "forget": ["rm", "-rf", "/"]})
+        self.assertEqual(c["attach"][-1], "agents:{window}")
+        self.assertEqual(sorted(c["actions"]), ["close", "restart"])             # only restart/close exist
+
+    def test_bad_templates_are_dropped_alone(self):
+        c = self.cfg(attach="ssh host", actions={"restart": ["x", "{evil}"], "close": ["x", "{agent"], "bogus": ["x"]})
+        self.assertEqual((c["attach"], c["actions"]), (None, {}))
+        self.assertEqual(c["cmd"], ["x"])                                          # the node itself stays
+        self.assertIsNone(self.cfg(attach=["ssh", "{agent}{node}"])["attach"])
+        self.assertIsNone(self.cfg(attach=[])["attach"])
+        self.assertIsNone(self.cfg(attach=["a", 1])["attach"])
+
+    def test_expand_substitutes_only_inside_arguments_without_a_shell(self):
+        self.assertEqual(nodes.expand(["tmux", "-t", "agents:{window}", "--name={agent}"], "builder", "@3"), ["tmux", "-t", "agents:@3", "--name=builder"])
+        self.assertEqual(nodes.expand(["echo", "{agent}"], "builder"), ["echo", "builder"])          # no window needed
+
+    def test_expand_refuses_bad_values(self):
+        for bad in ("a b", "a;b", "$(x)", "a/b", "", "x" * 61, None):
+            with self.assertRaises(ValueError):
+                nodes.expand(["echo", "{agent}"], bad)
+        for bad in ("", "3", "@", "@x", "@1;ls", "@1234567"):
+            with self.assertRaises(ValueError):
+                nodes.expand(["tmux", "{window}"], "builder", bad)
+
+    def test_window_is_kept_only_when_valid(self):
+        p = poller(fake("print(%r)" % tree_json(ITEM, dict(ITEM, name="b2", window="@1;rm"))))
+        p.poll_once("n1")
+        self.assertEqual([i["window"] for i in p.snapshot()[0]["items"]], ["@3", ""])
+
+    def test_snapshot_and_cards_say_what_the_node_can_do(self):
+        spec = {"cmd": fake("print(%r)" % tree_json(ITEM)), "interval": 15, "timeout": 5, "attach": ["x"], "actions": {"close": ["x"]}}
+        p = nodes.Poller({"n1": spec, "n2": dict(spec, attach=None, actions={})})
+        p.poll_once("n1")
+        p.poll_once("n2")
+        items, _ = nodes.merge(p.snapshot(), set())
+        by = {i["node"]: i for i in items}
+        self.assertEqual((by["n1"]["term"], by["n1"]["ops"]), (True, ["close"]))
+        self.assertEqual((by["n2"]["term"], by["n2"]["ops"]), (False, []))
+
+
+class Attach(unittest.TestCase):
+    """panel/remote-attach.main: the argv that ttyd's helper would exec."""
+
+    def setUp(self):
+        spec = {"cmd": ["x"], "attach": ["ssh", "-t", "host-a", "tmux", "attach", "-t", "agents:{window}"], "actions": {}}
+        self.cfg = {"n1": spec, "n2": {"cmd": ["x"], "attach": None, "actions": {}}}
+        self.tree = {"groups": [{"items": [
+            {"name": "builder@n1", "remote": True, "node": "n1", "remote_name": "builder", "window": "@3"},
+            {"name": "builder@n2", "remote": True, "node": "n2", "remote_name": "builder", "window": "@3"},
+            {"name": "local", "tsession": "agents", "window": "@1"}]}]}
+        import importlib.machinery, importlib.util
+        path = os.path.join(os.path.dirname(__file__), "..", "remote-attach")
+        loader = importlib.machinery.SourceFileLoader("remote_attach", path)
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("remote_attach", loader))
+        loader.exec_module(mod)
+        self.ra = mod
+
+    def go(self, *argv):
+        return self.ra.main(list(argv), cfg=self.cfg, fetch=lambda port: self.tree)
+
+    def test_attach_argv(self):
+        self.assertEqual(self.go("n1", "builder"), ["ssh", "-t", "host-a", "tmux", "attach", "-t", "agents:@3"])
+
+    def test_refusals(self):
+        for args in (("n2", "builder"),             # node without attach
+                     ("n3", "builder"),             # unknown node
+                     ("n1", "ghost"),               # not in the node's tree
+                     ("n1", "local"),               # a local agent is not a remote one
+                     ("n1", "builder; ls"), ("n1", "a b"), ("n 1", "builder"), ("n1",), ("n1", "builder", "x")):
+            with self.assertRaises(ValueError, msg=str(args)):
+                self.go(*args)
+
+    def test_tmux_view_routes_node_sessions_and_keeps_local_checks(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "tmux-view")).read()
+        self.assertIn('[[ "$s" == node:* ]]', src)
+        self.assertLess(src.index("node:*"), src.index("has-session"))
+        self.assertNotIn("eval", src)
+        self.assertTrue(os.access(os.path.join(os.path.dirname(__file__), "..", "remote-attach"), os.X_OK))
+
+
+class RemoteActions(unittest.TestCase):
+    def setUp(self):
+        self.rec = os.path.join(tempfile.mkdtemp(), "calls")
+        self.spec = {"actions": {"restart": [PY, "-c", REC, self.rec, "restart", "{agent}", "{window}"], "close": [PY, "-c", REC, self.rec, "close", "{agent}"]}}
+        self.item = {"name": "builder@n1", "node": "n1", "remote_name": "builder", "window": "@3", "remote": True}
+        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        registry.init(self.db, tempfile.mkdtemp())
+
+    def calls(self):
+        return open(self.rec).read().splitlines() if os.path.exists(self.rec) else []
+
+    def test_dry_shows_the_command_and_runs_nothing(self):
+        from collectors import actions
+        r = actions.run_remote("restart", self.item, self.spec, dry=True, db=self.db)
+        self.assertEqual(r["rc"], 0)
+        self.assertIn("builder", r["out"])
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(registry.recent(self.db, 10), [])                           # a dry run is not journaled
+
+    def test_confirm_runs_the_argv_and_journals(self):
+        from collectors import actions
+        r = actions.run_remote("restart", self.item, self.spec, dry=False, db=self.db)
+        self.assertEqual((r["rc"], self.calls()), (0, ["restart builder @3"]))
+        actions.run_remote("close", self.item, self.spec, dry=False, db=self.db)
+        self.assertEqual(self.calls()[-1], "close builder")
+        j = registry.recent(self.db, 10)
+        self.assertEqual(sorted((x["kind"], x["name"], x["rc"]) for x in j), [("close", "builder@n1", 0), ("restart", "builder@n1", 0)])
+
+    def test_failed_command_is_reported_and_journaled(self):
+        from collectors import actions
+        spec = {"actions": {"close": [PY, "-c", "import sys; sys.exit(3)"]}}
+        r = actions.run_remote("close", self.item, spec, dry=False, db=self.db)
+        self.assertEqual(r["rc"], 3)
+        self.assertEqual(registry.recent(self.db, 10)[0]["rc"], 3)
+
+    def test_refusals(self):
+        from collectors import actions
+        for action, spec, kw in (("up", self.spec, {}), ("compact", self.spec, {}), ("forget", self.spec, {}), ("restart", {"actions": {}}, {}),
+                                 ("restart", None, {}), ("close", {"actions": {"restart": ["x"]}}, {}), ("restart", self.spec, {"provider": "go"})):
+            with self.assertRaises(ValueError, msg=action):
+                actions.run_remote(action, self.item, spec, dry=False, db=self.db, **kw)
+        with self.assertRaises(ValueError):                                          # needs {window}, the node did not report one
+            actions.run_remote("restart", dict(self.item, window=""), self.spec, dry=False, db=self.db)
+        self.assertEqual(self.calls(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

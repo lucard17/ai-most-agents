@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Live terminal of a remote agent: ttyd runs `tmux-view node:<node> <agent>`, which execs this. Run: only from tmux-view.
+
+The arguments come from a URL, so they are checked strictly: node and agent names by pattern, the node must have an `attach` command in the
+operator's config, and the agent must be in that node's answer as the panel shows it (the panel's own /api/tree on 127.0.0.1).
+Then the operator's argument list is exec'd with {agent}/{window} replaced — no shell, nothing else substituted."""
+import json, os, sys, time, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from collectors import nodes
+
+
+def die(msg):
+    print("remote-attach: " + msg)
+    time.sleep(3)
+    sys.exit(1)
+
+
+def tree(port):
+    req = urllib.request.Request("http://127.0.0.1:%s/api/tree" % port, headers={"Host": "localhost"})
+    return json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+
+
+def main(argv, port=None, cfg=None, fetch=None):
+    """-> the argv to exec (tests call this; the script execs it). SystemExit-style failures raise ValueError."""
+    if len(argv) != 2 or not nodes.NAME.match(argv[0]) or not nodes.AGENT.match(argv[1]):
+        raise ValueError("bad arguments")
+    node, agent = argv
+    spec = (cfg if cfg is not None else nodes.load_config()).get(node)
+    if not spec or not spec.get("attach"):
+        raise ValueError("node %s has no attach command in the config" % node)
+    t = (fetch or tree)(port or os.environ.get("AIA_PANEL_PORT") or "8767")
+    for g in t.get("groups", []):
+        for i in g.get("items", []):
+            if i.get("remote") and i.get("node") == node and i.get("remote_name") == agent:
+                return nodes.expand(spec["attach"], agent, i.get("window") or "")
+    raise ValueError("no agent %s on node %s" % (agent, node))
+
+
+if __name__ == "__main__":
+    try:
+        cmd = main(sys.argv[1:])
+    except Exception as e:
+        die(str(e) if isinstance(e, ValueError) else "cannot reach the panel")
+    os.execvp(cmd[0], cmd)

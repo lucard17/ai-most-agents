@@ -4,6 +4,8 @@
 # Аргументы приходят из URL — проверять строго (имя сессии и id окна), иначе это оболочка для кого угодно.
 set -u
 s="${1:-}"; w="${2:-}"
+# Удалённый агент: `node:<узел>` + имя агента -> remote-attach (команда подключения — из конфига оператора, без оболочки)
+if [[ "$s" == node:* ]]; then exec python3 "$(dirname "$(readlink -f "$0")")/remote-attach" "${s#node:}" "$w"; fi
 [[ "$s" =~ ^[A-Za-z0-9._-]{1,40}$ && "$w" =~ ^@[0-9]{1,6}$ ]] || { echo "tmux-view: плохие аргументы"; sleep 3; exit 2; }
 tmux has-session -t "=$s:" 2>/dev/null || { echo "tmux-view: нет сессии $s"; sleep 3; exit 1; }
 tmux list-windows -t "=$s:" -F '#{window_id}' | grep -qx "$w" || { echo "tmux-view: нет окна $w в $s"; sleep 3; exit 1; }

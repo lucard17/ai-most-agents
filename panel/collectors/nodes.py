@@ -5,6 +5,13 @@ Config (`~/.config/ai-most-agents/config.json`, or `$AIA_CONFIG_HOME/config.json
 `cmd` is an argument list run without a shell, stdin closed; the panel adds nothing to it. A hard timeout and an output
 cap bound every poll. Polling runs in the background (one thread per node); /api/tree only reads the last answer, so a
 dead node never blocks the page. A bad answer, a failed command or a timeout make the node "unavailable"; the rest lives on.
+
+Optional, per node, only when the operator writes them (without them the node stays read-only):
+    "attach": ["ssh", "-t", "<host>", "docker", "exec", "-it", "<container>", "tmux", "attach", "-t", "agents:{window}"]
+    "actions": {"restart": ["ssh", "<host>", "docker", "restart", "<container>"], "close": ["ssh", "<host>", "docker", "exec", "<container>", "tmux", "kill-window", "-t", "{window}"]}
+`attach` (a live terminal) and `actions` (`restart`, `close`) are argument lists like `cmd`: no shell, and the only substitution is
+`{agent}` (the agent's name on the node) and `{window}` (its tmux window id from the node's own answer), each a whole-string
+replacement of a validated value. The panel invents no command of its own.
 """
 import json, os, re, select, subprocess, threading, time
 
@@ -18,6 +25,9 @@ MAX_BYTES = 512 * 1024
 DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL = 15, 5, 3600
 DEFAULT_TIMEOUT, MAX_TIMEOUT = 10, 30
 STALE_AFTER = 3          # intervals
+WINDOW = re.compile(r"^@[0-9]{1,6}\Z")
+PLACEHOLDERS = {"{agent}", "{window}"}
+REMOTE_ACTIONS = ("restart", "close")
 
 
 def config_path():
@@ -29,8 +39,18 @@ def _num(v, lo, hi, default):
     return min(max(v, lo), hi) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
 
 
+def _argv(v):
+    """A valid argument list (no shell) whose only `{...}` are {agent} / {window}, else None."""
+    if not isinstance(v, list) or not 0 < len(v) <= 40 or any(not isinstance(a, str) or not a or len(a) > 500 or "\0" in a for a in v):
+        return None
+    if any(set(re.findall(r"\{[^{}]*\}", a)) - PLACEHOLDERS or a.count("{") != a.count("}") for a in v):
+        return None
+    return v
+
+
 def load_config(path=None):
-    """-> {name: {"cmd": [...], "interval": s, "timeout": s}}; entries that are not valid are dropped. Missing file — {}."""
+    """-> {name: {"cmd": [...], "interval": s, "timeout": s, "attach": [...]|None, "actions": {restart|close: [...]}}}; entries that are not valid are dropped
+    (a bad `attach` or action is dropped alone: the node stays, with less). Missing file — {}."""
     try:
         with open(path or config_path(), encoding="utf-8") as f:
             raw = (json.load(f) or {}).get("nodes")
@@ -43,8 +63,21 @@ def load_config(path=None):
                 or any(not isinstance(a, str) or not a or len(a) > 500 or "\0" in a for a in cmd):
             continue
         interval = _num(spec.get("interval"), MIN_INTERVAL, MAX_INTERVAL, DEFAULT_INTERVAL)
-        out[name] = {"cmd": cmd, "interval": interval, "timeout": _num(spec.get("timeout"), 2, MAX_TIMEOUT, min(DEFAULT_TIMEOUT, interval))}
+        acts = spec.get("actions") if isinstance(spec.get("actions"), dict) else {}
+        out[name] = {"cmd": cmd, "interval": interval, "timeout": _num(spec.get("timeout"), 2, MAX_TIMEOUT, min(DEFAULT_TIMEOUT, interval)),
+                     "attach": _argv(spec.get("attach")), "actions": {k: _argv(acts[k]) for k in REMOTE_ACTIONS if _argv(acts.get(k))}}
     return out
+
+
+def expand(template, agent, window=""):
+    """The argv of a node command for one agent: `{agent}` / `{window}` replaced inside the arguments (never through a shell).
+    ValueError when the name or window id is not valid or the template needs a window the node did not report."""
+    if not isinstance(agent, str) or not AGENT.match(agent):
+        raise ValueError("bad agent name")
+    uses_window = any("{window}" in a for a in template)
+    if uses_window and not (isinstance(window, str) and WINDOW.match(window)):
+        raise ValueError("the node did not report a window for this agent")
+    return [a.replace("{agent}", agent).replace("{window}", window if uses_window else "") for a in template]
 
 
 def _run(cmd, timeout, limit=MAX_BYTES):
@@ -103,7 +136,7 @@ def parse(data):
         mark = r.get("mark") if r.get("mark") in MARKS else ""
         items.append({"name": r["name"], "mark": mark, "status": STATUS.get(r.get("status"), "—"), "model": _str(r.get("model"), 24),
                       "ctx": _int(r.get("ctx"), 0, 999), "idle": _int(r.get("idle"), 0, 10**9), "unread": _int(r.get("unread"), 0, 10**6) or 0,
-                      "cwd": _str(r.get("cwd"), 200), "launcher": _str(r.get("launcher"), 40)})
+                      "cwd": _str(r.get("cwd"), 200), "window": r["window"] if isinstance(r.get("window"), str) and WINDOW.match(r["window"]) else "", "launcher": _str(r.get("launcher"), 40)})
     return items
 
 
@@ -144,7 +177,8 @@ class Poller:
                 s = self.state[name]
                 age = int(now - s["ts"]) if s["ts"] else None
                 out.append({"name": name, "ok": s["ok"], "error": s["error"], "age": age,
-                            "stale": bool(age is not None and age > STALE_AFTER * self.nodes[name]["interval"]), "items": list(s["items"])})
+                            "stale": bool(age is not None and age > STALE_AFTER * self.nodes[name]["interval"]), "items": list(s["items"]),
+                            "term": bool(self.nodes[name].get("attach")), "ops": sorted(self.nodes[name].get("actions") or {})})
         return out
 
 
@@ -160,6 +194,7 @@ def merge(snapshot, taken):
                 continue
             used.add(name)
             it = dict(r)
-            it.update(name=name, remote_name=r["name"], node=s["name"], remote=True, stale=s["stale"], down=not s["ok"], live=True, mux="node:" + s["name"], kind="node")
+            it.update(name=name, remote_name=r["name"], node=s["name"], remote=True, stale=s["stale"], down=not s["ok"], live=True, mux="node:" + s["name"], kind="node",
+                      term=bool(s.get("term")), ops=list(s.get("ops") or []))
             items.append(it)
     return items, nodes

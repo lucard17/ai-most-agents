@@ -65,10 +65,10 @@ Open http://agents.localhost (or http://127.0.0.1:8767 without nginx) and use th
 
 All engine commands: `aia --help`.
 
-## Remote agents (nodes, read-only)
+## Remote agents (nodes)
 
-The panel can list the agents of another machine (a server, a container) next to the local ones. It only **reads**: no
-terminal, no restart/close/compact, no spend chart. Nothing listens on the node: the panel runs a command you configure — usually
+The panel can list the agents of another machine (a server, a container) next to the local ones. By default it only **reads**: no
+terminal, no restart/close/compact, no spend chart; a terminal and restart/close appear only if you configure them for that node (below). Nothing listens on the node: the panel runs a command you configure — usually
 `ssh` — that prints the node's agents once and exits.
 
 On the node, `aia node tree --json` prints one JSON object (`node`, `ts`, `items` with name, mark, status, model, context %, idle
@@ -96,8 +96,33 @@ On the panel machine, add to `~/.config/ai-most-agents/config.json`:
   windows with `@` in the name are ignored for that reason. A failed command, a timeout, output over 512 KB or an answer that is not the
   expected JSON marks the node "unavailable" (a line above the list, a badge on its cards) but the last good answer stays on screen;
   once that answer is older than 3 intervals the cards are marked "устарело". A node that never answered has no cards.
+- **Terminal and control (optional, off unless you write them).** A node may also have `attach` — the command that opens the agent's tmux
+  window on that node — and `actions` with `restart` and/or `close`. All are argument lists like `cmd`: no shell, and the panel invents no
+  command of its own. The only substitution is `{agent}` (the agent's name on the node) and `{window}` (its tmux window id, from the
+  node's own answer), replaced inside the arguments; a name or id that does not match its pattern, or an agent that is not in the
+  node's current answer, is refused. A node without `attach` shows no terminal, without `actions` no buttons — exactly the read-only
+  behaviour above. Restart and close ask first (the panel shows the command, you confirm) and are written to the action journal.
+  The terminal is the same ttyd as for local agents; the command runs as the panel's user, so its ssh key must work without a prompt
+  (an agent or an unencrypted key restricted on the node); keep passwords and keys out of the config.
+
+```json
+{
+  "nodes": {
+    "host-a": {
+      "cmd": ["ssh", "-o", "BatchMode=yes", "host-a", "docker", "exec", "-u", "agent", "container-a", "aia", "node", "tree", "--json"],
+      "attach": ["ssh", "-t", "-o", "BatchMode=yes", "host-a", "docker", "exec", "-it", "-u", "agent", "container-a", "tmux", "-S", "/var/lib/aia/tmux.sock", "attach", "-t", "agents:{window}"],
+      "actions": {
+        "restart": ["ssh", "-o", "BatchMode=yes", "host-a", "docker", "restart", "container-a"],
+        "close": ["ssh", "-o", "BatchMode=yes", "host-a", "docker", "exec", "-u", "agent", "container-a", "tmux", "-S", "/var/lib/aia/tmux.sock", "kill-window", "-t", "{window}"]
+      }
+    }
+  }
+}
+```
+
+  (The commands are the operator's: the example restarts the whole container, which restarts every agent in it.)
 - Security: use `ssh -o BatchMode=yes` with a key that may run only that command (`command="…"` in `authorized_keys`, or a user that can
-  only `docker exec` it); the panel passes no arguments, so the node command cannot be steered from the page. The reply is validated field by field before it is shown.
+  only `docker exec` it); the panel passes no arguments to `cmd`, so the node command cannot be steered from the page. The reply is validated field by field before it is shown.
 
 ## Run an agent in a container
 

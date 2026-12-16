@@ -3,9 +3,9 @@
 Два шага: dry=True показывает, что будет сделано; dry=False выполняет. Имя — из дерева панели (живые и известные), провайдер — из списка.
 Журнал — таблица actions в panel.db (время, действие, имя, код возврата; вывод команд и тексты не пишутся).
 """
-import os, re, shutil, subprocess, sys
+import os, re, shlex, shutil, subprocess, sys
 
-from . import registry
+from . import nodes, registry
 
 HOME = os.path.expanduser("~")
 AIA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "bin", "aia")   # aia ЭТОГО репозитория: <repo>/bin/aia
@@ -90,3 +90,24 @@ def run(action, name, provider="", dry=True, names=(), db=None, live=()):
     if not dry and db is not None:
         registry.log(db, action, name, f"provider={provider or '-'}", rc)
     return {"cmd": " ".join(["aia" if argv[0] == AIA else os.path.basename(argv[0])] + [a if a != COMPACT_TEXT.format(n=name) else "<просьба>" for a in argv[1:]]), "rc": rc, "out": out}
+
+
+def run_remote(action, item, spec, provider="", dry=True, db=None):
+    """Action on a remote agent (`name@node` item of the tree) through the argument list the operator wrote in the node's `actions`.
+    Only `restart` and `close`, only when the node's config has that action; no shell; the only substitution is the agent's validated name and window.
+    Two steps like the local ones: dry shows the command, dry=False runs it and writes the journal (time, action, name, return code)."""
+    if action not in nodes.REMOTE_ACTIONS:
+        raise ValueError("удалённый агент: это действие недоступно")
+    if provider:
+        raise ValueError("провайдер для удалённого агента не задаётся")
+    template = ((spec or {}).get("actions") or {}).get(action)
+    if not template:
+        raise ValueError("удалённый агент: узел не настроен на это действие (нет actions.%s в конфиге)" % action)
+    argv = nodes.expand(template, item.get("remote_name"), item.get("window") or "")      # ValueError: bad name / no window
+    shown = " ".join(shlex.quote(a) for a in argv)
+    if dry:
+        return {"cmd": "%s на узле %s" % (action, item["node"]), "rc": 0, "out": "На узле %s будет выполнено (без оболочки):\n%s" % (item["node"], shown)}
+    rc, out = _run(argv, 120)
+    if db is not None:
+        registry.log(db, action, item["name"], "node=%s" % item["node"], rc)
+    return {"cmd": "%s на узле %s" % (action, item["node"]), "rc": rc, "out": out}

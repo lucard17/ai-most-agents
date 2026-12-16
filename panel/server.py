@@ -317,8 +317,11 @@ class H(BaseHTTPRequestHandler):
             try:
                 b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 2000)) or b"{}")
                 try:
-                    if remote_item(str(b.get("name"))):
-                        raise ValueError("удалённый агент: только чтение, действия отключены")
+                    it = remote_item(str(b.get("name")))
+                    if it:                                           # remote agent: only the operator's configured `actions`, else read-only
+                        r = actions.run_remote(str(b.get("action")), it, (POLL.nodes if POLL else {}).get(it["node"]), str(b.get("provider") or ""), b.get("dry") is not False, DB)
+                        _cache.pop("tree", None)
+                        return self._send(200, json.dumps(r, ensure_ascii=False))
                     names = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
                     r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()))
                     _cache.pop("tree", None)
