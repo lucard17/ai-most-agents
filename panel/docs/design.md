@@ -97,6 +97,12 @@ Goal: see the agents of another machine (server, container) in the same list, wi
 - **Debt.** `node.py` re-implements the reading that `server.py` does (`sess_index`, `tmux_items`, `ctx_pct`, `log_model`); the two should be folded
   onto `aia.node` once the format settles (TODO). The node's context % uses the engine's window rules (`claude.session_window`), the panel's own uses `collectors/window.py`.
 
+## MiniMax Code in the list (16.12.2026, step 1: read only)
+`tmux_items` asks tmux for `#{pane_current_command}`; a window running `minimax-code` and not matched to a Claude session gets
+`collectors/mcode.py` facts: model and context from the pane's bottom line, status and idle from the tail of the session journal
+(see `CLAUDE.md`, "MiniMax Code"). Pure functions over paths and text, cached per window for 2 s, never raising. The item carries
+`launcher: "mcode"` (shown in the row tooltip) and passes the "known but not running" filter. Start/stop from the panel (`aia up`) is step 2.
+
 ## Конструктор — «Новый агент» (16.12.2026)
 - Адрес = состояние формы: `#/builder?t=role|dir&r=<роль>&n=<имя>&d=<папка>`; правка адреса (в том числе «назад») сбрасывает показанную команду.
 - Два вида: из роли (`aia tab open <роль> --session agents --name <имя> --new`; роли — `*.md` из `tab.agent_dirs`, первая папка побеждает, имя с `-` в начале пропускается) и в папке без роли (`aia tab open <имя> --session agents --cwd <папка> --new`).

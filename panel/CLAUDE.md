@@ -38,6 +38,9 @@ Mattermost (ai-most), панель лишь показывает ящик. Ус�
 - Журналы сессий `~/.claude/projects/*/*.jsonl` до десятков МБ: целиком в память не читать (урок 14.12: OOM при MemoryMax=200M, 17 уведомлений «Приложение остановлено»).
 - **Дашборд в рамке.** Сам дашборд отвергает рамку (`Sec-Fetch-Dest=iframe`, `frame-ancestors 'none'`). В `deploy/nginx/usage.conf` только для страницы `= /` подставлен `Sec-Fetch-Dest: document` и CSP с `frame-ancestors http://agents.localhost`; адреса `/api/…` не менялись (чужим сайтам 403).
 
+## MiniMax Code (`mcode`)
+Окна tmux с командой `minimax-code` — не сессии Claude; `collectors/mcode.py` (только чтение) даёт им статус, модель, контекст и простой: модель и `Context N% left` — из нижней строки панели (`tmux capture-pane`), статус — по хвосту (64 КБ) журнала `~/.minimax/v2/sessions/…/messages.jsonl` (последняя запись — пользователь / `toolUse` / без `stopReason` → «работает»; ассистент со `stop` → «простой» и время по mtime файла). Имя окна → id сессии: `~/.local/state/aimost/adapters/mcode-sessions.json` (пути переопределяют `AIA_MCODE_SESSIONS`, `AIA_MCODE_ROOT`). Нет журнала — статус «—», модель и контекст всё равно из панели. Кэш на окно 2 с, ошибок наружу нет; у элемента `launcher: "mcode"`. Запуск и остановка из панели — пока не поддержаны.
+
 ## DeepSeek: деньги и баланс
 Цены, пик/непик (UTC) и алиасы старых имён моделей — в конфиге aia (`usage.prices`, `usage.peak_utc`, `usage.price_aliases`); у модели без цены денег нет. `cost_usd` приходит в `/api/role` (summary, daily, sessions, series), только если отвечала модель с прайсом. Баланс: `collectors/deepseek.py` (замер раз в 10 минут в `panel.db`, ключ ищет `src/aia/deepseek.py` как `bin/claude-deepseek`, без ключа сеть не трогается); «по балансу» считает падения между замерами (пополнение не расход), «по нашему счёту» — `cost_usd` из базы расхода. Баланс API отдаёт с задержкой.
 

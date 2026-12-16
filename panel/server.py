@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, models as cmodels, nodes as cnodes
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, models as cmodels, nodes as cnodes
 import store
 import urllib.request
 
@@ -163,19 +163,22 @@ def _mark_name(raw, idx):
 def tmux_items(idx):
     """Окна tmux = агенты. Сессии `view-*` — «виды» браузера (tmux-view); окна-оболочки bash/shell — не агенты."""
     try:
-        out = subprocess.run(["tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}\t#{window_index}"],
+        out = subprocess.run(["tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}\t#{window_index}\t#{pane_current_command}"],
                              capture_output=True, text=True, timeout=4).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
     items = []
     for line in out.splitlines():
-        sname, wid, wname, widx = (line.split("\t") + ["", "", "", "0"])[:4]
+        sname, wid, wname, widx, pcmd = (line.split("\t") + ["", "", "", "0", ""])[:5]
         if not sname or sname.startswith("view-"):
             continue
         name, mark, si = _mark_name(wname, idx)
         if not name or name in ("bash", "shell", "zsh") or "@" in name:      # «имя@узел» — имена удалённых агентов; локальное окно с «@» их не заслоняет
             continue
-        items.append(_enrich({"name": name, "mark": mark, "status": MARKS.get(mark, "—"), "mux": "tmux", "kind": "tmux", "tsession": sname, "window": wid}, si))
+        it = _enrich({"name": name, "mark": mark, "status": MARKS.get(mark, "—"), "mux": "tmux", "kind": "tmux", "tsession": sname, "window": wid}, si)
+        if pcmd == cmcode.COMMAND and not si:               # MiniMax Code window: facts from its pane and journal (read only)
+            cmcode.apply(it, cmcode.cached_info(name, wid))
+        items.append(it)
     return items
 
 
@@ -189,7 +192,7 @@ def build_tree():
     live = [i["name"] for i in items if i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx]   # настоящие агенты (есть процесс claude)
     registry.touch(DB, live)
     known = registry.agents(DB)                           # вкладка/окно известного агента без живого процесса — это «не запущен», а не живой агент
-    items = [i for i in items if i["name"] in idx or i["name"] not in known]
+    items = [i for i in items if i["name"] in idx or i.get("launcher") == "mcode" or i["name"] not in known]
     d = registry.get_groups(DB)
     if not registry.seeded(DB):                           # первый запуск: категории = где агенты стоят сейчас
         d = groups.seed(items)
