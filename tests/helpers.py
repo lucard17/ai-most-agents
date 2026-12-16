@@ -137,6 +137,8 @@ class Isolated(unittest.TestCase):
                 "AIA_SYSTEMCTL", "AIA_HOME_PIN",
                 # the provider of the session running the tests must not decide what a return does
                 "AIA_LAUNCHER", "ANTHROPIC_BASE_URL",
+                # never the machine's own provider profiles
+                "AI_DELEGATE_PROVIDERS_DIR",
                 # the real window of the session running the tests (a 245K tesla slot, a 1M cloud session) would
                 # otherwise change every context percentage the tests compute
                 "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "TESLA_CTX", "TESLA_SLOT", "ANTHROPIC_MODEL")
@@ -162,6 +164,7 @@ class Isolated(unittest.TestCase):
             "CLAUDE_PROJECT_DIR": self.project,
             "AIA_SYNC": "1",
             "AIA_SPAWN_TRIES": "1",
+            "AI_DELEGATE_PROVIDERS_DIR": os.path.join(self.tmp, "providers"),
             "AIA_AIMOST": "-",  # no real bridge in tests; a test that needs one points this at a fake
         })
         # never the machine's own ~/.claude/agents: a live role there (with its own `launch:`) changes what tests see
@@ -190,6 +193,26 @@ class Isolated(unittest.TestCase):
             else:
                 os.environ[k] = v
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def provider(self, name: str = "go", **over) -> dict:
+        """A provider profile `<providers dir>/<name>.json` (a hand-made ceiling of its model included)."""
+        data = {"apiKeyHelper": "helper " + name, "model": "m-flash",
+                "env": {"ANTHROPIC_BASE_URL": "https://p.example/x", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"},
+                "aia": {"max_context": {"m-flash": 1000000}}}
+        data.update(over)
+        d = os.environ["AI_DELEGATE_PROVIDERS_DIR"]
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name + ".json"), "w") as f:
+            json.dump(data, f)
+        return data
+
+    def launcher(self, name: str) -> str:
+        """An executable `<tmp>/bin/<name>` that is the fake claude (a provider launcher in a test)."""
+        d = os.path.join(self.tmp, "bin")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name)
+        shutil.copy(os.environ["AIA_CLAUDE"], path)
+        return path
 
     # world
     def save_world(self):

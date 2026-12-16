@@ -1,5 +1,5 @@
 """Context thresholds per session (context spec): config `context.tiers` = [[glob, advice, require, autocompact], …],
-first match wins. Passed to a launched session as `claude --settings <json>` — the caller's environment does not reach a
+first match wins. The launch builder (launch.py) puts them into the one `claude --settings <json>` — the caller's environment does not reach a
 background session, and `--settings` is not kept across `--resume`, so every launch path passes it again."""
 
 from __future__ import annotations
@@ -55,20 +55,6 @@ def provider_settings(program: str) -> dict:
 
 
 def settings(cfg: dict, name: str, program: str = "") -> str:
-    t = get(cfg, name)
-    if not t:
-        return ""
-    env = {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": str(t[2]), ENV: "%d %d %d" % t}
-    w = window(cfg, name)
-    if w:
-        env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(w)
-    base = provider_settings(program)
-    if base:
-        env = dict(base.get("env") or {}, **env)
-        return json.dumps(dict(base, env=env), separators=(",", ":"))
-    return json.dumps({"env": env}, separators=(",", ":"))
-
-
-def settings_args(cfg: dict, name: str, program: str = "") -> list:
-    s = settings(cfg, name, program)
-    return ["--settings", s] if s else []
+    """The one `--settings` json of the launch builder (see launch.py); "" — nothing to pass."""
+    from . import launch
+    return launch.build(cfg, name, program).settings

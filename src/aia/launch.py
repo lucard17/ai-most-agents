@@ -129,17 +129,17 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         b.warnings.append("a second --settings in the arguments was dropped: it would replace the merged one")
     if b.settings:
         b.args += ["--settings", b.settings]
-    b.args += extra
     # the shell's `claude` wrapper stands for plain `claude` only: another launcher does not add the flag (restart.py)
     adds = base == "claude" and BYPASS in set((cfg.get("restart") or {}).get("wrapper_adds") or [])
     covered = BYPASS in extra or adds
     if BYPASS in extra:
         b.layer("bypass", "on", "flag")
     elif bypass and not covered:
-        b.args.append(BYPASS)
+        b.args.append(BYPASS)  # before the caller's arguments: the last of them may be a prompt
         b.layer("bypass", "on", "flag")
     elif bypass:
         b.layer("bypass", "by the launcher's wrapper", "provider")
+    b.args += extra
     if bypass is False and provider and not covered:
         b.errors.append("%s: a provider launcher needs %s and nothing adds it (restart.wrapper_adds is the place to say "
                         "its wrapper does)" % (base, BYPASS))
