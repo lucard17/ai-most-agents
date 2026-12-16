@@ -1,5 +1,5 @@
 // Раздел «Сессии»: слева категории и агенты со статусами, справа слоты по схеме (и карточка агента, если открыта). Состояние (схема, слоты, свёрнутые, карточка) — в адресе.
-import { html, usePoll, navigate, dec, enc, post, fmtIdle, statusClass, statusLabel, useLocal, startDrag, clamp } from '/ui/kit.js';
+import { html, usePoll, navigate, parseHash, dec, enc, post, fmtIdle, statusClass, statusLabel, useLocal, startDrag, clamp } from '/ui/kit.js';
 import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks';
 import { Agent } from '/views/agent.js';
 import { runAction, PROVIDERS } from '/ui/actions.js';
@@ -175,6 +175,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
 
 // Последнее непустое состояние слотов — в localStorage: вкладка зависла или закрыта, адрес потерян — страница без параметров поднимает его сама.
 const LAST = 'lastSessions';
+const DROP_DELAY_MS = 200;
 const loadLast = () => { try { const v = JSON.parse(localStorage.getItem(LAST) || 'null'); return v && typeof v.o === 'string' && v.o ? v : null; } catch { return null; } };
 
 export function Sessions({ route, onTitle }) {
@@ -261,7 +262,11 @@ export function Sessions({ route, onTitle }) {
       : (S.p || []).includes(cur(S)) ? { ...S, tabs: [...S.tabs, name], a: S.tabs.length }          // активная вкладка закреплена — агент встаёт последней, закреплённая остаётся
       : { ...S, tabs: S.tabs.map((n, m) => m === S.a ? name : n) })); setActive(t);
   };
-  const dropTab = (idx, name, near = null, after = false) => {   // на слот — новая вкладка справа; на вкладку — рядом с ней (до/после); из другого слота — переезжает
+  // На слот — новая вкладка справа; на вкладку — рядом с ней (до/после); из другого слота — переезжает.
+  // Перенос применяется с паузой: браузер сперва доводит drag-and-drop до конца, и только потом пересоздаются терминалы (зависание Firefox при переносе).
+  const dropTab = (idx, name, near = null, after = false) => { setTimeout(() => applyDrop(idx, name, near, after), DROP_DELAY_MS); };
+  const applyDrop = (idx, name, near, after) => {
+    const { scheme, T } = readState(parseHash().params);          // состояние на момент применения, не на момент броска
     go(scheme, T.map((S, k) => {
       const t = S.tabs.filter(n => n !== name), p0 = S.p || [];
       if (k !== idx) return { tabs: t, a: Math.min(S.a, Math.max(0, t.length - 1)), p: p0.filter(n => t.includes(n)) };
