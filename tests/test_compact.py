@@ -251,6 +251,24 @@ class Background(Isolated):
         self.assertEqual(len(pins), 1)
         self.assertNotEqual(pins[0], SID)  # the pin followed the new id (twice)
 
+    def test_the_bg_args_are_the_builders(self):
+        """compact's resume of a provider session carries the provider's profile merged with the tiers (ONE --settings)."""
+        from aia import config as aia_config, launch, recipe
+        self.provider("go")
+        path = self.launcher("claude-go")
+        rec = recipe.read("worker-2")
+        recipe._write(dict(rec, launcher=path, user_set=["launcher"]))
+        cfg = aia_config.load()
+        want = launch.build(cfg, "worker-2", path, bypass=True).args
+        run(compact.request, ["f"])
+        stop_hook(SID)
+        resumes = [c for c in self.calls("claude") if "--resume" in c]
+        self.assertTrue(resumes)
+        got = resumes[0][1:]
+        self.assertEqual(got.count("--settings"), 1)
+        self.assertEqual(got[got.index("--settings") + 1], want[want.index("--settings") + 1])
+        self.assertEqual(got.count("--dangerously-skip-permissions"), 1)
+
     def test_no_boundary_no_wake_up(self):
         self.world["compact_writes_boundary"] = False
         self.save_world()

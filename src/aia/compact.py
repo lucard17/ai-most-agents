@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from . import claude, config, home, procs, state, terminal, tiers
+from . import claude, config, home, launch, procs, state, terminal
 
 C = "compact"
 
@@ -254,8 +254,15 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
         if not _bg_wait(sid, "gone", 60, cc["poll"]):
             log("claude stop did not stop the session")
             return ""
-        args = ["--bg"] + list(cfg["tab"].get("bg_args") or []) + ["-n", name] + tiers.settings_args(cfg, name) + [
-            "--resume", sid, prompt]
+        bg_args = list(cfg["tab"].get("bg_args") or [])
+        built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
+                             extra_args=["--resume", sid, prompt])
+        if built.errors:
+            log("launch refused: %s" % "; ".join(built.errors))
+            return ""
+        for w in built.warnings:
+            log(w)
+        args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + ["-n", name] + built.args
         try:
             env = None
             if cfg.get("restart", {}).get("fresh_env", True):
