@@ -5,11 +5,11 @@ FROM ubuntu:24.04
 ARG CLAUDE_CODE_VERSION=2.1.345
 # bypass | dontAsk | allowlist - the permission mode written into the managed settings (can be overridden per container at run time)
 ARG AIA_BOT_PERMISSIONS=bypass
-# the ai-most chat bridge (public repository): a full commit (the default, the forwarding of inbox events) or a release tag. A tag can be
+# the ai-most chat bridge (public repository): a release tag (the default, v0.2.19: the forwarding of inbox events) or a full commit. A tag can be
 # moved, a commit cannot: with a tag, give AIMOST_COMMIT too and the build stops when the tag points elsewhere.
 ARG AIMOST_REPO=https://github.com/lucard17/ai-most.git
-ARG AIMOST_REF=57dd9bfb53456e97243fd0d50ea3723149ad1fe7
-ARG AIMOST_COMMIT=
+ARG AIMOST_REF=v0.2.19
+ARG AIMOST_COMMIT=7f47bcb9a36d2ecdd28f5f397711a921326cd21d
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
