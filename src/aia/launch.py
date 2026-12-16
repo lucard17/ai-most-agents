@@ -56,42 +56,97 @@ def _provider_program(cfg: dict, program: str) -> bool:
     return base.startswith("claude-") and base != "claude-"
 
 
-def _without_settings(args: Sequence[str]) -> tuple:
-    out, dropped, i = [], False, 0
+def split_settings(args: Sequence[str]) -> tuple:
+    """(args without any `--settings`, the values of those). Both `--settings V` and `--settings=V`."""
+    out, vals, i = [], [], 0
     args = list(args)
     while i < len(args):
         a = args[i]
         if a == "--settings":
+            if i + 1 < len(args):
+                vals.append(args[i + 1])
             i += 2
-            dropped = True
         elif a.startswith("--settings="):
+            vals.append(a[len("--settings="):])
             i += 1
-            dropped = True
         else:
             out.append(a)
             i += 1
-    return out, dropped
+    return out, vals
+
+
+def _load(value: str) -> dict:
+    """An explicit `--settings`: inline json or a json file. ValueError when it is neither."""
+    text = value.strip()
+    if not text.startswith("{"):
+        try:
+            with open(os.path.expanduser(value), encoding="utf-8") as f:
+                text = f.read()
+        except OSError as e:
+            raise ValueError("--settings %s: %s" % (value[:60], e.strerror or e))
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise ValueError("--settings %s: not json (%s)" % (value[:60], e))
+    if not isinstance(data, dict):
+        raise ValueError("--settings %s: not a json object" % value[:60])
+    return data
+
+
+def _merge(base: dict, top: dict) -> dict:
+    """Deep merge, `top` wins; lists and scalars are replaced."""
+    out = dict(base)
+    for k, v in top.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def _flag_value(args: Sequence[str], flag: str) -> str:
+    args = list(args)
+    for i, a in enumerate(args):
+        if a == flag and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(flag + "="):
+            return a[len(flag) + 1:]
+    return ""
+
+
+def real_bypass(cfg: dict, rec: Optional[dict]) -> Optional[bool]:
+    """What a session of this recipe really runs with: True when its recipe args or the config's `tab.bg_args` have the
+    bypass flag (for the panel and `aia launch show`), else None."""
+    on = BYPASS in ((rec or {}).get("args") or []) or BYPASS in ((cfg.get("tab") or {}).get("bg_args") or [])
+    return True if on else None
 
 
 def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int] = None,
-          extra_args: Sequence[str] = (), bypass: Optional[bool] = None) -> Launch:
-    """`bypass`: True — the session needs `--dangerously-skip-permissions` (added once, unless the launcher's wrapper adds
-    it: `restart.wrapper_adds`, plain `claude` only); False — it must run without; a provider launcher that does not add it itself is then an
-    error; None — not decided here (the flag stays as `extra_args` has it)."""
+          extra_args: Sequence[str] = (), bypass: Optional[bool] = None, via_shell: bool = False,
+          strict: bool = False, have: Sequence[str] = ()) -> Launch:
+    """`extra_args` — the caller's flags (the explicit layer): every `--settings` in them is merged into the one, the
+    explicit one winning; `--model` there picks the ceiling. `have` — flags already on the command line that the caller
+    keeps itself (not emitted): they count for the `--model` and bypass checks.
+    `bypass`: True — the session needs `--dangerously-skip-permissions`: added once, unless `extra_args` has it or
+    `via_shell` and `restart.wrapper_adds` says the shell's `claude` wrapper adds it (a command typed in a shell, plain
+    `claude` only; a binary started directly never has the wrapper). None — not decided here.
+    Static check: a provider launcher with a profile, when the config wants bypass (`tab.bg_args`) and the flag is not
+    there, is a warning; `strict` (restart run) makes it an error."""
     b = Launch()
     base = os.path.basename(program or "") or "claude"
     profile = tiers.provider_settings(program)
     provider = _provider_program(cfg, program)
     listed = base in set(providers.table(cfg).values())
     if provider and listed and not profile:
-        b.errors.append("%s: no provider profile (~/.claude/providers/%s.json) — the launcher would start without its "
-                        "address and model" % (base, base[len("claude-"):]))
+        b.warnings.append("%s: no provider profile (~/.claude/providers/%s.json) — nothing of its address and model is "
+                          "merged into the launch" % (base, base[len("claude-"):]))
     if provider:
         b.layer("provider", base, "provider")
     env_over: dict = {}
+    rest, explicit = split_settings(extra_args)
     model = str(profile.get("model") or (profile.get("env") or {}).get("ANTHROPIC_MODEL") or "")
+    mlayer = "provider"
+    if _flag_value(list(have) + rest, "--model"):
+        model, mlayer = _flag_value(list(have) + rest, "--model"), "flag"
     if model:
-        b.layer("model", model, "provider")
+        b.layer("model", model, mlayer)
     # thresholds: percentages of the applied window
     t = tiers.get(cfg, name)
     if t:
@@ -120,27 +175,41 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         b.layer("window", window, layer)
         if window != own:
             env_over[WINDOW] = str(window)
-    if env_over:  # nothing to add -> no --settings: a provider launcher passes its own profile
+    parsed = []
+    for v in explicit:
+        try:
+            parsed.append(_load(v))
+        except ValueError as e:
+            b.errors.append(str(e))
+    merge_needed = bool(env_over or "aia" in profile or (parsed and (profile or env_over)) or len(parsed) > 1)
+    if merge_needed:  # nothing to add -> no --settings: a provider launcher passes its own profile
         data = strip(profile)
         data["env"] = dict(data.get("env") or {}, **env_over)
+        if not data["env"]:
+            del data["env"]
+        for top in parsed:
+            data = _merge(data, top)
         b.settings = json.dumps(data, separators=(",", ":"))
-    extra, dropped = _without_settings(extra_args) if b.settings else (list(extra_args), False)
-    if dropped:
-        b.warnings.append("a second --settings in the arguments was dropped: it would replace the merged one")
-    if b.settings:
         b.args += ["--settings", b.settings]
-    # the shell's `claude` wrapper stands for plain `claude` only: another launcher does not add the flag (restart.py)
-    adds = base == "claude" and BYPASS in set((cfg.get("restart") or {}).get("wrapper_adds") or [])
-    covered = BYPASS in extra or adds
-    if BYPASS in extra:
+    else:
+        for v in explicit:  # one explicit settings and nothing to merge: as the caller gave it
+            b.args += ["--settings", v]
+        if parsed:
+            b.settings = json.dumps(parsed[0], separators=(",", ":"))
+    extra = rest
+    # the shell's `claude` wrapper stands for plain `claude` only, and only for a command typed in a shell (restart.py)
+    adds = via_shell and base == "claude" and BYPASS in set((cfg.get("restart") or {}).get("wrapper_adds") or [])
+    if BYPASS in extra or BYPASS in have:
         b.layer("bypass", "on", "flag")
-    elif bypass and not covered:
+    elif bypass and not adds:
         b.args.append(BYPASS)  # before the caller's arguments: the last of them may be a prompt
         b.layer("bypass", "on", "flag")
     elif bypass:
         b.layer("bypass", "by the launcher's wrapper", "provider")
     b.args += extra
-    if bypass is False and provider and not covered:
-        b.errors.append("%s: a provider launcher needs %s and nothing adds it (restart.wrapper_adds is the place to say "
-                        "its wrapper does)" % (base, BYPASS))
+    wants = BYPASS in set((cfg.get("tab") or {}).get("bg_args") or [])
+    if provider and profile and wants and BYPASS not in b.args and BYPASS not in have:
+        msg = ("%s: a provider launcher runs without %s and nothing adds it — the session will stop at permission "
+               "questions" % (base, BYPASS))
+        (b.errors if strict else b.warnings).append(msg)
     return b

@@ -82,14 +82,51 @@ class Layers(Base):
         self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "300000")
         self.assertEqual({l["key"]: l["layer"] for l in b.layers}["window"], "recipe")
 
-    def test_extra_args_ride_after_settings_and_a_second_settings_is_refused(self):
+    def test_extra_args_ride_after_settings(self):
         self.profile()
         b = launch.build(self.cfg([["big", 1, 2, 3]]), "big", "claude-go", extra_args=["--resume", "S1"])
         self.assertEqual(b.args[0], "--settings")
         self.assertEqual(b.args[2:], ["--resume", "S1"])
-        c = launch.build(self.cfg([["big", 1, 2, 3]]), "big", "claude-go", extra_args=["--settings", "{}"])
-        self.assertEqual(c.args.count("--settings"), 1)
-        self.assertTrue(c.warnings)
+
+    def test_an_explicit_inline_settings_is_merged_and_wins(self):
+        self.profile()
+        explicit = json.dumps({"env": {"AIA_CONTEXT_TIERS": "1 2 3", "MINE": "1"}, "outputStyle": "x"})
+        b = launch.build(self.cfg([["big", 15, 25, 35]]), "big", "claude-go", extra_args=["--settings", explicit, "--resume", "S"])
+        self.assertEqual(b.args.count("--settings"), 1)
+        s = json.loads(b.settings)
+        self.assertEqual(s["env"]["AIA_CONTEXT_TIERS"], "1 2 3")           # the explicit layer wins
+        self.assertEqual(s["env"]["MINE"], "1")
+        self.assertEqual(s["env"]["ANTHROPIC_BASE_URL"], "https://p.example/x")  # deep merge: the profile's keys stay
+        self.assertEqual((s["apiKeyHelper"], s["outputStyle"]), ("helper go", "x"))
+        self.assertEqual(b.args[-2:], ["--resume", "S"])
+
+    def test_an_explicit_settings_file_and_the_equals_form(self):
+        path = os.path.join(self.dir, "s.json")
+        with open(path, "w") as f:
+            json.dump({"env": {"MINE": "2"}}, f)
+        for given in (["--settings", path], ["--settings=" + path]):
+            b = launch.build(self.cfg([["big", 15, 25, 35]]), "big", "claude", extra_args=given)
+            self.assertEqual(b.args.count("--settings") + sum(a.startswith("--settings=") for a in b.args), 1, b.args)
+            self.assertEqual(self.env(b)["MINE"], "2")
+            self.assertEqual(self.env(b)["AIA_CONTEXT_TIERS"], "15 25 35")
+
+    def test_a_lone_explicit_settings_stays_as_given(self):
+        b = launch.build(self.cfg(), "x", "claude", extra_args=["--settings", '{"a":1}'])
+        self.assertEqual(b.args, ["--settings", '{"a":1}'])
+        self.assertEqual(b.errors, [])
+
+    def test_an_unreadable_explicit_settings_is_an_error(self):
+        for bad in ("/no/such/file.json", "{not json"):
+            b = launch.build(self.cfg(), "x", "claude", extra_args=["--settings", bad])
+            self.assertTrue(b.errors, bad)
+
+    def test_a_profile_with_an_aia_block_always_gets_our_stripped_settings(self):
+        """Nothing to add, but a wrapper would pass the raw profile (with the aia key) — ours replaces it."""
+        self.profile(aia={"note": "x"})
+        b = launch.build(self.cfg(), "x", "claude-go")
+        self.assertTrue(b.settings)
+        self.assertNotIn("aia", json.loads(b.settings))
+        self.assertEqual(json.loads(b.settings)["apiKeyHelper"], "helper go")
 
 
 class Ceiling(Base):
@@ -101,7 +138,7 @@ class Ceiling(Base):
 
     def test_below_the_ceiling_is_kept(self):
         self.profile()
-        b = launch.build(self.cfg([["x", 1, 2, 3, 300000]]), "x", "claude-go")
+        b = launch.build(self.cfg([["x", 1, 2, 3, 300000]]), "x", "claude-go", bypass=True)
         self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "300000")
         self.assertEqual(b.warnings, [])
 
@@ -128,14 +165,25 @@ class Ceiling(Base):
         self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000")
 
 
-class StaticChecks(Base):
-    def test_a_known_provider_without_a_profile_is_an_error(self):
-        b = launch.build(self.cfg(), "x", "claude-go")
-        self.assertTrue(any("claude-go" in e for e in b.errors), b.errors)
+class ModelFlag(Base):
+    def test_the_ceiling_is_the_ceiling_of_the_model_flag(self):
+        self.profile()
+        b = launch.build(self.cfg([["x", 1, 2, 3, 500000]]), "x", "claude-go", extra_args=["--model", "m-small", "p"])
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "128000")
+        self.assertTrue(any("m-small" in w for w in b.warnings), b.warnings)
 
-    def test_an_unlisted_wrapper_is_not_checked(self):
-        b = launch.build(self.cfg(), "x", "claude-mybot")
+
+class StaticChecks(Base):
+    def test_a_listed_provider_without_a_profile_is_a_warning_not_an_error(self):
+        b = launch.build(self.cfg(), "x", "claude-go")
         self.assertEqual(b.errors, [])
+        self.assertTrue(any("claude-go" in w for w in b.warnings), b.warnings)
+
+    def test_wrappers_without_a_profile_start(self):
+        for prog in ("claude-flash", "claude-local", "claude-deepseek", "/opt/bin/claude-mybot"):
+            cfg = self.cfg(providers={"claude": "claude", "flash": "claude-flash", "local": "claude-local",
+                                      "deepseek": "claude-deepseek"})
+            self.assertEqual(launch.build(cfg, "x", prog, bypass=True).errors, [], prog)
 
     def test_bypass_is_added_once(self):
         self.profile()
@@ -144,25 +192,29 @@ class StaticChecks(Base):
         c = launch.build(self.cfg(), "x", "claude-go", bypass=True, extra_args=[BYPASS])
         self.assertEqual(c.args.count(BYPASS), 1)
 
-    def test_a_provider_launcher_forbidden_the_bypass_is_an_error(self):
+    def test_a_provider_launcher_without_the_flag_is_a_warning_and_strict_makes_it_an_error(self):
         self.profile()
-        b = launch.build(self.cfg(), "x", "claude-go", bypass=False)
-        self.assertTrue(any("bypass" in e or BYPASS in e for e in b.errors), b.errors)
+        b = launch.build(self.cfg(), "x", "claude-go")
+        self.assertEqual(b.errors, [])
+        self.assertTrue(any(BYPASS in w for w in b.warnings), b.warnings)
+        s = launch.build(self.cfg(), "x", "claude-go", strict=True)
+        self.assertTrue(any(BYPASS in e for e in s.errors), s.errors)
+        self.assertEqual(launch.build(self.cfg(), "x", "claude-go", strict=True, extra_args=[BYPASS]).errors, [])
+        self.assertEqual(launch.build(self.cfg(), "x", "claude-go", strict=True, bypass=True).errors, [])
 
-    def test_wrapper_adds_satisfies_it_for_the_shell_claude(self):
-        cfg = self.cfg(restart={"wrapper_adds": [BYPASS]})
-        self.assertNotIn(BYPASS, launch.build(cfg, "x", "claude", bypass=True).args)
-        self.assertEqual(launch.build(cfg, "x", "claude", bypass=False).errors, [])
-
-    def test_wrapper_adds_does_not_stand_for_a_provider_launcher(self):
-        """restart.py: claude-deepseek adds the flag itself, claude-go does not — the shell wrapper is for `claude` only."""
+    def test_no_complaint_where_the_config_does_not_want_bypass_or_there_is_no_profile(self):
         self.profile()
-        cfg = self.cfg(restart={"wrapper_adds": [BYPASS]})
-        self.assertIn(BYPASS, launch.build(cfg, "x", "claude-go", bypass=True).args)
-        self.assertTrue(launch.build(cfg, "x", "claude-go", bypass=False).errors)
+        cfg = self.cfg()
+        cfg["tab"]["bg_args"] = []
+        self.assertEqual(launch.build(cfg, "x", "claude-go", strict=True).errors, [])
+        self.assertEqual(launch.build(self.cfg(), "x", "claude-deepseek", strict=True).errors, [])
 
-    def test_anthropic_claude_needs_no_bypass_check(self):
-        self.assertEqual(launch.build(self.cfg(), "x", "claude", bypass=False).errors, [])
+    def test_the_shell_wrapper_covers_plain_claude_only_when_typed_in_a_shell(self):
+        cfg = self.cfg(restart={"wrapper_adds": [BYPASS]})
+        self.assertIn(BYPASS, launch.build(cfg, "x", "claude", bypass=True).args)                    # a binary started directly
+        self.assertNotIn(BYPASS, launch.build(cfg, "x", "claude", bypass=True, via_shell=True).args)  # the shell's `claude` adds it
+        self.profile()
+        self.assertIn(BYPASS, launch.build(cfg, "x", "claude-go", bypass=True, via_shell=True).args)  # claude-go does not
 
 
 class Cli(Base):
@@ -188,13 +240,13 @@ class Cli(Base):
         self.assertIn("ceiling of m-flash", out)
         self.assertNotIn("helper go", out)
 
-    def test_launch_show_of_a_broken_launcher_exits_1(self):
+    def test_launch_show_of_a_launcher_without_a_profile_warns(self):
         from unittest import mock
         from aia import cli_launch, config
         with mock.patch.object(config, "load", return_value=self.cfg()), \
                 mock.patch("aia.recipe.read", return_value={"launcher": "claude-go"}):
             rc, out, _ = self.run_cli(cli_launch, ["show", "x"])
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 0)
         self.assertIn("no provider profile", out)
 
     def test_providers_limits_prints_a_diff_and_writes_nothing(self):
@@ -226,3 +278,35 @@ class Cli(Base):
         rc, _, err = self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda u, k: (None, "timeout"))
         self.assertEqual(rc, 1)
         self.assertIn("timeout", err)
+
+    def test_the_models_address_of_go_has_no_anthropic_suffix(self):
+        from aia import cli_providers
+        self.profile(env={"ANTHROPIC_BASE_URL": "https://opencode.ai/inference/go/anthropic"})
+        asked = []
+        self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda url, key: asked.append(url) or ({"data": []}, None))
+        self.assertEqual(asked, ["https://opencode.ai/inference/go/v1/models"])
+
+    def test_an_explicit_models_url_in_the_profile_wins(self):
+        from aia import cli_providers
+        self.profile(aia={"models_url": "https://m.example/list"})
+        asked = []
+        self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(), fetch=lambda url, key: asked.append(url) or ({"data": []}, None))
+        self.assertEqual(asked, ["https://m.example/list"])
+
+    def test_a_non_numeric_ceiling_does_not_crash(self):
+        from aia import cli_providers
+        self.profile(aia={"max_context": {"m-flash": "lots"}})
+        rc, out, _ = self.run_cli(cli_providers, ["limits", "go"], cfg=self.cfg(),
+                                  fetch=lambda u, k: ({"data": [{"id": "m-flash", "limit": {"context": 5}}]}, None))
+        self.assertEqual(rc, 0)
+        self.assertIn("differs", out)
+
+    def test_launch_show_has_the_bypass_row(self):
+        from unittest import mock
+        from aia import cli_launch, config
+        self.profile()
+        with mock.patch.object(config, "load", return_value=self.cfg()), \
+                mock.patch("aia.recipe.read", return_value={"launcher": "claude-go", "args": [BYPASS]}):
+            rc, out, _ = self.run_cli(cli_launch, ["show", "x"])
+        self.assertIn("bypass", out)
+        self.assertEqual(rc, 0)
