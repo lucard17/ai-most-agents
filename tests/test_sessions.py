@@ -177,6 +177,7 @@ class Up(Base):
     def test_tab_open_uses_the_recipes_launcher(self):
         self.write(os.path.join(self.project, ".claude", "agents", "probe.md"), "---\nname: probe\n---\nx\n")
         self.recipe("probe", launcher="claude-go", user_set=["launcher"])
+        self.provider("go")
         opened = []
         with mock.patch.object(tab, "pick_adapter") as pa:
             pa.return_value.NAME = "tmux"

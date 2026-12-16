@@ -215,6 +215,7 @@ class Open(Base):
 
     def test_provider_alias_swaps_the_program_of_a_new_session(self):
         self.config({"providers": {"go": "claude-go"}}, user=True)
+        self.provider("go")
         rc, _, err = run(["open", "reviewer", "--new", "--no-verify", "--provider", "go"])
         self.assertEqual(rc, 0, err)
         self.assertIn("&& claude-go --agent reviewer -n reviewer", self.tab_command("reviewer"))
@@ -436,12 +437,50 @@ class Background(Base):
     def bg_calls(self):
         return [c[1:] for c in self.calls("claude") if "--bg" in c]
 
+    def test_bg_of_a_provider_session_carries_the_provider(self):
+        """tab.py bg used to call the tiers without the program: the provider's address and model were dropped."""
+        from aia import recipe
+        self.provider("go")
+        launcher = self.launcher("claude-go")
+        recipe._write({"name": "reviewer-6", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": [], "launcher": launcher, "user_set": ["launcher"]})
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-6", "/inbox"])
+        self.assertEqual(rc, 0, err)
+        args = self.bg_calls()[0]
+        self.assertEqual(args.count("--settings"), 1)
+        settings = json.loads(args[args.index("--settings") + 1])
+        self.assertEqual((settings["apiKeyHelper"], settings["model"]), ("helper go", "m-flash"))
+        self.assertEqual(settings["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
+        self.assertEqual(args.count("--dangerously-skip-permissions"), 1)
+
+    def test_open_of_a_provider_session_carries_the_provider(self):
+        from aia import recipe
+        self.provider("go")
+        recipe._write({"name": "reviewer", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "interactive", "args": [], "launcher": "claude-go", "user_set": ["launcher"]})
+        rc, _, err = run(["open", "reviewer", "--new", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        cmd = self.tab_command("reviewer")
+        self.assertIn("claude-go", cmd)
+        self.assertIn("helper go", cmd)
+        self.assertEqual(cmd.count("--settings"), 1)
+
+    def test_a_known_provider_without_a_profile_refuses_to_start(self):
+        self.config({"providers": {"go": "claude-go"}})
+        from aia import recipe
+        recipe._write({"name": "reviewer-7", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": [], "launcher": "claude-go", "user_set": ["launcher"]})
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-7", "/inbox"])
+        self.assertEqual(rc, 1)
+        self.assertIn("claude-go", err)
+        self.assertEqual(self.bg_calls(), [])
+
     def test_copy_by_name_while_role_is_live(self):  # oracle 7
         self.agents([{"name": "reviewer", "status": "idle", "pid": 1}])
         rc, out, err = run(["bg", "reviewer", "--name", "reviewer-2", "/inbox"])
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.bg_calls(), [["--bg", "--dangerously-skip-permissions", "--agent", "reviewer", "-n",
-                                            "reviewer-2", "/inbox"]])
+        self.assertEqual(self.bg_calls(), [["--bg", "--agent", "reviewer", "-n",
+                                            "reviewer-2", "--dangerously-skip-permissions", "/inbox"]])
         self.assertEqual(self.load_world()["bg_cwd"], [self.project])
         self.assertIn("ok: reviewer-2 — pid", out)
 
@@ -479,18 +518,18 @@ class Background(Base):
         self.config({"context": {"tiers": [["reviewer-*", 20, 35, 50]]}})
         rc, _, err = run(["bg", "reviewer", "--name", "reviewer-4", "--model", "sonnet", "/inbox"])
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.bg_calls()[0], ["--bg", "--dangerously-skip-permissions", "--agent", "reviewer", "-n",
+        self.assertEqual(self.bg_calls()[0], ["--bg", "--agent", "reviewer", "-n",
                                               "reviewer-4", "--settings",
                                               '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50",'
-                                              '"AIA_CONTEXT_TIERS":"20 35 50"}}', "--model", "sonnet", "/inbox"])
+                                              '"AIA_CONTEXT_TIERS":"20 35 50"}}', "--dangerously-skip-permissions", "--model", "sonnet", "/inbox"])
 
     def test_resume_defaults_to_wake_up_and_moves_pin(self):  # oracle 8
         pins = self.pins()
         self.write(os.path.join(pins, SID_A), "work/review\n")
         rc, out, err = run(["bg", "reviewer", "--name", "reviewer-3", "--resume", SID_A])
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.bg_calls()[0], ["--bg", "--dangerously-skip-permissions", "--agent", "reviewer", "-n",
-                                              "reviewer-3", "--resume", SID_A, "/wake-up"])
+        self.assertEqual(self.bg_calls()[0], ["--bg", "--agent", "reviewer", "-n",
+                                              "reviewer-3", "--dangerously-skip-permissions", "--resume", SID_A, "/wake-up"])
         new = "00000001-0000-0000-0000-000000000001"
         self.assertFalse(os.path.exists(os.path.join(pins, SID_A)))
         self.assertEqual(self.read(os.path.join(pins, new)), "work/review\n")
@@ -500,15 +539,15 @@ class Background(Base):
     def test_resume_without_role_derives_it_from_the_name(self):
         rc, _, err = run(["bg", "--name", "reviewer-4", "--resume", SID_A])
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.bg_calls()[0][2:6], ["--agent", "reviewer", "-n", "reviewer-4"])
+        self.assertEqual(self.bg_calls()[0][1:5], ["--agent", "reviewer", "-n", "reviewer-4"])
         rc, _, err = run(["bg", "--name", "ops", "--resume", SID_B])
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.bg_calls()[1][2:6], ["--agent", "ops", "-n", "ops"])
+        self.assertEqual(self.bg_calls()[1][1:5], ["--agent", "ops", "-n", "ops"])
         self.role("worker")
         self.role("worker-2")   # an exact role wins over stripping "-<N>"
         rc, _, err = run(["bg", "--name", "worker-2", "--resume", SID_C])
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.bg_calls()[2][2:6], ["--agent", "worker-2", "-n", "worker-2"])
+        self.assertEqual(self.bg_calls()[2][1:5], ["--agent", "worker-2", "-n", "worker-2"])
 
     def test_resume_without_new_session_keeps_pin(self):
         pins = self.pins()

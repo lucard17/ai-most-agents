@@ -26,7 +26,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, home, providers, recipe, state, terminal, tiers
+from . import claude, config, home, launch, providers, recipe, state, terminal
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 MODEL = re.compile(r"^[a-z0-9][a-z0-9.\[\]-]*$")
@@ -36,6 +36,14 @@ class Fail(Exception):
     def __init__(self, msg: str, code: int = 1):
         super().__init__(msg)
         self.code = code
+
+
+def _launch_check(built) -> None:
+    """The builder's static checks: warnings to stderr, errors refuse the start."""
+    for w in built.warnings:
+        print("aia tab: " + w, file=sys.stderr)
+    if built.errors:
+        raise Fail("; ".join(built.errors))
 
 
 def _log(msg: str) -> None:
@@ -289,7 +297,9 @@ def cmd_open(argv: List[str]) -> int:
         if launcher is None:
             raise Fail(providers.unknown(cfg, provider), 2)
         args[0] = launcher
-    args += tiers.settings_args(cfg, name, args[0] if args else "") + (["--resume", sid] if sid else []) + list(extra)
+    built = launch.build(cfg, name, args[0] if args else "", extra_args=(["--resume", sid] if sid else []) + list(extra))
+    _launch_check(built)
+    args += built.args
     # the tab stays after the session ends: what it ended with is visible
     # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
     command = "cd %s && %s%s; exec bash" % (shlex.quote(wd),
@@ -414,12 +424,15 @@ def cmd_bg(argv: List[str]) -> int:
         raise Fail("model %r: lowercase latin letters, digits, dots and dashes" % model, 2)
     refuse_live(name)
     wd = role_workdir(cfg, role)
-    args = ["--bg"] + list(cfg["tab"].get("bg_args") or []) + ["--agent", role, "-n", name] + \
-        tiers.settings_args(cfg, name) + (["--resume", resume] if resume else []) + \
-        (["--model", model] if model else []) + [prompt]
+    program = (recipe.read(name) or {}).get("launcher") or "claude"  # the provider of this session, not plain claude
+    bg_args = list(cfg["tab"].get("bg_args") or [])
+    built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
+                         extra_args=(["--resume", resume] if resume else []) + (["--model", model] if model else []))
+    _launch_check(built)
+    args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + ["--agent", role, "-n", name] + built.args + [prompt]
     try:
         # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
-        p = claude.run(args, timeout=60, cwd=wd, env_drop=(cfg.get("restart") or {}).get("env_drop") or [],
+        p = claude.run(args, timeout=60, cwd=wd, program=program, env_drop=(cfg.get("restart") or {}).get("env_drop") or [],
                        env_add={"AIA_HOME_PIN": home_dir} if home_dir else None)
     except (OSError, subprocess.SubprocessError) as e:
         raise Fail("claude --bg failed: %s" % e)
