@@ -92,6 +92,87 @@ def run(action, name, provider="", dry=True, names=(), db=None, live=()):
     return {"cmd": " ".join(["aia" if argv[0] == AIA else os.path.basename(argv[0])] + [a if a != COMPACT_TEXT.format(n=name) else "<просьба>" for a in argv[1:]]), "rc": rc, "out": out}
 
 
+# New agent (the «Конструктор» form) -----------------------------------------------------------------------------------
+
+# `aia tab open` itself accepts only this shape (tab.NAME); the panel refuses earlier, with the reason
+NEW_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}\Z")
+DESC_MAX = 160
+
+
+def _agent_dirs():
+    if SRC not in sys.path:
+        sys.path.insert(0, SRC)
+    from aia import config
+    cfg = config.load()
+    return [config.expand(d, cfg["_root"]) for d in (cfg.get("tab") or {}).get("agent_dirs") or []]
+
+
+def _description(path):
+    """First line of the frontmatter `description:` (a folded continuation is dropped), at most DESC_MAX characters."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read(20000).splitlines()
+    except OSError:
+        return ""
+    if not lines or lines[0].strip() != "---":
+        return ""
+    for ln in lines[1:]:
+        if ln.strip() == "---":
+            break
+        if ln.startswith("description:"):
+            return ln.split(":", 1)[1].strip().strip("\"'")[:DESC_MAX]
+    return ""
+
+
+def list_roles(dirs=None):
+    """Roles = `<name>.md` files of the aia `tab.agent_dirs`; the first directory wins on a repeated name (as `aia tab open` finds them)."""
+    seen = {}
+    for d in (_agent_dirs() if dirs is None else dirs):
+        try:
+            files = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for fn in files:
+            n = fn[:-3]
+            if fn.endswith(".md") and NAME.match(n) and n not in seen and os.path.isfile(os.path.join(d, fn)):
+                seen[n] = _description(os.path.join(d, fn))
+    return [{"name": n, "description": seen[n]} for n in sorted(seen)]
+
+
+def build_new(kind, name, role="", dir="", provider="", taken=(), roles=None):
+    """argv of `aia tab open` for a new agent, or ValueError with the reason. `taken` — names of the tree and live windows; `roles` — role names."""
+    if provider and provider not in providers():
+        raise ValueError("провайдер не из списка")
+    if provider:
+        raise ValueError("провайдер для нового агента пока не задаётся: поднимите агента и перезапустите его на нужном провайдере")
+    if not NEW_NAME.match(name or ""):
+        raise ValueError("имя: строчные латинские буквы, цифры и дефис, не длиннее 60 знаков, начинается с буквы или цифры")
+    if name in taken:
+        raise ValueError("имя «%s» занято: такой агент уже есть или его окно открыто" % name)
+    if kind == "role":
+        names = [r["name"] for r in list_roles()] if roles is None else list(roles)
+        if role not in names:
+            raise ValueError("такой роли нет")
+        return [AIA, "tab", "open", role, "--session", "agents", "--name", name, "--new"]
+    if kind == "dir":
+        d = os.path.expanduser(dir or "")
+        if not dir or "\0" in d or not os.path.isabs(d) or not os.path.isdir(d):
+            raise ValueError("папки нет: нужен существующий абсолютный путь (можно с ~)")
+        return [AIA, "tab", "open", name, "--session", "agents", "--cwd", os.path.normpath(d), "--new"]
+    raise ValueError("вид нового агента: role или dir")
+
+
+def run_new(kind, name, role="", dir="", provider="", dry=True, taken=(), db=None, roles=None):
+    argv = build_new(kind, name, role, dir, provider, taken, roles)
+    shown = " ".join(["aia"] + argv[1:])
+    if dry:
+        return {"cmd": shown, "rc": 0, "out": "Будет выполнено (без оболочки):\n" + shown}
+    rc, out = _run(argv, 120)
+    if db is not None:
+        registry.log(db, "new", name, "role=%s" % role if kind == "role" else "dir", rc)
+    return {"cmd": shown, "rc": rc, "out": out}
+
+
 def run_remote(action, item, spec, provider="", dry=True, db=None):
     """Action on a remote agent (`name@node` item of the tree) through the argument list the operator wrote in the node's `actions`.
     Only `restart` and `close`, only when the node's config has that action; no shell; the only substitution is the agent's validated name and window.

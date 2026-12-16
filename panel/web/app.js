@@ -5,9 +5,11 @@ import { useState, useEffect } from 'preact/hooks';
 import { Sessions } from '/views/sessions.js';
 import { Attention } from '/views/attention.js';
 import { Usage } from '/views/usage.js';
+import { Builder } from '/views/builder.js';
 
 const VIEWS = [
   { path: '/sessions', title: 'Сессии', ico: '🗂', comp: Sessions },
+  { path: '/builder', title: 'Конструктор', ico: '🛠', comp: Builder },
   { path: '/usage', title: 'Расходы', ico: '📈', comp: Usage },
 ];
 

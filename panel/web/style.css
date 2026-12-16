@@ -139,3 +139,6 @@ body.dragging .dropz{display:flex}
 
 .mx.node{background:#3b2f57;color:#c9b6ff}.mx.stale{background:#4a3a14;color:#e0b24a}.nodebad{margin:4px 8px;padding:2px 6px;font-size:11px;color:#e0b24a;border:1px solid #4a3a14}
 .menu{z-index:1000}.menu,.menu *{opacity:1}
+/* «Конструктор» */
+.page .row a.tab{padding:4px 10px;border:1px solid var(--line);color:var(--dim);text-decoration:none}.page .row a.tab.on{background:#1f1f1f;color:var(--fg);border-color:#0078d4}
+.card input,.card select{background:#1f1f1f;border:1px solid var(--line);color:var(--fg);padding:4px 6px;border-radius:0;font:inherit;box-sizing:border-box}

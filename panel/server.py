@@ -277,6 +277,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, cached(("models", days), 60, lambda: json.dumps(cmodels.data(days))))
             if path == "/api/providers":                    # алиасы для кнопок «поднять / перезапустить на …»
                 return self._send(200, json.dumps(actions.providers()))
+            if path == "/api/roles":                        # roles for the «new agent» form: *.md of the aia tab.agent_dirs
+                return self._send(200, json.dumps(actions.list_roles(), ensure_ascii=False))
             if path == "/api/actions":                      # журнал действий панели
                 return self._send(200, json.dumps({"actions": registry.recent(DB, 50)}, ensure_ascii=False))
             if path == "/api/agents":                       # для агентов: кто жив, где, в каком статусе (только чтение)
@@ -312,6 +314,22 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, "{}")
             except ValueError as e:
                 return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                return self._send(500, f"error: {type(e).__name__}", "text/plain")
+        if self.path == "/api/agent/new":
+            try:
+                b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4000)) or b"{}")
+                idx = sess_index()
+                taken = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]} | set(idx) | {i["name"] for i in tmux_items(idx)}
+                try:
+                    r = actions.run_new(str(b.get("kind")), str(b.get("name") or ""), str(b.get("role") or ""), str(b.get("dir") or ""), str(b.get("provider") or ""),
+                                        b.get("dry") is not False, taken, DB)
+                    _cache.pop("tree", None)
+                except ValueError as e:
+                    return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+                return self._send(200, json.dumps(r, ensure_ascii=False))
+            except subprocess.TimeoutExpired:
+                return self._send(504, json.dumps({"error": "команда не завершилась за 2 минуты"}, ensure_ascii=False))
             except Exception as e:
                 return self._send(500, f"error: {type(e).__name__}", "text/plain")
         if self.path == "/api/action":
