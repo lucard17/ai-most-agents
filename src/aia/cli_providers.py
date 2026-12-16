@@ -13,8 +13,16 @@ from . import config, providers, tiers
 
 
 def models_url(profile: dict) -> str:
+    """`aia.models_url` of the profile, else the base address without its `/anthropic` or `/v1` tail + `/v1/models`
+    (Go: …/inference/go/anthropic -> …/inference/go/v1/models)."""
+    block = profile.get("aia") if isinstance(profile.get("aia"), dict) else {}
+    if block.get("models_url"):
+        return str(block["models_url"])
     base = str((profile.get("env") or {}).get("ANTHROPIC_BASE_URL") or "").rstrip("/")
-    return "" if not base else base + ("/models" if base.endswith("/v1") else "/v1/models")
+    for tail in ("/v1", "/anthropic"):
+        if base.endswith(tail):
+            base = base[:-len(tail)]
+    return "" if not base else base + "/v1/models"
 
 
 def _key(profile: dict) -> str:
@@ -66,7 +74,11 @@ def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int
             continue
         seen.add(mid)
         have = mine.get(mid)
-        state = "missing" if have is None else "same" if int(have) == int(ctx) else "differs"
+        try:
+            same = int(have) == int(ctx)
+        except (TypeError, ValueError):
+            same = False
+        state = "missing" if have is None else "same" if same else "differs"
         print("%-34s %-10s %-10s %s" % (mid, ctx, "-" if have is None else have, state))
     for mid, have in mine.items():
         if mid not in seen:
