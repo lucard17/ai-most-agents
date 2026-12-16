@@ -289,7 +289,7 @@ def cmd_open(argv: List[str]) -> int:
         if launcher is None:
             raise Fail(providers.unknown(cfg, provider), 2)
         args[0] = launcher
-    args += tiers.settings_args(cfg, name) + (["--resume", sid] if sid else []) + list(extra)
+    args += tiers.settings_args(cfg, name, args[0] if args else "") + (["--resume", sid] if sid else []) + list(extra)
     # the tab stays after the session ends: what it ended with is visible
     # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
     command = "cd %s && %s%s; exec bash" % (shlex.quote(wd),

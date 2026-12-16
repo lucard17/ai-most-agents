@@ -292,7 +292,7 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     project's thresholds). Raises Refused."""
     program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
     args = procs.cmdline(pid)[1:] if pid else []
-    fresh = tiers.settings_args(cfg, name)
+    fresh = tiers.settings_args(cfg, name, program)
     # the shell's `claude` wrapper stands for plain `claude` only: another launcher (claude-go…) does not add these flags
     wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     out = [program]

@@ -34,6 +34,26 @@ class TierWindow(Isolated):
         self.assertEqual(env["AIA_CONTEXT_TIERS"], "15 25 35")
         self.assertNotIn("CLAUDE_CODE_MAX_CONTEXT_TOKENS", json.loads(tiers.settings(cfg, "plain"))["env"])
 
+    def test_a_provider_launcher_keeps_its_own_settings(self):
+        """A second --settings replaces the first: the tiers for claude-go must carry go.json (address, key helper, model)."""
+        import tempfile
+        from aia import tiers
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "go.json"), "w") as f:
+            json.dump({"apiKeyHelper": "h go", "model": "m1", "env": {"ANTHROPIC_BASE_URL": "https://p.example/x", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"}}, f)
+        old = os.environ.get("AI_DELEGATE_PROVIDERS_DIR")
+        os.environ["AI_DELEGATE_PROVIDERS_DIR"] = d
+        self.addCleanup(lambda: os.environ.__setitem__("AI_DELEGATE_PROVIDERS_DIR", old) if old is not None else os.environ.pop("AI_DELEGATE_PROVIDERS_DIR", None))
+        cfg = {"context": {"tiers": [["big", 15, 25, 35, 1000000]]}}
+        got = json.loads(tiers.settings(cfg, "big", "claude-go"))
+        self.assertEqual((got["apiKeyHelper"], got["model"]), ("h go", "m1"))
+        self.assertEqual(got["env"]["ANTHROPIC_BASE_URL"], "https://p.example/x")
+        self.assertEqual(got["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")     # the tiers' window wins over the provider's
+        self.assertEqual(got["env"]["AIA_CONTEXT_TIERS"], "15 25 35")
+        plain = json.loads(tiers.settings(cfg, "big", "claude"))
+        self.assertNotIn("apiKeyHelper", plain)
+        self.assertNotIn("apiKeyHelper", json.loads(tiers.settings(cfg, "big", "claude-nosuch")))
+
     def test_a_bad_window_is_ignored(self):
         from aia import tiers
         cfg = {"context": {"tiers": [["x", 15, 25, 35, "lots"]]}}
