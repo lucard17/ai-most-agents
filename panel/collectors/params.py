@@ -15,10 +15,15 @@ LIMIT = 80
 TTL = 5.0
 UNSET = None
 
-ENV_PREFIXES = ("CLAUDE_", "ANTHROPIC_", "AIA_", "MP_", "DEEPSEEK_")
 ENV_MAIN = ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "AIA_CONTEXT_TIERS", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "AIA_LAUNCHER", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL")
-DENY_SEGMENTS = {"KEY", "KEYS", "TOKEN", "SECRET", "SECRETS", "PASSWORD", "PASSWD", "AUTH", "COOKIE", "COOKIES", "CREDENTIAL", "CREDENTIALS", "PASS", "BEARER"}
-DENY_SUBSTR = ("APIKEY", "OAUTH", "SECRET", "PASSWORD", "COOKIE", "CREDENTIAL")
+# explicit names only: an unknown variable is never shown, whatever its prefix
+ENV_ALLOW = frozenset(ENV_MAIN) | {"AIA_CONTEXT_WINDOW", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                                   "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "DEEPSEEK_MODEL", "DEEPSEEK_SUBAGENT_MODEL", "MP_DIR",
+                                   "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"}
+# second layer, wins over the allowlist: whole name segments, and substrings anywhere in the name
+DENY_SEGMENTS = {"TOKEN", "AUTH", "COOKIE", "COOKIES", "PW", "JWT", "DSN", "WEBHOOK", "HEADERS", "BEARER"}
+DENY_SUBSTR = ("KEY", "PASS", "PRIV", "CRED", "SECRET", "OAUTH")
+PROMPT_FLAGS = ("-p", "--print", "--system-prompt", "--append-system-prompt")
 
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _SECRETLIKE = re.compile(r"(sk-[A-Za-z0-9_\-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_\-]{12,}|xox[abp]-[A-Za-z0-9\-]{10,}|Bearer\s+\S{8,}|eyJ[A-Za-z0-9_\-]{10,}\.)")
@@ -41,6 +46,8 @@ def clean(v, limit=LIMIT):
     t = s.strip()
     if t[:1] in "{[" and len(t) > 1:
         return "inline JSON"
+    if "://" in s:
+        return host_of(s)
     if _SECRETLIKE.search(s):
         return "скрыто"
     if _TOKENISH.match(s) and re.search(r"\d", s) and re.search(r"[A-Za-z]", s) and not _UUID.match(s):
@@ -80,6 +87,28 @@ def ago(s):
 
 # ---------- argv ----------
 
+def _flag_denied(flag):
+    return _denied(flag.lstrip("-").replace("-", "_"))
+
+
+def flag_value(flag, value):
+    """What to show of `value` of `flag`: «скрыто» for a secret-named flag, only the length for prompts, else the cleaned value."""
+    if _flag_denied(flag):
+        return "скрыто"
+    if flag in PROMPT_FLAGS:
+        return "<%d знаков>" % len(value)
+    return clean(value)
+
+
+def _looks_like(key, v):
+    """A value that may belong to a variadic flag (not a positional prompt that follows it)."""
+    pathy = v[:1] in "/~." or ("/" in v and " " not in v)
+    if key == "add_dir":
+        return pathy
+    if key == "mcp_config":
+        return pathy or v.strip()[:1] in "{[" or v.endswith(".json")
+    return True
+
 def parse_argv(argv):
     """argv of a claude process → known fields (secrets-free) and `other` (the rest as raw `--flag value` strings)."""
     argv = list(argv or [])
@@ -98,7 +127,7 @@ def parse_argv(argv):
             if eq is not None:
                 vals = [eq]
             elif kind == "many":
-                while i + 1 < len(rest) and not rest[i + 1].startswith("-"):
+                while i + 1 < len(rest) and not rest[i + 1].startswith("-") and _looks_like(key, rest[i + 1]):
                     i += 1
                     vals.append(rest[i])
             elif i + 1 < len(rest) and not (rest[i + 1].startswith("-") and flag not in ("-n", "--name")):
@@ -115,14 +144,14 @@ def parse_argv(argv):
                     out[key] = clean(v)
         elif a.startswith("-"):
             if eq is not None:
-                out["other"].append(clean(flag + "=" + clean(eq), 100))
+                out["other"].append(clean(flag + "=" + flag_value(flag, eq), 100))
             elif i + 1 < len(rest) and not rest[i + 1].startswith("-"):
                 i += 1
-                out["other"].append(clean(a + " " + clean(rest[i]), 100))
+                out["other"].append(clean(a + " " + flag_value(a, rest[i]), 100))
             else:
                 out["other"].append(clean(a, 100))
         else:
-            out["other"].append(clean(a, 100))
+            out["other"].append("<%d знаков>" % len(a))
         i += 1
     return out
 
@@ -160,7 +189,7 @@ def env_view(env):
     """Allowlisted, non-secret variables of `env`; everything else is dropped. ANTHROPIC_BASE_URL → host only."""
     out = {}
     for k in sorted(env or {}):
-        if not k.startswith(ENV_PREFIXES) or _denied(k):
+        if k not in ENV_ALLOW or _denied(k):
             continue
         v = env[k]
         out[k] = host_of(v) if k == "ANTHROPIC_BASE_URL" else clean(v)
@@ -255,9 +284,22 @@ def safe_command(cmd):
         toks = shlex.split(cmd)
     except ValueError:
         return clean(cmd, 300)
-    if all(clean(t) == t for t in toks):
+    out, prev = [], None
+    for t in toks:
+        if prev is not None:
+            v = flag_value(prev, t)
+            prev = None
+        elif t.startswith("-") and "=" in t:
+            f, _, val = t.partition("=")
+            v = f + "=" + flag_value(f, val)
+        elif t.startswith("-") and (_flag_denied(t) or t in PROMPT_FLAGS):
+            prev, v = t, t
+        else:
+            v = t if t in ("&&", "||", ";") else clean(t)
+        out.append(v)
+    if out == toks:
         return cmd
-    return " ".join(t if t in ("&&", "||", ";") else shlex.quote(clean(t)) for t in toks)
+    return " ".join(t if t in ("&&", "||", ";") else shlex.quote(t) for t in out)
 
 
 def recipe_argv(rec):

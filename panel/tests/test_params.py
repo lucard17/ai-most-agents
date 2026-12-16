@@ -99,8 +99,8 @@ class Env(unittest.TestCase):
         self.assertEqual(params.env_view({"ANTHROPIC_BASE_URL": "garbage"}).get("ANTHROPIC_BASE_URL"), "скрыто")
 
     def test_value_secret_masked_even_if_name_ok(self):
-        r = params.env_view({"AIA_NOTE": SECRET, "ANTHROPIC_MODEL": "x" * 200})
-        self.assertEqual(r["AIA_NOTE"], "скрыто")
+        r = params.env_view({"AIA_LAUNCHER": SECRET, "ANTHROPIC_MODEL": "x" * 200})
+        self.assertEqual(r["AIA_LAUNCHER"], "скрыто")
         self.assertEqual(len(r["ANTHROPIC_MODEL"]), 80)
 
     def test_settings_env_merged_under_environ(self):
@@ -115,6 +115,77 @@ class Env(unittest.TestCase):
         self.assertEqual(params.provider({"AIA_LAUNCHER": "claude-go"}, "claude", {}), "claude-go")
         self.assertIn("api.deepseek.com", params.provider({"ANTHROPIC_BASE_URL": "api.deepseek.com"}, "claude", {}))
         self.assertEqual(params.provider({}, "claude", {}), "Anthropic")
+
+
+# one name per deny rule: dropping any single rule from params must fail one of these
+DENY_TABLE = ["MP_APIKEY", "MP_PASSWD", "MP_PGPASS", "MP_PRIVATE_X", "MP_CREDS", "MP_SECRETS", "MP_OAUTHX", "MP_TOKEN", "MP_AUTH", "MP_COOKIE",
+              "MP_PW", "MP_JWT", "MP_DSN", "MP_WEBHOOK", "MP_HEADERS", "MP_BEARER", "MP_GITLAB_TOKEN", "DEEPSEEK_KEY_1", "mp_token", "MP_DATABASE_PASSWORD"]
+
+
+class Deny(unittest.TestCase):
+    def test_each_rule_has_a_name(self):
+        for n in DENY_TABLE:
+            self.assertTrue(params._denied(n), n)
+
+    def test_allowed_names_not_denied(self):
+        for n in sorted(params.ENV_ALLOW) + ["ANTHROPIC_DEFAULT_SONNET_MODEL"]:
+            self.assertFalse(params._denied(n), n)
+
+    def test_hidden_in_view_with_secret_values(self):
+        env = {n: SECRET for n in DENY_TABLE}
+        env.update(MP_DATABASE_URL="postgres://u:" + SECRET + "@db.example.com/x", ANTHROPIC_BEDROCK_BASE_URL="https://u:" + SECRET + "@h.example.com/p",
+                   ANTHROPIC_CUSTOM_HEADERS="x-api-key: " + SECRET, MP_UNKNOWN="visible?", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+        r = params.env_view(env)
+        self.assertEqual(r, {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"})
+        self.assertNotIn(SECRET, dump(r))
+
+    def test_allowlist_only(self):
+        self.assertEqual(params.env_view({"MP_UNKNOWN": "1", "AIA_WHATEVER": "2", "CLAUDE_FOO": "3"}), {})
+        r = params.env_view({"ANTHROPIC_DEFAULT_OPUS_MODEL": "m", "MP_DIR": "/d", "DEEPSEEK_MODEL": "x", "CLAUDE_CODE_SUBAGENT_MODEL": "y"})
+        self.assertEqual(len(r), 4)
+
+    def test_url_value_reduced_to_host_for_any_variable(self):
+        r = params.env_view({"ANTHROPIC_MODEL": "https://u:pw@models.example.com:9/p?q=" + SECRET, "MP_DIR": "file:///home/x"})
+        self.assertEqual(r["ANTHROPIC_MODEL"], "models.example.com")
+        self.assertNotIn(SECRET, dump(r))
+
+
+class ArgvSecrets(unittest.TestCase):
+    def test_denied_flag_value_hidden(self):
+        for argv in (["claude", "--api-key", SECRET], ["claude", "--token=" + SECRET], ["claude", "--auth-header", "Bearer abcdefghijkl"], ["claude", "--password", "hunter2"]):
+            a = params.parse_argv(argv)
+            self.assertNotIn(SECRET, dump(a))
+            self.assertNotIn("hunter2", dump(a))
+            self.assertNotIn("abcdefghijkl", dump(a))
+            self.assertEqual(len(a["other"]), 1)
+            self.assertIn("скрыто", a["other"][0])
+
+    def test_prompts_show_only_length(self):
+        a = params.parse_argv(["claude", "-p", "tell me the secret hunter2", "--append-system-prompt", "abc", "--system-prompt=zzzz", "fix the bug now"])
+        s = dump(a)
+        for w in ("hunter2", "abc", "zzzz", "fix the bug"):
+            self.assertNotIn(w, s)
+        self.assertEqual(a["other"], ["-p <26 знаков>", "--append-system-prompt <3 знаков>", "--system-prompt=<4 знаков>", "<15 знаков>"])
+
+    def test_variadic_does_not_swallow_positional(self):
+        a = params.parse_argv(["claude", "--add-dir", "/a", "do the thing"])
+        self.assertEqual(a["add_dir"], ["/a"])
+        self.assertEqual(a["other"], ["<12 знаков>"])
+        a = params.parse_argv(["claude", "--mcp-config", "/m/x.json", "fix it please"])
+        self.assertEqual(a["mcp_config"], ["x.json"])
+        self.assertEqual(a["other"], ["<13 знаков>"])
+
+    def test_url_in_argv_reduced(self):
+        a = params.parse_argv(["claude", "--foo", "https://u:pw@h.example.com/x?t=" + SECRET])
+        self.assertEqual(a["other"], ["--foo h.example.com"])
+
+    def test_safe_command_word_by_word(self):
+        c = params.safe_command("cd /w && claude --api-key " + SECRET + " -p 'hello hunter2' --token=abc --model sonnet")
+        for w in (SECRET, "hunter2", "abc"):
+            self.assertNotIn(w, c)
+        self.assertIn("--model sonnet", c)
+        self.assertIn("&&", c)
+        self.assertIn("<13 знаков>", c)
 
 
 class Settings(unittest.TestCase):
