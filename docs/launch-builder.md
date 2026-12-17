@@ -87,7 +87,10 @@ hand-written one goes to the builder as the explicit layer (one merged `--settin
 
 ## Static checks (no network, no probe call)
 
-- A listed provider launcher without a profile → warning (`nothing of its address and model is merged`).
+- A listed provider launcher without a profile → warning (`nothing of its address and model is merged`). This is
+  also what a router launcher gets (a wrapper that picks the real provider at start, e.g. between two provider
+  wrappers): the builder cannot know which profile will apply, so it merges none and adds no `--settings` of its own
+  profile; run the session on a concrete provider when the window, the thresholds or the model must be built.
 - Window clamped, no known ceiling → warnings.
 - Unreadable explicit `--settings` → error.
 - Errors refuse the start in the callers that check (`aia up`, `tab open`, `compact`); `aia launch show` exits 1 on
