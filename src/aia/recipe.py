@@ -9,7 +9,8 @@ File: `{data}/recipes/<name>.json`, schema version 1:
    the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
    trusted when that environment is unknown), "provider_vars" (names of the provider variables the unknown launcher had), "launcher_unknown" (true: the process runs
    on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
-   "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time)}
+   "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time),
+   "settings" (optional per-session overrides — tiers, window, idle ping; read and validated in `session_settings`)}
 """
 
 from __future__ import annotations
@@ -120,6 +121,8 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
     rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
            "user_set": user_set}
+    if isinstance(old.get("settings"), dict):  # per-session settings outlive every rewrite of the recipe
+        rec["settings"] = old["settings"]
     if not unknown and (saw or old.get("env_read")):
         rec["env_read"] = True  # the program above was decided from a read environment (see restart.return_program)
     if unknown:
@@ -272,6 +275,24 @@ def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False)
     _write(new)
     _dedupe(sid, title)
     return True
+
+
+def settings(name: str) -> dict:
+    """The recipe's per-session settings block ({} if none) — read and validated in `session_settings`."""
+    from . import session_settings
+    return session_settings.of(name)
+
+
+def set_settings(name: str, settings: dict) -> str:
+    """Write the recipe's `settings` block ({} removes it)."""
+    rec = read(name)
+    if not rec:
+        raise KeyError(name)
+    if settings:
+        rec["settings"] = settings
+    else:
+        rec.pop("settings", None)
+    return _write(rec)
 
 
 def set_field(name: str, field: str, value: Optional[str]) -> str:

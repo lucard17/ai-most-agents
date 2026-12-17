@@ -578,6 +578,99 @@ class NoBridge(Base):
         self.assertEqual(self.done(), {})
 
 
+class SessionSettings(Base):
+    """Per-session ping options and mode in the recipe: what the session set wins over config, marks and CLI."""
+
+    def setUp(self):
+        super().setUp()
+        self.with_aimost()
+
+    def settings_for(self, name, s, settings):
+        from aia import recipe
+        recipe._write({"name": name, "session_id": s, "cwd": self.tmp, "agent": None, "kind": "interactive",
+                       "args": [], "user_set": [], "settings": settings})
+
+    def last_file(self):
+        return os.path.join(self.tmp, "state", "idle", "last.json")
+
+    def test_session_mode_off_beats_mark_and_role(self):
+        self.role("ops", "force")
+        self.settings_for("ops", sid(1), {"ping": {"mode": "off"}})
+        self.tr(sid(1), 150000, 3300)
+        self.agents(self.i("ops", "idle", sid(1)))
+        run("set", "ops", "force")
+        _, out, _ = run("once")
+        self.assertEqual(self.acted(), [])
+        _, out, _ = run("ls")
+        self.assertRegex(out, r"(?m)^ops +off +\(session\)")
+
+    def test_session_pct_overrides_config(self):
+        self.config({"idle": {"pct": 70}})
+        self.settings_for("p", sid(1), {"ping": {"pct": 40}})
+        self.tr(sid(1), 90000, 3300)  # 45 % of 200k, inside the cache window, under compact_tokens
+        self.agents(self.i("p", "idle", sid(1)))
+        _, out, _ = run("once")
+        self.assertIn("p: remind", out)
+
+    def test_session_tokens_override_config_and_cli(self):
+        self.config({"idle": {"compact_tokens": 100000}})
+        self.settings_for("t", sid(1), {"ping": {"tokens": 200000}})
+        self.tr(sid(1), 150000, 100, "5m")  # outside the cache window
+        self.agents(self.i("t", "idle", sid(1)))
+        rc, _, _ = run("check", "--tokens", "100000")
+        self.assertEqual((rc, self.acted()), (0, []))
+        rc, _, _ = run("check", "--tokens", "140000")  # the session setting still wins over the CLI
+        self.assertEqual((rc, self.acted()), (0, []))
+        self.settings_for("t", sid(1), {"ping": {"tokens": 50000}})
+        rc, out, _ = run("check", "--tokens", "200000")
+        self.assertEqual(rc, 10)
+        self.assertIn("t: remind", out)
+
+    def test_session_lead_overrides_config(self):
+        self.config({"idle": {"compact_tokens": 0, "lead": 600}})
+        self.settings_for("l", sid(1), {"ping": {"lead": 1200}})
+        self.tr(sid(1), 150000, 2500)  # 1h cache expires in 1100 s: outside 600, inside 1200
+        self.agents(self.i("l", "idle", sid(1)))
+        _, out, _ = run("once")
+        self.assertIn("l: remind", out)
+
+    def test_session_growth_overrides_config(self):
+        self.config({"idle": {"min_growth": 50000}})
+        self.settings_for("g", sid(1), {"ping": {"growth": 10000}})
+        self.tr(sid(1), 150000, 3300)
+        self.agents(self.i("g", "idle", sid(1)))
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+        self.reset_calls()
+        self.tr(sid(1), 165000, 3290)  # +15k: over the session's 10k, under the config's 50k
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+
+    def test_session_period_suppresses_a_second_action_until_elapsed(self):
+        self.settings_for("p", sid(1), {"ping": {"period": 3600, "growth": 0}})
+        self.tr(sid(1), 150000, 3300)
+        self.agents(self.i("p", "idle", sid(1)))
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+        self.assertIn("p", json.loads(self.read(self.last_file())))
+        self.reset_calls()
+        self.tr(sid(1), 150000, 3290)  # a new answer, inside the cooldown
+        run("once")
+        self.assertEqual(self.acted(), [])
+        os.environ["AIA_NOW"] = str(NOW + 3600)  # the cooldown elapsed; now past the cache window, over tokens
+        run("once")
+        self.assertEqual(len(self.acted()), 1)
+
+    def test_dry_run_writes_no_last_json(self):
+        self.settings_for("d", sid(1), {"ping": {"period": 3600}})
+        self.tr(sid(1), 150000, 3300)
+        self.agents(self.i("d", "idle", sid(1)))
+        rc, out, _ = run("once", "--dry-run")
+        self.assertEqual(rc, 0)
+        self.assertIn("d: remind", out)
+        self.assertFalse(os.path.exists(self.last_file()))
+
+
 class SlotWindow(Base):
     """The window of a session whose process carries CLAUDE_CODE_MAX_CONTEXT_TOKENS (a tesla-slot budget)."""
 

@@ -453,6 +453,19 @@ class Background(Base):
         self.assertEqual(settings["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
         self.assertEqual(args.count("--dangerously-skip-permissions"), 1)
 
+    def test_bg_applies_the_session_settings_of_the_recipe(self):
+        from aia import recipe
+        self.provider("go", aia={"max_context": {"m-flash": 1000000}})
+        recipe._write({"name": "reviewer-10", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": [], "launcher": self.launcher("claude-go"), "user_set": ["launcher"],
+                       "settings": {"window": 700000, "tiers": [10, 20, 30]}})
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-10", "--resume", SID_A])
+        self.assertEqual(rc, 0, err)
+        args = self.bg_calls()[0]
+        env = json.loads(args[args.index("--settings") + 1])["env"]
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "700000")
+        self.assertEqual(env["AIA_CONTEXT_TIERS"], "10 20 30")
+
     def test_bg_and_open_keep_the_bypass_when_the_shell_wrapper_would_add_it(self):
         """bg starts the binary itself, not through the shell's `claude` wrapper: the flag must stay (blind review)."""
         self.config({"restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})

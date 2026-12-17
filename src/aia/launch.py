@@ -2,7 +2,8 @@
 of assembling them: a second `--settings` REPLACES the first, so the layers must be merged into ONE.
 
 Layers, later = more specific = wins:  provider profile  ->  role tiers row (thresholds, 5th value = window)  ->
-recipe (`requested_window`)  ->  explicit flags (`extra_args`).
+session settings (recipe `settings`: thresholds and window)  ->  recipe (`requested_window`)  ->  explicit flags
+(`extra_args`).
 
 The provider profile (`~/.claude/providers/<provider>.json`) may carry a hand-written block
 `"aia": {"max_context": {"<model>": tokens}}`: a hard ceiling of the model's window. The builder strips the block before
@@ -15,7 +16,7 @@ import json
 import os
 from typing import List, Optional, Sequence
 
-from . import providers, tiers
+from . import providers, session_settings, tiers
 
 BYPASS = "--dangerously-skip-permissions"
 WINDOW = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
@@ -178,8 +179,8 @@ def real_bypass(cfg: dict, rec: Optional[dict]) -> Optional[bool]:
 
 
 def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int] = None,
-          extra_args: Sequence[str] = (), bypass: Optional[bool] = None, via_shell: bool = False,
-          strict: bool = False, have: Sequence[str] = (), cwd: str = "") -> Launch:
+          settings: Optional[dict] = None, extra_args: Sequence[str] = (), bypass: Optional[bool] = None,
+          via_shell: bool = False, strict: bool = False, have: Sequence[str] = (), cwd: str = "") -> Launch:
     """`extra_args` — the caller's flags (the explicit layer): every `--settings` in them is merged into the one, the
     explicit one winning; `--model` there picks the ceiling. `cwd` — the session's directory (a relative `--settings` file is looked up there). `have` — flags already on the command line that the caller
     keeps itself (not emitted): they count for the `--model` and bypass checks.
@@ -208,17 +209,23 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
     model = resolve_model(model, profile)
     if model:
         b.layer("model", model, mlayer)
-    # thresholds: percentages of the applied window
-    t = tiers.get(cfg, name)
+    # thresholds: percentages of the applied window; the session's own setting wins over the role row
+    t = session_settings.tiers_in(settings)
+    tlayer = "session"
+    if not t:
+        t, tlayer = tiers.get(cfg, name), "tiers"
     if t:
         env_over["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = str(t[2])
         env_over[tiers.ENV] = "%d %d %d" % t
-        b.layer("thresholds", "%d %d %d" % t, "tiers")
-    # window: request (recipe) > tiers row > the model's ceiling > the profile's own
+        b.layer("thresholds", "%d %d %d" % t, tlayer)
+    # window: session setting > request (recipe) > tiers row > the model's ceiling > the profile's own
     ceil = ceiling(aia_of(program, profile), model)
     own = _int((profile.get("env") or {}).get(WINDOW))
     window, layer = None, ""
-    if requested_window and _int(requested_window):
+    sw = session_settings.window_in(settings)
+    if sw:
+        window, layer = sw, "session"
+    elif requested_window and _int(requested_window):
         window, layer = int(requested_window), "recipe"
     elif tiers.window(cfg, name):
         window, layer = tiers.window(cfg, name), "tiers"

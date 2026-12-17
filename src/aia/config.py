@@ -80,7 +80,6 @@ DEFAULTS = {
         "code_share": 0.5,
     },
     "session_config": {
-        "compact_tool": "",
         "pin_handled_by": "",
     },
     "usage": {

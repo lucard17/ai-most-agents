@@ -27,7 +27,13 @@ class SessionConfig(Isolated):
     def setUp(self):
         super().setUp()
         self.named(SID, "probe")
+        self.recipe_for("probe")
         self._cwd = os.getcwd()
+
+    def recipe_for(self, name, sid=SID):
+        from aia import recipe
+        recipe._write({"name": name, "session_id": sid, "cwd": self.project, "agent": None,
+                       "kind": "interactive", "args": [], "user_set": []})
 
     def tearDown(self):
         os.chdir(self._cwd)
@@ -56,7 +62,9 @@ class SessionConfig(Isolated):
         self.write(os.path.join(self.project, ".claude", "commands", "session-config.md"), "x")
         self.assertIsNone(self.say("/session-config compact off"))
         self.assertEqual(idle._load("marks.json"), {})
-        self.assertIn("probe: off", self.say("/ai-most-agents:session-config compact off"))
+        out = self.say("/ai-most-agents:session-config compact off")
+        self.assertIn("idle compaction: off (session)", out)
+        self.assertEqual(idle._load("marks.json"), {})
 
     def test_message_of_another_session_is_not_a_command(self):
         """Live 2026-11-28 (another project's hook): a peer's message quoting "/session-config pin off" removed a pin.
@@ -141,21 +149,96 @@ class SessionConfig(Isolated):
     def test_pin_outside_git_explains(self):
         self.assertIn("not in a git repository", self.say("/session-config pin"))
 
-    def test_compact_marks_aia_idle(self):
-        self.assertIn("probe: off", self.say("/session-config compact off"))
-        self.assertEqual(idle._load("marks.json"), {"probe": "off"})
-        self.assertIn("idle compaction: off (mark)", self.say("/session-config"))
-        self.say("/session-config compact default")
+    def test_compact_writes_ping_mode_in_the_recipe(self):
+        from aia import session_settings
+        self.assertIn("idle compaction: off (session)", self.say("/session-config compact off"))
+        self.assertEqual(session_settings.of("probe")["ping"], {"mode": "off"})
         self.assertEqual(idle._load("marks.json"), {})
+        self.assertIn("idle compaction: off (session)", self.say("/session-config"))
+        self.assertIn("idle compaction: remind (default)", self.say("/session-config compact default"))
+        self.assertNotIn("ping", session_settings.of("probe"))
 
-    def test_compact_through_the_configured_tool(self):
+    def test_compact_tool_is_ignored(self):
+        from aia import session_settings
         tool, log = self.tool("agents-compact")
         self.config({"session_config": {"compact_tool": tool}})
-        self.say("/session-config compact force")
-        self.say("/session-config compact default")
-        self.assertEqual(self.read(log).splitlines(), ["set probe force", "unset probe"])
-        self.assertIn("idle compaction: force (mark)", self.say("/session-config"))
+        self.assertIn("idle compaction: force (session)", self.say("/session-config compact force"))
+        self.assertIn("idle compaction: remind (default)", self.say("/session-config compact default"))
+        self.assertFalse(os.path.exists(log))
         self.assertEqual(idle._load("marks.json"), {})
+        self.assertNotIn("ping", session_settings.of("probe"))
+
+    def test_window_writes_the_recipe_and_no_recipe_explains(self):
+        from aia import recipe, session_settings
+        self.assertIn("context window: 1000000 (from session)", self.say("/session-config window 1000000"))
+        self.assertEqual(session_settings.of("probe")["window"], 1000000)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "window", SID)))
+        recipe.remove("probe")
+        self.assertIn("no recipe", self.say("/session-config window 500000"))
+        self.assertEqual(session_settings.of("probe"), {})
+        out = session_config.handle({"session_id": "22222222-2222-3333-4444-555555555555",
+                                     "prompt": "/session-config window 500000", "cwd": self.project})
+        self.assertIn("/rename", out)
+
+    def test_tiers_set_show_and_default(self):
+        from aia import session_settings
+        self.config({"context": {"tiers": [["probe*", 20, 35, 50]]}})
+        self.assertIn("context thresholds: 20/35/50 %", self.say("/session-config"))
+        out = self.say("/session-config tiers 10 20 30")
+        self.assertIn("context thresholds: 10/20/30 % (session)", out)
+        self.assertEqual(session_settings.of("probe")["tiers"], [10, 20, 30])
+        self.assertIn("context thresholds: 10/20/30 % (session)", self.say("/session-config"))
+        out = self.say("/session-config tiers default")
+        self.assertIn("context thresholds: 20/35/50 %", out)
+        self.assertNotIn("tiers", session_settings.of("probe"))
+
+    def test_tiers_invalid_says_range_and_current(self):
+        from aia import session_settings
+        self.say("/session-config tiers 10 20 30")
+        for bad in ("tiers 30 20 10", "tiers 0 10 20", "tiers 10 20 101", "tiers 10 20", "tiers a b c"):
+            out = self.say("/session-config " + bad)
+            self.assertIn("1 to 100", out, bad)
+            self.assertIn("10/20/30", out, bad)
+            self.assertEqual(session_settings.of("probe")["tiers"], [10, 20, 30], bad)
+
+    def test_ping_mode_and_keys(self):
+        from aia import session_settings
+        self.assertIn("mode=remind", self.say("/session-config ping"))
+        out = self.say("/session-config ping off")
+        self.assertIn("idle compaction: off (session)", out)
+        self.assertEqual(session_settings.of("probe")["ping"], {"mode": "off"})
+        out = self.say("/session-config ping pct 60")
+        self.assertIn("pct=60 (session)", out)
+        self.assertEqual(session_settings.of("probe")["ping"], {"mode": "off", "pct": 60})
+        out = self.say("/session-config ping")
+        self.assertIn("pct=60 (session)", out)
+        self.assertIn("mode=off (session)", out)
+        show = self.say("/session-config")
+        self.assertIn("idle compaction: off (session)", show)
+        self.assertIn("ping:", show)
+        self.assertIn("pct=60", show)
+        self.say("/session-config ping default")
+        self.assertEqual(session_settings.of("probe")["ping"], {"pct": 60})
+        self.say("/session-config ping pct default")
+        self.assertNotIn("ping", session_settings.of("probe"))
+        for k, v in (("tokens", 0), ("lead", 300), ("growth", 1000), ("period", 120)):
+            self.say("/session-config ping %s %d" % (k, v))
+            self.assertEqual(session_settings.of("probe")["ping"][k], v)
+        self.assertIn("period=120 (session)", self.say("/session-config ping"))
+        self.say("/session-config ping force")
+        self.assertIn("idle compaction: force (session)", self.say("/session-config"))
+
+    def test_ping_invalid_values_say_range_and_keep_current(self):
+        from aia import session_settings
+        self.say("/session-config ping pct 60")
+        for bad, text in (("ping pct 0", "1 to 100"), ("ping pct 101", "1 to 100"),
+                          ("ping tokens -1", "0 to 10000000"), ("ping lead 86401", "0 to 86400"),
+                          ("ping growth x", "0 to 10000000"), ("ping period 86401", "0 to 86400"),
+                          ("ping sometimes", "off, remind, force"), ("ping colour 1", "pct")):
+            out = self.say("/session-config " + bad)
+            self.assertIn(text, out, bad)
+            self.assertIn("pct=60 (session)", out, bad)
+            self.assertEqual(session_settings.of("probe")["ping"], {"pct": 60}, bad)
 
     def test_bad_values(self):
         self.assertIn("off, remind, force or default", self.say("/session-config compact sometimes"))

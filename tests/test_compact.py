@@ -251,6 +251,21 @@ class Background(Isolated):
         self.assertEqual(len(pins), 1)
         self.assertNotEqual(pins[0], SID)  # the pin followed the new id (twice)
 
+    def test_session_settings_go_into_the_resume(self):
+        from aia import recipe
+        os.makedirs(self.pins())
+        self.write(self.pins(SID), "work/x\n")
+        os.makedirs(os.path.join(self.project, "work", "x"))
+        self.write(os.path.join(self.project, "work", "x", "context.md"), "s")
+        recipe.set_settings("worker-2", {"window": 700000, "tiers": [10, 20, 30]})
+        self.assertEqual(run(compact.request, ["f"])[0], 0)
+        stop_hook(SID)
+        resumes = [c for c in self.calls("claude") if "--resume" in c]
+        self.assertTrue(resumes)
+        env = json.loads(resumes[0][resumes[0].index("--settings") + 1])["env"]
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "700000")
+        self.assertEqual(env["AIA_CONTEXT_TIERS"], "10 20 30")
+
     def test_the_bg_args_are_the_builders(self):
         """compact's resume of a provider session carries the provider's profile merged with the tiers (ONE --settings)."""
         from aia import config as aia_config, launch, recipe

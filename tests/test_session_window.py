@@ -49,11 +49,26 @@ class Base(Isolated):
         self.config({"idle": {"window": n}})
         self.cfg = config.load(self.project)
 
+    def recipe_for(self, name="probe", sid=SID, **extra):
+        from aia import recipe
+        recipe._write(dict({"name": name, "session_id": sid, "cwd": self.project, "agent": None,
+                            "kind": "interactive", "args": [], "user_set": []}, **extra))
+
 
 class EachSource(Base):
     def test_session(self):
         self.set_session(500000)
         self.assertEqual(self.sw(), (500000, "session"))
+
+    def test_recipe_window_is_the_session_source(self):
+        from aia import recipe
+        self.recipe_for("probe", settings={"window": 600000})
+        self.assertEqual(self.sw(), (600000, "session"))
+
+    def test_recipe_window_beats_the_legacy_state_file(self):
+        self.set_session(400000)
+        self.recipe_for("probe", settings={"window": 600000})
+        self.assertEqual(self.sw(), (600000, "session"))
 
     def test_process_environ(self):
         pid = self.claude_proc(env={SLOT: "253952"})
@@ -431,18 +446,31 @@ class SessionConfigWindow(Base):
     def setUp(self):
         super().setUp()
         self.named(SID, "probe")
+        self.recipe_for("probe")
 
     def say(self, prompt):
         return session_config.handle({"session_id": SID, "prompt": prompt, "cwd": self.project})
 
     def test_set_show_default(self):
+        from aia import session_settings
         self.assertIn("context window: 200000 (from model) (no answer yet)", self.say("/session-config"))
         self.assertIn("context window: 1000000 (from session)", self.say("/session-config window 1000000"))
         self.assertIn("context window: 1000000 (from session)", self.say("/session-config"))
-        self.assertEqual(claude.session_setting(SID), 1000000)
+        self.assertEqual(session_settings.of("probe").get("window"), 1000000)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "window", SID)))
         self.assertIn("context window: 200000 (from model) (no answer yet)", self.say("/session-config window default"))
+        self.assertNotIn("window", session_settings.of("probe"))
         self.assertEqual(claude.session_setting(SID), 0)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "window", SID)))
+
+    def test_default_also_removes_the_legacy_state_file(self):
+        from aia import session_settings
+        claude.set_session_setting(SID, 400000)
+        self.assertIn("context window: 400000 (from session)", self.say("/session-config"))
+        self.say("/session-config window default")
+        self.assertEqual(session_settings.of("probe"), {})
+        self.assertEqual(claude.session_setting(SID), 0)
+        self.assertIn("context window: 200000 (from model)", self.say("/session-config"))
 
     def test_default_falls_to_the_next_source(self):
         self.table([["claude-sonnet-5*", 400000]])
@@ -451,22 +479,26 @@ class SessionConfigWindow(Base):
         self.assertIn("context window: 400000 (from config)", self.say("/session-config window default"))
 
     def test_out_of_range_refused_with_the_range(self):
+        from aia import session_settings
         for bad in ("999", "10000001", "0", "-5", "abc", "1e6", ""):
             out = self.say("/session-config window " + bad)
             self.assertIn("from 1000 to 10000000", out, bad)
-            self.assertEqual(claude.session_setting(SID), 0, bad)
+            self.assertNotIn("window", session_settings.of("probe"), bad)
         self.assertIn("(from session)", self.say("/session-config window 1000"))
         self.assertIn("(from session)", self.say("/session-config window 10000000"))
-        self.assertEqual(claude.session_setting(SID), 10000000)
+        self.assertEqual(session_settings.of("probe")["window"], 10000000)
 
     def test_a_refused_value_keeps_the_old_one(self):
+        from aia import session_settings
         self.say("/session-config window 500000")
         self.say("/session-config window 5")
-        self.assertEqual(claude.session_setting(SID), 500000)
+        self.assertEqual(session_settings.of("probe")["window"], 500000)
 
     def test_setting_is_per_session(self):
+        from aia import session_settings
         self.say("/session-config window 500000")
-        self.assertEqual(claude.session_setting("other-sid"), 0)
+        self.assertEqual(session_settings.by_sid("other-sid"), {})
+        self.assertEqual(self.sw(sid="other-sid"), (200000, "model"))
 
     def test_the_handler_counts_as_inside_the_session(self):
         os.environ[SLOT] = "253952"

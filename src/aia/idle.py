@@ -23,7 +23,9 @@ not handled before, and one trigger holds:
 timer with its own threshold — exit 0 when no session crossed it, 10 when at least one acted (or would act, --dry-run),
 2 on a usage error or no threshold at all. Sessions the pass acted on, and busy ones in a window, are logged.
 
-Marks and the once-per-answer memory are persistent (they must survive a reboot): $AIA_STATE_DIR/idle, else
+A session's recipe `settings` overrides its mode and ping options (`pct`, `tokens`, `lead`, `growth`, `period`); `period`
+is the minimal gap between two actions of one session (`last.json` in the persistent dir, written on a real action only).
+Marks, the once-per-answer and cooldown memories are persistent (they must survive a reboot): $AIA_STATE_DIR/idle, else
 $XDG_STATE_HOME/ai-most-agents/idle (default ~/.local/state/...). The log is `idle.log` in the plugin state dir.
 """
 
@@ -36,7 +38,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, config, deliver, procs, state
+from . import claude, config, deliver, procs, session_settings, state
 
 C = "idle"
 MODES = ("off", "remind", "force")
@@ -125,7 +127,10 @@ def role_default(cfg: dict, row: dict) -> Tuple[Optional[str], str]:
 
 
 def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
-    """(mode, source): a mark wins, then the role default, else remind."""
+    """(mode, source): the session's recipe ping mode wins, then a mark, then the role default, else remind."""
+    p = session_settings.ping_of(row.get("name") or "")
+    if p.get("mode") in MODES:
+        return p["mode"], "session"
     m = marks.get(row.get("name") or "")
     if m in MODES:
         return m, "mark"
@@ -218,14 +223,21 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
     """One pass over the live sessions; thr — the token threshold, None — the cache window alone.
     Returns how many sessions were acted on (with dry: would be)."""
     ic = cfg["idle"]
-    marks, done, base = _load("marks.json"), _load("done.json"), _load("base.json")
-    grow = ic.get("min_growth", 50000)
+    marks, done, base, last = (_load("marks.json"), _load("done.json"), _load("base.json"), _load("last.json"))
     now = state.now()
     acted = 0
     for row in _rows():
         name, sid = row["name"], row["sessionId"]
         mode, _ = mode_of(cfg, row, marks)
         if mode == "off":
+            continue
+        ping = session_settings.ping_of(name)
+        pct = ping.get("pct", ic.get("pct", 70))
+        lead = ping.get("lead", ic.get("lead", 600))
+        grow = ping.get("growth", ic.get("min_growth", 50000))
+        tok = ping["tokens"] if "tokens" in ping else thr  # the session's setting beats the CLI and the config
+        period = ping.get("period", 0)
+        if period > 0 and name in last and now - last[name] < period:
             continue
         u = usage(cfg, sid, row.get("pid"))
         # first the triggers (silently: nearly every session, every pass), then busyness (logged)
@@ -238,11 +250,11 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
                 _save("base.json", base)
         if b is not None and u["tokens"] < b + grow:
             continue
-        in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= ic["lead"]
+        in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= lead
         if in_win:
-            if u["pct"] < ic["pct"]:
+            if u["pct"] < pct:
                 continue
-        elif not (thr and u["tokens"] >= thr):
+        elif not (tok and u["tokens"] >= tok):
             continue
         if done.get(name) == u["ts"]:
             continue
@@ -287,6 +299,8 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         _save("done.json", done)
         base[name] = u["tokens"]
         _save("base.json", base)
+        last[name] = now
+        _save("last.json", last)
         print("%s: %s" % (name, act))
         acted += 1
     return acted

@@ -28,7 +28,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, compact, config, deliver, freshenv, home, procs, recipe, state, terminal, tiers
+from . import claude, compact, config, deliver, freshenv, home, procs, recipe, session_settings, state, terminal, tiers
 from . import launch as lb
 
 C = "restart"
@@ -293,7 +293,8 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     project's thresholds). Raises Refused."""
     program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
     args = procs.cmdline(pid)[1:] if pid else []
-    fresh = lb.build(cfg, name, program, via_shell=True, have=args, requested_window=claude.session_setting(sid)).args  # an error is the caller's to check (`run`); the hook never refuses
+    fresh = lb.build(cfg, name, program, via_shell=True, have=args, requested_window=claude.session_setting(sid),
+                     settings=session_settings.of(name)).args  # an error is the caller's to check (`run`); the hook never refuses
     # the shell's `claude` wrapper stands for plain `claude` only: another launcher (claude-go…) does not add these flags
     wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     out = [program]
@@ -350,6 +351,7 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     core, vals = lb.split_settings(out)
     if vals and (fresh or len(vals) > 1):
         fresh = lb.build(cfg, name, program, via_shell=True, have=args, requested_window=claude.session_setting(sid),
+                         settings=session_settings.of(name),
                          extra_args=[x for v in vals for x in ("--settings", v)]).args
         out = core
     # a provider launcher has no permission classifier: a session that comes back on one without the flag stops at the
@@ -532,7 +534,8 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
         return _fail("%r: %s" % (name, e))
     # a refusal only for a flag the restart LOST: a session that never had the bypass flag keeps running as it was
     lost = launch and lb.BYPASS in (procs.cmdline(pid) or []) and lb.BYPASS not in launch
-    bad = lb.build(cfg, name, launch[0], have=launch[1:], via_shell=True, strict=bool(lost)).errors if launch else []
+    bad = lb.build(cfg, name, launch[0], have=launch[1:], via_shell=True, strict=bool(lost),
+                   settings=session_settings.of(name)).errors if launch else []
     if bad:
         _log("run %s: refused: %s" % (name, "; ".join(bad)))
         return _fail("%r: %s" % (name, "; ".join(bad)))

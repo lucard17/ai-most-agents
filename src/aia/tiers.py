@@ -71,5 +71,5 @@ def provider_aia(program: str) -> dict:
 
 def settings(cfg: dict, name: str, program: str = "") -> str:
     """The one `--settings` json of the launch builder (see launch.py); "" — nothing to pass."""
-    from . import launch
-    return launch.build(cfg, name, program).settings
+    from . import launch, session_settings
+    return launch.build(cfg, name, program, settings=session_settings.of(name)).settings

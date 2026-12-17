@@ -1,34 +1,36 @@
 """`/session-config` — this session's settings in one command (UserPromptSubmit hook; skills spec).
 
-  /session-config                                  show: name, home, recipe, idle compaction, inbox mode, thresholds
+  /session-config                                  show: name, home, recipe, idle compaction, inbox mode, thresholds, window
   /session-config mode cli|chat|auto               inbox mode (the ai-most bridge, if installed)
   /session-config pin [<dir>] | pin off            the work home (default <repo>/.work/<session name>/)
-  /session-config compact off|remind|force|default idle compaction of this session
+  /session-config compact off|remind|force|default idle compaction of this session (its ping mode)
+  /session-config ping [off|remind|force|default | <pct|tokens|lead|growth|period> <N>|default]
   /session-config reply-shape off|remind|block|default  the Stop hook's answer-shape check
-  /session-config window <N>|default               this session's context window in tokens (1000..10000000)
+  /session-config tiers <a> <r> <c>|default       context thresholds of this session (1..100 %, rising)
+  /session-config window <N>|default              this session's context window in tokens (1000..10000000)
 
-The hook applies it by the session id from its input (the model does not know the id, and parsing the phrase in a model
-turn is a chance to get it wrong) and returns one line as context; the model only relays it. Idle compaction goes to
-`aia idle`, or to `session_config.compact_tool` (a program with the same `set <name> <mode>` / `unset <name>` / `ls`).
-A project that pins homes its own way sets `session_config.pin_handled_by` to the text to answer instead.
+Per-session overrides live in the session's recipe (`settings`); the hook applies it by the session id from its input
+(the model does not know the id, and parsing the phrase in a model turn is a chance to get it wrong) and returns one
+line as context; the model only relays it. A project that pins homes its own way sets `session_config.pin_handled_by`
+to the text to answer instead.
 """
 
 from __future__ import annotations
 
-import io
 import os
 import re
 import shlex
 import subprocess
-from contextlib import redirect_stderr, redirect_stdout
 from typing import List, Optional
 
-from . import claude, config, deliver, home, idle, recipe, tiers
+from . import claude, config, deliver, home, idle, recipe, session_settings, tiers
 
 COMMAND = re.compile(r"^\s*/(ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
 PREFIX = "⚙️ /session-config: "
 RELAY = "\n(Relay this to the person in one or two lines and do nothing else.)"
-USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default · reply-shape off|remind|block|default · window <N>|default")
+USAGE = ("/session-config (show) · mode cli|chat|auto · pin [<dir>]|off · compact off|remind|force|default · "
+         "ping [<key> <N>|default] · reply-shape off|remind|block|default · tiers <a> <r> <c>|default · "
+         "window <N>|default")
 
 
 def bare_name_taken(root: str, name: str = "session-config") -> bool:
@@ -62,33 +64,41 @@ def _call(argv: List[str], timeout: float = 20) -> tuple:
         return 1, str(e)
 
 
-def _aia(module_main, argv: List[str]) -> tuple:
-    out, err = io.StringIO(), io.StringIO()
-    with redirect_stdout(out), redirect_stderr(err):
-        rc = module_main(argv)
-    return rc, (out.getvalue() or err.getvalue()).strip()
-
-
-def _compact_tool(cfg: dict) -> List[str]:
-    t = (cfg.get("session_config") or {}).get("compact_tool") or ""
-    if isinstance(t, str):
-        t = [t] if t else []
-    return [os.path.expanduser(x) for x in t]
+def _recipe_error(name: str) -> Optional[str]:
+    if not name:
+        return "the session has no name — /rename <name> first: per-session settings are kept in its recipe."
+    if not recipe.read(name):
+        return "no recipe for %r yet — it is written at session start; nothing changed." % name
+    return None
 
 
 def _compact_show(cfg: dict, name: str, sid: str) -> str:
-    tool = _compact_tool(cfg)
-    if tool:
-        rc, out = _call(tool + ["ls"])
-        for line in out.splitlines():
-            parts = line.split(None, 1)
-            if parts and parts[0] == name:
-                # `<name> <mode> (<source>) …more columns`: the mode and its source are enough here
-                return " ".join(parts[1].split()[:2]) if len(parts) > 1 else "?"
-        return "the tool's default (not in `%s ls`)" % os.path.basename(tool[0])
     row = claude.by_sid(sid) or {"name": name}
     mode, source = idle.mode_of(cfg, row, idle._load("marks.json"))
     return "%s (%s)" % (mode, source)
+
+
+def _tiers_show(cfg: dict, name: str) -> str:
+    st = session_settings.tiers_of(name) if name else None
+    if st:
+        return "/".join(str(x) for x in st) + " % (session)"
+    t = tiers.get(cfg, name) if name else None
+    if t:
+        return "/".join(str(x) for x in t) + " %"
+    return os.environ.get(tiers.ENV) or "Claude Code's default"
+
+
+def _ping_show(cfg: dict, name: str, sid: str) -> str:
+    ic = cfg.get("idle") or {}
+    row = claude.by_sid(sid) or {"name": name}
+    mode, source = idle.mode_of(cfg, row, idle._load("marks.json"))
+    p = session_settings.ping_of(name)
+    parts = ["mode=%s (%s)" % (mode, source)]
+    defaults = (("pct", ic.get("pct", 70)), ("tokens", ic.get("compact_tokens", 100000)),
+                ("lead", ic.get("lead", 600)), ("growth", ic.get("min_growth", 50000)), ("period", 0))
+    for k, v in defaults:
+        parts.append("%s=%s (%s)" % (k, p[k] if k in p else v, "session" if k in p else "config"))
+    return "ping: " + ", ".join(parts)
 
 
 def _window_of(cfg: dict, sid: str) -> tuple:
@@ -114,6 +124,10 @@ def _show(cfg: dict, sid: str, name: str) -> str:
         if rec:
             parts.append("recipe: cd %s%s" % (rec.get("cwd"), (" · --agent " + rec["agent"]) if rec.get("agent") else ""))
         parts.append("idle compaction: " + _compact_show(cfg, name, sid))
+        p = session_settings.ping_of(name)
+        if p:
+            parts.append("ping: " + " ".join("%s=%s" % (k, p[k]) for k in session_settings.PING_KEYS if k in p)
+                         + " (session)")
         bridge = deliver.aimost()
         if bridge:
             rc, mode = _call([bridge, "inbox", "mode", name])
@@ -125,9 +139,7 @@ def _show(cfg: dict, sid: str, name: str) -> str:
         from . import reply_shape
         parts.append("reply shape: " + reply_shape.mode_of(cfg, sid))
         parts.append(_window_line(cfg, sid))
-    t = tiers.get(cfg, name) if name else None
-    parts.append("context thresholds: %s" % ("/".join(str(x) for x in t) + " %" if t else
-                                             (os.environ.get(tiers.ENV) or "Claude Code's default")))
+    parts.append("context thresholds: " + _tiers_show(cfg, name))
     return " · ".join(parts)
 
 
@@ -142,7 +154,6 @@ def handle(data: dict) -> Optional[str]:
     sid = data.get("session_id") or ""
     name = (claude.session_title(sid) or (claude.by_sid(sid) or {}).get("name") or "") if sid else ""
     say = lambda text: PREFIX + text + RELAY
-    need_name = "the session has no name — /rename <name> first: mode, recipe and compaction are kept by name."
     if not args:
         return say(_show(cfg, sid, name))
     what, rest = args[0], args[1:]
@@ -154,7 +165,7 @@ def handle(data: dict) -> Optional[str]:
         say = lambda text: say0(text + ignored)
     if what == "mode":
         if not name:
-            return say(need_name)
+            return say("the session has no name — /rename <name> first: mode, recipe and compaction are kept by name.")
         bridge = deliver.aimost()
         if not bridge:
             return say("no mode to set: the ai-most bridge is not installed.")
@@ -191,14 +202,42 @@ def handle(data: dict) -> Optional[str]:
                 if home.in_linked_worktree(path) else "")
         return say("home pinned: %s.%s" % (home.describe(path), warn))
     if what == "compact":
-        if not name:
-            return say(need_name)
+        err = _recipe_error(name)
+        if err:
+            return say(err)
         if len(rest) != 1 or rest[0] not in idle.MODES + ("default",):
             return say("compaction is off, remind, force or default: /session-config compact <value>.")
-        tool = _compact_tool(cfg)
-        argv = ["unset", name] if rest[0] == "default" else ["set", name, rest[0]]
-        rc, out = _call(tool + argv) if tool else _aia(idle.main, argv)
-        return say("idle compaction: %s" % (out or "done") if rc == 0 else "idle compaction not changed: %s" % out)
+        mode = None if rest[0] == "default" else rest[0]
+        session_settings.set_value(name, "ping.mode", mode)
+        return say("idle compaction: " + _compact_show(cfg, name, sid) + ".")
+    if what == "ping":
+        err = _recipe_error(name)
+        if err:
+            return say(err)
+        keys = tuple(session_settings.PING_RANGES)
+        if not rest:
+            return say(_ping_show(cfg, name, sid))
+        if len(rest) == 1 and rest[0] in idle.MODES + ("default",):
+            mode = None if rest[0] == "default" else rest[0]
+            session_settings.set_value(name, "ping.mode", mode)
+            return say("idle compaction: " + _compact_show(cfg, name, sid) + ".")
+        if len(rest) == 2 and rest[0] in keys:
+            key, raw = rest
+            lo, hi = session_settings.PING_RANGES[key]
+            if raw == "default":
+                value = None
+            elif re.fullmatch(r"\d+", raw):
+                value = int(raw)
+            else:
+                return say("ping %s is a whole number from %d to %d, or default: /session-config ping %s <N>|default. "
+                           "Now — %s." % (key, lo, hi, key, _ping_show(cfg, name, sid)))
+            try:
+                session_settings.set_value(name, "ping." + key, value)
+            except ValueError as e:
+                return say("%s. Now — %s." % (e, _ping_show(cfg, name, sid)))
+            return say(_ping_show(cfg, name, sid))
+        return say("ping is off, remind, force or default, or ping <pct|tokens|lead|growth|period> <N>|default: "
+                   "/session-config ping. Now — %s." % _ping_show(cfg, name, sid))
     if what == "reply-shape":
         from . import reply_shape
         if not sid:
@@ -208,17 +247,38 @@ def handle(data: dict) -> Optional[str]:
                        % reply_shape.mode_of(cfg, sid))
         reply_shape.set_mode(sid, rest[0])
         return say("reply shape: %s." % reply_shape.mode_of(cfg, sid))
+    if what == "tiers":
+        err = _recipe_error(name)
+        if err:
+            return say(err)
+        if rest == ["default"]:
+            session_settings.set_value(name, "tiers", None)
+            return say("context thresholds: " + _tiers_show(cfg, name) + ".")
+        vals = [int(x) if re.fullmatch(r"\d+", x) else None for x in rest]
+        if len(rest) != 3 or any(v is None for v in vals):
+            return say("tiers are three percentages from 1 to 100, rising (advice <= require <= autocompact) or "
+                       "default: /session-config tiers <a> <r> <c>|default. Now — %s." % _tiers_show(cfg, name))
+        try:
+            session_settings.set_value(name, "tiers", vals)
+        except ValueError as e:
+            return say("%s. Now — %s." % (e, _tiers_show(cfg, name)))
+        return say("context thresholds: " + _tiers_show(cfg, name) + ".")
     if what == "window":
         if not claude.UUID.match(sid):
             return say("no valid session id in the hook input — nothing to set.")
+        err = _recipe_error(name)
+        if err:
+            return say(err)
         lo, hi = claude.WINDOW_MIN, claude.WINDOW_MAX
         if rest == ["default"]:
-            claude.set_session_setting(sid, None)
+            session_settings.set_value(name, "window", None)
+            claude.set_session_setting(sid, None)  # the legacy state file must not answer after a reset
         else:
             n = int(rest[0]) if len(rest) == 1 and re.fullmatch(r"\d+", rest[0]) else 0
             if not lo <= n <= hi:
                 return say("window is a number of tokens from %d to %d, or default: /session-config window <N>|default. "
                            "Now — %s." % (lo, hi, _window_line(cfg, sid)))
-            claude.set_session_setting(sid, n)
+            session_settings.set_value(name, "window", n)
+            claude.set_session_setting(sid, None)
         return say(_window_line(cfg, sid) + ".")
     return say("unknown %r. There is: %s." % (what, USAGE))

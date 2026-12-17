@@ -393,6 +393,7 @@ def build(name, item, sess, argv, env, recipe, settings, extras, mcode=None):
     if ln:
         groups.append(_grp("Сборка запуска", ln))
     groups.append(_grp("Прочее", [("Дом (pin)", extras.get("home")), ("Пороги контекста", extras.get("tiers")),
+                                  ("Пинг", extras.get("ping")),
                                   ("Напоминаний", None if extras.get("reminders") is None else str(extras["reminders"])), ("Флаги рецепта", _lst(flags))]))
     return {"source": "live" if live else "recipe", "by_recipe": not live, "groups": groups}
 
@@ -408,17 +409,22 @@ def extras_for(name, sid):
     try:
         if _SRC not in sys.path:
             sys.path.insert(0, _SRC)
-        from aia import claude, config, home, launch, recipe, tiers
+        from aia import claude, config, home, idle, launch, recipe, session_settings, tiers
         cfg = config.load()
         rec = recipe.read(name) or {}
         built = launch.build(cfg, name, rec.get("launcher") or "claude", bypass=launch.real_bypass(cfg, rec),
-                             requested_window=claude.session_setting(rec.get("session_id") or "") or None)
+                             requested_window=claude.session_setting(rec.get("session_id") or "") or None,
+                             settings=session_settings.of(name))
         out["layers"], out["launch_warnings"], out["launch_errors"] = built.layers, built.warnings, built.errors
         if sid:
             out["home"] = home.home_of(cfg, sid)
-        t = tiers.get(cfg, name)
+        t = session_settings.tiers_of(name) or tiers.get(cfg, name)
         d = (cfg.get("context") or {}).get("default_tiers")
         out["tiers"] = " ".join(map(str, t)) if t else ("по умолчанию: " + " ".join(map(str, d)) if d else None)
+        p = session_settings.ping_of(name)
+        mode, src = idle.mode_of(cfg, {"name": name}, idle._load("marks.json"))
+        keys = [k for k in ("pct", "tokens", "lead", "growth", "period") if k in p]
+        out["ping"] = "%s (%s)" % (mode, src) + (", " + ", ".join("%s %s" % (k, p[k]) for k in keys) if keys else "")
     except Exception:
         pass
     try:

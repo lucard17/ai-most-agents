@@ -14,7 +14,7 @@ import json
 import os
 import sys
 
-from . import bash_lint, claude, compact, config, home, procs, recipe, rm_home, state, tiers
+from . import bash_lint, claude, compact, config, home, procs, recipe, rm_home, session_settings, state, tiers
 
 
 def _emit(event: str, text: str) -> None:
@@ -109,7 +109,7 @@ def budget(data: dict) -> None:
     # environment says about the window is kept for idle and stats whatever the thresholds are
     pid = procs.claude_ancestor()
     claude.remember_env(sid, pid)
-    t = thresholds(cfg)
+    t = session_settings.tiers_in(session_settings.by_sid(sid)) or thresholds(cfg)  # recipe wins over env/default
     if not t:
         return
     u = claude.last_usage(path, 512 * 1024)

@@ -330,5 +330,46 @@ class Build(unittest.TestCase):
         self.assertNotIn("Сборка запуска", [g["title"] for g in self.live()["groups"]])
 
 
+    def test_launch_layers_show_session_window_and_tiers(self):
+        layers = [{"key": "window", "value": "800000", "layer": "session"},
+                  {"key": "thresholds", "value": "10 20 30", "layer": "session"}]
+        p = self.live(extras={"home": None, "tiers": "10 20 30", "ping": "remind (session), pct 60", "reminders": 0,
+                              "layers": layers})
+        g = group(p, "Сборка запуска")
+        self.assertEqual(g["Окно контекста"], "800000 (session)")
+        self.assertEqual(g["Пороги"], "10 20 30 (session)")
+        prochee = group(p, "Прочее")
+        self.assertEqual(prochee["Пороги контекста"], "10 20 30")
+        self.assertEqual(prochee["Пинг"], "remind (session), pct 60")
+
+    def test_extras_for_uses_recipe_settings(self):
+        import shutil, tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        keys = ("AIA_DATA_DIR", "AIA_STATE_DIR", "AIA_CONFIG_HOME", "CLAUDE_PROJECT_DIR")
+        old = {k: os.environ.get(k) for k in keys}
+        def restore():
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.addCleanup(restore)
+        os.environ["AIA_DATA_DIR"] = os.path.join(d, "data")
+        os.environ["AIA_STATE_DIR"] = os.path.join(d, "state")
+        os.environ["AIA_CONFIG_HOME"] = os.path.join(d, "config")
+        os.environ["CLAUDE_PROJECT_DIR"] = os.path.join(d, "project")
+        for sub in ("data/recipes", "config", "project"):
+            os.makedirs(os.path.join(d, sub))
+        rec = {"name": "p1", "session_id": "22222222-2222-3333-4444-555555555555", "cwd": d, "agent": None,
+               "kind": "interactive", "args": [], "user_set": [],
+               "settings": {"tiers": [10, 20, 30], "window": 800000, "ping": {"mode": "remind", "pct": 60}}}
+        with open(os.path.join(d, "data", "recipes", "p1.json"), "w") as f:
+            json.dump(rec, f)
+        ex = params.extras_for("p1", "22222222-2222-3333-4444-555555555555")
+        self.assertEqual(ex["tiers"], "10 20 30")
+        self.assertEqual(ex["ping"], "remind (session), pct 60")
+        layers = {(l["key"], l["layer"]): l["value"] for l in ex["layers"]}
+        self.assertEqual(layers[("window", "session")], "800000")
+        self.assertEqual(layers[("thresholds", "session")], "10 20 30")
+
+
 if __name__ == "__main__":
     unittest.main()

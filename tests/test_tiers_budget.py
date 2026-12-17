@@ -59,6 +59,23 @@ class TierWindow(Isolated):
         cfg = {"context": {"tiers": [["x", 15, 25, 35, "lots"]]}}
         self.assertNotIn("CLAUDE_CODE_MAX_CONTEXT_TOKENS", json.loads(tiers.settings(cfg, "x"))["env"])
 
+    def test_recipe_settings_go_into_the_settings(self):
+        from aia import recipe, tiers
+        recipe._write({"name": "big", "session_id": "sid-1", "cwd": ".", "agent": None, "kind": "interactive",
+                       "args": [], "user_set": [], "settings": {"tiers": [5, 6, 7], "window": 700000}})
+        cfg = {"context": {"tiers": [["big", 15, 25, 35, 1000000]]}}
+        env = json.loads(tiers.settings(cfg, "big"))["env"]
+        self.assertEqual(env["AIA_CONTEXT_TIERS"], "5 6 7")
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "700000")
+        self.assertEqual(json.loads(tiers.settings(cfg, "big"))["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "7")
+
+    def test_session_window_recipe_window_is_the_session_source(self):
+        from aia import claude, recipe
+        recipe._write({"name": "probe", "session_id": SID, "cwd": ".", "agent": None, "kind": "interactive",
+                       "args": [], "user_set": [], "settings": {"window": 900000}})
+        cfg = {"context": {"tiers": []}, "idle": {"window": 0}}
+        self.assertEqual(claude.session_window(cfg, SID, None, 100000, "claude-sonnet-5-5"), (900000, "session"))
+
 
 def hook(name, stdin):
     old = sys.stdin
@@ -180,6 +197,16 @@ class Budget(Isolated):
         self.proc(500, 1, ["claude"], {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "172000"})
         self.answer(60000, model="local-model")
         self.assertIn("34 %", self.fire())
+
+    def test_recipe_tiers_override_env(self):
+        from aia import recipe
+        recipe._write({"name": "probe", "session_id": SID, "cwd": self.project, "agent": None, "kind": "interactive",
+                       "args": [], "user_set": [], "settings": {"tiers": [40, 60, 80]}})
+        self.answer(500000)  # 50 % of opus 1M: env 20/35/50 would require, session 40/60/80 advises
+        msg = self.fire()
+        self.assertIn("50 %", msg)
+        self.assertIn("plan a /self-compact", msg)
+        self.assertNotIn("run /self-compact now", msg)
 
     def test_transcript_path_from_hook_data(self):
         path = os.path.join(self.tmp, "elsewhere.jsonl")

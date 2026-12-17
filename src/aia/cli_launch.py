@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import sys
 
-from . import claude, config, launch, recipe
+from . import claude, config, launch, recipe, session_settings
 
 
 def main(argv: list) -> int:
@@ -17,7 +17,8 @@ def main(argv: list) -> int:
     rec = recipe.read(name) or {}
     program = rec.get("launcher") or "claude"
     built = launch.build(cfg, name, program, bypass=launch.real_bypass(cfg, rec),
-                         requested_window=claude.session_setting(rec.get("session_id") or "") or None)
+                         requested_window=claude.session_setting(rec.get("session_id") or "") or None,
+                         settings=session_settings.of(name))
     print("%s: program %s" % (name, program))
     for l in built.layers:
         print("  %-11s %-24s (%s)" % (l["key"], l["value"], l["layer"]))

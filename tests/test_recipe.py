@@ -48,6 +48,18 @@ class Record(Isolated):
         self.assertEqual((rec["agent"], rec["args"], rec["session_id"]), (None, [D], SID))
         self.assertEqual(rec["command"], "cd %s && claude %s -n workbench --resume %s" % (shlex.quote(self.project), D, SID))
 
+    def test_settings_survive_record_and_refresh(self):
+        self.launched(["-n", "probe"])
+        recipe.set_settings("probe", {"window": 700000, "ping": {"pct": 60}})
+        self.launched(["-n", "probe"])
+        self.assertEqual(recipe.settings("probe"), {"window": 700000, "ping": {"pct": 60}})
+        from aia import config as aia_config
+        rec = recipe.read("probe")
+        rec.pop("env_read", None)
+        recipe._write(rec)
+        self.assertTrue(recipe.refresh(aia_config.load(self.project), SID, force=True))
+        self.assertEqual(recipe.settings("probe"), {"window": 700000, "ping": {"pct": 60}})
+
     def test_unnamed_and_print_sessions_get_none(self):
         self.launched([D])
         self.launched(["-p", "-n", "oneshot", "do x"])
@@ -118,6 +130,17 @@ class RestartFollowsTheRecipe(RestartWorld):
         self.assertTrue(back.startswith("cd %s && claude " % shlex.quote(other)), back)
         self.assertIn("--agent new-role -n probe", back)
         self.assertNotIn("probe-role", back)
+
+    def test_session_settings_are_applied_on_return(self):
+        from aia import recipe
+        recipe._write({"name": "probe", "session_id": "x", "cwd": self.tmp, "agent": "probe-role",
+                       "kind": "interactive", "args": [], "user_set": []})
+        recipe.set_settings("probe", {"window": 700000, "tiers": [10, 20, 30]})
+        rc, _, err = restart_run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        back = self.lines()[-1]
+        self.assertIn("10 20 30", back)
+        self.assertIn("700000", back)
 
     def test_uncorrected_recipe_changes_nothing(self):
         recipe._write({"name": "probe", "session_id": "x", "cwd": "/elsewhere", "agent": "z", "kind": "interactive",

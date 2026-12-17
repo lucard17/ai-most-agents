@@ -261,7 +261,10 @@ def session_window(cfg: dict, sid: str, pid: Optional[int], tokens: int, model: 
     environment (it carries the settings files' env, which beats the launch env) comes before /proc and is kept per
     session id; every other caller (idle, stats) reads /proc and fills the gaps from what a hook kept. A pid that is the
     background daemon's says nothing about the session: only the kept values answer."""
-    from . import procs
+    from . import procs, session_settings
+    w = session_settings.window_in(session_settings.by_sid(sid))
+    if w:
+        return w, "session"
     n = session_setting(sid)
     if n:
         return n, "session"

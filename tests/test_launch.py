@@ -307,6 +307,54 @@ class StaticChecks(Base):
         self.assertIn(BYPASS, launch.build(cfg, "x", "claude-go", bypass=True, via_shell=True).args)  # claude-go does not
 
 
+class SessionSettings(Base):
+    def test_session_tiers_override_the_role_row(self):
+        self.profile()
+        b = launch.build(self.cfg([["big", 15, 25, 35]]), "big", "claude-go",
+                         settings={"tiers": [20, 40, 60]}, bypass=True)
+        self.assertEqual(self.env(b)["AIA_CONTEXT_TIERS"], "20 40 60")
+        self.assertEqual(self.env(b)["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "60")
+        layers = {l["key"]: (l["value"], l["layer"]) for l in b.layers}
+        self.assertEqual(layers["thresholds"], ("20 40 60", "session"))
+
+    def test_invalid_session_tiers_fall_back_to_the_role_row(self):
+        self.profile()
+        b = launch.build(self.cfg([["big", 15, 25, 35]]), "big", "claude-go",
+                         settings={"tiers": [50, 20, 30]}, bypass=True)
+        self.assertEqual(self.env(b)["AIA_CONTEXT_TIERS"], "15 25 35")
+        self.assertEqual({l["key"]: l["layer"] for l in b.layers}["thresholds"], "tiers")
+
+    def test_session_window_overrides_the_tiers_window(self):
+        self.profile()
+        b = launch.build(self.cfg([["big", 15, 25, 35, 500000]]), "big", "claude-go",
+                         settings={"window": 800000}, bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "800000")
+        self.assertEqual({l["key"]: (l["value"], l["layer"]) for l in b.layers}["window"], ("800000", "session"))
+
+    def test_session_window_beats_the_legacy_requested_window(self):
+        self.profile()
+        b = launch.build(self.cfg([["big", 15, 25, 35, 500000]]), "big", "claude-go",
+                         settings={"window": 800000}, requested_window=300000, bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "800000")
+        self.assertEqual({l["key"]: l["layer"] for l in b.layers}["window"], "session")
+
+    def test_session_window_above_the_ceiling_is_clamped_with_a_warning(self):
+        self.profile()
+        b = launch.build(self.cfg([["big", 15, 25, 35, 500000]]), "big", "claude-go",
+                         settings={"window": 2000000}, bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
+        self.assertTrue(any("2000000" in w and "1000000" in w and "m-flash" in w for w in b.warnings), b.warnings)
+
+    def test_explicit_settings_still_come_last(self):
+        self.profile()
+        explicit = json.dumps({"env": {"AIA_CONTEXT_TIERS": "1 2 3"}})
+        b = launch.build(self.cfg([["big", 15, 25, 35]]), "big", "claude-go",
+                         settings={"tiers": [20, 40, 60], "window": 800000},
+                         extra_args=["--settings", explicit], bypass=True)
+        self.assertEqual(self.env(b)["AIA_CONTEXT_TIERS"], "1 2 3")
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "800000")
+
+
 class Cli(Base):
     def run_cli(self, mod, argv, **kw):
         import io
