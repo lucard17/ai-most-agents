@@ -151,6 +151,38 @@ class Open(Base):
         self.assertEqual(rc, 0)
         self.assertNotIn("--resume", self.tab_command("reviewer"))
 
+    def test_role_with_a_recipe_resumes_its_conversation_from_another_directory(self):
+        """Live 2026-12-17: `aia tab open 10x-docs --provider go` started a NEW conversation — the role has no
+        `workdir:`, so the search was in this checkout. The recipe names the conversation and its directory."""
+        from aia import recipe
+        other = os.path.join(self.tmp, "workspace")
+        os.makedirs(other)
+        d = tab.project_dir(other)
+        os.makedirs(d)
+        self.write(os.path.join(d, SID_A + ".jsonl"),
+                   json.dumps({"type": "user", "cwd": other}) + "\n" +
+                   json.dumps({"type": "custom-title", "customTitle": "reviewer"}) + "\n")
+        recipe._write({"name": "reviewer", "session_id": SID_A, "cwd": other, "args": []})
+        rc, out, err = run(["open", "reviewer", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && " % other), self.tab_command("reviewer"))
+        self.assertIn("--resume " + SID_A, self.tab_command("reviewer"))
+        self.assertIn(other, err)
+
+    def test_role_recipe_is_ignored_with_new(self):
+        from aia import recipe
+        recipe._write({"name": "reviewer", "session_id": SID_A, "cwd": self.project, "args": []})
+        rc, out, _ = run(["open", "reviewer", "--new", "--no-verify"])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("--resume", self.tab_command("reviewer"))
+
+    def test_role_recipe_with_a_missing_transcript_is_not_resumed(self):
+        from aia import recipe
+        recipe._write({"name": "reviewer", "session_id": SID_A, "cwd": self.project, "args": []})
+        rc, out, _ = run(["open", "reviewer", "--no-verify"])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("--resume", self.tab_command("reviewer"))
+
     def test_resume_opens_in_the_directory_of_the_transcript(self):
         # live 2026-11-28: called from another repo, the tab opened there and --resume did not find the session
         other = os.path.join(self.tmp, "workspace")

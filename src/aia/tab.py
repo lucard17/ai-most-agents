@@ -288,6 +288,17 @@ def cmd_open(argv: List[str]) -> int:
     refuse_live(name)
     if mode == "auto":
         sid = last_session(name, wd)
+        if not sid and role and not cwd:
+            # a role's recipe names its conversation: a role without `workdir:` would look in this checkout instead
+            # of where the session really runs (the same rule as `aia up`)
+            rid = (recipe.read(name) or {}).get("session_id") or ""
+            there = transcript_cwd(rid) if rid and claude.UUID.match(rid) and claude.transcript(rid) else ""
+            if there and os.path.isdir(there):
+                sid = rid
+                if os.path.abspath(there) != os.path.abspath(wd):
+                    print("aia tab: %s was a session of %s — opening it there, not in %s" % (rid, there, wd),
+                          file=sys.stderr)
+                    wd = there
     args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
     rec = recipe.read(name)
     if rec and "launcher" in (rec.get("user_set") or []) and args:  # the person's word on the provider beats the role's
