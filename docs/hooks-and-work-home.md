@@ -1,0 +1,122 @@
+# Work home and hooks — behaviour canon
+
+The plugin (`hooks/hooks.json`, `bin/aia-hook`) gives every named Claude Code session a pinned work home, records its
+return recipe, tells it its real context size, applies `/session-config`, runs its self-compaction and self-restart
+requests, and guards the unattended flow. This file is the source of rules; `Test:` names the test that keeps each rule.
+
+## Work home
+
+A work home is one folder per task, pinned to the session id: `context.md` (current state, rewritten in place before
+every compaction) plus whatever else the task keeps. The pin file is config `home.pin` (default
+`{data}/pins/{session_id}`); its first line is the home path — absolute, or relative to the project root when the pin
+keeps the project's own pin format (`home.pin` in the project's `.claude/ai-most-agents.json`).
+`Test: tests/test_home.py::Home::test_pin_means_the_same_from_any_project_dir`,
+`tests/test_home.py::Home::test_project_pin_template_keeps_relative_paths`.
+
+- `aia home set [<dir>]` pins the given dir (created if needed), else the default `<main copy of the repo>/.work/<session
+  name>/`. The session must have a name (`/rename`) and its directory must be in a git repository; the home is put in
+  the main working copy, not a linked worktree (a removed worktree would take the home with it), and an explicit home
+  inside a linked worktree gets a warning. `/` and spaces in the name become `-`.
+  `Test: tests/test_home.py::Home::test_default_home_is_repo_work_session_name`,
+  `tests/test_home.py::Home::test_from_a_linked_worktree_the_home_goes_to_the_main_copy`,
+  `tests/test_home.py::Home::test_explicit_home_in_a_linked_worktree_warns`,
+  `tests/test_home.py::Home::test_unnamed_session_refused`, `tests/test_home.py::Home::test_outside_git_refused`.
+- A home inside a `.work/` directory makes that directory ignore itself (`.work/.gitignore` = `*`); an existing
+  `.gitignore` is kept. `Test: tests/test_home.py::Home::test_work_dir_stays_out_of_git`.
+- `aia home show` prints the pinned home and the age of its `context.md`; no pin — exit 1 with the hint.
+- A resumed background session gets a new session id: `home.rebind` moves the pin to it, never over an existing pin.
+- A launcher with `--home <dir>` (`AIA_HOME_PIN` in the session's environment) pins that home at `SessionStart` only
+  when the session has none; an existing pin is never overwritten.
+  `Test: tests/test_tiers_budget.py::SessionStart::test_launcher_home_is_pinned_when_none_exists`,
+  `tests/test_tiers_budget.py::SessionStart::test_launcher_home_never_overwrites_a_pin`.
+- `context.md` is rewritten by `/pre-compact`, read back by `/wake-up` (check every anchor line against the world) and
+  required fresh before a self-compaction request (see [`idle-compaction.md`](idle-compaction.md)).
+- Hygiene: `rm-home` lets a plain `rm` whose every path resolves inside the session's own home (or a scratch path
+  carrying the session id) through without the permission prompt. It never denies, never deletes, and is silent
+  everywhere else (outside paths, `..`, command substitution, chaining, non-plain `rm`).
+  `Test: tests/test_rm_home.py::RmHome::test_plain_rm_in_home_allows`,
+  `tests/test_rm_home.py::RmHome::test_scratch_path_carrying_the_session_id_allows`,
+  `tests/test_rm_home.py::RmHome::test_path_outside_is_silent`,
+  `tests/test_rm_home.py::RmHome::test_chaining_is_silent`.
+
+## Hooks
+
+Every hook is `bin/aia-hook <name>` with the hook JSON on stdin. Every hook exits 0 and only speaks as hook JSON on
+stdout; an exception is logged (`state.log("hooks", …)`) and never breaks the session.
+`Test: tests/test_tiers_budget.py::Budget::test_never_fails`.
+
+### `SessionStart` — `session-start`
+
+1. With no pinned home and `AIA_HOME_PIN` set, pins that home (see above).
+2. Emits one context line: the pinned home and `context.md` age (`missing` / `updated N min ago`), or — no home — the
+   hint to pin one (`aia home set`); plus the provider note when the role's `launch:` program differs from the program
+   the session actually runs through and the person has not set a launcher.
+   `Test: tests/test_tiers_budget.py::SessionStart::test_pinned_home`,
+   `tests/test_tiers_budget.py::SessionStart::test_pinned_home_without_context`,
+   `tests/test_tiers_budget.py::SessionStart::test_no_pin_hint`,
+   `tests/test_tiers_budget.py::SessionStart::test_no_session_id_silent`.
+3. Records the session's return recipe (see [`recipes-and-restart.md`](recipes-and-restart.md)).
+
+### `UserPromptSubmit` — `prompt`
+
+1. Refreshes the recipe when it is of an older version or disagrees with the session's environment.
+2. Applies `/session-config …` by the session id (`session_config.handle`) and emits its one-line answer.
+3. Else, if the reply-shape mode is `remind` and the previous answer was a wall of text, emits the one-line reminder.
+   `Test: tests/test_reply_shape.py::Guard::test_remind_does_not_block_and_the_next_prompt_carries_one_line`.
+
+### `Stop` — `stop`
+
+The guard runs first; a blocked stop does not start anything that waits for the turn's end.
+
+1. `ask_guard`: when the turn's last lines end with a question to the person and `AskUserQuestion` was not called in
+   this turn, the stop is blocked (`decision: block`) with a reminder to ask with buttons. Never for a session without
+   a person (background, `-p`), never on the repeated stop (`stop_hook_active`); a rhetorical question mid-text is not
+   a question to the person; `ask_guard.enabled: false` switches it off.
+   `Test: tests/test_ask_guard.py::Guard::test_text_question_blocks`,
+   `tests/test_ask_guard.py::Guard::test_buttons_in_this_turn_pass`,
+   `tests/test_ask_guard.py::Guard::test_blocked_stop_does_not_fire_the_compaction`.
+2. `reply_shape`: a wall-of-text answer (after cutting code and quotes: longer than `short` chars and no markup, or a
+   paragraph longer than `paragraph_chars` / `paragraph_lines`) is handled by the mode — `off`, `remind` (a mark, no
+   block, the next prompt carries the reminder) or `block` (the stop is blocked once per turn). The mode is the
+   session's `/session-config reply-shape …`, else `reply_shape.mode`. A session without a person is never judged;
+   every judged answer is logged and `aia stats` counts the firings.
+   `Test: tests/test_reply_shape.py::Guard::test_block_mode_blocks_a_wall_once`,
+   `tests/test_reply_shape.py::Guard::test_the_question_check_comes_first`.
+3. `compact.fire <sid>` — executes a pending self-compaction request, if any
+   ([`idle-compaction.md`](idle-compaction.md)); `restart.fire_self <sid>` — a pending `/self-restart` request
+   ([`recipes-and-restart.md`](recipes-and-restart.md)).
+
+### `PostToolUse` (`*`) — `budget`
+
+Tells the session its real context size at its thresholds.
+
+- Remembers the session's own process environment (`claude.remember_env`) for idle and stats whatever the thresholds.
+- Thresholds: the session recipe's `tiers` (`layer "session"`), else the environment `AIA_CONTEXT_TIERS`
+  (`<advice> <require> <autocompact>`), else config `context.default_tiers`. No thresholds: silent.
+  `Test: tests/test_tiers_budget.py::Budget::test_recipe_tiers_override_env`,
+  `tests/test_tiers_budget.py::Budget::test_default_tiers_from_config`,
+  `tests/test_tiers_budget.py::Budget::test_silent_without_thresholds`.
+- Context tokens from the last usage record of the transcript; window from `claude.session_window`; `pct = 100 ×
+  tokens // window`. Level 2 at `require`, level 1 at `advice`; the level is kept per session id in the budget state
+  dir — each threshold fires once per crossing, going below the lower threshold resets it, falling from `require` to
+  `advice` does not advise again. Level 2: «run `/self-compact` now, at this step boundary»; level 1: «plan a
+  `/self-compact` at the next step boundary».
+  `Test: tests/test_tiers_budget.py::Budget::test_require_crossing_once`,
+  `tests/test_tiers_budget.py::Budget::test_advice_once_then_require`,
+  `tests/test_tiers_budget.py::Budget::test_below_advice_is_silent_and_resets`,
+  `tests/test_tiers_budget.py::Budget::test_falling_from_require_to_advice_does_not_advise`.
+
+### `PreToolUse` (`Bash`) — `rm-home` and `bash-lint`
+
+- `rm-home` — see "Work home" above.
+- `bash-lint` — refuses a Bash command with `${` inside double quotes (Claude Code would stop for a permission prompt
+  on it), with a hint how to rewrite it; single quotes, backslash escapes and the body of `$( … )` are not flagged.
+  `Test: tests/test_bash_lint.py::BashLint::test_brace_in_double_quotes_is_denied_with_a_hint`,
+  `tests/test_bash_lint.py::BashLint::test_safe_shapes_pass_silently`.
+
+## Skills and project extra steps
+
+The plugin's skills: `home` (pin/show the work home), `pre-compact` (move state into files before compaction),
+`wake-up` (read the home and check it against the world), `self-compact`, `self-restart`, `session-config`.
+`aia steps pre-compact|wake-up` prints the project's extra steps for a skill — config `extra_steps.<skill>` (default
+`.claude/sessions/<skill>.md`, relative to the project root) — the skill follows them when present.

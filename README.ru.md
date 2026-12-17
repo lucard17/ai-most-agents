@@ -68,7 +68,8 @@ aia check                # сессии, поднятые вокруг свое�
 хранятся в рецепте сессии и меняются через `/session-config`; см. [`docs/session-settings.md`](docs/session-settings.md).
 Как собирается запуск из слоёв: [`docs/launch-builder.md`](docs/launch-builder.md). Рецепты возврата, перезапуски,
 `self-restart`, `up/close`, `tab`: [`docs/recipes-and-restart.md`](docs/recipes-and-restart.md). Сжатие по простою и
-самосжатие: [`docs/idle-compaction.md`](docs/idle-compaction.md).
+самосжатие: [`docs/idle-compaction.md`](docs/idle-compaction.md). Дом работы и хуки:
+[`docs/hooks-and-work-home.md`](docs/hooks-and-work-home.md).
 
 ## Настройка
 
