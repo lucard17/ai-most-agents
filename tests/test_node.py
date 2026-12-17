@@ -114,6 +114,15 @@ class NodeTree(Isolated):
         self.live_session("builder", 4244, status="waiting")
         self.assertEqual(node.tree()["items"][0]["status"], "waiting-you")
 
+    def test_a_long_forgotten_shell_status_is_idle_not_working(self):
+        """A session file says `shell` while a background shell lives; hours after the last change the session is not working."""
+        self.set_windows([("agents", "@1", "stale"), ("agents", "@2", "fresh"), ("agents", "@3", "busy")])
+        self.live_session("stale", 4245, status="shell", updated_ago=39000)
+        self.live_session("fresh", 4246, status="shell", updated_ago=30)
+        self.live_session("busy", 4247, status="busy", updated_ago=39000)
+        st = {i["name"]: i["status"] for i in node.tree()["items"]}
+        self.assertEqual(st, {"stale": "idle", "fresh": "working", "busy": "working"})
+
     def test_window_without_a_live_process_has_no_session_fields(self):
         self.set_windows([("agents", "@1", "\U0001F4A4 ghost")])
         with open(os.path.join(self.sessions, "9.json"), "w") as f:

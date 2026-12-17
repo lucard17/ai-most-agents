@@ -38,6 +38,7 @@ WINDOW_RE = re.compile(r"^@[0-9]{1,9}\Z")
 MARKS = {"\U0001F528": "working", "✋": "waiting-you", "\U0001F4A4": "idle", "⏳": "waiting-others"}
 SESSION_STATUS = {"busy": "\U0001F528", "shell": "\U0001F528", "idle": "\U0001F4A4", "waiting": "✋"}
 SHELLS = ("bash", "shell", "zsh", "sh")
+SHELL_STALE = 600   # seconds: a `shell` status this old is a forgotten background shell, not work
 
 
 def node_name() -> str:
@@ -118,7 +119,11 @@ def _split(wname: str) -> tuple:
 
 def _item(wid: str, mark: str, name: str, si: Optional[dict], cfg: dict, now: float) -> dict:
     if not mark and si:  # no mark (the hook did not run): the status from the session file
-        mark = SESSION_STATUS.get(si.get("status") or "", "")
+        status = si.get("status") or ""
+        upd = si.get("updated")
+        if status == "shell" and isinstance(upd, (int, float)) and upd and now - upd / 1000 > SHELL_STALE:
+            status = "idle"
+        mark = SESSION_STATUS.get(status, "")
     it = {"name": name, "mark": mark, "status": MARKS.get(mark, "unknown"), "model": "", "ctx": None, "idle": None,
           "unread": _unread(name), "cwd": "", "window": wid if WINDOW_RE.match(wid) else "", "launcher": ""}
     if si:
