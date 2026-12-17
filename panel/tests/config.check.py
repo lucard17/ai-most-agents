@@ -15,7 +15,8 @@ prof = tempfile.mkdtemp()
 fake = tempfile.mkdtemp()
 SID = "11111111-2222-4333-8444-555555555555"
 NAME = "chk-agent"
-for n, body in (("tmux", "#!/bin/sh\nexit 0\n"), ("claude", "#!/bin/sh\necho '[]'\n"), ("aimost", "#!/bin/sh\necho chat\n")):
+for n, body in (("tmux", "#!/bin/sh\nexit 0\n"), ("claude", "#!/bin/sh\necho '[]'\n"), ("aimost", "#!/bin/sh\necho chat\n"),
+                ("claude-bot-a", "#!/bin/sh\nexit 0\n")):             # the last one is an identity wrapper: a name with the protected prefix
     p = os.path.join(fake, n)
     with open(p, "w") as f:
         f.write(body)
@@ -23,6 +24,9 @@ for n, body in (("tmux", "#!/bin/sh\nexit 0\n"), ("claude", "#!/bin/sh\necho '[]
 env = dict(os.environ, HOME=home, PATH=fake + os.pathsep + os.environ["PATH"], AIA_AIMOST=os.path.join(fake, "aimost"), TMUX_TMPDIR=fake,
            PYTHONPATH=os.path.join(REPO, "src") + os.pathsep + os.path.join(HERE, ".."))
 env.pop("AIA_CONFIG_HOME", None)
+os.makedirs(os.path.join(home, ".config", "ai-most-agents"))
+with open(os.path.join(home, ".config", "ai-most-agents", "config.json"), "w") as f:
+    json.dump({"protected_launcher_prefixes": ["claude-bot-"]}, f)
 seed = ("from aia import recipe; import store; from collectors import registry\n"
         "recipe._write({'name': %r, 'session_id': %r, 'cwd': %r, 'agent': None, 'kind': 'interactive', 'args': [], 'user_set': []})\n"
         "db = store.connect(); registry.init(db); registry.touch(db, [%r]); db.close()\n") % (NAME, SID, work, NAME)
@@ -165,11 +169,45 @@ try:
     check("the error stays under its field", wait("!!document.querySelector('#e-cwd')"), True)
     ev("window.fetch=window.__real")
     ev("document.querySelector('#d-ping\\.pct')&&0")
+    c("Page.navigate", url=url + "&ct=cfg")                              # a fresh form: the drafts above are dropped
+    ev("location.reload()")
+    wait("!!document.querySelector('#cfg-identity')")
+    # identity: a select of the discovered wrappers, «нет» first; saved by the same form; the tag and the copy dialog on the overview
+    check("identity is a select with «нет» and the wrapper", ev("(()=>{const e=document.querySelector('#cfg-identity');return e.tagName+':'+[...e.options].map(o=>o.value).join(',')})()"), "SELECT:,claude-bot-a")
+    ev("(()=>{const e=document.querySelector('#cfg-identity');e.value='claude-bot-a';e.dispatchEvent(new Event('change',{bubbles:true}))})()")
+    ev("window.__bodies=[];const f=window.fetch;window.fetch=(u,o)=>{if(o&&o.body)window.__bodies.push([String(u),o.body]);return f(u,o)}")
+    ev("document.querySelector('#cfg-save').click()")
+    check("identity saved by the form", wait("(document.querySelector('#cfg-note')||{}).textContent?.startsWith('Сохранено')"), True)
+    saved = [json.loads(b[1]) for b in json.loads(ev("JSON.stringify(window.__bodies)")) if '"config"' in b[1]]
+    check("save request carries the identity name", saved[0]["changes"], {"identity": "claude-bot-a"})
+    check("identity is shown as the recipe's own, with a «снять» button", wait("!!document.querySelector('#d-identity')"), True)
+    ev("document.querySelector('#d-identity').click()")
+    check("«снять» disarms nothing yet: the draft says it will be cleared", wait("(document.querySelector('#f-identity .dim')||{}).textContent?.includes('снята')"), True)
+    ev("document.querySelector('#d-identity').click()")                  # cancel the clearing: the wrapper stays
+    ev("document.querySelector('#ct-ov').click()")
+    check("the card header shows the identity as a tag", wait("(document.querySelector('#ct-identity')||{}).textContent==='claude-bot-a'", 15), True)
+    ev("document.querySelector('#ctl-copy').click()")
+    check("«Копия…» opens the shared dialog in the body", wait("!!document.querySelector('#cp-name') && document.querySelector('#modal').parentElement.parentElement===document.body"), True)
+    check("«Показать» is off without a name", ev("document.querySelector('#cp-show').disabled"), True)
+    fill("#cp-name", "Bad Name")
+    check("a bad name is told at once", wait("!!document.querySelector('#cp-problem')"), True)
+    fill("#cp-name", "chk-copy")
+    ev("document.querySelector('#cp-show').click()")
+    check("the dry step says what is copied (identity included), nothing yet", wait("(document.querySelector('#cp-shown')||{}).textContent?.includes('identity')"), True)
+    check("no recipe is made by the dry step", os.path.exists(os.path.join(home, ".local", "state", "ai-most-agents", "recipes", "chk-copy.json")), False)
+    ev("document.querySelector('#cp-go').click()")
+    check("the copy is made", wait("(document.querySelector('#cp-res')||{}).textContent?.startsWith('Готово')"), True)
+    check("«Поднять» is offered and NOT pressed", ev("!!document.querySelector('#cp-up') && !document.querySelector('#cp-up-res')"), True)
+    check("the new recipe has the identity and no conversation",
+          json.load(open(os.path.join(home, ".local", "state", "ai-most-agents", "recipes", "chk-copy.json"))).get("identity", "") + "|" +
+          str("session_id" in json.load(open(os.path.join(home, ".local", "state", "ai-most-agents", "recipes", "chk-copy.json")))), "claude-bot-a|False")
+    ev("document.querySelector('#cp-cancel').click()")
+    check("the dialog closes and leaves no node", wait("!document.querySelector('#modal') && document.querySelectorAll('.cmodal-host').length===0"), True)
     c("Page.navigate", url="http://localhost:%d/#/sessions?s=1&m=attention" % PORT)
     check("attention window renders with its old rules", wait("!!document.querySelector('.modal-bg > .modal')"), True)
     check("attention dialog colours and width unchanged", ev("(()=>{const m=document.querySelector('.modal-bg > .modal'),s=getComputedStyle(m);return [s.backgroundColor,s.paddingTop,Math.round(m.getBoundingClientRect().width)>=Math.min(760,innerWidth-32)-2].join('|')})()"), "rgb(31, 31, 31)|0px|true")
     log = json.load(urllib.request.urlopen("http://localhost:%d/api/actions" % PORT))["actions"]
-    check("journal: key names only, nothing about up", sorted((r["kind"], r["detail"]) for r in log), [("config", "keys=cwd"), ("config", "keys=ping.pct")])
+    check("journal: key names only, nothing about up", sorted((r["kind"], r["detail"]) for r in log), [("config", "keys=cwd"), ("config", "keys=identity"), ("config", "keys=ping.pct"), ("copy", "to=chk-copy")])
 finally:
     ch.terminate()
     srv.terminate()

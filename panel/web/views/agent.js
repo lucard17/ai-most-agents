@@ -6,6 +6,7 @@ import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
 import { ModelSpend } from '/ui/models.js';
 import { Config } from '/views/config.js';
 import { ModelInput, ProviderSelect, modelProblem } from '/ui/modelfield.js';
+import { Modal } from '/ui/modal.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 const money = v => '$' + v.toFixed(v < 1 ? 3 : 2);
@@ -31,8 +32,49 @@ function RemoteControls({ name, ops }) {
     ${res && html`<pre class=${'res' + (res.rc ? ' bad' : '')}>${res.out}</pre>`}</div>`;
 }
 
+// «Копия…»: новая именованная сессия из рецепта этой (роль, учётка, провайдер, флаги, настройки; новый разговор, новый дом).
+// Два шага, как у всех действий: показ (dry) → «Создать копию» → при успехе «Поднять». Имя — как у «Нового агента»; адрес не меняется (окно временное).
+const COPY_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
+function CopyDialog({ name, onClose }) {
+  const [to, setTo] = useState(''); const [shown, setShown] = useState(null); const [res, setRes] = useState(null); const [up, setUp] = useState(null); const [busy, setBusy] = useState(false);
+  const problem = !to ? '' : COPY_NAME.test(to) ? '' : 'имя: строчные латинские буквы, цифры и дефис, не длиннее 60 знаков';
+  const edit = v => { setTo(v.trim()); setShown(null); setRes(null); setUp(null); };
+  const call = async (action, who, dry, extra = {}) => { const r = await post('/api/action', { action, name: who, dry, ...extra }); return r.json(); };
+  const show = async () => {
+    setBusy(true);
+    try { const j = await call('copy', name, true, { to }); setShown(j.error ? { rc: 1, out: j.error } : j); } catch { setShown({ rc: 1, out: 'ошибка запроса к панели' }); }
+    setBusy(false);
+  };
+  const create = async () => {
+    setBusy(true);
+    try { const j = await call('copy', name, false, { to }); setRes(j.error ? { rc: 1, out: j.error } : j); } catch { setRes({ rc: 1, out: 'ошибка запроса к панели' }); }
+    setBusy(false);
+  };
+  const raise = async () => {
+    setBusy(true); setUp({ out: 'выполняется…', rc: null });
+    try { const j = await call('up', to, false); setUp(j.error ? { rc: 1, out: j.error } : j); } catch { setUp({ rc: 1, out: 'ошибка запроса к панели' }); }
+    setBusy(false);
+  };
+  const made = res && res.rc === 0;
+  const what = r => r && r.result && r.result.copied ? 'Возьмётся из рецепта: ' + r.result.copied.join(', ') + '. Разговор новый, дом создастся при запуске.' : '';
+  return html`<${Modal} title=${'Копия «' + name + '»'} onClose=${() => { if (!busy) onClose(); }}
+    actions=${html`<button id="cp-cancel" disabled=${busy} onClick=${onClose}>${made ? 'Закрыть' : 'Отмена'}</button>
+      ${made ? html`<button id="cp-up" disabled=${busy || (up && up.rc === 0)} onClick=${raise}>Поднять «${to}»</button>`
+        : shown && shown.rc === 0 ? html`<button id="cp-go" class="danger" disabled=${busy} onClick=${create}>Создать копию</button>`
+        : html`<button id="cp-show" disabled=${busy || !to || !!problem} onClick=${show}>Показать</button>`}`}>
+    <div>Новая сессия — копия <b class="nm">${name}</b> без разговора.</div>
+    <label>Новое имя<br /><input id="cp-name" value=${to} disabled=${busy || made} placeholder="например, ${name}-2" autocomplete="off" style="width:100%"
+      onInput=${e => edit(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && to && !problem && !busy && !shown) show(); }} /></label>
+    ${problem ? html`<div class="err" id="cp-problem">${problem}</div>` : null}
+    ${shown ? html`<pre class=${'res' + (shown.rc ? ' bad' : '')} id="cp-shown">${shown.rc ? 'Нельзя\n' : ''}${shown.rc ? (shown.out || '').trim().slice(-400) : what(shown)}</pre>` : null}
+    ${res ? html`<pre class=${'res' + (res.rc ? ' bad' : '')} id="cp-res">${res.rc ? 'Не удалось\n' + (res.out || '').trim().slice(-400) : 'Готово: сессия «' + to + '» создана, но не запущена.'}</pre>` : null}
+    ${up ? html`<pre class=${'res' + (up.rc ? ' bad' : '')} id="cp-up-res">${up.rc === null ? up.out : up.rc ? 'Не поднялась\n' + (up.out || '').trim().slice(-400) : 'Поднята: ' + to}</pre>` : null}
+  <//>`;
+}
+
 function Controls({ name, live, mux }) {
   const [provider, setProvider] = useState(''); const [model, setModel] = useState(''); const [busy, setBusy] = useState(false); const [res, setRes] = useState(null);
+  const [copying, setCopying] = useState(false);
   const act = async (action, label) => {
     setBusy(true); setRes(null);
     try {
@@ -48,7 +90,9 @@ function Controls({ name, live, mux }) {
     <div class="row">${ModelInput({ id: 'ctl-model', value: model, onInput: setModel, provider, placeholder: 'модель: как в рецепте/роли', title: 'модель (--model) для запуска; пусто — как в рецепте/роли; можно ввести свою', style: 'flex:1;min-width:0' })}</div>
     ${modelProblem(model) ? html`<div class="err" style="color:#f14c4c">${modelProblem(model)}</div>` : null}
     <div class="row">${live ? html`<button disabled=${busy || !!modelProblem(model)} onClick=${() => act('restart', 'Перезапустить')}>Перезапустить</button>`
-      : html`<button disabled=${busy || !!modelProblem(model)} onClick=${() => act('up', 'Поднять')}>Поднять</button>`}</div>
+      : html`<button disabled=${busy || !!modelProblem(model)} onClick=${() => act('up', 'Поднять')}>Поднять</button>`}
+      <button id="ctl-copy" disabled=${busy} title="новая сессия из рецепта этой: роль, учётка, провайдер, флаги, настройки; новый разговор" onClick=${() => setCopying(true)}>Копия…</button></div>
+    ${copying ? html`<${CopyDialog} name=${name} onClose=${() => setCopying(false)} />` : null}
     ${res && html`<pre class=${'res' + (res.rc ? ' bad' : '')}>${res.out}</pre>`}</div>`;
 }
 
@@ -103,6 +147,7 @@ export function Agent({ name, onClose }) {
   }
   return html`<div class="drawer">
     <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${it && it.mark ? it.mark + ' ' : ''}${name}
+      ${a && a.identity ? html`<i class="tag" id="ct-identity" title="учётка: аккаунт, под которым работает агент">${a.identity}</i>` : null}
       ${it && html`<small>${statusLabel(it.status)} · ${it.group} · ${it.mux}</small>`}
       <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
     ${canCfg ? html`<div class="seg ctsw" id="ct-switch"><span id="ct-ov" class=${'chip' + (cfg ? '' : ' on')} onClick=${() => setTab('')}>Обзор</span>

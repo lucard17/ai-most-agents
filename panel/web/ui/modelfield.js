@@ -1,7 +1,7 @@
 // Поля «провайдер» и «модель» — выпадающие списки. Модели — выбранного провайдера (из /api/provider-models, MODELS), всегда с текущим значением;
 // пункт «другая модель…» открывает текстовое поле: любое значение, подходящее под правило --model, допустимо (то же правило, что у сервера, collectors/actions.py MODEL_RE).
 import { html } from '/ui/kit.js';
-import { MODELS, PROVIDERS, LOADED } from '/ui/actions.js';
+import { MODELS, PROVIDERS, IDENTITIES, LOADED } from '/ui/actions.js';
 import { useState, useEffect } from 'preact/hooks';
 
 export const MODEL_RE = /^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}$/;
@@ -23,6 +23,14 @@ export function ProviderSelect({ id, value, onChange, empty = '', disabled = fal
   const list = [...new Set([...(value ? [value] : []), ...PROVIDERS])];
   return html`<select id=${id} value=${value} disabled=${disabled} title=${title} style=${style} onChange=${e => onChange(e.target.value)}>
     ${empty ? html`<option value="">${empty}</option>` : null}${list.map(p => html`<option value=${p}>${p}</option>`)}</select>`;
+}
+
+// Учётка (обёртка с аккаунтом): пусто = «нет»; текущее значение всегда в списке
+export function IdentitySelect({ id, value, onChange, disabled = false, title = '', style = '', choices = null }) {
+  useCatalog();
+  const list = [...new Set([...(value ? [value] : []), ...(choices || IDENTITIES)])];
+  return html`<select id=${id} value=${value || ''} disabled=${disabled} title=${title} style=${style} onChange=${e => onChange(e.target.value)}>
+    <option value="">нет</option>${list.map(p => html`<option value=${p}>${p}</option>`)}</select>`;
 }
 
 function ModelSelect({ id, value, onInput, provider, extra, disabled, placeholder, title, style }) {

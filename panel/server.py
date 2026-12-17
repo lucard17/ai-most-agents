@@ -312,6 +312,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, cached(("models", days), 60, lambda: json.dumps(cmodels.data(days))))
             if path == "/api/providers":                    # алиасы для кнопок «поднять / перезапустить на …»
                 return self._send(200, json.dumps(actions.providers()))
+            if path == "/api/identities":                   # имена учёток-обёрток для выпадающих списков
+                return self._send(200, json.dumps(actions.identities()))
             if path == "/api/provider-models":              # {алиас: [модель, …]} из профилей провайдеров
                 return self._send(200, json.dumps(actions.provider_models()))
             if path == "/api/roles":                        # roles for the «new agent» form: *.md of the aia tab.agent_dirs
@@ -389,7 +391,7 @@ class H(BaseHTTPRequestHandler):
                 taken = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]} | set(idx) | {i["name"] for i in tmux_items(idx)}
                 try:
                     r = actions.run_new(str(b.get("kind")), str(b.get("name") or ""), str(b.get("role") or ""), str(b.get("dir") or ""), str(b.get("provider") or ""),
-                                        b.get("dry") is not False, taken, DB, model=str(b.get("model") or ""))
+                                        b.get("dry") is not False, taken, DB, model=str(b.get("model") or ""), identity=str(b.get("identity") or ""))
                     _cache.pop("tree", None)
                 except ValueError as e:
                     return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
@@ -414,16 +416,17 @@ class H(BaseHTTPRequestHandler):
                         return self._send(200, json.dumps(r, ensure_ascii=False))
                     items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
                     names = {i["name"] for i in items}
+                    to = str(b.get("to") or "")
                     if any(i["name"] == b.get("name") and i.get("launcher") == "mcode" for i in items) and \
-                            (b.get("action") == "config" or force or model or changes is not None or b.get("provider")):
-                        raise ValueError("mcode не сессия Claude: настройки, модель, провайдер и force для неё не применяются")
+                            (b.get("action") in ("config", "copy") or force or model or changes is not None or b.get("provider")):
+                        raise ValueError("mcode не сессия Claude: настройки, копия, модель, провайдер и force для неё не применяются")
                     args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()))
                     if not args[3] and args[0] in LONG_ACTIONS:
-                        actions.build(args[0], args[1], args[2], False, args[4], model, changes, force)      # a bad request is a 400 now, not a failed job
-                        jid = start_job(lambda: actions.run(*args, model=model, changes=changes, force=force))
+                        actions.build(args[0], args[1], args[2], False, args[4], model, changes, force, to)      # a bad request is a 400 now, not a failed job
+                        jid = start_job(lambda: actions.run(*args, model=model, changes=changes, force=force, to=to))
                         _cache.pop("tree", None)
                         return self._send(200, json.dumps({"job": jid}, ensure_ascii=False))
-                    r = actions.run(*args, model=model, changes=changes, force=force)
+                    r = actions.run(*args, model=model, changes=changes, force=force, to=to)
                     _cache.pop("tree", None)
                     _cache.pop(("cfg", str(b.get("name"))), None)
                 except ValueError as e:

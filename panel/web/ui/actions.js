@@ -61,7 +61,9 @@ export async function runAction(action, name, { label = action, provider = '', a
 // LOADED — когда они пришли (поля-списки перерисовываются по нему)
 export const PROVIDERS = ['claude'];
 export const MODELS = {};
+export const IDENTITIES = [];                                // имена учёток-обёрток (`aia.providers.identities`): исполняемые файлы с защищённым префиксом
 export const LOADED = Promise.all([
   fetch('/api/providers').then(r => r.json()).then(l => { if (Array.isArray(l) && l.length) PROVIDERS.splice(0, PROVIDERS.length, ...l); }).catch(() => { }),
+  fetch('/api/identities').then(r => r.json()).then(l => { if (Array.isArray(l)) IDENTITIES.splice(0, IDENTITIES.length, ...l); }).catch(() => { }),
   fetch('/api/provider-models').then(r => r.json()).then(m => { if (m && typeof m === 'object' && !Array.isArray(m)) Object.assign(MODELS, m); }).catch(() => { }),
 ]);

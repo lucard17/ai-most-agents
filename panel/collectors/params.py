@@ -387,6 +387,7 @@ def build(name, item, sess, argv, env, recipe, settings, extras, mcode=None):
         groups.append(_grp("Окружение", [("Провайдер", provider(env, a["program"], rec))] + envrows))
     flags = [k for k in ("env_read", "launcher_unknown") if rec.get(k)] + (["provider_vars: " + ", ".join(clean(x) for x in rec["provider_vars"])] if rec.get("provider_vars") else [])
     groups.append(_grp("Рецепт", [("Команда", safe_command(rec.get("command"))), ("Программа (launcher)", clean(rec["launcher"]) if rec.get("launcher") else None),
+                                  ("Учётка (identity)", clean(rec["identity"]) if rec.get("identity") else None),
                                   ("Заданы вручную", _lst(rec.get("user_set"))), ("Окружение прочитано", {True: "да", False: "нет"}.get(rec.get("env_read"))),
                                   ("Обновлён", rec.get("updated"))]))
     ln = _launch_rows(extras)

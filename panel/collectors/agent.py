@@ -62,6 +62,18 @@ def _params(name, item, sess, mcode, win):
         return {"source": "none", "by_recipe": False, "groups": [], "error": type(e).__name__}
 
 
+def _identity(name):
+    """The name of the session's account wrapper (the recipe's `identity`), or None; a name only — never the wrapper's contents."""
+    try:
+        if _SRC not in sys.path:
+            sys.path.insert(0, _SRC)
+        from aia import recipe
+        v = (recipe.read(name) or {}).get("identity")
+        return v[:60] if isinstance(v, str) and v else None
+    except Exception:
+        return None
+
+
 def card(name, item=None, mcode=None):
     """The agent card. `item` — the agent's tree item (model, tmux session), `mcode` — {"sid", "journal"} of a MiniMax Code window."""
     j = session_json(name)
@@ -75,6 +87,7 @@ def card(name, item=None, mcode=None):
                    window=window.context_window(j.get("pid")))
         sess = {k: out[k] for k in ("pid", "sid", "cwd", "version", "started_ago", "status_ago")}
     out["params"] = _params(name, item, sess, mcode, out.get("window"))
+    out["identity"] = _identity(name)
     return out
 
 

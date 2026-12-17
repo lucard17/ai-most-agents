@@ -9,7 +9,7 @@ import { ModelInput, MODEL_RE, MODEL_RULE } from '/ui/modelfield.js';
 const SRC = { session: 'сессия', role: 'роль', provider: 'провайдер', config: 'конфиг', default: 'по умолчанию', recipe: 'рецепт' };
 const OPT = { off: 'выкл', remind: 'напомнить', force: 'принудительно', cli: 'терминал', chat: 'чат', auto: 'авто', block: 'блок', default: 'по умолчанию' };
 const GROUPS = [
-  ['Запуск', [['provider', 'Провайдер', 'select'], ['model', 'Модель', 'model'], ['cwd', 'Каталог', 'text']]],
+  ['Запуск', [['provider', 'Провайдер', 'select'], ['identity', 'Учётка', 'select'], ['model', 'Модель', 'model'], ['cwd', 'Каталог', 'text']]],
   ['Контекст', [['window', 'Окно контекста, токенов', 'num'], ['tiers', 'Пороги контекста, %', 'tiers']]],
   ['Пинг по простою', [['ping.mode', 'Режим', 'select'], ['ping.pct', 'Порог заполнения, %', 'num'], ['ping.tokens', 'Порог, токенов', 'num'],
     ['ping.lead', 'Запас, с', 'num'], ['ping.growth', 'Минимальный прирост, токенов', 'num'], ['ping.period', 'Пауза между пингами, с', 'num']]],
@@ -120,15 +120,20 @@ export function Config({ name, visible, onDirty }) {
 
   if (loadErr && !data) return html`<div class="card" id="cfg"><b>Конфигурация</b><div class="bad">${loadErr}</div></div>`;
   if (!data) return html`<div class="dim" id="cfg">загрузка…</div>`;
-  const shown = (k, e) => draft[k] !== undefined && draft[k] !== null ? draft[k] : (k === 'tiers' ? (e.value || ['', '', '']) : e.value == null ? '' : e.value);
+  const shown = (k, e) => draft[k] !== undefined && draft[k] !== null ? draft[k] : k === 'identity' && draft[k] === null ? '' : (k === 'tiers' ? (e.value || ['', '', '']) : e.value == null ? '' : e.value);
   const Mark = (k, e) => html`<span class="fm">${e.when === 'restart' ? html`<i class="tag">после перезапуска</i>` : null}${e.pending ? html`<i class="tag warn" title=${e.live != null ? 'сейчас: ' + norm(e.live) : ''}>ждёт перезапуска</i>` : null}
     <i class="src">${SRC[e.source] || e.source}</i></span>`;
   const Control = (k, kind, e) => {
-    const v = shown(k, e), id = 'cfg-' + k, dis = draft[k] === null;
+    const v = shown(k, e), id = 'cfg-' + k, dis = draft[k] === null && k !== 'identity';
     if (k === 'tiers') return html`<span class="tiers">${[0, 1, 2].map(i => html`<label>${TIER_NAMES[i]} <input id=${id + '-' + i} type="number" min="1" max="100" disabled=${dis} value=${v[i]}
       onInput=${ev => { const n = [...(Array.isArray(draft[k]) ? draft[k] : (e.value || ['', '', '']))]; n[i] = ev.target.value; set(k, n); }} /></label>`)}</span>`;
     if (kind === 'model') return ModelInput({ id, value: v, disabled: dis, provider: draft.provider != null ? draft.provider : keys.provider.value, extra: e.value ? [e.value] : [],
       placeholder: 'не задана', onInput: x => set(k, x) });
+    if (k === 'identity') {                                    // «нет» = снять учётку: при сохранении уйдёт null (движок: без обёртки)
+      const opts = [...new Set([...(v ? [v] : []), ...(e.choices || [])])];
+      return html`<select id=${id} value=${v} onChange=${ev => set(k, ev.target.value === '' ? null : ev.target.value)}>
+        <option value="">нет</option>${opts.map(o => html`<option value=${o}>${o}</option>`)}</select>`;
+    }
     if (kind === 'select') {
       const opts = [...new Set([...(v ? [v] : []), ...(e.choices || [])])];
       return html`<select id=${id} disabled=${dis} value=${v} onChange=${ev => set(k, ev.target.value)}>
@@ -143,8 +148,8 @@ export function Config({ name, visible, onDirty }) {
     return html`<div class=${'fld' + (changes[k] !== undefined ? ' chg' : '')} id=${'f-' + k}>
       <div class="fl"><span>${label}</span>${Mark(k, e)}</div>
       <div class="fc">${Control(k, kind, e)}
-        ${clearable && (e.own != null || draft[k] === null) ? html`<button class="dflt" id=${'d-' + k} onClick=${() => set(k, draft[k] === null ? undefined : null)}>${draft[k] === null ? 'отмена' : (k === 'home' ? 'снять' : 'по умолчанию')}</button>` : null}</div>
-      ${draft[k] === null ? html`<div class="dim">при сохранении вернётся значение по умолчанию</div>` : null}
+        ${clearable && (e.own != null || draft[k] === null) ? html`<button class="dflt" id=${'d-' + k} onClick=${() => set(k, draft[k] === null ? undefined : null)}>${draft[k] === null ? 'отмена' : (k === 'home' || k === 'identity' ? 'снять' : 'по умолчанию')}</button>` : null}</div>
+      ${draft[k] === null ? html`<div class="dim">${k === 'identity' ? 'при сохранении учётка будет снята (запуск без обёртки)' : 'при сохранении вернётся значение по умолчанию'}</div>` : null}
       ${e.range && kind === 'num' ? html`<div class="dim">от ${e.range[0]} до ${e.range[1]}</div>` : null}
       ${e.value == null && e.detail ? html`<div class="dim">по умолчанию: ${e.detail}</div>` : e.detail ? html`<div class="dim">${e.detail}</div>` : null}
       ${err ? html`<div class="err" id=${'e-' + k}>${err}</div>` : null}</div>`;

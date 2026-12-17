@@ -3,6 +3,7 @@
 Два шага: dry=True показывает, что будет сделано; dry=False выполняет. Имя — из дерева панели (живые и известные), провайдер — из списка.
 Журнал — таблица actions в panel.db (время, действие, имя, код возврата; вывод команд и тексты не пишутся).
 Действие `config` меняет настройки сессии через `aia session set` (движок — `aia.session_edit`); в журнал идут только ИМЕНА ключей, не значения.
+Действие `copy` (`name` — откуда, `to` — новое имя) делает новую именованную сессию из рецепта этой через `aia session copy`; в журнал — только имена.
 """
 import json, os, re, shlex, shutil, subprocess, sys
 
@@ -22,6 +23,18 @@ def providers():
         return list(config.load().get("providers") or ["claude"])
     except Exception:
         return ["claude"]
+
+
+def identities():
+    """Имена учёток-обёрток — `aia.providers.identities` (исполняемые файлы в PATH с защищённым префиксом + список `identities` конфига);
+    только имена, содержимое обёрток не читается."""
+    try:
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import config, providers as aia_providers
+        return aia_providers.identities(config.load())
+    except Exception:
+        return []
 
 
 def provider_models():
@@ -66,7 +79,7 @@ NAME = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
 MODEL_RE = re.compile(r"^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}\Z")
 ENV_PATH = ":".join([HOME + "/.local/bin", HOME + "/.local/share/mise/shims", "/usr/local/bin", "/usr/bin", "/bin"])
 SENDER = os.environ.get("AIA_PANEL_USER") or "user"      # от чьего имени панель кладёт сообщение в ящик
-ACTIONS = ("up", "restart", "compact", "close", "forget", "config")
+ACTIONS = ("up", "restart", "compact", "close", "forget", "config", "copy")
 CONFIG_MAX_VALUE = 300
 COMPACT_TEXT = "панель → {n}: пожалуйста, сожмись (/self-compact) на ближайшей границе шага; если сейчас нельзя — скажи почему."
 
@@ -100,11 +113,23 @@ def _config_args(changes):
     return out
 
 
-def build(action, name, provider="", dry=True, names=(), model="", changes=None, force=False):
+def recipe_names():
+    """Имена сессий, у которых есть рецепт (в том числе ещё не запускавшихся копий): «Поднять» работает и для них."""
+    try:
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import state
+        d = state.data_dir("recipes")
+        return {fn[:-5] for fn in os.listdir(d) if fn.endswith(".json") and NAME.match(fn[:-5])}
+    except Exception:
+        return set()
+
+
+def build(action, name, provider="", dry=True, names=(), model="", changes=None, force=False, to=""):
     """argv команды (None — действие внутреннее) или ValueError с причиной отказа."""
     if action not in ACTIONS:
         raise ValueError("действие не из списка")
-    if not NAME.match(name or "") or name not in names:
+    if not NAME.match(name or "") or (name not in names and not (action == "up" and name in recipe_names())):   # «Поднять» и для копии, у которой есть рецепт, но ещё нет окна
         raise ValueError("неизвестное имя")
     if provider and provider not in providers():
         raise ValueError("провайдер не из списка")
@@ -118,6 +143,16 @@ def build(action, name, provider="", dry=True, names=(), model="", changes=None,
         raise ValueError("force — только для «перезапустить»")
     if changes is not None and action != "config":
         raise ValueError("changes — только для настроек сессии")
+    if to and action != "copy":
+        raise ValueError("to — только для «копии»")
+    if action == "copy":
+        if provider or model or force or changes is not None:
+            raise ValueError("копия берёт провайдер, модель и настройки из рецепта: их не задают")
+        if not NEW_NAME.match(to or ""):
+            raise ValueError("новое имя: строчные латинские буквы, цифры и дефис, не длиннее 60 знаков, начинается с буквы или цифры")
+        if to == name or to in names or to in recipe_names():
+            raise ValueError("имя «%s» занято: такая сессия уже есть" % to)
+        return [AIA, "session", "copy", name, to, "--json"] + (["--dry"] if dry else [])
     if action == "config":
         if provider or model:
             raise ValueError("провайдер и модель настроек сессии задаются в changes")
@@ -152,8 +187,8 @@ def _clear_stale(name):
             subprocess.run(["tmux", "kill-window", "-t", p[1]], capture_output=True)
 
 
-def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="", changes=None, force=False):
-    argv = build(action, name, provider, dry, names, model, changes, force)
+def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="", changes=None, force=False, to=""):
+    argv = build(action, name, provider, dry, names, model, changes, force, to)
     if argv is None:                                  # внутреннее действие или показ без команды
         if action == "forget" and not dry:
             ok = registry.forget(db, name) if db is not None else False
@@ -171,6 +206,14 @@ def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="
     if action == "config":                            # key NAMES only: values may be paths and never go to the journal
         if not dry and db is not None:
             registry.log(db, action, name, "keys=" + ",".join(sorted(changes)), rc)
+        try:
+            result = json.loads(out)
+        except ValueError:
+            result = None
+        return {"cmd": shown, "rc": rc, "out": out, "result": result if isinstance(result, dict) else None}
+    if action == "copy":                              # names only: no flags, settings or paths of the recipe
+        if not dry and db is not None:
+            registry.log(db, action, name, "to=" + to, rc)
         try:
             result = json.loads(out)
         except ValueError:
@@ -228,39 +271,42 @@ def list_roles(dirs=None):
     return [{"name": n, "description": seen[n]} for n in sorted(seen)]
 
 
-def build_new(kind, name, role="", dir="", provider="", taken=(), roles=None, model=""):
+def build_new(kind, name, role="", dir="", provider="", taken=(), roles=None, model="", identity=""):
     """argv of `aia tab open` for a new agent, or ValueError with the reason. `taken` — names of the tree and live windows; `roles` — role names."""
     if provider and provider not in providers():
         raise ValueError("провайдер не из списка")
     if model and not MODEL_RE.match(model):
         raise ValueError("модель: латинские буквы (в любом регистре), цифры и . _ / ~ : @ + [ ] -, начинается с буквы, цифры или ~, не длиннее 101 знака")
+    if identity and identity not in identities():
+        raise ValueError("учётка не из списка")
     if not NEW_NAME.match(name or ""):
         raise ValueError("имя: строчные латинские буквы, цифры и дефис, не длиннее 60 знаков, начинается с буквы или цифры")
     if name in taken:
         raise ValueError("имя «%s» занято: такой агент уже есть или его окно открыто" % name)
     model_args = ["--", "--model", model] if model else []
+    ident_args = ["--identity", identity] if identity else []
     if kind == "role":
         names = [r["name"] for r in list_roles()] if roles is None else list(roles)
         if role not in names:
             raise ValueError("такой роли нет")
-        return [AIA, "tab", "open", role, "--session", "agents", "--name", name, "--new"] + (["--provider", provider] if provider else []) + model_args
+        return [AIA, "tab", "open", role, "--session", "agents", "--name", name, "--new"] + (["--provider", provider] if provider else []) + ident_args + model_args
     if kind == "dir":
         d = os.path.expanduser(dir or "")
         if not dir or "\0" in d or not os.path.isabs(d) or not os.path.isdir(d):
             raise ValueError("папки нет: нужен существующий абсолютный путь (можно с ~)")
-        return [AIA, "tab", "open", name, "--session", "agents", "--cwd", os.path.normpath(d), "--new"] + (["--provider", provider] if provider else []) + model_args
+        return [AIA, "tab", "open", name, "--session", "agents", "--cwd", os.path.normpath(d), "--new"] + (["--provider", provider] if provider else []) + ident_args + model_args
     raise ValueError("вид нового агента: role или dir")
 
 
 TRUST_NOTE = "проверьте вкладку: возможен вопрос о доверии папке (claude спрашивает про новую папку, а aia ждёт ответа около 40 с и сообщает об ошибке, хотя вкладка открыта)"
 
 
-def run_new(kind, name, role="", dir="", provider="", dry=True, taken=(), db=None, roles=None, model=""):
-    argv = build_new(kind, name, role, dir, provider, taken, roles, model)
+def run_new(kind, name, role="", dir="", provider="", dry=True, taken=(), db=None, roles=None, model="", identity=""):
+    argv = build_new(kind, name, role, dir, provider, taken, roles, model, identity)
     shown = " ".join(["aia"] + argv[1:])
     if dry:
         return {"cmd": shown, "rc": 0, "out": "Будет выполнено (без оболочки):\n" + shown + "\n(" + TRUST_NOTE + ")"}
-    detail = "role=%s" % role if kind == "role" else "dir"
+    detail = ("role=%s" % role if kind == "role" else "dir") + (" identity=%s" % identity if identity else "")
     try:
         rc, out = _run(argv, 120)
     except subprocess.TimeoutExpired:

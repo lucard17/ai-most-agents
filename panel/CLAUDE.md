@@ -17,6 +17,7 @@ Mattermost (ai-most), панель лишь показывает ящик. Ус�
 
 **Терминал.** Окна **tmux** открываются в слоте живым терминалом (`ttyd`, xterm.js) — ввод как в настоящем терминале; фокус и «активный слот» — по клику (не по наведению).
 **Конфигурация** (вкладка карточки, `web/views/config.js`; переключатель «Обзор | Конфигурация», адрес `&ct=cfg`, у удалённых и mcode вкладки нет): форма настроек сессии из `GET /api/session-config?name=` (движок `aia.session_edit`), «Сохранить» — `POST /api/action {action:"config", name, changes, dry}` без окна, перезапуск — окно `web/ui/modal.js` (классы `.cmodal*`, узел в контейнере карточки (`.panel` слота / `.drawerwrap`, затемняет только вкладку этой сессии; без контейнера — `document.body`); `.modal` — окно «Внимание»), поле модели — `web/ui/modelfield.js` (выпадающий список + «другая модель…») (`restart` с `force:true`, для остановленной `up`; долгие `up`/`restart`/`close` отвечают `{job}`, результат — `GET /api/job?id=`, на странице `finish()` из `web/ui/actions.js`); в журнал идут только имена ключей. Подробности и `Test:` — `docs/node-and-panel.md` (The local panel).
+**Учётка и копия.** Учётка (обёртка с аккаунтом) — отдельная ось от провайдера (`docs/session-settings.md`, «Identity»): поле «Учётка» в группе «Запуск» (список — `choices` движка, `/api/identities`; «нет» снимает), тот же список в «Новом агенте» (`i=` в адресе, `--identity`), метка в шапке «Обзора» (`identity` в `/api/agent`, только имя). «Копия…» у «Управления»: окно `ui/modal.js` спрашивает новое имя, `POST /api/action {action:"copy", name, to}` = `aia session copy` (роль, учётка, провайдер, флаги, настройки; новый разговор и дом), затем «Поднять»; в журнал — `to=<имя>`. Только имена, содержимое обёрток не читается. `Test: panel/tests/test_identity.py`, `panel/tests/config.check.py`.
 **Управление** (карточка агента): «Поднять» / «Перезапустить» = `aia up` / `aia restart run` этого репозитория (`bin/aia`) с выбором провайдера (алиасы — ключ `providers` конфига aia, список для кнопок отдаёт `/api/providers`) и модели (модели профилей провайдеров — `/api/provider-models`, в действие уходит `model` → `--model`); «Закрыть» = `aia close`; «Сжать» = `aimost inbox put` (если мост ai-most установлен); сначала показ `--dry`, выполнение после подтверждения.
 
 ## Интерфейс
@@ -60,7 +61,7 @@ Mattermost (ai-most), панель лишь показывает ящик. Ус�
 ## Проверка
 - `python3 -m unittest discover tests` (из `agents-web/`).
 - Конструктор вживую: `python3 tests/builder.check.py` (свой сервер панели и Chrome, «Создать» не нажимает).
-- Вкладка «Конфигурация» вживую: `python3 tests/config.check.py` (свой сервер, пустой HOME, поддельные tmux/claude/aimost; «Перезапустить» и «Поднять» не нажимает).
+- Вкладка «Конфигурация» вживую: `python3 tests/config.check.py` (свой сервер, пустой HOME, поддельные tmux/claude/aimost и обёртка-учётка; «Перезапустить» и «Поднять» не нажимает; проверяет поле «Учётка», метку в шапке и окно «Копия…»; ждёт выхода chrome и ничего не оставляет).
 - Страница: headless Chrome — `google-chrome --headless=new --no-sandbox --no-proxy-server --virtual-time-budget=6000 --screenshot=… 'http://agents.localhost/#/раздел'` и посмотреть картинку.
 - Откат: `systemctl --user disable --now agents-web ttyd-agents`, `deploy/uninstall.sh`.
 

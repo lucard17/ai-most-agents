@@ -97,7 +97,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (`aia dashboard` in an iframe behind nginx `usage.localhost` + the DeepSeek
   block), **Внимание** overlay (`/api/attention`).
-- Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`, `config`), names must be known agents, providers
+- Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`, `config`, `copy`), names must be known agents, providers
   config keys; every action is logged; commands run without a shell; `POST /api/action` takes `model` for `up` and
   `restart` (passed as `--model`; refused for other actions and for remote agents; a bad model string is refused) and
   the journal detail names `provider=… model=…`; a real `up`, `restart` or `close` runs in a thread and `POST /api/action`
@@ -118,6 +118,24 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `-- --model <m>` (`aia tab open … -- --model <m>`).
   `Test: panel/tests/test_builder.py::New::test_model_rides_as_a_claude_arg_for_role_and_dir`,
   `panel/tests/test_builder_api.py::Api::test_new_with_model_shows_it_in_the_dry_command`.
+- **Identity** (the account wrapper, `docs/session-settings.md` «Identity»). `GET /api/identities` answers the sorted names
+  (`aia.providers.identities`: executables on `PATH` with a protected prefix, plus the config list; names only, a wrapper is
+  never read). The configuration tab has the field «Учётка» in the group «Запуск»: a select of the engine's `choices` with
+  «нет» first; «нет» (or «снять») sends `null` — the wrapper is cleared; the whitelist is the engine's `session_edit.KEYS`, so
+  the key needs no list of its own. The Constructor has the same select (`i=` in the address, `identity` in
+  `POST /api/agent/new`, refused when not in the list; the command gets `--identity <name>` before the claude arguments, the
+  journal detail names it). The overview header shows the identity as a small tag (`identity` of `GET /api/agent`, the
+  recipe's name only), and the recipe group of «Параметры сессии» has the row «Учётка (identity)».
+  `Test: panel/tests/test_identity.py`, `panel/tests/config.check.py`.
+- **«Копия…»** on the card's «Управление»: a dialog (the shared `web/ui/modal.js`) asks the new name (the «Новый агент» rule:
+  lowercase letters, digits, hyphen), «Показать» runs the dry step, «Создать копию» makes it, then «Поднять «<name>»» starts it
+  (never pressed by the checks). `POST /api/action {action: "copy", name, to, dry}` runs
+  `aia session copy <name> <to> --json [--dry]` (role, identity, provider, flags and settings of the recipe; a fresh
+  conversation, a new home); the answer's `result` is the engine's `{from, to, dry, copied}`. `to` must be valid, not the
+  source, not a tree name, not a name that has a recipe; provider, model, `force` and `changes` are refused with it, and so is an
+  `mcode` window or a remote agent. The journal detail is `to=<new name>` (names only). `up` also accepts a name that has a
+  recipe but no window yet (the copy, before its first start).
+  `Test: panel/tests/test_identity.py::Actions`, `panel/tests/test_identity.py::Api`, `panel/tests/config.check.py`.
 - The agent card has two tabs, «Обзор» (the card above) and «Конфигурация»; the tab is in the address (`&ct=cfg`;
   empty — overview), so reload and Back keep it, and the card switches back when another card opens. The second tab is a
   form of the session's configuration, built from `GET /api/session-config?name=<name>` — `aia.session_edit.show` run in
