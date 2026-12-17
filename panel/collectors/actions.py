@@ -2,8 +2,9 @@
 
 Два шага: dry=True показывает, что будет сделано; dry=False выполняет. Имя — из дерева панели (живые и известные), провайдер — из списка.
 Журнал — таблица actions в panel.db (время, действие, имя, код возврата; вывод команд и тексты не пишутся).
+Действие `config` меняет настройки сессии через `aia session set` (движок — `aia.session_edit`); в журнал идут только ИМЕНА ключей, не значения.
 """
-import os, re, shlex, shutil, subprocess, sys
+import json, os, re, shlex, shutil, subprocess, sys
 
 from . import nodes, registry
 
@@ -35,11 +36,29 @@ def provider_models():
         return {}
 
 
+def session_show(name):
+    """The session editor's form data (`aia.session_edit.show`), in process; LookupError when the name has no recipe."""
+    if SRC not in sys.path:
+        sys.path.insert(0, SRC)
+    from aia import session_edit
+    return session_edit.show(name)
+
+
+def edit_keys():
+    """The editable settings — the engine's own list (the one whitelist)."""
+    if SRC not in sys.path:
+        sys.path.insert(0, SRC)
+    from aia import session_edit
+    return tuple(session_edit.KEYS)
+
+
 NAME = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
 MODEL_RE = re.compile(r"^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}\Z")
 ENV_PATH = ":".join([HOME + "/.local/bin", HOME + "/.local/share/mise/shims", "/usr/local/bin", "/usr/bin", "/bin"])
 SENDER = os.environ.get("AIA_PANEL_USER") or "user"      # от чьего имени панель кладёт сообщение в ящик
-ACTIONS = ("up", "restart", "compact", "close", "forget")
+ACTIONS = ("up", "restart", "compact", "close", "forget", "config")
+CONFIG_MAX_KEYS = 20
+CONFIG_MAX_VALUE = 300
 COMPACT_TEXT = "панель → {n}: пожалуйста, сожмись (/self-compact) на ближайшей границе шага; если сейчас нельзя — скажи почему."
 
 
@@ -49,7 +68,32 @@ def _run(argv, timeout):
     return p.returncode, ((p.stdout or "") + (p.stderr or ""))[-4000:]
 
 
-def build(action, name, provider="", dry=True, names=(), model=""):
+def _config_args(changes):
+    """`key=value` arguments of `aia session set` from the form's changes, or ValueError. Whitelisted keys; a value is a string
+    (a whole number is taken as text), None clears (`default`); no empty value, NUL or line break, at most CONFIG_MAX_VALUE characters."""
+    if not isinstance(changes, dict) or not changes:
+        raise ValueError("нет изменений: нужен непустой набор «ключ: значение»")
+    if len(changes) > CONFIG_MAX_KEYS:
+        raise ValueError("слишком много изменений сразу (не больше %d)" % CONFIG_MAX_KEYS)
+    allowed = edit_keys()
+    out = []
+    for k, v in changes.items():
+        if k not in allowed:
+            raise ValueError("настройка «%s» не из списка" % k)
+        if v is None:
+            v = "default"
+        if isinstance(v, bool) or not isinstance(v, (str, int)):
+            raise ValueError("значение «%s»: строка или число" % k)
+        v = str(v)
+        if not v.strip():
+            raise ValueError("значение «%s» пустое: чтобы сбросить, нужно «по умолчанию»" % k)
+        if "\0" in v or "\n" in v or "\r" in v or len(v) > CONFIG_MAX_VALUE:
+            raise ValueError("значение «%s»: одна строка не длиннее %d знаков" % (k, CONFIG_MAX_VALUE))
+        out.append("%s=%s" % (k, v.strip()))
+    return out
+
+
+def build(action, name, provider="", dry=True, names=(), model="", changes=None, force=False):
     """argv команды (None — действие внутреннее) или ValueError с причиной отказа."""
     if action not in ACTIONS:
         raise ValueError("действие не из списка")
@@ -63,6 +107,14 @@ def build(action, name, provider="", dry=True, names=(), model=""):
         raise ValueError("модель — только для «поднять» и «перезапустить»")
     if model and not MODEL_RE.match(model):
         raise ValueError("модель: латинские буквы (в любом регистре), цифры и . _ / ~ : @ + [ ] -, начинается с буквы, цифры или ~, не длиннее 101 знака")
+    if force and action != "restart":
+        raise ValueError("force — только для «перезапустить»")
+    if changes is not None and action != "config":
+        raise ValueError("changes — только для настроек сессии")
+    if action == "config":
+        if provider or model:
+            raise ValueError("провайдер и модель настроек сессии задаются в changes")
+        return [AIA, "session", "set", name] + _config_args(changes) + ["--json"] + (["--dry"] if dry else [])
     if action == "forget":
         return None
     if action == "close":
@@ -77,6 +129,8 @@ def build(action, name, provider="", dry=True, names=(), model=""):
         argv += ["--provider", provider]
     if model:
         argv += ["--model", model]
+    if force:
+        argv.append("--force")
     if dry:
         argv.append("--dry")
     return argv
@@ -91,8 +145,8 @@ def _clear_stale(name):
             subprocess.run(["tmux", "kill-window", "-t", p[1]], capture_output=True)
 
 
-def run(action, name, provider="", dry=True, names=(), db=None, live=(), model=""):
-    argv = build(action, name, provider, dry, names, model)
+def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="", changes=None, force=False):
+    argv = build(action, name, provider, dry, names, model, changes, force)
     if argv is None:                                  # внутреннее действие или показ без команды
         if action == "forget" and not dry:
             ok = registry.forget(db, name) if db is not None else False
@@ -106,9 +160,18 @@ def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="
     if action == "compact" and not dry and not shutil.which("aimost", path=ENV_PATH + ":" + os.environ.get("PATH", "")):
         return {"cmd": "aimost inbox put", "rc": 127, "out": "aimost не найден в PATH — просьба в ящик не отправлена (мост ai-most не установлен)"}
     rc, out = _run(argv, 120)
+    shown = " ".join(["aia" if argv[0] == AIA else os.path.basename(argv[0])] + [a if a != COMPACT_TEXT.format(n=name) else "<просьба>" for a in argv[1:]])
+    if action == "config":                            # key NAMES only: values may be paths and never go to the journal
+        if not dry and db is not None:
+            registry.log(db, action, name, "keys=" + ",".join(sorted(changes)), rc)
+        try:
+            result = json.loads(out)
+        except ValueError:
+            result = None
+        return {"cmd": shown, "rc": rc, "out": out, "result": result if isinstance(result, dict) else None}
     if not dry and db is not None:
-        registry.log(db, action, name, f"provider={provider or '-'} model={model or '-'}", rc)
-    return {"cmd": " ".join(["aia" if argv[0] == AIA else os.path.basename(argv[0])] + [a if a != COMPACT_TEXT.format(n=name) else "<просьба>" for a in argv[1:]]), "rc": rc, "out": out}
+        registry.log(db, action, name, f"provider={provider or '-'} model={model or '-'}" + (" force" if force else ""), rc)
+    return {"cmd": shown, "rc": rc, "out": out}
 
 
 # New agent (the «Конструктор» form) -----------------------------------------------------------------------------------
@@ -204,7 +267,7 @@ def run_new(kind, name, role="", dir="", provider="", dry=True, taken=(), db=Non
     return {"cmd": shown, "rc": rc, "out": out}
 
 
-def run_remote(action, item, spec, provider="", dry=True, db=None, model=""):
+def run_remote(action, item, spec, provider="", dry=True, db=None, model="", changes=None, force=False):
     """Action on a remote agent (`name@node` item of the tree) through the argument list the operator wrote in the node's `actions`.
     Only `restart` and `close`, only when the node's config has that action; no shell; the only substitution is the agent's validated name and window.
     Two steps like the local ones: dry shows the command, dry=False runs it and writes the journal (time, action, name, return code)."""
@@ -214,6 +277,8 @@ def run_remote(action, item, spec, provider="", dry=True, db=None, model=""):
         raise ValueError("провайдер для удалённого агента не задаётся")
     if model:
         raise ValueError("модель для удалённого агента не задаётся")
+    if changes is not None or force:
+        raise ValueError("удалённый агент: настройки и force недоступны")
     template = ((spec or {}).get("actions") or {}).get(action)
     if not template:
         raise ValueError("удалённый агент: узел не настроен на это действие (нет actions.%s в конфиге)" % action)

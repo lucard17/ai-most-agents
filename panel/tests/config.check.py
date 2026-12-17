@@ -1,0 +1,145 @@
+# Live check of the card's «Конфигурация» tab: opens the card of a stopped agent in headless Chrome against a private panel server
+# (empty HOME, own port, fake tmux/claude/aimost, private tmux socket dir), switches to the tab, edits a field, saves, opens the
+# restart modal and closes it. Asserts the address (&ct=cfg), the request bodies and the journal. «Перезапустить» / «Поднять» is NEVER pressed.
+# Run: python3 panel/tests/config.check.py     (needs google-chrome and the `websockets` package)
+import json, os, shutil, stat, subprocess, sys, tempfile, time, urllib.request
+from websockets.sync.client import connect
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+SERVER = os.path.join(HERE, "..", "server.py")
+PORT, DEBUG = 8795, 9339
+home = tempfile.mkdtemp()
+work = tempfile.mkdtemp()
+prof = tempfile.mkdtemp()
+fake = tempfile.mkdtemp()
+SID = "11111111-2222-4333-8444-555555555555"
+NAME = "chk-agent"
+for n, body in (("tmux", "#!/bin/sh\nexit 0\n"), ("claude", "#!/bin/sh\necho '[]'\n"), ("aimost", "#!/bin/sh\necho chat\n")):
+    p = os.path.join(fake, n)
+    with open(p, "w") as f:
+        f.write(body)
+    os.chmod(p, 0o755)
+env = dict(os.environ, HOME=home, PATH=fake + os.pathsep + os.environ["PATH"], AIA_AIMOST=os.path.join(fake, "aimost"), TMUX_TMPDIR=fake,
+           PYTHONPATH=os.path.join(REPO, "src") + os.pathsep + os.path.join(HERE, ".."))
+env.pop("AIA_CONFIG_HOME", None)
+seed = ("from aia import recipe; import store; from collectors import registry\n"
+        "recipe._write({'name': %r, 'session_id': %r, 'cwd': %r, 'agent': None, 'kind': 'interactive', 'args': [], 'user_set': []})\n"
+        "db = store.connect(); registry.init(db); registry.touch(db, [%r]); db.close()\n") % (NAME, SID, work, NAME)
+subprocess.run([sys.executable, "-c", seed], env=env, check=True)
+srv = subprocess.Popen([sys.executable, SERVER, str(PORT)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+ch = subprocess.Popen(["google-chrome", "--headless=new", "--no-sandbox", "--no-proxy-server", "--remote-debugging-port=%d" % DEBUG, "--user-data-dir=" + prof, "about:blank"],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+ok = True
+
+
+def check(what, got, want):
+    global ok
+    good = got == want
+    ok &= good
+    print("ok  " if good else "FAIL", what, "" if good else "got %r want %r" % (got, want))
+
+
+try:
+    for _ in range(40):
+        try:
+            urllib.request.urlopen("http://localhost:%d/api/roles" % PORT, timeout=1)
+            break
+        except Exception:
+            time.sleep(0.5)
+    tabs = []
+    for _ in range(20):
+        try:
+            tabs = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json" % DEBUG))
+            break
+        except Exception:
+            time.sleep(0.5)
+    ws = connect([t for t in tabs if t["type"] == "page"][0]["webSocketDebuggerUrl"])
+    i = 0
+
+    def c(m, **p):
+        global i
+        i += 1
+        ws.send(json.dumps({"id": i, "method": m, "params": p}))
+        while True:
+            r = json.loads(ws.recv())
+            if r.get("id") == i:
+                return r
+
+    def ev(x):
+        return c("Runtime.evaluate", expression=x, returnByValue=True, awaitPromise=True)["result"]["result"].get("value")
+
+    def fill(sel, val):
+        ev("(()=>{const e=document.querySelector(%s);const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(e,%s);e.dispatchEvent(new Event('input',{bubbles:true}))})()" % (json.dumps(sel), json.dumps(val)))
+
+    def wait(expr, t=10):
+        end = time.time() + t
+        while time.time() < end:
+            if ev(expr):
+                return True
+            time.sleep(0.2)
+        return False
+
+    url = "http://localhost:%d/#/sessions?s=1&a=%s" % (PORT, NAME)
+    c("Page.navigate", url=url)
+    check("card with the switch", wait("!!document.querySelector('#ct-cfg')"), True)
+    check("overview is the default", ev("location.hash.includes('ct=')"), False)
+    ev("window.__bodies=[];const f=window.fetch;window.fetch=(u,o)=>{if(o&&o.body)window.__bodies.push([String(u),o.body]);return f(u,o)}")
+    ev("document.querySelector('#ct-cfg').click()")
+    check("address keeps the tab", wait("location.hash.includes('ct=cfg')"), True)
+    check("form is drawn from the engine", wait("!!document.querySelector('#cfg-ping\\\\.pct')"), True)
+    check("save is off without changes", ev("document.querySelector('#cfg-save').disabled"), True)
+    check("restart is off without pending", ev("document.querySelector('#cfg-restart').disabled"), True)
+    fill("#cfg-ping\\.pct", "999")
+    check("client range error", wait("!!document.querySelector('#e-ping\\\\.pct')"), True)
+    check("save is off on a bad value", ev("document.querySelector('#cfg-save').disabled"), True)
+    fill("#cfg-ping\\.pct", "60")
+    check("dirty mark", wait("!!document.querySelector('#cfg-dirty')"), True)
+    ev("document.querySelector('#ct-ov').click()")
+    check("overview again, address drops ct", wait("!location.hash.includes('ct=')"), True)
+    check("dirty mark stays on the switch", ev("!!document.querySelector('#ct-cfg .tag')"), True)
+    ev("document.querySelector('#ct-cfg').click()")
+    wait("location.hash.includes('ct=cfg')")
+    check("the draft survived the switch", ev("document.querySelector('#cfg-ping\\\\.pct').value"), "60")
+    c("Page.navigate", url=url + "&ct=cfg")
+    ev("location.reload()")
+    check("reload keeps the tab", wait("!!document.querySelector('#cfg-ping\\\\.pct')"), True)
+    fill("#cfg-ping\\.pct", "60")
+    wait("!document.querySelector('#cfg-save').disabled")
+    ev("window.__bodies=[];const f=window.fetch;window.fetch=(u,o)=>{if(o&&o.body)window.__bodies.push([String(u),o.body]);return f(u,o)}")
+    ev("document.querySelector('#cfg-save').click()")
+    check("saved note", wait("(document.querySelector('#cfg-note')||{}).textContent?.startsWith('Сохранено')"), True)
+    bodies = json.loads(ev("JSON.stringify(window.__bodies)"))
+    check("save request: only the changed key, not dry", json.loads(bodies[0][1]), {"action": "config", "name": NAME, "changes": {"ping.pct": "60"}, "dry": False})
+    check("form reloaded with own value", wait("document.querySelector('#d-ping\\\\.pct')!==null"), True)
+    check("restart still off (a stopped session: nothing pending, no launch-time key saved)", ev("document.querySelector('#cfg-restart').disabled"), True)
+    fill("#cfg-cwd", work)                   # same directory: no change
+    check("same value is no change", ev("!!document.querySelector('#cfg-dirty')"), False)
+    sub = os.path.join(work, "sub")
+    os.makedirs(sub)
+    fill("#cfg-cwd", sub)
+    ev("document.querySelector('#cfg-save').click()")
+    wait("(document.querySelector('#cfg-note')||{}).textContent?.includes('перезапуска')")
+    check("launch-time key enables the restart", wait("!document.querySelector('#cfg-restart').disabled"), True)
+    ev("window.__bodies=[]")
+    ev("document.querySelector('#cfg-restart').click()")
+    check("modal opens with the dry command (new directory included)", wait("!!document.querySelector('#m-cmd') && document.querySelector('#m-cmd').textContent.includes('tab open %s --cwd %s')" % (NAME, sub)), True)
+    check("modal names the session", ev("document.querySelector('#modal .nm').textContent"), NAME)
+    check("modal covers the viewport", ev("(()=>{const r=document.querySelector('#modal').getBoundingClientRect();return r.width>=innerWidth-1&&r.height>=innerHeight-1})()"), True)
+    check("modal lists the launch-time field", ev("document.querySelector('#modal .m-list').textContent.includes('Каталог')"), True)
+    bodies = json.loads(ev("JSON.stringify(window.__bodies)"))
+    check("the modal asks the dry command", [json.loads(b[1]) for b in bodies], [{"action": "up", "name": NAME, "dry": True}])
+    ev("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
+    check("Esc closes the modal", wait("!document.querySelector('#modal')"), True)
+    ev("document.querySelector('#cfg-restart').click()")
+    wait("!!document.querySelector('#m-cancel')")
+    ev("document.querySelector('#m-cancel').click()")
+    check("Cancel closes the modal", wait("!document.querySelector('#modal')"), True)
+    log = json.load(urllib.request.urlopen("http://localhost:%d/api/actions" % PORT))["actions"]
+    check("journal: key names only, nothing about up", sorted((r["kind"], r["detail"]) for r in log), [("config", "keys=cwd"), ("config", "keys=ping.pct")])
+finally:
+    ch.terminate()
+    srv.terminate()
+    for d in (home, work, prof, fake):
+        shutil.rmtree(d, ignore_errors=True)
+raise SystemExit(0 if ok else 1)

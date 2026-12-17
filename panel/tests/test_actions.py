@@ -90,6 +90,88 @@ class T(unittest.TestCase):
         self.assertEqual(calls, [[actions.AIA, "restart", "run", "deployer", "--provider", "go", "--model", "m-x"]])
         self.assertEqual(registry.recent(db, 1)[0]["detail"], "provider=go model=m-x")
 
+    def test_config_argv_whitelist_and_dry(self):
+        A = actions.AIA
+        self.assertEqual(actions.build("config", "a-b", "", False, N, changes={"tiers": "20,35,50", "ping.pct": 60, "window": None}),
+                         [A, "session", "set", "a-b", "tiers=20,35,50", "ping.pct=60", "window=default", "--json"])
+        self.assertEqual(actions.build("config", "a-b", "", True, N, changes={"model": "m-x"}),
+                         [A, "session", "set", "a-b", "model=m-x", "--json", "--dry"])
+
+    def test_config_refusals(self):
+        bad = [{}, None, [], {"role": "x"}, {"model": ""}, {"model": "  "}, {"model": "a\nb"}, {"model": "a\0b"}, {"model": "x" * 301},
+               {"model": True}, {"model": ["a"]}, {"model": {"a": 1}}, {"k%d" % i: "1" for i in range(21)}, {"ping.pct": 1.5}]
+        for ch in bad:
+            with self.assertRaises(ValueError, msg=repr(ch)[:60]):
+                actions.build("config", "a-b", "", True, N, changes=ch)
+        for name in ("zzz", "a b", "../x"):
+            with self.assertRaises(ValueError, msg=name):
+                actions.build("config", name, "", True, N, changes={"model": "m"})
+        with self.assertRaises(ValueError):
+            actions.build("config", "a-b", "go", True, N, changes={"model": "m"})          # provider rides in changes
+        with self.assertRaises(ValueError):
+            actions.build("config", "a-b", "", True, N, changes={"model": "m"}, force=True)
+        with self.assertRaises(ValueError):
+            actions.build("up", "a-b", "", True, N, changes={"model": "m"})                # changes only for config
+        # the limit values pass
+        self.assertEqual(len(actions.build("config", "a-b", "", True, N, changes={"home": "x" * 300})), 7)
+
+    def test_config_keys_are_the_engines_list(self):
+        sys.path.insert(0, actions.SRC)
+        from aia import session_edit
+        self.assertEqual(actions.edit_keys(), tuple(session_edit.KEYS))
+
+    def test_force_only_for_restart(self):
+        A = actions.AIA
+        self.assertEqual(actions.build("restart", "a-b", "", False, N, force=True), [A, "restart", "run", "a-b", "--force"])
+        self.assertEqual(actions.build("restart", "a-b", "", True, N, model="m-x", force=True), [A, "restart", "run", "a-b", "--model", "m-x", "--force", "--dry"])
+        for a in ("up", "close", "compact", "forget"):
+            with self.assertRaises(ValueError, msg=a):
+                actions.build(a, "a-b", "", True, N, force=True)
+        self.assertNotIn("--force", actions.build("restart", "a-b", "", False, N))
+
+    def test_config_journal_has_key_names_only_and_result_is_parsed(self):
+        import sqlite3
+        from collectors import registry
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        registry.init(db, tempfile.mkdtemp())
+        old = actions._run
+        actions._run = lambda argv, t: (1, json.dumps({"applied": {}, "restart": [], "now": [], "errors": {"cwd": "no directory /secret/place"}}))
+        try:
+            r = actions.run("config", "a-b", "", False, N, db=db, changes={"cwd": "/secret/place", "ping.pct": "60"})
+            d = actions.run("config", "a-b", "", True, N, db=db, changes={"cwd": "/secret/place"})
+        finally:
+            actions._run = old
+        self.assertEqual(r["result"]["errors"], {"cwd": "no directory /secret/place"})
+        rows = registry.recent(db, 5)
+        self.assertEqual(len(rows), 1)                                 # the dry call writes nothing
+        self.assertEqual((rows[0]["kind"], rows[0]["detail"], rows[0]["rc"]), ("config", "keys=cwd,ping.pct", 1))
+        self.assertNotIn("secret", json.dumps(rows))
+        self.assertIn("--dry", d["cmd"])
+
+    def test_restart_force_is_journaled_as_a_word(self):
+        import sqlite3
+        from collectors import registry
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        registry.init(db, tempfile.mkdtemp())
+        calls = []
+        old = actions._run
+        actions._run = lambda argv, t: calls.append(argv) or (0, "ok")
+        try:
+            actions.run("restart", "a-b", "", False, N, db=db, force=True)
+        finally:
+            actions._run = old
+        self.assertEqual(calls, [[actions.AIA, "restart", "run", "a-b", "--force"]])
+        self.assertEqual(registry.recent(db, 1)[0]["detail"], "provider=- model=- force")
+
+    def test_remote_refuses_config_and_force(self):
+        item = {"name": "x@n", "remote_name": "x", "node": "n", "window": "w"}
+        spec = {"actions": {"restart": ["echo", "{name}"]}}
+        for kw in ({"changes": {"model": "m"}}, {"force": True}):
+            with self.assertRaises(ValueError, msg=kw):
+                actions.run_remote("restart", item, spec, **kw)
+        with self.assertRaises(ValueError):
+            actions.run_remote("config", item, spec, changes={"model": "m"})
+
     def test_provider_models_from_profiles(self):
         d = tempfile.mkdtemp()
         old = os.environ.get("AI_DELEGATE_PROVIDERS_DIR")

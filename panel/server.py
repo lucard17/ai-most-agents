@@ -311,6 +311,22 @@ class H(BaseHTTPRequestHandler):
                     sid = cmcode.session_id(name)
                     mc = {"sid": sid, "journal": cmcode.find_journal_cached(it.get("window"), sid) if sid else None}
                 return self._send(200, json.dumps(agent_card.card(name, it, mc), ensure_ascii=False))
+            if path == "/api/session-config":               # the configuration form of one local session: `aia session show` in process, cached 3 s
+                name = unquote(q.get("name", ""))
+                if not actions.NAME.match(name):
+                    return self._send(400, json.dumps({"error": "неверное имя"}, ensure_ascii=False))
+                items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
+                it = next((i for i in items if i["name"] == name), None)
+                if it is None:
+                    return self._send(404, json.dumps({"error": "такого агента нет"}, ensure_ascii=False))
+                if it.get("remote"):
+                    return self._send(400, json.dumps({"error": "удалённый агент: настройки его сессии здесь не меняются"}, ensure_ascii=False))
+                if it.get("launcher") == "mcode":
+                    return self._send(400, json.dumps({"error": "mcode не сессия Claude: настроек сессии у неё нет"}, ensure_ascii=False))
+                try:
+                    return self._send(200, json.dumps(cached(("cfg", name), 3, lambda: actions.session_show(name)), ensure_ascii=False))
+                except LookupError:
+                    return self._send(404, json.dumps({"error": "у сессии ещё нет рецепта — он появляется при первом запуске"}, ensure_ascii=False))
             if path == "/api/layouts":
                 return self._send(200, json.dumps(read_layouts(), ensure_ascii=False))
         except Exception as e:                           # сервер не падает от одного запроса
@@ -350,17 +366,25 @@ class H(BaseHTTPRequestHandler):
                 return self._send(500, f"error: {type(e).__name__}", "text/plain")
         if self.path == "/api/action":
             try:
-                b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 2000)) or b"{}")
+                b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 12000)) or b"{}")
                 try:
                     model = str(b.get("model") or "")
+                    changes = b.get("changes")                       # {key: value} of the session configuration form (action `config`)
+                    force = b.get("force", False)
+                    if not isinstance(force, bool):
+                        raise ValueError("force: true или false")
                     it = remote_item(str(b.get("name")))
                     if it:                                           # remote agent: only the operator's configured `actions`, else read-only
-                        r = actions.run_remote(str(b.get("action")), it, (POLL.nodes if POLL else {}).get(it["node"]), str(b.get("provider") or ""), b.get("dry") is not False, DB, model=model)
+                        r = actions.run_remote(str(b.get("action")), it, (POLL.nodes if POLL else {}).get(it["node"]), str(b.get("provider") or ""), b.get("dry") is not False, DB, model=model, changes=changes, force=force)
                         _cache.pop("tree", None)
                         return self._send(200, json.dumps(r, ensure_ascii=False))
-                    names = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
-                    r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()), model=model)
+                    items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
+                    names = {i["name"] for i in items}
+                    if b.get("action") == "config" and any(i["name"] == b.get("name") and i.get("launcher") == "mcode" for i in items):
+                        raise ValueError("mcode не сессия Claude: настроек сессии у неё нет")
+                    r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()), model=model, changes=changes, force=force)
                     _cache.pop("tree", None)
+                    _cache.pop(("cfg", str(b.get("name"))), None)
                 except ValueError as e:
                     return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
                 return self._send(200, json.dumps(r, ensure_ascii=False))

@@ -97,7 +97,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (`aia dashboard` in an iframe behind nginx `usage.localhost` + the DeepSeek
   block), **Внимание** overlay (`/api/attention`).
-- Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`), names must be known agents, providers
+- Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`, `config`), names must be known agents, providers
   config keys; every action is logged; commands run without a shell; `POST /api/action` takes `model` for `up` and
   `restart` (passed as `--model`; refused for other actions and for remote agents; a bad model string is refused) and
   the journal detail names `provider=… model=…`; the panel first shows a dry run and runs after
@@ -112,6 +112,40 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `-- --model <m>` (`aia tab open … -- --model <m>`).
   `Test: panel/tests/test_builder.py::New::test_model_rides_as_a_claude_arg_for_role_and_dir`,
   `panel/tests/test_builder_api.py::Api::test_new_with_model_shows_it_in_the_dry_command`.
+- The agent card has two tabs, «Обзор» (the card above) and «Конфигурация»; the tab is in the address (`&ct=cfg`;
+  empty — overview), so reload and Back keep it, and the card switches back when another card opens. The second tab is a
+  form of the session's configuration, built from `GET /api/session-config?name=<name>` — `aia.session_edit.show` run in
+  process, cached 3 s: 404 for a name the tree does not know or a session without a recipe, 400 for a bad name, a remote
+  agent or an `mcode` window (they get no form). Per field: the effective value, its source, the «по умолчанию» button
+  (clears the session's own value; not for provider, directory and inbox mode), a mark «после перезапуска» on launch-time
+  keys and «ждёт перезапуска» where `pending`; the engine's `detail` text is shown as is. «Сохранить» sends only the
+  changed fields as `POST /api/action {action: "config", name, changes: {key: value|null}, dry}` without a dialog (it is
+  reversible); engine errors come back per key in `result.errors` and show under the fields; an unsaved draft survives a
+  switch of the tab and is marked «есть несохранённое».
+  `Test: panel/tests/test_builder_api.py::Api::test_session_config_answers_the_engines_show`,
+  `panel/tests/test_builder_api.py::Api::test_session_config_refusals`,
+  `panel/tests/test_builder_api.py::Api::test_session_config_without_recipe_is_404`.
+- Action `config` runs `aia session set <name> <key>=<value>… --json` (plus `--dry`): the keys are the engine's
+  `session_edit.KEYS` (one whitelist), a value is a one-line string or number of at most 300 characters (`null` — `default`),
+  at most 20 keys, no shell; `changes` is refused for any other action and for remote agents. The journal detail is
+  `keys=<names>` — never values (they may be paths). `restart` takes an optional `force` (`--force`; refused for other
+  actions and for remote agents). Request bodies up to 12000 bytes; Host and `Origin` checks are unchanged.
+  `Test: panel/tests/test_actions.py::T::test_config_argv_whitelist_and_dry`,
+  `panel/tests/test_actions.py::T::test_config_refusals`, `panel/tests/test_actions.py::T::test_config_keys_are_the_engines_list`,
+  `panel/tests/test_actions.py::T::test_config_journal_has_key_names_only_and_result_is_parsed`,
+  `panel/tests/test_actions.py::T::test_force_only_for_restart`, `panel/tests/test_actions.py::T::test_restart_force_is_journaled_as_a_word`,
+  `panel/tests/test_actions.py::T::test_remote_refuses_config_and_force`,
+  `panel/tests/test_builder_api.py::Api::test_action_config_runs_session_set_and_dry_writes_nothing`,
+  `panel/tests/test_builder_api.py::Api::test_action_config_bad_input_is_400_and_runs_nothing`,
+  `panel/tests/test_builder_api.py::Api::test_action_config_and_force_are_refused_for_remote`,
+  `panel/tests/test_builder_api.py::Api::test_action_restart_with_force`,
+  `panel/tests/test_builder_api.py::Api::test_action_foreign_origin_is_refused`.
+- «Перезапустить с этими настройками» («Поднять…» for a stopped session) is enabled when a launch-time key is pending or was
+  just saved; it opens an in-page modal (`web/ui/modal.js`: overlay, Esc, a click on the overlay and «Отмена» close it) that
+  names the session, lists the launch-time fields that change (now → new), says a busy session refuses and shows the
+  dry command from the server (`restart … --force --dry` or `up … --dry`). Its «Перезапустить» calls `restart` with
+  `force: true` (or `up`) and shows the result inside the modal; the form reloads afterwards. The live check
+  `panel/tests/config.check.py` (not in the suite) never presses it.
 - MiniMax Code (`mcode`) tmux windows are read-only in the panel (`collectors/mcode.py`): status from the journal
   tail, model/context from the lower pane line, window→session id from `~/.local/state/aimost/adapters/mcode-sessions.json`;
   no registry entry, Claude actions hidden. `Test: panel/tests/test_mcode.py`.
@@ -124,11 +158,11 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 
 ### Panel API (agents use only the read-only GETs)
 
-GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/role?name=<name>&days=N`
+GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
 (`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/attention`,
 `/api/actions` (journal), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
-allow-listed actions), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/groups`, `/api/layouts` (the
+allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/groups`, `/api/layouts` (the
 page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
 `pid` — the page needs them), so the API is for the person's machine only.
 `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`,

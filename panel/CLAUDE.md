@@ -16,6 +16,7 @@ Mattermost (ai-most), панель лишь показывает ящик. Ус�
 В «Сессиях»: `+ новая категория`, у заголовка категории ↑ ↓ ✎ ✕, агента — перетащить на заголовок группы или `⇄` у агента. Удаление категории агентов не трогает (→ «Без категории»).
 
 **Терминал.** Окна **tmux** открываются в слоте живым терминалом (`ttyd`, xterm.js) — ввод как в настоящем терминале; фокус и «активный слот» — по клику (не по наведению).
+**Конфигурация** (вкладка карточки, `web/views/config.js`; переключатель «Обзор | Конфигурация», адрес `&ct=cfg`, у удалённых и mcode вкладки нет): форма настроек сессии из `GET /api/session-config?name=` (движок `aia.session_edit`), «Сохранить» — `POST /api/action {action:"config", name, changes, dry}` без окна, перезапуск — окно `web/ui/modal.js` (`restart` с `force:true`, для остановленной `up`); в журнал идут только имена ключей. Подробности и `Test:` — `docs/node-and-panel.md` (The local panel).
 **Управление** (карточка агента): «Поднять» / «Перезапустить» = `aia up` / `aia restart run` этого репозитория (`bin/aia`) с выбором провайдера (алиасы — ключ `providers` конфига aia, список для кнопок отдаёт `/api/providers`) и модели (модели профилей провайдеров — `/api/provider-models`, в действие уходит `model` → `--model`); «Закрыть» = `aia close`; «Сжать» = `aimost inbox put` (если мост ai-most установлен); сначала показ `--dry`, выполнение после подтверждения.
 
 ## Интерфейс
@@ -59,6 +60,7 @@ Mattermost (ai-most), панель лишь показывает ящик. Ус�
 ## Проверка
 - `python3 -m unittest discover tests` (из `agents-web/`).
 - Конструктор вживую: `python3 tests/builder.check.py` (свой сервер панели и Chrome, «Создать» не нажимает).
+- Вкладка «Конфигурация» вживую: `python3 tests/config.check.py` (свой сервер, пустой HOME, поддельные tmux/claude/aimost; «Перезапустить» и «Поднять» не нажимает).
 - Страница: headless Chrome — `google-chrome --headless=new --no-sandbox --no-proxy-server --virtual-time-budget=6000 --screenshot=… 'http://agents.localhost/#/раздел'` и посмотреть картинку.
 - Откат: `systemctl --user disable --now agents-web ttyd-agents`, `deploy/uninstall.sh`.
 

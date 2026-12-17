@@ -28,8 +28,9 @@ const parseSlot = x => {
 };
 const showSlot = S => S.tabs.map((n, i) => n + ((S.p || []).includes(n) ? '!' : '') + (i === S.a && S.tabs.length > 1 ? '*' : '')).join('+');
 const cur = S => S.tabs[S.a] || '';
-const writeState = (scheme, T, collapsed, card = '') => navigate('/sessions', {
-  s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), a: card ? enc(card) : '' });
+const writeState = (scheme, T, collapsed, card = '') => { const p = parseHash().params; navigate('/sessions', {
+  s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), a: card ? enc(card) : '',
+  ct: card && p.a && dec(p.a) === card ? p.ct || '' : '' }); };   // вкладка карточки (ct) живёт, пока открыта та же карточка
 
 // границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
 const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));

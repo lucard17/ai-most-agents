@@ -91,6 +91,106 @@ class Api(unittest.TestCase):
         self.assertIn("-- --model m-x", r["out"])
         self.assertEqual(self.calls, [])
 
+    # session configuration: GET /api/session-config and POST /api/action {action: config|restart ...}
+    def cfg_tree(self):
+        server.cached = lambda key, ttl, fn: {"groups": [{"items": [{"name": "intree"}, {"name": "far@node", "remote": True, "node": "node"},
+                                                                    {"name": "mc", "launcher": "mcode"}]}]} if key == "tree" else fn()
+
+    def get(self, path):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), headers={"Host": "localhost"})
+        try:
+            r = urllib.request.urlopen(req)
+            return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def act(self, body, headers=None):
+        req = urllib.request.Request("http://127.0.0.1:%d/api/action" % self.port, json.dumps(body).encode(),
+                                     dict({"Content-Type": "application/json", "Host": "localhost"}, **(headers or {})))
+        try:
+            r = urllib.request.urlopen(req)
+            return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                raw = e.read()
+                return e.code, (json.loads(raw) if raw[:1] == b"{" else raw.decode())
+
+    def test_session_config_answers_the_engines_show(self):
+        self.cfg_tree()
+        seen = []
+        old = actions.session_show
+        actions.session_show = lambda n: seen.append(n) or {"name": n, "keys": {}}
+        try:
+            st, r = self.get("/api/session-config?name=intree")
+        finally:
+            actions.session_show = old
+        self.assertEqual((st, r, seen), (200, {"name": "intree", "keys": {}}, ["intree"]))
+
+    def test_session_config_refusals(self):
+        self.cfg_tree()
+        self.assertEqual(self.get("/api/session-config?name=nobody")[0], 404)
+        self.assertEqual(self.get("/api/session-config?name=a%20b")[0], 400)
+        self.assertEqual(self.get("/api/session-config")[0], 400)
+        for n in ("far@node", "mc"):
+            st, r = self.get("/api/session-config?name=" + urllib.request.quote(n))
+            self.assertEqual(st, 400, n)
+            self.assertIn("error", r)
+
+    def test_session_config_without_recipe_is_404(self):
+        self.cfg_tree()
+        old = actions.session_show
+        def boom(n):
+            raise LookupError("no recipe")
+        actions.session_show = boom
+        try:
+            st, r = self.get("/api/session-config?name=intree")
+        finally:
+            actions.session_show = old
+        self.assertEqual(st, 404)
+        self.assertIn("рецепт", r["error"])
+
+    def test_action_config_runs_session_set_and_dry_writes_nothing(self):
+        self.cfg_tree()
+        st, r = self.act({"action": "config", "name": "intree", "changes": {"ping.pct": "60", "model": None}, "dry": True})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.calls[-1][1:], ["session", "set", "intree", "ping.pct=60", "model=default", "--json", "--dry"])
+        self.assertEqual(registry.recent(server.DB, 5), [])
+        st, r = self.act({"action": "config", "name": "intree", "changes": {"ping.pct": "60"}, "dry": False})
+        self.assertEqual(st, 200, r)
+        self.assertNotIn("--dry", self.calls[-1])
+        self.assertEqual(registry.recent(server.DB, 1)[0]["detail"], "keys=ping.pct")
+
+    def test_action_config_bad_input_is_400_and_runs_nothing(self):
+        self.cfg_tree()
+        for b in [{"action": "config", "name": "intree"}, {"action": "config", "name": "intree", "changes": {"role": "x"}},
+                  {"action": "config", "name": "intree", "changes": "model=x"}, {"action": "config", "name": "nobody", "changes": {"model": "x"}},
+                  {"action": "config", "name": "mc", "changes": {"model": "x"}}, {"action": "up", "name": "intree", "changes": {"model": "x"}},
+                  {"action": "close", "name": "intree", "force": True}, {"action": "restart", "name": "intree", "force": "yes"}]:
+            st, r = self.act(b)
+            self.assertEqual(st, 400, b)
+            self.assertIn("error", r)
+        self.assertEqual(self.calls, [])
+
+    def test_action_config_and_force_are_refused_for_remote(self):
+        self.cfg_tree()
+        for b in [{"action": "config", "name": "far@node", "changes": {"model": "x"}}, {"action": "restart", "name": "far@node", "force": True}]:
+            st, r = self.act(b)
+            self.assertEqual(st, 400, b)
+        self.assertEqual(self.calls, [])
+
+    def test_action_restart_with_force(self):
+        self.cfg_tree()
+        st, r = self.act({"action": "restart", "name": "intree", "force": True, "dry": False})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.calls[-1][1:], ["restart", "run", "intree", "--force"])
+
+    def test_action_foreign_origin_is_refused(self):
+        self.cfg_tree()
+        st, r = self.act({"action": "config", "name": "intree", "changes": {"model": "x"}}, {"Origin": "http://evil.example"})
+        self.assertEqual(st, 403)
+        self.assertEqual(self.calls, [])
+
     def test_provider_models_endpoint_answers_json(self):
         req = urllib.request.Request("http://127.0.0.1:%d/api/provider-models" % self.port, headers={"Host": "localhost"})
         with urllib.request.urlopen(req) as resp:

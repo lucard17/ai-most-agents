@@ -1,9 +1,10 @@
 // Карточка агента — панель справа на странице «Сессии» (адрес: &a=имя): управление, контекст, расход, пробуждения, лента ящика.
-import { html, usePoll, navigate, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
-import { useState } from 'preact/hooks';
+import { html, usePoll, navigate, useRoute, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
+import { useState, useEffect } from 'preact/hooks';
 import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
 import { PROVIDERS, MODELS } from '/ui/actions.js';
 import { ModelSpend } from '/ui/models.js';
+import { Config } from '/views/config.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 const money = v => '$' + v.toFixed(v < 1 ? 3 : 2);
@@ -64,6 +65,8 @@ const idleFmt = s => s == null ? '' : s < 90 ? Math.round(s) + ' с' : s < 5400 
 
 export function Agent({ name, onClose }) {
   const [days, setDays] = useState(3);
+  const route = useRoute();                                   // вкладка карточки — в адресе: &ct=cfg («Конфигурация»), пусто — «Обзор»
+  const [seenCfg, setSeenCfg] = useState(false); const [dirty, setDirty] = useState(false);
   const a = usePoll(name ? `/api/agent?name=${enc(name)}` : null, 5000, null);
   const tree = usePoll('/api/tree', 3000, { groups: [] });
   const items = tree.groups.flatMap(g => g.items.map(i => ({ ...i, group: g.name })));
@@ -77,6 +80,10 @@ export function Agent({ name, onClose }) {
   const rows = has ? r.feed.rows : [];
   const daily = has ? r.daily : [];
   const series = has && r.series || [];
+  const canCfg = !!a && !remote && !(it && it.launcher === 'mcode');   // удалённые агенты и mcode — без формы
+  const cfg = canCfg && route.params.ct === 'cfg';
+  useEffect(() => { if (cfg) setSeenCfg(true); }, [cfg]);
+  const setTab = v => navigate(route.path, { ...route.params, ct: v });
   const half = days <= 3 ? 1800 : 10800;                      // корзина 1 ч (до 3 дней) или 6 ч; столбик стоит в её середине
   const flowBars = [{ label: 'кэш: чтение', color: '#8a909c', ys: series.map(x => x.cache_read) }, { label: 'кэш: запись', color: '#e0933a', ys: series.map(x => x.cache_write) },
     { label: 'вход', color: '#6a8ad0', ys: series.map(x => x.input) }, { label: 'вывод', color: '#4ec07a', ys: series.map(x => x.output) }];
@@ -98,7 +105,10 @@ export function Agent({ name, onClose }) {
     <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${it && it.mark ? it.mark + ' ' : ''}${name}
       ${it && html`<small>${statusLabel(it.status)} · ${it.group} · ${it.mux}</small>`}
       <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
-    ${!a ? html`<div class="dim">загрузка…</div>` : html`
+    ${canCfg ? html`<div class="seg ctsw" id="ct-switch"><span id="ct-ov" class=${'chip' + (cfg ? '' : ' on')} onClick=${() => setTab('')}>Обзор</span>
+      <span id="ct-cfg" class=${'chip' + (cfg ? ' on' : '')} onClick=${() => setTab('cfg')}>Конфигурация${dirty ? html`<i class="tag warn">есть несохранённое</i>` : null}</span></div>` : null}
+    ${canCfg && (cfg || seenCfg) ? html`<div style=${cfg ? '' : 'display:none'}><${Config} key=${name} name=${name} visible=${cfg} onDirty=${setDirty} /></div>` : null}
+    <div style=${cfg ? 'display:none' : ''}>${!a ? html`<div class="dim">загрузка…</div>` : html`
     <div class="cards">
       <div class="card"><b>Сессия</b>${a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
       <div class="card"><b>Модель и контекст</b><div>${it && it.model || (has && r.models[0] && r.models[0].model) || '—'} ${it && it.launcher ? html`<span class="lc">${it.launcher.replace('claude-', '')}</span>` : null}</div>${it && it.ctx != null ? html`<div>контекст занят на ${it.ctx}%</div>` : null}${has ? html`<div class="dim">сжатий за ${days} д: ${r.compacts_total}</div>` : null}</div>
@@ -121,6 +131,6 @@ export function Agent({ name, onClose }) {
       <table class="tbl"><thead><tr><th>когда</th><th>причина</th><th>простой</th><th>вывод</th><th>кэш</th><th>контекст</th></tr></thead><tbody>${rows.slice(0, 25).map(w => html`<tr><td>${w.at}</td><td style="text-align:left">${CAUSE[w.cause] || w.cause}</td><td>${idleFmt(w.idle)}</td><td>${fmtTok(w.tokens.output)}</td><td>${w.cold ? 'холодный' : '—'}</td><td>${fmtTok(w.ctx)}</td></tr>`)}</tbody></table>` : null}
     <h3>Лента ящика <small class="dim">последние ${a.inbox.events.length}</small></h3>
     <div class="feed">${a.inbox.events.map(e => html`<div class=${'ev' + (e.read ? '' : ' unread')}><span class="dim">${when(e.at)}</span> <b>${e.from}</b> <small class="dim">${e.kind}</small><div>${e.text}</div></div>`)}
-      ${!a.inbox.events.length && html`<div class="dim">ящик пуст</div>`}</div>`}
+      ${!a.inbox.events.length && html`<div class="dim">ящик пуст</div>`}</div>`}</div>
   </div>`;
 }
