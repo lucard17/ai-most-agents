@@ -38,12 +38,12 @@ Launch builder (`launch.build`) layers, later wins:
   (`AIA_CONTEXT_TIERS`), then `context.default_tiers`.
   `Test: tests/test_launch.py::test_session_tiers_override_the_role_row`, `tests/test_tiers_budget.py::test_recipe_tiers_override_env`.
 - Model: an explicit `--model` of the very call (`aia up|restart run|tab open|tab bg --model`) → the session's `model` (`layer "session"`) → the role's launch line / provider profile. Every path that
-  starts a session applies it when the call has no `--model` of its own: `restart.return_command` (the live
-  command's old `--model` is replaced, once), `compact.relaunch_bg`, `tab.cmd_open` (the role's launch line's `--model` is
+  starts a session applies it when the call has no `--model` of its own: `restart.return_command` (the recipe's
+  old `--model` is replaced, once), `compact.relaunch_bg`, `tab.cmd_open` (the role's launch line's `--model` is
   replaced whenever the session has a model or the call has its own: two `--model` would make the builder take the
   first for the window ceiling), `tab.cmd_bg`, `sessions.up` (also replacing the recipe's `--model`). The recipe recorder
-  (`recipe.record`) never copies the session's model into the recipe's `args`. A session model REPLACES the live
-  command line's `--model` on a restart.
+  (`recipe.record`) never copies the session's model into the recipe's `args`. A session model REPLACES the recipe's
+  `--model` on a restart.
   **Clearing the model.** The editor remembers the model it last put on the session in the recipe field
   `applied_model` (kept when the setting is cleared). A restart (`return_command`) and `aia up` from the recipe drop a
   `--model` equal to `applied_model` when the session model is not set, so the provider/role default applies and the

@@ -5,8 +5,10 @@ the hook. `aia restart run` and `/self-restart` follow it; an outside restorer (
 
 File: `{data}/recipes/<name>.json`, schema version 1:
   {"version": 1, "name", "session_id", "cwd", "agent" (or null), "kind" ("interactive" | "background"),
-   "args" (the person's own extras of the launch line, recorded once from the live process by `record` and editable —
-   `aia recipe set <name> args '<flags>'`; a return is built from them and never reads the process again), "launcher" (only when not plain claude: the PROVIDER program the live process came through —
+   "args" (the person's own extras of the launch line: a list of strings. `record` takes them from the live process ONLY ONCE
+   — while the recipe has no "args_observed" mark; after that they change only by the person, `aia recipe set <name> args
+   '<flags>'`. A return is built from them and never reads the process), "args_observed" (true once `args` was recorded
+   or set), "args_skipped" (value flags the recorder refused to record: the next token was another flag), "launcher" (only when not plain claude: the PROVIDER program the live process came through —
    the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "identity" (optional: the account wrapper the
    session runs through — `AIA_INNER=<launcher> <identity> …`; an old recipe whose `launcher` starts with a protected
    prefix is read as identity, see `_migrate`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
@@ -86,13 +88,30 @@ def _migrate(rec: dict) -> dict:
     return rec
 
 
+def args_of(value) -> List[str]:
+    """`args` as a list of strings whatever the file holds: a list is taken element by element, a string is split like a
+    shell line (never by characters; an unbalanced quote gives nothing), anything else is nothing."""
+    if isinstance(value, str):
+        try:
+            return shlex.split(value)
+        except ValueError:
+            return []
+    return [str(a) for a in value] if isinstance(value, list) else []
+
+
+def _clean(rec: dict) -> dict:
+    if "args" in rec:
+        rec = dict(rec, args=args_of(rec["args"]))
+    return rec
+
+
 def read(name: str) -> Optional[dict]:
     if not NAME_OK.match(name or ""):
         return None
     try:
         with open(path(name), encoding="utf-8") as f:
             data = json.load(f)
-        return _migrate(data) if isinstance(data, dict) else None
+        return _migrate(_clean(data)) if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
 
@@ -182,12 +201,10 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
         program = "claude"
         unknown = True
-    agent, name, args = observed(cfg, pid, program, cwd)
+    agent, name = observed_ident(pid)
     from . import launch as launch_mod, session_settings
     smodel = session_settings.model_of(name or title)
     applied = old.get("applied_model") if isinstance(old.get("applied_model"), str) else ""
-    if (smodel or applied) and _value(args, "--model") in (smodel, applied):
-        args = launch_mod.without_model(args)  # the session's own setting puts it back at every start; a copy here would outlive it
     name = name or title
     if not name or not NAME_OK.match(name) or not sid:
         return ""
@@ -196,8 +213,21 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     if isinstance(prev.get("settings"), dict) and not isinstance(old.get("settings"), dict):
         old = dict(old, settings=prev["settings"])  # a renamed session keeps the settings of its recipe by sid
     user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
+    mark = old if old.get("args_observed") else (prev if prev.get("args_observed") else None)
+    if mark is not None:  # the recipe is the declared state: the line of THIS process is not read back into it
+        args, skipped = args_of(mark.get("args")), list(mark.get("args_skipped") or [])
+    elif pid:  # the one reading of a live line (the migration)
+        args, skipped = observed_args(cfg, pid, program, cwd)
+        if (smodel or applied) and _value(args, "--model") in (smodel, applied):
+            args = launch_mod.without_model(args)  # the session's own setting puts it back at every start; a copy here would outlive it
+    else:
+        args, skipped = [], []
     rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
            "user_set": user_set}
+    if mark is not None or pid:
+        rec["args_observed"] = True
+    if skipped:
+        rec["args_skipped"] = skipped
     if isinstance(old.get("settings"), dict):  # per-session settings outlive every rewrite of the recipe
         rec["settings"] = old["settings"]
     keep = old.get("applied_model") if isinstance(old.get("applied_model"), str) else ""
@@ -223,18 +253,43 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     return out
 
 
-def observed(cfg: dict, pid: Optional[int], program: str, cwd: str = "") -> Tuple[Optional[str], Optional[str], List[str]]:
-    """(agent, name, the person's own extras) of the LIVE process's command line: the one place a command line is read
-    (the migration into the recipe; after it the recipe is the declared state and a return never looks at the process
-    again). The extras are everything but the OWNED set (`launch.OWNED`): no conversation flags, no prompt, no generated
-    `--settings` (a provider profile file, a snapshot of a provider's or plain claude's thresholds), no `--agent`/`-n`, no
-    flag the role's `launch:` line carries or the shell's wrapper adds. A hand-written `--settings` and unknown flags stay."""
-    from . import launch as lb, procs, restart
+def observed_ident(pid: Optional[int]) -> Tuple[Optional[str], Optional[str]]:
+    """(agent, name) of the LIVE process's command line (`--agent r`, `--agent=r`, `-n x`, `--name x`, `--name=x`): they are
+    observed at every start; the recipe's other launch flags are not (`observed_args`)."""
+    from . import procs
+    argv = (procs.cmdline(pid) if pid else [])[1:]
+    agent = _flag(argv, "--agent")
+    return agent or None, (_flag(argv, "-n") or _flag(argv, "--name")) or None
+
+
+def observed_args(cfg: dict, pid: Optional[int], program: str, cwd: str = "") -> Tuple[List[str], List[str]]:
+    """(the person's own extras, the value flags refused) of the LIVE process's command line — the migration into the
+    recipe, taken ONCE (while the recipe has no `args_observed` mark; `record`). After it the recipe is the declared state:
+    a later process carries what the builder merged into its line, and reading that back would freeze it. The extras are
+    everything but the OWNED set (`launch.OWNED`): no conversation flags, no prompt, no generated `--settings` (of an inline
+    one that the person extended only the person's keys stay — a file path stays a path), no `--agent`/`-n`, no flag the
+    role's `launch:` line carries or the shell's wrapper adds, no bypass flag that a provider launcher adds itself (`tab.bg_args`).
+    A value flag whose next token is another flag is refused (it would eat that flag at a return) and reported."""
+    from . import launch as lb, procs, restart, tiers
     argv = (procs.cmdline(pid) if pid else [])[1:]
     wrapper = set((cfg.get("restart") or {}).get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
-    agent, name = _value(argv, "--agent"), _value(argv, "-n") or _value(argv, "--name")
-    args = lb.carried(argv, restart._provider_programs(cfg, True), cwd, wrapper=wrapper)
-    return agent or None, name or None, restart.person_args(cfg, program, agent, name, args)
+    agent, name = _flag(argv, "--agent"), _flag(argv, "-n") or _flag(argv, "--name")
+    skipped: List[str] = []
+    args = lb.carried(argv, restart._provider_programs(cfg, True), cwd, wrapper=wrapper, subtract=True, skipped=skipped)
+    args = restart.person_args(cfg, program, agent, name, args)
+    if lb.BYPASS in ((cfg.get("tab") or {}).get("bg_args") or []) and tiers.provider_settings(program):
+        args = [a for a in args if a != lb.BYPASS]  # the return adds it for a provider; plain claude never had it
+    return args, skipped
+
+
+def _flag(argv: List[str], flag: str) -> str:
+    """The value of `flag` in `argv`: `flag V` or `flag=V` ("" — none)."""
+    for i, a in enumerate(argv):
+        if a == flag and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith(flag + "="):
+            return a[len(flag) + 1:]
+    return ""
 
 
 def _value(argv: List[str], flag: str) -> str:
@@ -414,7 +469,9 @@ def set_field(name: str, field: str, value: Optional[str]) -> str:
         if not os.path.isdir(value):
             raise FileNotFoundError(value)
     if field == "args":  # the person's own extras of the launch line: one shell-quoted line, `-` or empty clears
-        rec["args"] = shlex.split(value) if value and value.strip() != "-" else []
+        rec["args"] = shlex.split(value) if value and value.strip() != "-" else []  # ValueError: an unbalanced quote
+        rec["args_observed"] = True
+        rec.pop("args_skipped", None)
         rec["user_set"] = sorted(set(rec.get("user_set") or []) | {field})
         return _write(rec)
     if field == "launcher" and value and is_identity_of(rec, value.strip()):
@@ -446,7 +503,8 @@ def remove(name: str) -> bool:
 
 
 def apply(rec: Optional[dict], argv: List[str], cwd: str) -> Tuple[List[str], str]:
-    """The fields the session corrected (`user_set`) override what the live process says."""
+    """The fields the person corrected (`user_set`) override the launch line in `argv` (cwd, launcher, agent). The line is
+    built from the recipe, so this only makes sure a corrected field wins over anything the caller put there."""
     if not rec:
         return argv, cwd
     fixed = set(rec.get("user_set") or [])

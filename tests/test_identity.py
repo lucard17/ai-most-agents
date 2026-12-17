@@ -493,6 +493,10 @@ class Copy(Isolated):
         self.assertNotIn("--resume", new["command"])
         self.assertIn("AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x", new["command"])
 
+    def test_a_copy_is_marked_as_having_its_args_so_the_first_start_does_not_read_them_from_its_line(self):
+        session_edit.copy("devops", "devops-2")
+        self.assertTrue(recipe.read("devops-2")["args_observed"])
+
     def test_the_source_is_untouched_and_settings_are_not_shared(self):
         before = self.read(recipe.path("devops"))
         session_edit.copy("devops", "devops-2")

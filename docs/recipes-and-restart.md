@@ -77,7 +77,7 @@ The role's `launch:` line is for the first start only; a return never takes it.
 
 `return_command` builds the command that brings the session back **from the recipe, never from the live command line**
 (the rule: [`session-lifecycle.md`](session-lifecycle.md)). A session without a recipe is recorded first by `aia restart run`
-(the recorder reads the live process once); `return_command` itself refuses without one.
+(the recorder reads the live process's line into `args` once); `return_command` itself refuses without one.
 
 - program from `return_program` (the process's environment, or the recipe's `launcher`) + the recipe's `args` (the person's own
   extras) + `--agent` (recipe) + `-n <name>`; or the role's `launch:` flags first when its program is the one returned on. Flags

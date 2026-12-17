@@ -325,6 +325,21 @@ class Background(Isolated):
         self.assertEqual(args.count("--model"), 1)
         self.assertEqual(args[args.index("--model") + 1], "m-session")
 
+    def test_relaunch_bg_carries_the_extras_of_the_recipe(self):
+        from aia import config, recipe
+        recipe._write({"name": "worker-2", "session_id": SID, "cwd": self.project, "agent": None, "kind": "background",
+                       "args": ["--add-dir", "/extra", "--settings", '{"permissions":{"allow":["Bash(ls)"]}}'],
+                       "args_observed": True, "env_read": True, "user_set": []})
+        logs = []
+        compact.relaunch_bg(config.load(), SID, self.project, "worker-2", "/wake-up", logs.append)
+        args = [c for c in self.calls("claude") if "--resume" in c][-1:] or [[]]
+        args = args[0]
+        self.assertTrue(args, logs)
+        self.assertEqual(args[args.index("--add-dir") + 1], "/extra")
+        self.assertEqual(args.count("--settings"), 1)
+        self.assertIn("permissions", args[args.index("--settings") + 1])
+        self.assertEqual(args[-2:], [SID, "/wake-up"][-2:])
+
     def test_relaunch_bg_explicit_model_beats_the_session_one(self):
         args = self._relaunch_with_session_model(model="m-call")
         self.assertEqual(args.count("--model"), 1)

@@ -114,6 +114,24 @@ class Record(Isolated):
         self.assertEqual(cli("set", "probe", "args", "-")[0], 0)
         self.assertEqual(recipe.read("probe")["args"], [])
 
+    def test_an_unbalanced_quote_in_args_is_refused_with_a_message(self):
+        self.launched(["-n", "probe", "--add-dir", "/live"])
+        rc, _, err = cli("set", "probe", "args", "--x 'oops")
+        self.assertEqual(rc, 1)
+        self.assertIn("args", err)
+        self.assertEqual(recipe.read("probe")["args"], ["--add-dir", "/live"])
+
+    def test_show_warns_of_a_flag_that_was_not_recorded(self):
+        self.launched(["-n", "probe", "--effort", "--verbose"])
+        rc, out, err = cli("show", "probe")
+        self.assertEqual((rc, json.loads(out)["args"], json.loads(out)["args_skipped"]), (0, ["--verbose"], ["--effort"]))
+        self.assertIn("--effort was not recorded", err)
+
+    def test_a_later_start_does_not_read_its_line_back_into_args(self):
+        self.launched(["-n", "probe", "--add-dir", "/live"])
+        self.launched(["-n", "probe", "--add-dir", "/live", "--settings", '{"permissions":{}}', "--verbose"])
+        self.assertEqual(recipe.read("probe")["args"], ["--add-dir", "/live"])
+
     def test_set_refuses_a_missing_dir_and_unknown_field(self):
         self.launched(["-n", "probe"])
         os.environ["CLAUDE_CODE_SESSION_ID"] = SID

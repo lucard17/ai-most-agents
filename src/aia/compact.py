@@ -257,9 +257,13 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
             log("claude stop did not stop the session")
             return ""
         bg_args = list(cfg["tab"].get("bg_args") or [])
+        # the person's own extras of the recipe go with the resume (a hand-written `--settings` among them is merged by the builder)
+        extras = restart.recipe_extras(cfg, recipe.read(name), program, name, bool(model))
+        rest, vals = launch.split_settings(extras)
         built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
                              requested_window=claude.session_setting(sid), settings=session_settings.of(name), cwd=cwd,
-                             extra_args=(["--model", model] if model else []) + ["--resume", sid, prompt])
+                             extra_args=[x for v in vals for x in ("--settings", v)] + rest +
+                             (["--model", model] if model else []) + ["--resume", sid, prompt])
         if built.errors:
             log("launch refused: %s" % "; ".join(built.errors))
             return ""

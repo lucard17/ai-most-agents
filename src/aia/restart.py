@@ -339,10 +339,20 @@ def person_args(cfg: dict, program: str, agent: str, name: str, args: list) -> l
         pair = a in lb.TAKES or a in ("--agent", "-n", "--name", "--settings")
         v = args[i + 1] if pair and i + 1 < len(args) else None
         i += 2 if pair else 1
-        if a in ("--agent", "-n", "--name") or (a in own and (v is None or v in own)):
+        if a in ("--agent", "-n", "--name") or a.startswith(("--agent=", "--name=")) or \
+                (a in own and (v is None or v in own)):
             continue
         rest += [a] + ([v] if v is not None else [])
     return rest
+
+
+def recipe_extras(cfg: dict, rec: Optional[dict], program: str, name: str, drop_model: bool = False) -> list:
+    """The person's own extras of the recipe (`args`) for a launch that is not typed into a shell (a background resume):
+    the same cleaning as a return, without `--agent`/`-n`."""
+    rec = rec or {}
+    wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
+    args = lb.carried(recipe.args_of(rec.get("args")), _provider_programs(cfg, True), rec.get("cwd") or "", drop_model, wrapper)
+    return person_args(cfg, program, rec.get("agent") or "", name, args)
 
 
 def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optional[dict] = None,
@@ -367,13 +377,10 @@ def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Opti
     if not model and name:
         # the session's model was cleared in the editor: the `--model` the editor itself set must not come back
         applied = rec.get("applied_model")
-        drop = bool(applied and lb._flag_value(rec.get("args") or [], "--model") == applied)
+        drop = bool(applied and lb._flag_value(recipe.args_of(rec.get("args")), "--model") == applied)
     wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     cwd = rec.get("cwd") or ""
-    args = lb.carried([str(a) for a in rec.get("args") or []], _provider_programs(cfg, True), cwd, drop, wrapper)
-    have = args + (["--model", model] if model else [])
-    fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
-                     settings=session_settings.of(name), cwd=cwd).args  # an error is the caller's to check (`run`); the hook never refuses
+    args = lb.carried(recipe.args_of(rec.get("args")), _provider_programs(cfg, True), cwd, drop, wrapper)
     from . import tab
     launch = tab.role_launch(cfg, agent, name) if agent else []
     rest = person_args(cfg, program, agent, name, args)
@@ -383,6 +390,10 @@ def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Opti
         out = [program] + rest + (["--agent", agent] if agent else []) + (["-n", name] if name else [])
     if model:
         out = [out[0]] + _without_model(out[1:])
+    # the builder sees the WHOLE assembled line (the role's `--model` picks the window ceiling, as it did before)
+    have = out[1:] + (["--model", model] if model else [])
+    fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
+                     settings=session_settings.of(name), cwd=cwd).args  # an error is the caller's to check (`run`); the hook never refuses
     # a `--settings` of the person's (or of the role's launch line) joins the fresh one in ONE merge (a second replaces the first)
     core, vals = lb.split_settings(out)
     if vals and (fresh or len(vals) > 1):
@@ -564,6 +575,11 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
         except OSError:
             return _fail("the working directory of %r is unknown" % name)
     rrec = recipe.read(name)
+    if not rrec and os.path.exists(recipe.path(name)):
+        # a file is there but cannot be read (corrupt, or not an object): recording would overwrite what the person set in it
+        return _fail("the recipe of %r exists but cannot be read (%s) — not overwriting it, and not restarting from a guess. "
+                     "Fix the file, or remove it with `aia recipe off` to have it recorded again from the live process"
+                     % (name, recipe.path(name)))
     if not rrec:  # the live process is read in exactly one place — the recorder; after it the recipe is the declared state
         recipe.record(cfg, sid, cwd, pid, "interactive", title=name)
         rrec = recipe.read(name)
@@ -576,7 +592,9 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
         _log("run %s: refused: %s" % (name, e))
         return _fail("%r: %s" % (name, e))
     # a refusal only for a flag the restart LOST: a session that never had the bypass flag keeps running as it was
-    lost = launch and lb.BYPASS in (rrec.get("args") or []) and lb.BYPASS not in launch
+    needs = lb.BYPASS in recipe.args_of(rrec.get("args")) or (
+        lb.BYPASS in (cfg.get("tab", {}).get("bg_args") or []) and bool(launch) and bool(tiers.provider_settings(launch[0])))
+    lost = launch and needs and lb.BYPASS not in launch
     bad = lb.build(cfg, name, launch[0], have=launch[1:], via_shell=True, strict=bool(lost),
                    settings=session_settings.of(name)).errors if launch else []
     if bad:

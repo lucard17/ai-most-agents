@@ -332,6 +332,17 @@ class Restart(RestartWorld):
                          ("probe-role", ["--dangerously-skip-permissions", "--settings", "/old/tiers.json"]))
         self.assertEqual(self.lines()[-1], self.expected_back())
 
+    def test_an_unreadable_recipe_is_not_overwritten_by_a_restart(self):
+        p = recipe.path("probe")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write('{"user_set": ["cwd"], broken')
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("cannot be read", err)
+        self.assertEqual(self.read(p), '{"user_set": ["cwd"], broken')
+        self.assertFalse([c for c in self.calls("tmux") if "send-keys" in c and "/exit" in c])
+
     def test_pin_follows_new_id(self):  # oracle: pin moved, log line
         run("run", "probe")
         self.assertEqual(self.pin(NEW), "work/probe-home")
@@ -603,9 +614,15 @@ class ReturnCommand(Isolated):
     """The return line is built from the DECLARED state (the recipe, the role file, the call), never from the live command
     line. The live line is read once, by the recorder (`recipe.record`); `record` below plays the SessionStart hook."""
 
-    def record(self, argv, launcher=None, **seed):
-        """The SessionStart hook: the recipe of `probe` from the live process `argv` (the migration input)."""
+    def record(self, argv, launcher=None, again=False, **seed):
+        """The SessionStart hook: the recipe of `probe` from the live process `argv` (the migration input). The hook reads
+        a line into `args` only while the recipe has no `args_observed` mark: a test that wants a NEW reading drops the mark
+        first (`again=True` keeps it: a later start of the same session)."""
         self.proc(100, 1, argv)
+        old = recipe.read("probe")
+        if old and not again and "args_observed" in old:
+            old.pop("args_observed")
+            recipe._write(old)
         if launcher:  # the person's word on the provider, like `aia recipe set probe launcher …`
             recipe._write(dict({"name": "probe", "session_id": "S-ID", "cwd": self.project, "args": [], "agent": None,
                                 "kind": "interactive", "launcher": launcher, "user_set": ["launcher"]}, **seed))
@@ -632,16 +649,17 @@ class ReturnCommand(Isolated):
         self.assertEqual(got, ["claude", "--model", "x", "-n", "probe", "--settings", cur, "--resume", "S-ID"])
 
     def test_drops_resume_continue_session_id(self):
-        got = self.cmd(["claude", "-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X", "--verbose",
-                        "--add-dir", "/a b", "prompt"])
-        self.assertEqual(got, ["claude", "--verbose", "--add-dir", "/a b", "-n", "probe", "--resume", "S-ID"])
+        got = self.cmd(["claude", "-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X",
+                        "--add-dir", "/a b", "--verbose", "prompt"])
+        self.assertEqual(got, ["claude", "--add-dir", "/a b", "--verbose", "-n", "probe", "--resume", "S-ID"])
 
     def test_own_settings_kept_without_plugin_tiers(self):
         """Live sessions carry the project's thresholds in --settings; with no tiers in the plugin they must come back
         with them, not without any."""
         own = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","PROJECT_TIERS":"20 35"}}'
+        mine = '{"env":{"PROJECT_TIERS":"20 35"}}'  # the managed key is the builder's: only the person's part is recorded
         got = self.cmd(["claude", "--agent", "r", "--settings", own, "-n", "probe"])
-        self.assertEqual(got, ["claude", "--settings", own, "--agent", "r", "-n", "probe", "--resume", "S-ID"])
+        self.assertEqual(got, ["claude", "--settings", mine, "--agent", "r", "-n", "probe", "--resume", "S-ID"])
         got = self.cmd(["claude", "--settings=/s.json", "-n", "probe"])
         self.assertEqual(got, ["claude", "--settings=/s.json", "-n", "probe", "--resume", "S-ID"])
 
@@ -730,7 +748,7 @@ class ReturnCommand(Isolated):
         self.assertEqual(got[-2:], ["--resume", "S-ID"])
 
     def test_bare_resume_does_not_eat_the_next_flag(self):
-        own = '{"env":{}}'
+        own = '{"permissions":{}}'
         got = self.cmd(["claude", "-n", "probe", "--resume", "--settings", own])
         self.assertEqual(got, ["claude", "--settings", own, "-n", "probe", "--resume", "S-ID"])
         got = self.cmd(["claude", "-r", "--verbose", "-n", "probe"])
@@ -853,12 +871,104 @@ class ReturnCommand(Isolated):
     def test_the_persons_edit_of_the_args_is_kept_against_the_live_line(self):
         self.record(["claude", "-n", "probe", "--add-dir", "/live"])
         recipe.set_field("probe", "args", "--add-dir /edited --verbose")
-        self.record(["claude", "-n", "probe", "--add-dir", "/live"])  # the next SessionStart
+        self.record(["claude", "-n", "probe", "--add-dir", "/live"], again=True)  # the next SessionStart
         self.assertEqual(recipe.read("probe")["args"], ["--add-dir", "/edited", "--verbose"])
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
         self.assertEqual(got, ["claude", "--add-dir", "/edited", "--verbose", "-n", "probe", "--resume", "S-ID"])
         recipe.set_field("probe", "args", "-")
         self.assertEqual(recipe.read("probe")["args"], [])
+
+    # --- the recipe is the declared state: a later process's line is never read back ---
+
+    def test_the_circle_does_not_freeze_what_the_builder_merged(self):
+        """record(L1) -> return -> change the tiers -> start #2 (its line carries the merged values) + record -> the next
+        return shows the NEW values; the merged ones did not become the person's `args`."""
+        self.provider("go")
+        self.config({"context": {"tiers": TIERS}, "providers": {"go": "claude-go"}})
+        mine = os.path.join(self.tmp, "mine.json")
+        with open(mine, "w") as f:
+            f.write('{"permissions":{"allow":["Bash(ls)"]}}')
+        self.record(["claude-go", "--agent", "r", "-n", "probe", "--settings", mine], launcher="claude-go")
+        self.assertEqual(recipe.read("probe")["args"], ["--settings", mine])
+        line1 = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        self.assertEqual(self._settings_env(line1)["AIA_CONTEXT_TIERS"], "20 35 50")
+        self.config({"context": {"tiers": [["probe", 10, 20, 30]]}})
+        self.record(line1[:-2], again=True)  # start #2: the line the first return built (merged profile and thresholds)
+        self.assertEqual(recipe.read("probe")["args"], ["--settings", mine])  # the path as given, never inlined
+        line2 = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        env = self._settings_env(line2)
+        self.assertEqual(env["AIA_CONTEXT_TIERS"], "10 20 30")
+        self.assertEqual(json.loads(line2[line2.index("--settings") + 1])["apiKeyHelper"], "helper go")
+        self.assertEqual(json.loads(line2[line2.index("--settings") + 1])["permissions"], {"allow": ["Bash(ls)"]})
+
+    def test_the_first_reading_takes_only_the_persons_part_of_a_merged_settings(self):
+        self.provider("go")
+        self.config({"context": {"tiers": TIERS}, "providers": {"go": "claude-go"}})
+        merged = json.dumps({"apiKeyHelper": "helper go", "model": "m-flash",
+                             "env": {"ANTHROPIC_BASE_URL": "https://p.example/x", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000",
+                                     "AIA_CONTEXT_TIERS": "20 35 50", "MINE": "1"},
+                             "permissions": {"allow": ["Bash(ls)"]}}, separators=(",", ":"))
+        self.record(["claude-go", "-n", "probe", "--settings", merged], launcher="claude-go")
+        self.assertEqual(json.loads(recipe.read("probe")["args"][1]),
+                         {"env": {"MINE": "1"}, "permissions": {"allow": ["Bash(ls)"]}})
+        recipe.set_field("probe", "launcher", "claude")  # the person leaves the provider
+        self.config({"providers": {"go": "claude-go"}})
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
+        text = " ".join(got)
+        for gone in ("helper go", "p.example", "m-flash", "1000000"):
+            self.assertNotIn(gone, text)
+        self.assertEqual(json.loads(got[got.index("--settings") + 1])["permissions"], {"allow": ["Bash(ls)"]})
+
+    def test_the_ceiling_is_the_one_of_the_roles_own_model(self):
+        """The role's `launch:` line carries `--model m-small`: the builder sees the whole assembled line, so the window is
+        clamped to the ceiling of THAT model."""
+        self.provider("go", model="m-big", aia={"max_context": {"m-small": 128000, "m-big": 1000000}})
+        self.write(os.path.join(self.project, ".claude", "agents", "probe-role.md"),
+                   "---\nname: probe-role\nlaunch: claude-go --model m-small --agent {role} -n {name}\n---\nx\n")
+        self.config({"context": {"tiers": TIERS}})
+        self.declared(agent="probe-role", launcher="claude-go", user_set=["launcher"])
+        got = restart.return_command(config.load(), None, "S-ID", "probe", program="claude-go")
+        self.assertEqual(self._settings_env(got)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "128000")
+
+    def test_a_one_shot_model_of_a_call_does_not_stick(self):
+        self.provider("go", aia={"max_context": {"m-flash": 1000000, "m-call": 300000}})
+        self.config({"context": {"tiers": TIERS}})
+        self.record(["claude-go", "-n", "probe"], launcher="claude-go")
+        before = recipe.read("probe")
+        line = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go", model="m-call")
+        self.assertEqual(line[line.index("--model") + 1], "m-call")
+        self.record(line[:-2], again=True)  # the next SessionStart: the process runs `--model m-call`
+        after = recipe.read("probe")
+        self.assertEqual((after["args"], after.get("settings")), (before["args"], before.get("settings")))
+        later = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        self.assertNotIn("m-call", later)
+
+    def test_a_value_flag_that_would_eat_the_next_flag_is_not_recorded(self):
+        rec = self.record(["claude", "-n", "probe", "--effort", "--add-dir", "/x"])
+        self.assertEqual((rec["args"], rec["args_skipped"]), (["--add-dir", "/x"], ["--effort"]))
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
+        self.assertEqual(got, ["claude", "--add-dir", "/x", "-n", "probe", "--resume", "S-ID"])
+
+    def test_flags_with_several_values_and_the_equals_forms(self):
+        self.proc(100, 1, ["claude", "--agent=r", "--name=probe", "--add-dir", "/a", "/b", "--effort", "high", "--verbose"])
+        recipe.record(config.load(), "S-ID", self.project, 100, "interactive", title="probe")
+        rec = recipe.read("probe")
+        self.assertEqual((rec["agent"], rec["args"]), ("r", ["--add-dir", "/a", "/b", "--effort", "high", "--verbose"]))
+
+    def test_the_bypass_a_provider_adds_does_not_follow_the_session_to_plain_claude(self):
+        D = "--dangerously-skip-permissions"
+        self.provider("go")
+        self.config({"context": {"tiers": []}, "tab": {"bg_args": [D]}})
+        rec = self.record(["claude-go", D, "-n", "probe"], launcher="claude-go")
+        self.assertEqual(rec["args"], [])
+        self.assertNotIn(D, restart.return_command(config.load(), 100, "S-ID", "probe", program="claude"))
+        self.assertEqual(restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go").count(D), 1)
+
+    def test_a_string_in_args_is_not_split_by_characters(self):
+        self.declared(args="--add-dir /x")
+        self.assertEqual(recipe.read("probe")["args"], ["--add-dir", "/x"])
+        got = restart.return_command(config.load(), None, "S-ID", "probe", program="claude")
+        self.assertEqual(got, ["claude", "--add-dir", "/x", "-n", "probe", "--resume", "S-ID"])
 
 
 class ModelRestart(RestartWorld):
@@ -910,5 +1020,8 @@ class SessionModelReturn(Isolated):
         self.assertNotIn("--model", recipe.read("probe")["args"])
         self.assertEqual(recipe.read("probe")["settings"], {"model": "m-new"})
         self.proc(100, 1, ["claude-go", "--model", "m-other", "-n", "probe"])
+        again = recipe.read("probe")
+        again.pop("args_observed")  # a session recorded afresh
+        recipe._write(again)
         recipe.record(config.load(), "S-ID", self.project, 100, "interactive")
         self.assertIn("m-other", recipe.read("probe")["args"])

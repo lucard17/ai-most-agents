@@ -470,7 +470,7 @@ def copy(src: str, dst: str, dry: bool = False) -> dict:
         raise CopyRefused("%r runs on a provider nothing names (its launcher is unknown): set it first — "
                           "`aia recipe set %s launcher <program>|claude` — then copy" % (src, src))
     new = {"name": dst, "cwd": rec.get("cwd"), "agent": rec.get("agent"), "kind": "interactive",
-           "args": list(rec.get("args") or []),
+           "args": recipe.args_of(rec.get("args")), "args_observed": True,
            "user_set": sorted(f for f in (rec.get("user_set") or []) if f in COPIED_USER_SET)}
     # what the copy starts with is the person's word for it: a start takes `launcher` and `identity` of a recipe only when
     # they are in `user_set` (the hook of the new process rewrites the others from its own environment)

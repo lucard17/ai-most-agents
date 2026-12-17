@@ -521,8 +521,8 @@ class Carried(Base):
 
     def test_the_conversation_flags_and_the_prompt_are_never_carried(self):
         got = launch.carried(["-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X", "--session-id=Y",
-                              "--verbose", "--add-dir", "/a b", "prompt"])
-        self.assertEqual(got, ["--verbose", "--add-dir", "/a b"])
+                              "--add-dir", "/a b", "--verbose", "prompt"])
+        self.assertEqual(got, ["--add-dir", "/a b", "--verbose"])
 
     def test_a_bare_resume_does_not_eat_the_next_flag(self):
         self.assertEqual(launch.carried(["--resume", "--verbose"]), ["--verbose"])
@@ -544,3 +544,29 @@ class Carried(Base):
     def test_wrapper_flags_are_left_to_the_wrapper(self):
         self.assertEqual(launch.carried(["--dangerously-skip-permissions", "--x"], wrapper={"--dangerously-skip-permissions"}),
                          ["--x"])
+
+    def test_the_value_flags_of_claude_help_are_known(self):
+        for f in ("--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--effort",
+                  "--agents", "--debug-file", "--json-schema", "--max-budget-usd", "--file", "--plugin-url",
+                  "--permission-mode", "--permissionMode", "--append-system-prompt", "--appendSystemPrompt", "--add-dir",
+                  "--addDir", "--mcp-config", "--mcpConfig"):
+            self.assertIn(f, launch.TAKES, f)
+        self.assertLessEqual({"--add-dir", "--tools", "--file", "--allowedTools"}, launch.TAKES_MANY)
+
+    def test_a_flag_with_several_values_takes_them_all_and_stops_at_a_flag(self):
+        self.assertEqual(launch.carried(["--add-dir", "/a", "/b", "--verbose", "--effort", "high", "x"]),
+                         ["--add-dir", "/a", "/b", "--verbose", "--effort", "high"])
+
+    def test_a_value_flag_before_a_flag_or_at_the_end_is_skipped_and_reported(self):
+        skipped = []
+        self.assertEqual(launch.carried(["--effort", "--verbose", "--model"], skipped=skipped), ["--verbose"])
+        self.assertEqual(skipped, ["--effort", "--model"])
+
+    def test_the_persons_part_of_an_inline_settings(self):
+        self.profile("go")
+        merged = json.dumps({"apiKeyHelper": "helper go", "model": "m", "env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1",
+                             "ANTHROPIC_BASE_URL": "u", "MINE": "1"}, "permissions": {"a": 1}})
+        got = launch.person_settings(merged, ["claude-go", "claude"])
+        self.assertEqual(json.loads(got), {"env": {"MINE": "1"}, "permissions": {"a": 1}})
+        self.assertIsNone(launch.person_settings('{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50"}}', ["claude"]))
+        self.assertEqual(launch.person_settings("/p/mine.json", ["claude"]), "/p/mine.json")

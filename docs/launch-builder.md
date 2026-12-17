@@ -23,7 +23,7 @@ overrides, explicit flags — and the builder merges them into one `--settings` 
 
 ## Model and ceilings
 
-- Model: `--model` in the caller's flags (or the live command, `have`) → otherwise the session's own `model` setting
+- Model: `--model` in the caller's flags (or the flags already assembled by the caller, `have` — the role's `launch:` flags included) → otherwise the session's own `model` setting
   (layer `session`; the builder adds `--model <it>` once) → otherwise the profile's `model` / `ANTHROPIC_MODEL`.
   `Test: tests/test_launch.py::SessionModel`.
 - Model aliases `sonnet`, `opus`, `haiku` resolve through the profile's `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` to the real
@@ -48,7 +48,7 @@ Session `tiers` (layer `session`) win over the role row (layer `tiers`); they ar
 
 ## One `--settings`
 
-- Every `--settings` found in the inputs (`extra_args`, the live command) is split out and deep-merged (later wins,
+- Every `--settings` found in the inputs (`extra_args`: the call's, the role's launch line's, the person's from the recipe) is split out and deep-merged (later wins,
   keys merged, scalars and lists replaced) into ONE `--settings <inline json>` emitted before the caller's other flags.
   `Test: tests/test_launch.py::test_an_explicit_inline_settings_is_merged_and_wins`.
 - A profile launcher (`claude-go`, …) passes its profile file itself. When nothing beyond the profile has to be added,
@@ -70,18 +70,19 @@ session on it without the flag stops at the first permission question.
   flags already have it, or the shell's `claude` wrapper adds it (`restart.wrapper_adds` — only for a plain `claude`
   command typed in a shell, `via_shell`).
 - Static check: a provider launcher with a profile, when the config wants the bypass (`tab.bg_args`) and the flag is
-  absent, gives a warning; `strict` (restart run) turns it into an error. A restart refuses only when the live command
-  had the bypass and the return lost it.
+  absent, gives a warning; `strict` (restart run) turns it into an error. A restart refuses only when the session needs the
+  bypass (the recipe's `args` have it, or the config wants it and the program is a provider) and the return lost it.
   `Test: tests/test_launch.py::test_a_provider_launcher_without_the_flag_is_a_warning_and_strict_makes_it_an_error`,
   `tests/test_restart.py::test_a_provider_return_carries_the_profile_once_and_keeps_the_bypass`.
 
 ## What the recorder takes from a command line
 
-A return is built from the recipe alone. The live command line is read in one place, the recorder (`recipe.record`, the
-SessionStart hook): `launch.carried` puts into the recipe's `args` everything of the line except the OWNED set
-(`launch.OWNED`): the conversation flags and the prompt, a generated `--settings`, a declared `--model`, `--agent`/`-n`. A
-hand-written `--settings` and unknown flags are kept; at a return the hand-written one goes to the builder as the explicit
-layer (one merged `--settings`). Details and decisions — [`session-lifecycle.md`](session-lifecycle.md).
+A return is built from the recipe alone. A live command line is read in one place, the recorder (`recipe.record`, the
+SessionStart hook), and only ONCE per recipe (until it has the `args_observed` mark): `launch.carried` puts into the
+recipe's `args` everything of the line except the OWNED set (`launch.OWNED`): the conversation flags and the prompt, a
+generated `--settings` (of a person-extended inline one only the person's keys stay: `launch.person_settings`), a declared
+`--model`, `--agent`/`-n`. A hand-written `--settings` (a file path stays a path) and unknown flags are kept; at a return the
+hand-written one goes to the builder as the explicit layer (one merged `--settings`). Details and decisions — [`session-lifecycle.md`](session-lifecycle.md).
 `Test: tests/test_launch.py::Carried`.
 
 ## Static checks (no network, no probe call)

@@ -25,10 +25,16 @@ provider. So **a return never reads it**: `restart.return_command` (and `session
 which read the recipe, the role file and the call only) builds the line from scratch.
 
 The live command line is read in exactly one place — **the recorder** (`recipe.record`, run by the SessionStart hook and by
-`aia restart run` for a session that has no recipe yet): the migration. It puts the **person's own extras** into the recipe's
-`args` (`--add-dir`, `--mcp-config`, a hand-written `--settings`, flags this plugin does not know). After that the recipe is
-the declared state; the person sees and edits it with `aia recipe show` / `aia recipe set <name> args '<flags>'`
-(an edited `args` is kept against the next SessionStart: it joins `user_set`).
+`aia restart run` for a session that has no recipe yet): the migration, and **only ONCE per recipe**: while the recipe has no
+`args_observed` mark. It puts the **person's own extras** into the recipe's `args` (`--add-dir`, `--mcp-config`, a
+hand-written `--settings`, flags this plugin does not know) and sets the mark. After that `args` change only by the person:
+a later process's line already carries what the builder merged (thresholds, window, profile) and reading it back would freeze
+those values as if the person had chosen them. The person sees and edits `args` with `aia recipe show` / `aia recipe set <name>
+args '<flags>'` (it also sets the mark and joins `user_set`); `aia session copy` marks the copy. The other observed fields
+(session id, environment mark, program, identity) keep being refreshed at every start. `agent` is still read from the process
+at every start (`--agent r` or `--agent=r`) and is written into the recipe; a return takes it from the recipe — that is a
+deliberate change: before, the old line's `--agent` came back as it was, now a recipe whose `agent` the person set
+(`aia recipe set agent …`) wins.
 
 Everything the builder (or a wrapper) generates — profile files, inline `--settings` snapshots, `--model` that came from
 `settings.model` — is *derived*: the recorder does not record it, and a return builds it again from the declared state.
@@ -44,7 +50,7 @@ Everything the builder (or a wrapper) generates — profile files, inline `--set
 | `--settings` | the builder: provider profile + role tiers + `settings` (window, tiers) + the person's explicit one | exactly one, merged |
 | bypass flag | launcher/`tab.bg_args` | a provider has no permission classifier |
 | `--resume <id>` | recipe `session_id` | last |
-| person's extras | recipe `args` (recorded once from the live line, editable) | verbatim |
+| person's extras | recipe `args` (taken from the first live line only, then edited by the person) | verbatim |
 
 ## Lifecycle
 
@@ -109,18 +115,26 @@ One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, t
 - **Decision, a session without a recipe is recorded first.** `aia restart run` records the recipe from the live process, then
   restarts from it; `return_command` called without a recipe refuses with a reason. (The other choice, refusing the restart,
   would stop every session that predates the hook.)
-- **Decision, unknown flags are KEPT** in `args`: only the OWNED set is rebuilt. A value flag that is not in `launch.TAKES`
-  is recorded without its value (the value looks like the trailing prompt) — add it to `TAKES` when one appears; or fix
-  `args` by hand.
-- **Decision, the bypass flag is recorded once, not owned.** A person may have typed it and the shell wrapper may add it;
-  the restart refuses when the recipe had it and the line lost it, and a switch to a provider adds it when the config asks. A
-  bypass that only the old launcher added still rides along in `args` to plain claude — the one leftover not told apart
-  from the person's own (`aia recipe set <name> args …` removes it).
-- **Limit**: a hand-written `--settings` whose only keys are the managed ones (thresholds, autocompact, window) is
-  indistinguishable from a snapshot and is not recorded.
+- **Decision, an unreadable recipe file is not overwritten.** If `<name>.json` exists but cannot be read, `aia restart run`
+  refuses with the reason instead of recording a new one over it (it may hold what the person set in `user_set`);
+  `aia recipe off` removes it so it can be recorded afresh.
+- **Decision, unknown flags are KEPT** in `args`: only the OWNED set is rebuilt. Value flags are listed in `launch.TAKES`
+  (from `claude --help`; `TAKES_MANY` take several values: `--add-dir /a /b`); `--agent=r`/`--name=x` are understood. A value
+  flag whose next token is another flag (or nothing) is NOT recorded — it would eat that flag at a return — and is listed in the
+  recipe's `args_skipped`; `aia recipe show` warns. A flag outside `TAKES` that takes a value loses that value (it looks like
+  the trailing prompt): add it to `TAKES`, or set `args` by hand.
+- **Decision, the bypass flag is not owned, but a provider's own is not recorded.** A person may have typed it and the shell
+  wrapper may add it, so it is recorded; except when the recorded program is a provider launcher and the config wants the bypass
+  for background sessions (`tab.bg_args`): the return adds it for a provider itself, so it is not copied and does not follow
+  the session to plain claude. The restart refuses when the session needs the bypass (recipe `args` have it, or the config wants
+  it and the program is a provider) and the line lost it.
+- **Limit**: an inline `--settings` is recorded without the keys of every configured provider's profile and the managed env
+  keys (thresholds, autocompact, window): a person's own value under such a key is not kept; the rest of the person's keys
+  stay, and a file path stays a path (never inlined).
 - **Limit**: the panel's session form does not show or edit `args` yet (the CLI does).
 - Two reads of the process stay outside the line itself: `restart.provider_note` (a SessionStart context note) reads `--agent`
-  of the process it was started with, and `restart.run` reads the pane shell's parent line to type the fresh environment.
+  of the process it was started with, and `restart.run` reads the pane shell's parent line to type the fresh environment. `compact.relaunch_bg` carries the recipe's
+  `args` (a background session keeps its extras); `tab.cmd_bg` does not yet.
   Neither builds a launch line.
 - `Test: tests/test_launch.py::Carried`,
   `tests/test_restart.py::ReturnCommand::test_the_live_command_line_is_not_read_by_a_return`,
@@ -131,6 +145,14 @@ One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, t
   `tests/test_restart.py::ReturnCommand::test_a_persons_extras_and_hand_written_settings_survive`,
   `tests/test_restart.py::ReturnCommand::test_an_unknown_flag_the_person_set_survives_through_the_recipe`,
   `tests/test_restart.py::ReturnCommand::test_the_persons_edit_of_the_args_is_kept_against_the_live_line`,
+  `tests/test_restart.py::ReturnCommand::test_the_circle_does_not_freeze_what_the_builder_merged`,
+  `tests/test_restart.py::ReturnCommand::test_the_first_reading_takes_only_the_persons_part_of_a_merged_settings`,
+  `tests/test_restart.py::ReturnCommand::test_the_ceiling_is_the_one_of_the_roles_own_model`,
+  `tests/test_restart.py::ReturnCommand::test_a_one_shot_model_of_a_call_does_not_stick`,
+  `tests/test_restart.py::ReturnCommand::test_a_value_flag_that_would_eat_the_next_flag_is_not_recorded`,
+  `tests/test_restart.py::ReturnCommand::test_the_bypass_a_provider_adds_does_not_follow_the_session_to_plain_claude`,
+  `tests/test_restart.py::Restart::test_an_unreadable_recipe_is_not_overwritten_by_a_restart`,
+  `tests/test_compact.py::Background::test_relaunch_bg_carries_the_extras_of_the_recipe`,
   `tests/test_restart.py::ReturnCommand::test_a_cleared_model_does_not_stay_on_the_line`,
   `tests/test_recipe.py::Record::test_the_args_are_shown_and_edited_by_the_cli_and_survive_the_hook`,
   `tests/test_sessions.py::Up::test_no_role_up_carries_the_persons_extras_and_drops_the_old_plain_snapshot`.

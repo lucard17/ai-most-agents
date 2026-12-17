@@ -28,6 +28,9 @@ def _set(name: str, rest: list) -> int:
     value = None if rest[1] == "-" and rest[0] == "agent" else rest[1]
     try:
         p = recipe.set_field(name, rest[0], value)
+    except ValueError as e:
+        print("aia recipe: %s: %s" % (rest[0], e), file=sys.stderr)
+        return 1
     except KeyError:
         print("aia recipe: no recipe for %r yet (it is written at session start)" % name, file=sys.stderr)
         return 1
@@ -57,6 +60,9 @@ def main(argv: list) -> int:
                   file=sys.stderr)
             return 1
         print(json.dumps(rec, ensure_ascii=False, indent=1))
+        for flag in rec.get("args_skipped") or []:
+            print("aia recipe: warning — %s was not recorded: the token after it is another flag (it would eat that flag at a "
+                  "return). Set the extras by hand: aia recipe set %s args '<flags>'" % (flag, name), file=sys.stderr)
         return 0
     if cmd == "set" and len(rest) == 3 and rest[1] in recipe.EDITABLE:  # `set <name> <field> <value>`
         return _set(rest[0], rest[1:])

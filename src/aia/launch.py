@@ -150,13 +150,57 @@ ALWAYS_REBUILT = frozenset({"--session-id", "--resume", "-r", "--continue", "-c"
 REBUILT_IF_DERIVED = frozenset({"--settings", "--model"})
 IDENTITY = frozenset({"-n", "--name", "--agent"})
 OWNED = ALWAYS_REBUILT | REBUILT_IF_DERIVED | IDENTITY
-# flags of `claude` that take a value: the value is carried with the flag (it is not the trailing prompt)
-TAKES = frozenset({"-n", "--name", "--agent", "--model", "--permission-mode", "--add-dir", "--mcp-config",
-                   "--append-system-prompt", "--system-prompt", "--fallback-model", "--allowedTools", "--disallowedTools",
-                   "--setting-sources", "--plugin-dir", "--permission-prompt-tool", "--max-turns", "--output-format",
-                   "--input-format", "--betas"})
+# flags of `claude` that take a value (`claude --help`): the value is carried with the flag (it is not the trailing prompt)
+_ONE = ("-n", "--name", "--agent", "--agents", "--model", "--permission-mode", "--append-system-prompt",
+        "--append-system-prompt-file", "--system-prompt", "--system-prompt-file", "--fallback-model", "--setting-sources",
+        "--plugin-dir", "--plugin-url", "--permission-prompt-tool", "--permission-prompts", "--max-turns", "--output-format",
+        "--input-format", "--effort", "--debug-file", "--json-schema", "--max-budget-usd", "--autocompact", "--environment",
+        "--system-prompt-snapshot", "--remote-control-session-name-prefix")
+# flags that take SEVERAL values (`--add-dir /a /b`): every following token that is not a flag belongs to it
+_MANY = ("--add-dir", "--allowed-tools", "--disallowed-tools", "--tools", "--mcp-config", "--betas", "--file")
+
+
+def _camel(flag: str) -> str:
+    parts = flag[2:].split("-")
+    return "--" + parts[0] + "".join(p.capitalize() for p in parts[1:])
+
+
+TAKES_MANY = frozenset(_MANY) | frozenset(_camel(f) for f in _MANY if "-" in f[2:])
+TAKES = frozenset(_ONE) | frozenset(_camel(f) for f in _ONE if f.startswith("--") and "-" in f[2:]) | TAKES_MANY
 _DROP_VALUE = frozenset({"--session-id"})          # dropped with its value
 _DROP_OPTIONAL = frozenset({"--resume", "-r"})     # dropped with its value only if one follows (alone it opens the picker)
+
+
+def _profile_keys(programs) -> tuple:
+    """(top-level keys, env keys) of the profiles of `programs`: what the builder itself puts into `--settings`."""
+    top, env = set(), set(MANAGED_ENV)
+    for p in programs:
+        prof = strip(tiers.provider_settings(p)) if p else {}
+        top |= {k for k in prof if k != "env"}
+        env |= set((prof.get("env") or {}).keys())
+    return top, env
+
+
+def person_settings(value: str, programs, cwd: str = "") -> Optional[str]:
+    """What of an INLINE `--settings` value the builder did not write: the keys of the configured providers' profiles and
+    the managed env keys (thresholds, autocompact, window) are taken out; the rest, compact JSON, is the person's (None —
+    nothing left). A file path, or text that is not a JSON object, is returned as it is: the path stays a path."""
+    if not isinstance(value, str) or value.strip()[:1] != "{":
+        return value
+    try:
+        data = _load(value, cwd)
+    except ValueError:
+        return value
+    top, env = _profile_keys(programs)
+    rest = {}
+    for k, v in data.items():
+        if k == "env" and isinstance(v, dict):
+            kept = {ek: ev for ek, ev in v.items() if ek not in env}
+            if kept:
+                rest["env"] = kept
+        elif k not in top:
+            rest[k] = v
+    return json.dumps(rest, separators=(",", ":")) if rest else None
 
 
 def without_derived(args: Sequence[str], programs, cwd: str = "") -> List[str]:
@@ -175,10 +219,14 @@ def without_derived(args: Sequence[str], programs, cwd: str = "") -> List[str]:
     return out
 
 
-def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = False, wrapper=()) -> List[str]:
-    """The part of a command line (without the program) that is the person's own: everything but the OWNED set above. `programs` — the launchers whose generated `--settings` are old snapshots; `drop_model` — the model is declared
-    elsewhere, so the live `--model` is not carried; `wrapper` — bare flags the shell's wrapper adds again by itself. A flag
-    without a value is carried once."""
+def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = False, wrapper=(),
+            subtract: bool = False, skipped: Optional[list] = None) -> List[str]:
+    """The part of a command line (without the program) that is the person's own: everything but the OWNED set above.
+    `programs` — the launchers whose generated `--settings` are old snapshots; `drop_model` — the model is declared
+    elsewhere, so the `--model` is not carried; `wrapper` — bare flags the shell's wrapper adds again by itself;
+    `subtract` (the recorder's first reading of a live line) — also take the builder's keys out of an inline `--settings`
+    that the person extended (`person_settings`). A flag without a value is carried once. A value flag whose next token is
+    another flag (or nothing) is NOT carried — it would eat that flag at a return; its name goes to `skipped`."""
     out, i, args = [], 0, list(args)
     while i < len(args):
         a = args[i]
@@ -187,13 +235,21 @@ def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = 
             if drop_model:
                 i += 0 if "=" in a else 1
                 continue
-        if a == "--settings":
-            val = args[i] if i < len(args) else None
-            i += 1 if val is not None else 0
-            if val is None or not old_provider_settings(val, programs, cwd):
-                out += [a] + ([val] if val is not None else [])
-            continue
-        if a.startswith("--settings=") and old_provider_settings(a[len("--settings="):], programs, cwd):
+        if a == "--settings" or a.startswith("--settings="):
+            joined = a != "--settings"
+            val = a[len("--settings="):] if joined else (args[i] if i < len(args) else None)
+            if not joined:
+                i += 1 if val is not None else 0
+            if val is None:
+                out.append(a)
+                continue
+            if old_provider_settings(val, programs, cwd):
+                continue
+            if subtract:
+                val = person_settings(val, programs, cwd)
+                if val is None:
+                    continue
+            out += ["--settings=" + val] if joined else [a, val]
             continue
         if a in _DROP_VALUE:
             i += 1
@@ -205,10 +261,15 @@ def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = 
         if a in ("--continue", "-c") or any(a.startswith(d + "=") for d in _DROP_VALUE | _DROP_OPTIONAL):
             continue
         if a in TAKES:
-            out.append(a)
-            if i < len(args):
-                out.append(args[i])
+            vals = []
+            while i < len(args) and not args[i].startswith("-") and (not vals or a in TAKES_MANY):
+                vals.append(args[i])
                 i += 1
+            if not vals:
+                if skipped is not None:
+                    skipped.append(a)
+                continue
+            out += [a] + vals
             continue
         if a.startswith("-"):
             if a not in out and a not in wrapper:  # a wrapper may add the flag again on every return
