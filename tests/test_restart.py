@@ -655,6 +655,22 @@ class ReturnCommand(Isolated):
         self.assertNotIn("aia", settings)
         self.assertEqual(got[-2:], ["--resume", "S-ID"])
 
+    def test_a_switch_to_plain_claude_drops_the_old_providers_profile(self):
+        """A session that ran on a provider shows `--settings <its profile file>`; coming back on plain claude it must not
+        carry that profile (live 2026-12-17: it came back on the Go model). Back on the provider the profile is added once."""
+        self.provider("go")
+        prof = os.path.join(os.environ["AI_DELEGATE_PROVIDERS_DIR"], "go.json")
+        self.proc(100, 1, ["claude", "--agent", "r", "-n", "probe", "--settings", prof, "--model", "sonnet"])
+        self.config({"context": {"tiers": []}})
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
+        self.assertNotIn(prof, got)
+        self.assertNotIn("--settings", got)
+        self.config({"context": {"tiers": TIERS}})
+        back = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        self.assertEqual(back.count("--settings"), 1)
+        self.assertNotIn(prof, back)
+        self.assertEqual(json.loads(back[back.index("--settings") + 1])["apiKeyHelper"], "helper go")
+
     def test_a_switch_to_a_provider_adds_the_bypass_the_plain_session_never_had(self):
         """claude -> claude-go: the provider has no permission classifier, so the session would stop at the first
         question; the bypass the config asks for background sessions is added once."""

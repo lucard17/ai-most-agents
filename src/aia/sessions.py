@@ -97,11 +97,11 @@ def _recipe_claude_args(rec: dict) -> List[str]:
     while i < len(args):
         a = args[i]
         if a == "--settings":
-            if i + 1 < len(args) and not launch.generated_settings(args[i + 1], program, cwd):
+            if i + 1 < len(args) and not launch.generated_settings(args[i + 1], program, cwd) and not launch.any_profile(args[i + 1], cwd):
                 out += [a, args[i + 1]]
             i += 2
         elif a.startswith("--settings="):
-            if not launch.generated_settings(a[len("--settings="):], program, cwd):
+            if not launch.generated_settings(a[len("--settings="):], program, cwd) and not launch.any_profile(a[len("--settings="):], cwd):
                 out.append(a)
             i += 1
         else:

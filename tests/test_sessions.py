@@ -161,6 +161,12 @@ class Up(Base):
         self.assertEqual(env["AIA_CONTEXT_TIERS"], "40 60 80")
         self.assertEqual(env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "80")
 
+    def test_no_role_up_drops_a_provider_profile_file_of_an_old_launch(self):
+        self.provider("go")
+        prof = os.path.join(os.environ["AI_DELEGATE_PROVIDERS_DIR"], "go.json")
+        cmd = self._no_role_up(["--settings", prof], {})
+        self.assertNotIn(prof, cmd)
+
     def test_no_role_up_keeps_a_user_supplied_settings(self):
         old = json.dumps({"env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "500000", "AIA_CONTEXT_TIERS": "15 25 35"}},
                          separators=(",", ":"))

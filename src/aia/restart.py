@@ -302,6 +302,22 @@ def _without_model(args: list) -> list:
     return out
 
 
+def _without_profile(args: list) -> list:
+    """The live command line without `--settings <a provider profile file>`: the builder adds the profile of the program
+    the session returns on (a switch of provider must not carry the old one)."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--settings" and i + 1 < len(args) and lb.any_profile(args[i + 1]):
+            i += 2
+        elif a.startswith("--settings=") and lb.any_profile(a[len("--settings="):]):
+            i += 1
+        else:
+            out.append(a)
+            i += 1
+    return out
+
+
 def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict] = None,
                    program: str = "", model: str = "", session_model: bool = True) -> list:
     """The launch of `pid` again: the program of `return_program` (`program` — already decided by the caller) + its
@@ -319,6 +335,7 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
         applied = ((rec if rec is not None else recipe.read(name)) or {}).get("applied_model")
         if applied and lb._flag_value(args, "--model") == applied:
             args = _without_model(args)
+    args = _without_profile(args)
     have = args if not model else _without_model(args) + ["--model", model]
     fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
                      settings=session_settings.of(name)).args  # an error is the caller's to check (`run`); the hook never refuses

@@ -104,6 +104,22 @@ def _is_own_profile(value: str, program: str, cwd: str = "") -> bool:
     return os.path.realpath(path) == own
 
 
+def any_profile(value: str, cwd: str = "") -> bool:
+    """`--settings` pointing at ANY provider's profile file (`~/.claude/providers/<p>.json`): the live command line of a
+    `claude-<p>` session shows it, but it belongs to the launcher that was, not to the one the session returns on — keeping
+    it would bring the old provider's address and model back (live 2026-12-17: a session switched to plain claude came
+    back on the Go profile). The builder adds the profile of the program it builds for."""
+    v = (value or "").strip()
+    if not v or v.startswith("{"):
+        return False
+    d = os.path.realpath(os.environ.get("AI_DELEGATE_PROVIDERS_DIR") or os.path.expanduser("~/.claude/providers"))
+    path = os.path.expanduser(v)
+    if cwd and not os.path.isabs(path):
+        path = os.path.join(cwd, path)
+    path = os.path.realpath(path)
+    return os.path.dirname(path) == d and path.endswith(".json") and not path.endswith(".aia.json")
+
+
 def split_settings(args: Sequence[str]) -> tuple:
     """(args without any `--settings`, the values of those). Both `--settings V` and `--settings=V`."""
     out, vals, i = [], [], 0
