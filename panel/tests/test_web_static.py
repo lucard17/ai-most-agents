@@ -46,6 +46,18 @@ class Static(unittest.TestCase):
         self.assertIn("noctx=${true}", js)
         self.assertIn(".ph .tab .tcol{display:flex;flex-direction:column", read("style.css"))
 
+    def test_the_info_window_exists_only_in_a_slot(self):
+        js = read("views/sessions.js")
+        self.assertNotIn("drawerwrap", js)                       # no side card any more
+        self.assertNotIn("потяните, чтобы изменить ширину карточки", js)
+        self.assertIn("const placed = name =>", js)               # opening the info of an agent without a tab places it first
+        self.assertIn("openCard(card)", js)                       # ... also when the address names it
+        self.assertIn("не запущен — ▶", js)                       # a stopped agent has a slot with the info, not a terminal
+
+    def test_the_head_of_the_info_window_is_sticky(self):
+        self.assertEqual(read("views/agent.js").count('class="dhead"'), 2)
+        self.assertIn(".drawer .dhead{position:sticky;top:-12px", read("style.css"))
+
     def test_esc_twice_closes_the_info_window(self):
         js = read("views/sessions.js")
         self.assertIn("e.key !== 'Escape' || e.repeat", js)

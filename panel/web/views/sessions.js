@@ -201,7 +201,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
       <hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
     ${infoOpen && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
-    ${item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    ${item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
 }
@@ -287,7 +287,17 @@ export function Sessions({ route, onTitle }) {
   const all = tree.groups.flatMap(g => g.items);
   const by = Object.fromEntries(all.map(i => [i.name, i]));
   const go = (sc, sl, co = collapsed, cd = card) => writeState(sc, sl.map(parseSlot), co, cd);
-  const openCard = n => go(scheme, T, collapsed, n);
+  const placed = name => {                              // the slots with `name` in one of them: its own tab, else an empty slot, else instead of the active slot's current tab
+    const j = T.findIndex(S => S.tabs.includes(name));
+    if (j >= 0) return { T: T.map((S, k) => k === j ? { ...S, a: S.tabs.indexOf(name) } : S), t: j };
+    let t = !cur(T[active]) ? active : T.findIndex(S => !S.tabs.length); if (t < 0) t = active;
+    return { t, T: T.map((S, k) => k !== t ? S : !S.tabs.length ? { tabs: [name], a: 0, p: [] }
+      : (S.p || []).includes(cur(S)) ? { ...S, tabs: [...S.tabs, name], a: S.tabs.length }
+      : { ...S, tabs: S.tabs.map((n, m) => m === S.a ? name : n) }) };
+  };
+  const openCard = n => { if (!n) { go(scheme, T, collapsed, ''); return; } const r = placed(n); setActive(r.t); go(scheme, r.T, collapsed, n); };   // the info window lives only in a slot, with its tab
+  // an address with &a=<agent> that has no tab (a link, a reload) puts the agent into a slot: the info window exists only there
+  useEffect(() => { if (card && !slots.includes(card) && by[card]) openCard(card); }, [card, slots.join(','), !!by[card]]);
   const place = name => {                               // клик по агенту: уже во вкладке — показать; иначе в пустой слот, иначе вместо текущей вкладки активного слота
     const j = T.findIndex(S => S.tabs.includes(name));
     if (j >= 0) { setActive(j); go(scheme, T.map((S, k) => k === j ? { ...S, a: S.tabs.indexOf(name) } : S)); return; }
@@ -383,5 +393,5 @@ export function Sessions({ route, onTitle }) {
         onDrop=${(n, near, after) => dropTab(idx, n, near, after)} />`)}
       ${bd.cols.map(b => html`<div key=${'c' + b.k + '_' + b.from} class="bgrip c" style=${`left:calc(${pos(cf, b.k)});top:calc(${off(rf, b.from)});height:calc(${span(rf, b.from, b.to)});width:${HW}px`} onPointerDown=${dragBorder('c', b.k)}></div>`)}
       ${bd.rows.map(b => html`<div key=${'r' + b.k + '_' + b.from} class="bgrip r" style=${`top:calc(${pos(rf, b.k)});left:calc(${off(cf, b.from)});width:calc(${span(cf, b.from, b.to)});height:${HW}px`} onPointerDown=${dragBorder('r', b.k)}></div>`)}</div>
-    ${card && !slots.includes(card) ? html`<div class="gutter" title="потяните, чтобы изменить ширину карточки" onPointerDown=${e => { const w0 = drawerW; startDrag(e, dx => setDrawerW(clamp(w0 - dx, 320, 900))); }}></div><div class="drawerwrap" style=${'width:' + drawerW + 'px'}><${Agent} key=${card} name=${card} onClose=${() => openCard('')} /></div>` : null}</div>`;
+</div>`;
 }

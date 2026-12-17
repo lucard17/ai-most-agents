@@ -135,9 +135,9 @@ export function Agent({ name, onClose }) {
   if (remote) {                                               // удалённый агент: только то, что отдал узел; управления, расхода и ящика нет
     const x = a || it || {};
     return html`<div class="drawer">
-      <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${x.mark ? x.mark + ' ' : ''}${name}
+      <div class="dhead"><h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${x.mark ? x.mark + ' ' : ''}${name}
         <small>${statusLabel(x.status)} · узел ${x.node}</small>
-        <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
+        <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2></div>
       <div class="cards">
         <div class="card"><b>Удалённый агент</b><div>узел ${x.node}${it && (it.term || (it.ops || []).length) ? '' : ': только чтение'}</div>${x.down ? html`<div class="bad">узел недоступен — показан последний ответ</div>` : null}${x.stale ? html`<div class="bad">данные устарели — узел давно не отвечал</div>` : null}<div class="dim">${it && (it.term || (it.ops || []).length) ? 'терминал и управление — те, что заданы в конфиге узла; ' : 'управление и терминал не настроены в конфиге узла; '}расход и график появятся, когда узел начнёт их отдавать</div></div>
         ${it && (it.ops || []).length ? html`<${RemoteControls} name=${name} ops=${it.ops} />` : null}
@@ -146,12 +146,13 @@ export function Agent({ name, onClose }) {
       </div></div>`;
   }
   return html`<div class="drawer">
+    <div class="dhead">
     <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${it && it.mark ? it.mark + ' ' : ''}${name}
       ${a && a.identity ? html`<i class="tag" id="ct-identity" title="учётка: аккаунт, под которым работает агент">${a.identity}</i>` : null}
       ${it && html`<small>${statusLabel(it.status)} · ${it.group} · ${it.mux}</small>`}
       <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
     ${canCfg ? html`<div class="seg ctsw" id="ct-switch"><span id="ct-ov" class=${'chip' + (cfg ? '' : ' on')} onClick=${() => setTab('')}>Обзор</span>
-      <span id="ct-cfg" class=${'chip' + (cfg ? ' on' : '')} onClick=${() => setTab('cfg')}>Конфигурация${dirty ? html`<i class="tag warn">есть несохранённое</i>` : null}</span></div>` : null}
+      <span id="ct-cfg" class=${'chip' + (cfg ? ' on' : '')} onClick=${() => setTab('cfg')}>Конфигурация${dirty ? html`<i class="tag warn">есть несохранённое</i>` : null}</span></div>` : null}</div>
     ${canCfg && (cfg || seenCfg) ? html`<div style=${cfg ? '' : 'display:none'}><${Config} key=${name} name=${name} visible=${cfg} onDirty=${setDirty} /></div>` : null}
     <div style=${cfg ? 'display:none' : ''}>${!a ? html`<div class="dim">загрузка…</div>` : html`
     <div class="cards">
