@@ -19,6 +19,7 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 8767
 WEB = os.path.join(HERE, "web")
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 HOSTS = {"agents.localhost", "localhost", "127.0.0.1"}
+SHELL_STALE = 600   # как в aia node: статус shell старше — не работа
 MARKS = {"🔨": "работает", "✋": "ждёт вас", "💤": "простой", "⏳": "ждёт других"}
 DB = None                                             # SQLite of the panel (opened in __main__)
 POLL = None                                           # cnodes.Poller of the configured remote nodes (started in __main__); None — no nodes
@@ -156,7 +157,10 @@ def _mark_name(raw, idx):
     name = raw[1:].strip() if mark else raw
     si = idx.get(name)
     if not mark and si:                               # метки нет (хук не отработал) — статус из журнала сессии
-        mark = {"busy": "🔨", "shell": "🔨", "idle": "💤", "waiting": "✋"}.get(si["status"], "")   # shell — идёт команда оболочки (работает), waiting — ждёт вас
+        st = si["status"]                             # shell — идёт команда оболочки (работает), но не дольше SHELL_STALE: дальше это забытая фоновая оболочка
+        if st == "shell" and si.get("updated") and time.time() - si["updated"] / 1000 > SHELL_STALE:
+            st = "idle"
+        mark = {"busy": "🔨", "shell": "🔨", "idle": "💤", "waiting": "✋"}.get(st, "")   # waiting — ждёт вас
     return name, mark, si
 
 
