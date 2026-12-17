@@ -174,6 +174,32 @@ class Layers(Base):
         self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "100000")
 
 
+class OwnProfile(Base):
+    def test_the_launchers_own_profile_as_an_explicit_settings_is_not_a_layer(self):
+        self.profile(env={"ANTHROPIC_DEFAULT_SONNET_MODEL": "m-flash",
+                          "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"})
+        path = os.path.join(self.dir, "go.json")
+        b = launch.build(self.cfg(), "x", "claude-go", extra_args=["--settings", path, "--model", "sonnet"], bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
+        self.assertEqual(b.args.count("--settings"), 1)
+
+    def test_the_own_profile_path_is_recognised_in_the_equals_form_and_relative_to_cwd(self):
+        self.profile(env={"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"})
+        b = launch.build(self.cfg([["x", 1, 2, 3, 500000]]), "x", "claude-go", extra_args=["--settings=go.json"],
+                         cwd=self.dir, bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "500000")
+
+    def test_a_profile_of_another_provider_still_merges_as_explicit(self):
+        self.profile(env={"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"})
+        other = os.path.join(self.dir, "tesla.json")
+        with open(other, "w") as f:
+            json.dump({"env": {"X": "1"}}, f)
+        b = launch.build(self.cfg([["x", 1, 2, 3, 500000]]), "x", "claude-go", extra_args=["--settings", other],
+                         bypass=True)
+        self.assertEqual(self.env(b)["X"], "1")
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "500000")
+
+
 class Ceiling(Base):
     def test_above_the_ceiling_is_clamped_with_a_warning(self):
         self.profile()
@@ -216,6 +242,20 @@ class ModelFlag(Base):
         b = launch.build(self.cfg([["x", 1, 2, 3, 500000]]), "x", "claude-go", extra_args=["--model", "m-small", "p"])
         self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "128000")
         self.assertTrue(any("m-small" in w for w in b.warnings), b.warnings)
+
+    def test_a_model_alias_resolves_to_the_profiles_model_and_keeps_its_ceiling(self):
+        self.profile(env={"ANTHROPIC_DEFAULT_SONNET_MODEL": "m-flash",
+                          "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"})
+        b = launch.build(self.cfg(), "x", "claude-go", extra_args=["--model", "sonnet"], bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
+        self.assertEqual([l["value"] for l in b.layers if l["key"] == "model"], ["m-flash"])
+        self.assertEqual(b.warnings, [])
+
+    def test_an_alias_the_profile_does_not_map_stays_and_is_not_checked(self):
+        self.profile()
+        b = launch.build(self.cfg(), "x", "claude-go", extra_args=["--model", "sonnet"], bypass=True)
+        self.assertEqual(b.settings, "")
+        self.assertTrue(any("sonnet" in w and "no known ceiling" in w for w in b.warnings), b.warnings)
 
 
 class StaticChecks(Base):

@@ -55,6 +55,19 @@ def ceiling(aia: dict, model: str) -> Optional[int]:
     return _int(table.get(model)) if isinstance(table, dict) and model else None
 
 
+ALIASES = ("sonnet", "opus", "haiku")
+
+
+def resolve_model(model: str, profile: dict) -> str:
+    """A Claude Code model alias (`sonnet`, `opus`, `haiku`) -> the real model the provider profile maps it to
+    (`ANTHROPIC_DEFAULT_<ALIAS>_MODEL`); the alias itself when the profile says nothing."""
+    key = (model or "").strip().lower()
+    if key not in ALIASES:
+        return model
+    real = str((profile.get("env") or {}).get("ANTHROPIC_DEFAULT_%s_MODEL" % key.upper()) or "").strip()
+    return real or model
+
+
 def strip(profile: dict) -> dict:
     return {k: v for k, v in profile.items() if k != "aia"}
 
@@ -62,6 +75,30 @@ def strip(profile: dict) -> dict:
 def _provider_program(cfg: dict, program: str) -> bool:
     base = os.path.basename(program or "")
     return base.startswith("claude-") and base != "claude-"
+
+
+def _profile_path(program: str) -> str:
+    """The profile file the `claude-<provider>` launcher passes itself (`~/.claude/providers/<p>.json`, or
+    $AI_DELEGATE_PROVIDERS_DIR); "" for a plain launcher."""
+    base = os.path.basename(program or "")
+    if not base.startswith("claude-") or base == "claude-":
+        return ""
+    d = os.environ.get("AI_DELEGATE_PROVIDERS_DIR") or os.path.expanduser("~/.claude/providers")
+    return os.path.realpath(os.path.join(d, base[len("claude-"):] + ".json"))
+
+
+def _is_own_profile(value: str, program: str, cwd: str = "") -> bool:
+    """An explicit `--settings` that is just the launcher's own profile file is the provider layer, not a more specific
+    one: the launcher passes the file itself (the command line of a `claude-go` session shows it), so merging it again as
+    explicit would override what the builder computed from tiers/recipe (live 2026-12-17: a 1M window fell back to the
+    profile's 200000 on restart)."""
+    own = _profile_path(program)
+    if not own or (value or "").strip().startswith("{"):
+        return False
+    path = os.path.expanduser(value.strip())
+    if cwd and not os.path.isabs(path):
+        path = os.path.join(cwd, path)
+    return os.path.realpath(path) == own
 
 
 def split_settings(args: Sequence[str]) -> tuple:
@@ -163,10 +200,12 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         b.layer("provider", base, "provider")
     env_over: dict = {}
     rest, explicit = split_settings(extra_args)
+    explicit = [v for v in explicit if not _is_own_profile(v, program, cwd)]
     model = str(profile.get("model") or (profile.get("env") or {}).get("ANTHROPIC_MODEL") or "")
     mlayer = "provider"
     if _flag_value(list(have) + rest, "--model"):
         model, mlayer = _flag_value(list(have) + rest, "--model"), "flag"
+    model = resolve_model(model, profile)
     if model:
         b.layer("model", model, mlayer)
     # thresholds: percentages of the applied window
