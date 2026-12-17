@@ -1,0 +1,122 @@
+# Usage and spend — behaviour canon
+
+`aia usage` reads Claude Code transcripts into a local database of metadata; `aia dashboard` shows its numbers;
+`aia stats` reads the narrow question "do sessions compact?"; the panel shows spend by model and the DeepSeek balance.
+This file is the source of rules; `Test:` names the test that keeps each rule.
+
+## The usage database (`aia usage`)
+
+`{data}/usage.db` (SQLite, schema version 2). It is read from the transcripts under Claude Code's `projects` directory
+(`<projects>/*/*.jsonl`, sub-agents in `<projects>/*/<session>/subagents/*.jsonl`), incrementally: every file keeps a
+byte offset and a hash of its head, so the next `update` reads only appended bytes. A rewritten or truncated file is
+read again; a file that is no longer there drops what it held; a message seen twice counts once; an unfinished last
+line is left for the next update.
+Only metadata is kept — message ids, timestamps, token counts, session name, model, tool names, compactions as numbers,
+what woke a turn; never message text, and no transcript path in any output or error.
+`Test: tests/test_usage.py::Incremental::test_an_append_reads_only_the_new_bytes`,
+`tests/test_usage.py::Incremental::test_a_rewritten_file_is_read_again_from_the_start`,
+`tests/test_usage.py::Incremental::test_a_message_seen_twice_counts_once`,
+`tests/test_usage.py::Safety::test_errors_show_no_transcript_path`,
+`tests/test_usage.py::Numbers::test_the_report_holds_no_text_and_no_path`.
+
+Schema: version 1 is migrated in place (history outlives the transcripts it was read from); any other version is started
+over; `rebuild` drops the database and reads everything again, giving the same numbers as `update`.
+`Test: tests/test_usage.py::Incremental::test_rebuild_gives_the_same_numbers_as_updates`,
+`tests/test_usage_role.py::Reader::test_the_previous_schema_is_migrated_in_place_and_the_history_stays`.
+A second update waits for the first (`BUSY_TIMEOUT` 30 s) and never wipes the database; without waiting a busy database
+is reported as an error.
+`Test: tests/test_usage.py::Safety::test_a_second_update_waits_and_does_not_wipe_the_database`.
+
+Commands:
+
+- `aia usage update` — read what is new; prints counts (files checked/unchanged/read/rewritten/skipped, bytes, events).
+- `aia usage rebuild` — drop and read everything again.
+- `aia usage report [--days N] [--tz ZONE] [--top N] [--json]` — the numbers; default 14 days, top 25; the zone is
+  `usage.tz` of the config or this machine's; an IANA zone needs Python 3.9+; bad arguments exit 2; no database exits 1
+  with the hint to run `aia usage update`.
+  `Test: tests/test_usage.py::Cli::test_update_report_rebuild`,
+  `tests/test_usage.py::Cli::test_report_without_a_database_says_so`,
+  `tests/test_usage.py::Cli::test_bad_arguments`.
+
+### What is counted
+
+- **Share against the limit** — an ESTIMATE, not a bill: token weights `usage.weights` in the config (defaults inp 1.0,
+  out 5.0, cache write 1h 2.0, 5m 1.25, cache read 0.05); a bad value falls back to the default. The page says so.
+  `Test: tests/test_usage.py::Weights::test_the_weights_come_from_the_config`,
+  `tests/test_usage.py::Weights::test_a_bad_weight_falls_back_to_the_default`,
+  `tests/test_usage_dashboard.py::Page::test_the_page_says_the_weights_are_estimates`.
+- **Wake-up** — an idle gap of at least `WAKE` (300 s) before an answer; the first cause of a turn wins. Idle boundaries
+  are bucketed `1-6h`, `6-24h`, `>=24h`, `new-session`. Sub-agents never wake anything and follow their parent.
+  `Test: tests/test_usage.py::Numbers::test_idle_boundaries`,
+  `tests/test_usage.py::Numbers::test_what_woke_the_session`,
+  `tests/test_usage.py::Numbers::test_subagents_never_wake_anything_and_follow_the_parent`.
+- **Hour/weekday map** uses the chosen zone; a named zone is checked before use.
+  `Test: tests/test_usage.py::Numbers::test_the_map_uses_the_zone`.
+- **Money for priced non-Claude models** — config `usage.prices`: USD per 1M tokens at the
+  PEAK price, keyed by model-name prefix, longest prefix wins (`hit` cached prompt, `miss` uncached prompt, `out`
+  output with thinking); `usage.price_aliases` maps a legacy prefix to its price key; off-peak is `off_peak_factor` of
+  the peak price (`usage.peak_utc`: `[from, to)` UTC hours on the given weekdays, all other time off-peak; provider
+  holidays are not modelled). A model with no price shows no money; Claude models have no money key. A priced model's
+  limit-share weights follow its price ratio (so shares stay comparable across providers). `cost_between` sums the
+  priced answers of every role for a window.
+  `Test: tests/test_usage_price.py::Keys::test_longest_prefix_wins_and_the_legacy_name_is_an_alias`,
+  `tests/test_usage_price.py::Weights::test_priced_weights_follow_the_price_ratio`,
+  `tests/test_usage_price.py::Peak::test_the_money_of_a_peak_and_an_off_peak_answer`,
+  `tests/test_usage_models.py::ByModel::test_an_unpriced_model_never_gets_money`.
+
+## The dashboard (`aia dashboard`)
+
+A local page with the usage numbers, served on `127.0.0.1` only (`--port`, default 8765); it never opens a browser.
+
+- A request is answered only if its `Host` is `127.0.0.1`/`localhost`/`[::1]` with the server's port, or exactly one
+  of `--allow-host NAME` / config `usage.hosts` (any port — a local reverse proxy sends the name). No wildcard, no port
+  in a configured name; `X-Forwarded-*` is never read. A foreign Host is refused; cross-site requests are refused before
+  any update; a same-site link click is let in but a page request is not. `Origin` is checked on the API too.
+  `Test: tests/test_usage_dashboard.py::Page::test_a_foreign_host_name_is_refused`,
+  `tests/test_usage_dashboard.py::Page::test_an_allowed_host_name_is_an_exact_match`,
+  `tests/test_usage_dashboard.py::Page::test_a_forwarded_header_changes_nothing`,
+  `tests/test_usage_dashboard.py::Page::test_a_cross_site_request_is_refused_before_any_update`.
+- Update in a background thread at start and when a page is opened (at most once per `UPDATE_EVERY` 10 s, never two at
+  once). A request waits for it at most `UPDATE_WAIT` 1.5 s, then answers with the database's numbers and the label
+  "updating"; the page asks again every 5 s, up to 5 minutes, until it is done. The numbers computed while an update
+  runs are reused for `SNAP_TTL` 60 s. `--no-update` writes nothing (the note says what to run). An update error is a
+  note, not a 500; a busy database still gives a page; a failure gives a plain 500 with no details; errors leave no
+  path in the note.
+  `Test: tests/test_usage_dashboard.py::Background::test_the_first_request_during_a_long_update_answers_fast_with_a_label`,
+  `tests/test_usage_dashboard.py::Background::test_a_failed_update_is_a_note_not_a_500`,
+  `tests/test_usage_dashboard.py::Page::test_an_update_error_leaves_no_path_in_the_note`.
+- The page is one HTML document with inline CSS, JS and SVG — no external request of any kind (CSP given in
+  `dashboard.py`); it carries metadata only: role names, counts, token numbers, model and tool names; a role name is
+  escaped. A click on a role opens its page `#/role/<name>` of the same document; data from
+  `GET /api/role?name=…&days=…&offset=…[&cause=…][&cold=1][&wake=1][&part=feed]` (JSON, pages of 100, the feed of
+  turns/sessions/compactions/tools/models); bad parameters are a JSON 400, missing/bad `name` too. A database of an
+  older schema is rebuilt in the background and the page says so.
+  `Test: tests/test_usage_dashboard.py::Page::test_the_page_is_one_document_with_nothing_external`,
+  `tests/test_usage_dashboard.py::Page::test_a_role_name_cannot_break_out_of_the_page`,
+  `tests/test_usage_role.py::Api::test_missing_or_bad_parameters_are_400_json`,
+  `tests/test_usage_role.py::Api::test_too_many_parameters_are_a_400_not_a_crash`.
+- `deploy/systemd/aia-dashboard.service` runs `aia dashboard --port 8765 --allow-host usage.localhost`; nginx site
+  `usage.localhost` (`deploy/nginx/usage.conf`, loopback only) fronts it for the panel's «Расходы» section.
+
+## `aia stats` — context and compactions
+
+Read-only one-row-per-live-session table (optionally `--all`, `--since YYYY-MM-DD`, `--json`): name, inbox mode (with
+ai-most), the process's own `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and `AIA_CONTEXT_TIERS` (first from the `--settings`
+argument in `/proc/<pid>/cmdline`, then `environ`), last answer's context tokens and % of window (window via
+`claude.session_window`; recipe tiers of the session before env/config), compactions since midnight (auto/manual),
+time of the last one, and ⚠ when an answer above the autocompact threshold was followed by another request without a
+compaction. A background session's threshold unconfirmed by its process is shown from the tiers table marked `50~`; a
+session's own recipe tiers come first (`session_settings.tiers_of`).
+`Test: tests/test_stats.py::Oracle`, `tests/test_stats.py::Thresholds`, `tests/test_stats.py::SlotWindow`.
+
+## Panel spend collectors
+
+- **Spend by model** (`panel/collectors/models.py`, the usage tab): read-only over `usage.db` via `usage.models_view`;
+  all roles together, top eight models plus "other"; no database or a busy one gives an empty breakdown, never an error.
+  `Test: tests/test_usage_models.py::ByModel::test_the_top_eight_stay_and_the_rest_is_other`,
+  `tests/test_usage_models.py::ByModel::test_all_roles_together`.
+- **DeepSeek balance** (`panel/collectors/deepseek.py`, `/api/deepseek`): the panel asks the balance at most once per
+  `EVERY` 600 s, only when a key is configured (`aia.deepseek`, as `bin/claude-deepseek`; a failed request leaves no
+  sample and no error, the key never appears in answers, logs or errors), and keeps samples for 14 days in `panel.db`
+  (`ds_balance`). "Spent by balance" is the sum of drops between adjacent samples over 24 h (a top-up rise is not
+  counted); "by our count" is `usage.cost_between` over the same 24 h, to compare the two — the balance API lags.
