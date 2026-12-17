@@ -40,6 +40,17 @@ class Static(unittest.TestCase):
         self.assertIn("ⓘ ${card === menu.n", js)
         self.assertIn(".slotcard{overflow:hidden}", read("style.css"))
 
+    def test_the_context_share_sits_under_the_tab_name(self):
+        js = read("views/sessions.js")
+        self.assertIn('<span class="tcol">', js)
+        self.assertIn("noctx=${true}", js)
+        self.assertIn(".ph .tab .tcol{display:flex;flex-direction:column", read("style.css"))
+
+    def test_esc_twice_closes_the_info_window(self):
+        js = read("views/sessions.js")
+        self.assertIn("e.key !== 'Escape' || e.repeat", js)
+        self.assertIn("t - last < 600", js)
+
     def test_closing_the_info_window_returns_the_input_to_the_terminal(self):
         js = read("views/sessions.js")
         self.assertIn("wasOpen.current && !infoOpen", js)

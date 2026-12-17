@@ -237,6 +237,10 @@ try:
     ev("document.querySelector('.ph .tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:40,clientY:40}))")
     ev("[...document.querySelectorAll('.tabmenu div')].find(d=>d.textContent.includes('Информация')).click()")
     check("the tab menu opens it again", wait("!!document.querySelector('.slotcard')"), True)
+    ev("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
+    check("one Esc leaves the info window open", ev("!!document.querySelector('.slotcard')"), True)
+    ev("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")      # the pair
+    check("Esc Esc closes the info window", wait("!document.querySelector('.slotcard')"), True)
     log = json.load(urllib.request.urlopen("http://localhost:%d/api/actions" % PORT))["actions"]
     check("journal: key names only, nothing about up", sorted((r["kind"], r["detail"]) for r in log), [("config", "keys=cwd"), ("config", "keys=identity"), ("config", "keys=ping.pct"), ("copy", "to=chk-copy"),
                                                                   ("identity-fix", "identity=claude-bot-a"), ("identity-undo", "identity=claude-bot-a")])

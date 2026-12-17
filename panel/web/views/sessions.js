@@ -52,9 +52,11 @@ let tabPrefs = readPrefs();
 const setTabPref = (k, v) => { tabPrefs = { ...tabPrefs, [k]: v }; try { localStorage.setItem('tabShow', JSON.stringify(tabPrefs)); } catch { } dispatchEvent(new Event('tabprefs')); };
 function useTabPrefs() { const [, tick] = useState(0); useEffect(() => { const f = () => tick(n => n + 1); addEventListener('tabprefs', f); return () => removeEventListener('tabprefs', f); }, []); return tabPrefs; }
 
-function Meta({ i, show = {} }) {
+// ctx — отдельно: у вкладки он второй строкой под названием, в списке слева — в общем ряду
+const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста">ctx ${i.ctx}%</span>` : null;
+function Meta({ i, show = {}, noctx = false }) {
   if (!i) return null;
-  return html`${show.ctx !== false && i.ctx != null && html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста">ctx ${i.ctx}%</span>`}
+  return html`${noctx ? null : Ctx({ i, show })}
     ${show.model !== false && i.model && html`<span class="ml">${i.model}</span>`}
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
@@ -169,6 +171,15 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
   const prefs = useTabPrefs(); const [menu, setMenu] = useState(null);   // меню правой кнопки по вкладке: {x, y, n, k}
   useEffect(() => { if (!menu) return; const f = () => setMenu(null), esc = e => { if (e.key === 'Escape') setMenu(null); }; addEventListener('click', f); addEventListener('keydown', esc); addEventListener('blur', f); addEventListener('resize', f); return () => { removeEventListener('click', f); removeEventListener('keydown', esc); removeEventListener('blur', f); removeEventListener('resize', f); }; }, [menu]);
   const name = cur(S), item = by[name];
+  const closeInfo = useRef(onCardClose); closeInfo.current = onCardClose;
+  const infoOpen0 = card === name;
+  useEffect(() => {                                           // Esc Esc (two presses within 0.6 s) closes the info window; a modal inside it takes one Esc first
+    if (!infoOpen0) return;
+    let last = 0;
+    const h = e => { if (e.key !== 'Escape' || e.repeat) return; const t = Date.now(); if (t - last < 600) { last = 0; closeInfo.current(); } else last = t; };
+    addEventListener('keydown', h);
+    return () => removeEventListener('keydown', h);
+  }, [infoOpen0]);
   const infoOpen = card === name, wasOpen = useRef(false);   // the info window closed: the input goes back to this slot's terminal
   useEffect(() => { if (wasOpen.current && !infoOpen) setTimeout(() => dispatchEvent(new Event('termrefocus')), 0); wasOpen.current = infoOpen; }, [infoOpen]);
   const area = SCHEMES[scheme].a[idx]; const cls = 'panel' + (active ? ' active' : '') + (over ? ' over' : '');
@@ -181,7 +192,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
           onDragOver=${e => { e.preventDefault(); e.stopPropagation(); setOver(true); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2; if (!tabOver || tabOver.n !== n || tabOver.after !== after) setTabOver({ n, after }); }}
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
           onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }} onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, n, k }); }}>
-          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
+          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b>${Ctx({ i: it, show: prefs })}</span><span class="mt tm"><${Meta} i=${it} show=${prefs} noctx=${true} /></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
 </div>
     ${menu && html`<div class="menu tabmenu" style=${'position:fixed;left:' + Math.min(menu.x, innerWidth - 230) + 'px;top:' + Math.min(menu.y, innerHeight - 220) + 'px'} onClick=${e => e.stopPropagation()}>
       <div onClick=${() => { onPin(menu.n); setMenu(null); }}>${(S.p || []).includes(menu.n) ? '📌 Открепить' : '📌 Закрепить'}</div>
