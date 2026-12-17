@@ -60,6 +60,20 @@ class Record(Isolated):
         self.assertTrue(recipe.refresh(aia_config.load(self.project), SID, force=True))
         self.assertEqual(recipe.settings("probe"), {"window": 700000, "ping": {"pct": 60}})
 
+    def test_rename_keeps_the_settings(self):
+        self.proc(os.getpid(), 900, ["python3", "-m", "aia", "hook", "session-start"])
+        self.proc(900, 1, ["/usr/bin/claude"])  # transcript-named: no -n
+        self.named(SID, "old-name")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            hooks.session_start({"session_id": SID, "cwd": self.project, "source": "startup"})
+        recipe.set_settings("old-name", {"window": 700000, "tiers": [10, 20, 30]})
+        self.named(SID, "new-name")  # the transcript got a new title; the recipe is still under the old name
+        with redirect_stdout(out):
+            hooks.session_start({"session_id": SID, "cwd": self.project, "source": "startup"})
+        self.assertIsNone(recipe.read("old-name"))
+        self.assertEqual(recipe.settings("new-name"), {"window": 700000, "tiers": [10, 20, 30]})
+
     def test_unnamed_and_print_sessions_get_none(self):
         self.launched([D])
         self.launched(["-p", "-n", "oneshot", "do x"])

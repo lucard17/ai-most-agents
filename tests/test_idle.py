@@ -596,13 +596,27 @@ class SessionSettings(Base):
     def test_session_mode_off_beats_mark_and_role(self):
         self.role("ops", "force")
         self.settings_for("ops", sid(1), {"ping": {"mode": "off"}})
+        self.write(os.path.join(self.tmp, "state", "idle", "marks.json"), json.dumps({"ops": "force"}))
         self.tr(sid(1), 150000, 3300)
         self.agents(self.i("ops", "idle", sid(1)))
-        run("set", "ops", "force")
         _, out, _ = run("once")
         self.assertEqual(self.acted(), [])
         _, out, _ = run("ls")
         self.assertRegex(out, r"(?m)^ops +off +\(session\)")
+
+    def test_idle_set_and_unset_change_the_recipe_ping_mode(self):
+        from aia import session_settings
+        self.settings_for("r", sid(1), {"ping": {"pct": 60}})
+        self.agents(self.i("r", "idle", sid(1)))
+        self.write(os.path.join(self.tmp, "state", "idle", "marks.json"), json.dumps({"r": "force"}))
+        self.assertEqual(run("set", "r", "off")[0], 0)
+        self.assertEqual(session_settings.of("r")["ping"], {"pct": 60, "mode": "off"})
+        self.assertEqual(idle._load("marks.json"), {})
+        self.assertEqual(run("unset", "r")[0], 0)
+        self.assertNotIn("mode", session_settings.of("r").get("ping", {}))
+        self.assertEqual(idle._load("marks.json"), {})
+        _, out, _ = run("ls")
+        self.assertRegex(out, r"(?m)^r +remind +\(default\)")
 
     def test_session_pct_overrides_config(self):
         self.config({"idle": {"pct": 70}})
@@ -660,6 +674,20 @@ class SessionSettings(Base):
         os.environ["AIA_NOW"] = str(NOW + 3600)  # the cooldown elapsed; now past the cache window, over tokens
         run("once")
         self.assertEqual(len(self.acted()), 1)
+
+    def test_check_uses_a_session_tokens_threshold_when_config_has_none(self):
+        self.config({"idle": {"compact_tokens": 0}})
+        self.settings_for("t", sid(1), {"ping": {"tokens": 50000}})
+        self.tr(sid(1), 60000, 100, "5m")  # outside the cache window, over the session threshold
+        self.agents(self.i("t", "idle", sid(1)))
+        rc, out, err = run("check")
+        self.assertEqual(rc, 10, err)
+        self.assertIn("t: remind", out)
+        self.assertEqual(self.acted()[0][:4], ["aimost", "inbox", "put", "t"])
+        self.agents(self.i("plain", "idle", sid(2)))  # no recipe tokens anywhere
+        rc, _, err = run("check")
+        self.assertEqual(rc, 2)
+        self.assertIn("no threshold", err)
 
     def test_dry_run_writes_no_last_json(self):
         self.settings_for("d", sid(1), {"ping": {"period": 3600}})

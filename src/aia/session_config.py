@@ -208,7 +208,7 @@ def handle(data: dict) -> Optional[str]:
         if len(rest) != 1 or rest[0] not in idle.MODES + ("default",):
             return say("compaction is off, remind, force or default: /session-config compact <value>.")
         mode = None if rest[0] == "default" else rest[0]
-        session_settings.set_value(name, "ping.mode", mode)
+        idle.set_mode(name, mode)
         return say("idle compaction: " + _compact_show(cfg, name, sid) + ".")
     if what == "ping":
         err = _recipe_error(name)
@@ -219,7 +219,7 @@ def handle(data: dict) -> Optional[str]:
             return say(_ping_show(cfg, name, sid))
         if len(rest) == 1 and rest[0] in idle.MODES + ("default",):
             mode = None if rest[0] == "default" else rest[0]
-            session_settings.set_value(name, "ping.mode", mode)
+            idle.set_mode(name, mode)
             return say("idle compaction: " + _compact_show(cfg, name, sid) + ".")
         if len(rest) == 2 and rest[0] in keys:
             key, raw = rest

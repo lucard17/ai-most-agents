@@ -17,7 +17,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, procs, providers, recipe, tab, terminal
+from . import claude, config, launch, procs, providers, recipe, tab, terminal
 
 NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
 
@@ -85,6 +85,27 @@ def _take(argv: List[str]):
     return pos, prov, dry, rest
 
 
+def _recipe_claude_args(rec: dict) -> List[str]:
+    """The recipe's claude args without old builder-generated `--settings` snapshots: thresholds and window come from
+    the current recipe settings, while a genuinely user-supplied `--settings` stays."""
+    args, program, cwd = list(rec.get("args") or []), rec.get("launcher") or "claude", rec.get("cwd") or ""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--settings":
+            if i + 1 < len(args) and not launch.generated_settings(args[i + 1], program, cwd):
+                out += [a, args[i + 1]]
+            i += 2
+        elif a.startswith("--settings="):
+            if not launch.generated_settings(a[len("--settings="):], program, cwd):
+                out.append(a)
+            i += 1
+        else:
+            out.append(a)
+            i += 1
+    return out
+
+
 def no_role_args(name: str, extra: List[str]) -> Optional[List[str]]:
     """`aia tab open` arguments for a session without a role file: directory, conversation and claude args from its recipe."""
     rec = recipe.read(name) or {}
@@ -101,7 +122,7 @@ def no_role_args(name: str, extra: List[str]) -> Optional[List[str]]:
     elif rec.get("session_id") and "--resume" not in flags:
         out += ["--resume", rec["session_id"]]
     out += flags
-    tail = list(rec.get("args") or []) + claude_args
+    tail = _recipe_claude_args(rec) + claude_args
     return out + (["--"] + tail if tail else [])
 
 

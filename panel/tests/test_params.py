@@ -342,33 +342,84 @@ class Build(unittest.TestCase):
         self.assertEqual(prochee["Пороги контекста"], "10 20 30")
         self.assertEqual(prochee["Пинг"], "remind (session), pct 60")
 
-    def test_extras_for_uses_recipe_settings(self):
+    def isolated(self):
         import shutil, tempfile
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
-        keys = ("AIA_DATA_DIR", "AIA_STATE_DIR", "AIA_CONFIG_HOME", "CLAUDE_PROJECT_DIR")
+        keys = ("AIA_DATA_DIR", "AIA_STATE_DIR", "AIA_CONFIG_HOME", "CLAUDE_PROJECT_DIR", "AIA_CLAUDE", "AIA_PROC")
         old = {k: os.environ.get(k) for k in keys}
         def restore():
             for k, v in old.items():
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
         self.addCleanup(restore)
-        os.environ["AIA_DATA_DIR"] = os.path.join(d, "data")
-        os.environ["AIA_STATE_DIR"] = os.path.join(d, "state")
-        os.environ["AIA_CONFIG_HOME"] = os.path.join(d, "config")
-        os.environ["CLAUDE_PROJECT_DIR"] = os.path.join(d, "project")
-        for sub in ("data/recipes", "config", "project"):
-            os.makedirs(os.path.join(d, sub))
-        rec = {"name": "p1", "session_id": "22222222-2222-3333-4444-555555555555", "cwd": d, "agent": None,
-               "kind": "interactive", "args": [], "user_set": [],
-               "settings": {"tiers": [10, 20, 30], "window": 800000, "ping": {"mode": "remind", "pct": 60}}}
-        with open(os.path.join(d, "data", "recipes", "p1.json"), "w") as f:
+        for sub in ("data/recipes", "state", "config", "project/.claude/agents", "proc", "bin"):
+            os.makedirs(os.path.join(d, sub), exist_ok=True)
+        os.environ.update({
+            "AIA_DATA_DIR": os.path.join(d, "data"),
+            "AIA_STATE_DIR": os.path.join(d, "state"),
+            "AIA_CONFIG_HOME": os.path.join(d, "config"),
+            "CLAUDE_PROJECT_DIR": os.path.join(d, "project"),
+            "AIA_PROC": os.path.join(d, "proc"),
+        })
+        with open(os.path.join(d, "config", "config.json"), "w") as f:
+            json.dump({"tab": {"agent_dirs": ["{project}/.claude/agents"]}}, f)
+        return d
+
+    def recipe(self, d, name, sid, agent=None, settings=None):
+        rec = {"name": name, "session_id": sid, "cwd": d, "agent": agent, "kind": "interactive",
+               "args": [], "user_set": []}
+        if settings is not None:
+            rec["settings"] = settings
+        with open(os.path.join(d, "data", "recipes", name + ".json"), "w") as f:
             json.dump(rec, f)
+
+    def agents(self, d, rows):
+        path = os.path.join(d, "bin", "claude")
+        with open(path, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport json\nprint(json.dumps(%r))\n" % rows)
+        os.chmod(path, 0o755)
+        os.environ["AIA_CLAUDE"] = path
+
+    def role(self, d, name, mode):
+        with open(os.path.join(d, "project", ".claude", "agents", name + ".md"), "w") as f:
+            f.write("---\nname: %s\nidle-compact: %s\n---\nx\n" % (name, mode))
+
+    def proc(self, d, pid, argv):
+        pdir = os.path.join(d, "proc", str(pid))
+        os.makedirs(pdir, exist_ok=True)
+        with open(os.path.join(pdir, "cmdline"), "wb") as f:
+            f.write(b"".join(a.encode() + b"\0" for a in argv))
+
+    def test_extras_for_uses_recipe_settings(self):
+        d = self.isolated()
+        self.agents(d, [])
+        self.recipe(d, "p1", "22222222-2222-3333-4444-555555555555", agent=None,
+                    settings={"tiers": [10, 20, 30], "window": 800000, "ping": {"mode": "remind", "pct": 60}})
         ex = params.extras_for("p1", "22222222-2222-3333-4444-555555555555")
         self.assertEqual(ex["tiers"], "10 20 30")
         self.assertEqual(ex["ping"], "remind (session), pct 60")
         layers = {(l["key"], l["layer"]): l["value"] for l in ex["layers"]}
         self.assertEqual(layers[("window", "session")], "800000")
         self.assertEqual(layers[("thresholds", "session")], "10 20 30")
+
+    def test_extras_for_ping_mode_of_a_custom_named_role(self):
+        d = self.isolated()
+        sid = "33333333-2222-3333-4444-555555555555"
+        self.role(d, "builder", "off")
+        self.proc(d, 321, ["claude", "--agent", "builder", "-n", "custom"])
+        self.agents(d, [{"name": "custom", "sessionId": sid, "pid": 321, "kind": "interactive", "status": "idle"}])
+        self.recipe(d, "custom", sid, agent="builder", settings={"ping": {"pct": 60}})
+        ex = params.extras_for("custom", sid)
+        self.assertEqual(ex["ping"], "off (role builder), pct 60")
+
+    def test_extras_for_ping_mode_of_a_stopped_session_uses_the_recipe_agent(self):
+        d = self.isolated()
+        sid = "44444444-2222-3333-4444-555555555555"
+        self.role(d, "builder", "off")
+        self.agents(d, [])
+        self.recipe(d, "stopped", sid, agent="builder", settings={"ping": {"pct": 60}})
+        ex = params.extras_for("stopped", sid)
+        self.assertEqual(ex["ping"], "off (role builder), pct 60")
 
 
 if __name__ == "__main__":

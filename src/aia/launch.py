@@ -20,6 +20,7 @@ from . import providers, session_settings, tiers
 
 BYPASS = "--dangerously-skip-permissions"
 WINDOW = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
+MANAGED_ENV = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV, WINDOW)
 
 
 class Launch:
@@ -144,6 +145,28 @@ def _load(value: str, cwd: str = "") -> dict:
     if not isinstance(data, dict):
         raise ValueError("%s: not a json object" % what)
     return data
+
+
+def generated_settings(value: str, program: str, cwd: str = "") -> bool:
+    """An inline `--settings` JSON the builder itself could have written — the provider profile plus our managed env
+    keys (thresholds, autocompact, window). It is an old snapshot, not the person's explicit layer."""
+    if not isinstance(value, str) or value.strip()[:1] != "{":
+        return False
+    profile = strip(tiers.provider_settings(program))
+    try:
+        data = _load(value, cwd)
+    except ValueError:
+        return False
+    if not data:
+        return False
+    allowed_env = set(MANAGED_ENV) | set((profile.get("env") or {}).keys())
+    for k, v in data.items():
+        if k == "env":
+            if not isinstance(v, dict) or not set(v) <= allowed_env or not (set(v) & set(MANAGED_ENV)):
+                return False
+        elif k not in profile:
+            return False
+    return True
 
 
 def _raw(value: str, cwd: str) -> dict:

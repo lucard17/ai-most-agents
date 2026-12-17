@@ -101,6 +101,8 @@ def role_candidates(row: dict) -> list:
         args = procs.cmdline(int(pid))
         if "--agent" in args[:-1]:
             out.append(args[args.index("--agent") + 1])
+    if row.get("agent"):
+        out.append(row["agent"])
     name = row.get("name") or ""
     out.append(name)
     m = re.match(r"^(.+)-\d+$", name)
@@ -124,6 +126,29 @@ def role_default(cfg: dict, row: dict) -> Tuple[Optional[str], str]:
                 if mode:
                     return mode, role
     return None, ""
+
+
+def clear_mark(name: str) -> None:
+    """Drop a legacy compaction mark of the session (the recipe's ping mode is the current source)."""
+    marks = _load("marks.json")
+    if name in marks:
+        marks.pop(name, None)
+        _save("marks.json", marks)
+
+
+def set_mode(name: str, mode: Optional[str]) -> None:
+    """Set (None — remove) the session's compaction mode: the recipe's ping.mode when the recipe exists, else a mark."""
+    from . import recipe
+    if recipe.read(name):
+        session_settings.set_value(name, "ping.mode", mode)
+        clear_mark(name)
+    else:
+        marks = _load("marks.json")
+        if mode is None:
+            marks.pop(name, None)
+        else:
+            marks[name] = mode
+        _save("marks.json", marks)
 
 
 def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
@@ -207,13 +232,18 @@ def once(cfg: dict, dry: bool) -> int:
     return 0
 
 
+def _session_threshold() -> bool:
+    """Whether a live session's recipe sets a positive token threshold of its own."""
+    return any(session_settings.ping_of(row.get("name") or "").get("tokens", 0) > 0 for row in _rows())
+
+
 def check(cfg: dict, dry: bool, tokens: Optional[int]) -> int:
     """The same pass for an external timer, with its own token threshold (default idle.compact_tokens;
-    0 — the cache window alone). Exit: 0 — no session crossed it; 10 — at least one acted (dry-run: would);
-    2 — no threshold configured and none given."""
+    0 — the cache window alone; a session's own ping.tokens is its threshold too). Exit: 0 — no session crossed it;
+    10 — at least one acted (dry-run: would); 2 — no threshold configured, given or set by a session."""
     if tokens is None:
         tokens = cfg["idle"].get("compact_tokens") or None
-    if tokens is None:
+    if tokens is None and not _session_threshold():
         print("aia idle check: no threshold — pass --tokens <N> or set idle.compact_tokens", file=sys.stderr)
         return 2
     return 10 if _pass(cfg, dry, tokens) else 0
@@ -312,9 +342,7 @@ def main(argv: list) -> int:
         if len(rest) != 2 or rest[1] not in MODES:
             print("aia idle: set <name> off|remind|force", file=sys.stderr)
             return 2
-        marks = _load("marks.json")
-        marks[rest[0]] = rest[1]
-        _save("marks.json", marks)
+        set_mode(rest[0], rest[1])
         _log("set %s %s" % (rest[0], rest[1]))
         print("%s: %s" % (rest[0], rest[1]))
         return 0
@@ -322,9 +350,7 @@ def main(argv: list) -> int:
         if len(rest) != 1:
             print("aia idle: unset <name>", file=sys.stderr)
             return 2
-        marks = _load("marks.json")
-        marks.pop(rest[0], None)
-        _save("marks.json", marks)
+        set_mode(rest[0], None)
         _log("unset %s" % rest[0])
         print("%s: mark removed" % rest[0])
         return 0

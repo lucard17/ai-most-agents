@@ -22,7 +22,7 @@ import subprocess
 import sys
 from typing import Optional
 
-from . import claude, config, deliver, procs, state, tiers
+from . import claude, config, deliver, procs, session_settings, state, tiers
 
 KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV)
 FROM_PROCESS, FROM_TABLE, FROM_NONE = "process", "table", "none"
@@ -53,7 +53,8 @@ def thresholds(cfg: dict, row: dict) -> tuple:
             if env:
                 return env, FROM_PROCESS
     if kind == "background":
-        t = tiers.get(cfg, row.get("name") or "")
+        name = row.get("name") or ""
+        t = session_settings.tiers_of(name) or tiers.get(cfg, name)
         if t:
             return {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": str(t[2]), tiers.ENV: "%d %d %d" % t}, FROM_TABLE
     return {}, FROM_NONE

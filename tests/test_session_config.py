@@ -158,6 +158,21 @@ class SessionConfig(Isolated):
         self.assertIn("idle compaction: remind (default)", self.say("/session-config compact default"))
         self.assertNotIn("ping", session_settings.of("probe"))
 
+    def test_compact_default_and_mode_set_clear_an_old_mark(self):
+        from aia import session_settings
+        idle._save("marks.json", {"probe": "off"})
+        self.assertIn("idle compaction: off (mark)", self.say("/session-config"))
+        out = self.say("/session-config compact default")
+        self.assertIn("idle compaction: remind (default)", out)
+        self.assertEqual(idle._load("marks.json"), {})
+        self.assertNotIn("ping", session_settings.of("probe"))
+        idle._save("marks.json", {"probe": "off"})
+        self.assertIn("idle compaction: force (session)", self.say("/session-config compact force"))
+        self.assertEqual(idle._load("marks.json"), {})
+        idle._save("marks.json", {"probe": "off"})
+        self.assertIn("idle compaction: remind (default)", self.say("/session-config ping default"))
+        self.assertEqual(idle._load("marks.json"), {})
+
     def test_compact_tool_is_ignored(self):
         from aia import session_settings
         tool, log = self.tool("agents-compact")

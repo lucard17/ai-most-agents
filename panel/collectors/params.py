@@ -422,7 +422,11 @@ def extras_for(name, sid):
         d = (cfg.get("context") or {}).get("default_tiers")
         out["tiers"] = " ".join(map(str, t)) if t else ("по умолчанию: " + " ".join(map(str, d)) if d else None)
         p = session_settings.ping_of(name)
-        mode, src = idle.mode_of(cfg, {"name": name}, idle._load("marks.json"))
+        row = dict(claude.by_sid(sid) or {}) if sid else {}
+        row.setdefault("name", name)
+        if rec.get("agent") and not row.get("agent"):
+            row["agent"] = rec.get("agent")
+        mode, src = idle.mode_of(cfg, row, idle._load("marks.json"))
         keys = [k for k in ("pct", "tokens", "lead", "growth", "period") if k in p]
         out["ping"] = "%s (%s)" % (mode, src) + (", " + ", ".join("%s %s" % (k, p[k]) for k in keys) if keys else "")
     except Exception:

@@ -115,6 +115,48 @@ class Up(Base):
         self.assertEqual(recipe.read("plain")["launcher"], "claude-go")
         self.assertIn("wrapper check passed", out)
 
+    def _no_role_up(self, recipe_args, settings):
+        from aia import config, recipe
+        self.config({"terminal": {"adapter": "tmux"}}, user=True)
+        self.world["tmux"] = {"agents": {"panes": [], "windows": []}}
+        self.save_world()
+        self.recipe("plain", args=recipe_args, settings=settings)
+        with mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["plain", "--", "--no-verify"])
+        self.assertEqual(rc, 0, out)
+        cmds = self.load_world()["tmux"]["agents"]["commands"]
+        self.assertEqual(len(cmds), 1, cmds)
+        return cmds[0][2]
+
+    @staticmethod
+    def _settings_in(command):
+        import re, shlex
+        m = re.search(r"--settings\s+('[^']*')", command)
+        if not m:
+            m = re.search(r"--settings=(\S+)", command)
+        raw = shlex.split(m.group(1))[0] if m.group(1).startswith("'") else m.group(1)
+        return json.loads(raw)
+
+    def test_no_role_up_rebuilds_settings_from_the_recipe(self):
+        old = json.dumps({"env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "500000", "AIA_CONTEXT_TIERS": "15 25 35",
+                                  "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "35"}}, separators=(",", ":"))
+        cmd = self._no_role_up(["--settings", old], {"window": 800000, "tiers": [40, 60, 80]})
+        self.assertEqual(cmd.count("--settings"), 1, cmd)
+        env = self._settings_in(cmd)["env"]
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "800000")
+        self.assertEqual(env["AIA_CONTEXT_TIERS"], "40 60 80")
+        self.assertEqual(env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "80")
+
+    def test_no_role_up_keeps_a_user_supplied_settings(self):
+        old = json.dumps({"env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "500000", "AIA_CONTEXT_TIERS": "15 25 35"}},
+                         separators=(",", ":"))
+        user = json.dumps({"env": {"MINE": "1"}}, separators=(",", ":"))
+        cmd = self._no_role_up(["--settings", old, "--settings", user], {"window": 800000, "tiers": [40, 60, 80]})
+        env = self._settings_in(cmd)["env"]
+        self.assertEqual(env["MINE"], "1")
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "800000")
+        self.assertEqual(env["AIA_CONTEXT_TIERS"], "40 60 80")
+
     def test_a_role_with_a_recipe_resumes_its_conversation_wherever_aia_runs(self):
         """The panel runs aia from its own directory: a role without `workdir:` would start NEW in that directory.
         The recipe knows the conversation — resume it (tab open then moves to the transcript's own directory)."""

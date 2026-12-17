@@ -233,6 +233,16 @@ class Thresholds(Base):
         tx = self.run_stats("--all")
         self.assertRegex(tx, r"worker-2 +50~ .*\(ended\)")
 
+    def test_background_without_pid_uses_session_tiers(self):
+        from aia import recipe
+        self.transcript("b1", [ans(S0 + 3600, "claude-sonnet-5", 120000)])
+        self.agents([{"name": "worker-2", "sessionId": "b1", "kind": "background"}])
+        self.config({"context": {"tiers": [["worker-*", 20, 35, 50]]}})
+        recipe._write({"name": "worker-2", "session_id": "b1", "cwd": ".", "agent": None, "kind": "background",
+                       "args": [], "user_set": [], "settings": {"tiers": [10, 20, 30]}})
+        x = self.rows("--all")["worker-2"]
+        self.assertEqual((x["autocompact_pct"], x["tiers"], x["thresholds_from"]), (30, "10 20", "table"))
+
     def test_window_200k_for_sonnet_under_200k(self):
         x = self.one(["claude", "--settings", SETTINGS50],
                      records=[ans(S0, "claude-sonnet-5", 150000), ans(S0 + 60, "claude-sonnet-5", 160000)])

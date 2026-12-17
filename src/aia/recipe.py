@@ -101,7 +101,7 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     if title is None:
         title = claude.session_title(sid) or ""
     own = _value(argv, "-n") or _value(argv, "--name")
-    old = read(title) or read(own) or {}
+    old = read(title) or read(own) or find_by_sid(sid) or {}
     unknown = False
     saw = env is not None or restart.known_env(pid) is not None  # this record saw the session's real environment
     try:
@@ -117,7 +117,10 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     name = name or title
     if not name or not NAME_OK.match(name) or not sid:
         return ""
+    prev = old
     old = read(name) or {}
+    if isinstance(prev.get("settings"), dict) and not isinstance(old.get("settings"), dict):
+        old = dict(old, settings=prev["settings"])  # a renamed session keeps the settings of its recipe by sid
     user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
     rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
            "user_set": user_set}
