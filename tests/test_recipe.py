@@ -33,14 +33,14 @@ class Record(Isolated):
 
     def test_named_session_gets_a_recipe(self):
         mine = '{"permissions":{"allow":["Bash(ls)"]}}'
-        # S is the builder's own snapshot of plain claude's thresholds: derived, so not the person's and not recorded
+        # S carries a managed key but the plugin has no tiers for the session: it is the project's own value, so it is kept
         self.launched([D, "--agent", "harness", "-n", "harness", "--settings", S, "--settings", mine, "--resume", "old", "hi"])
         rec = recipe.read("harness")
         self.assertEqual({k: rec[k] for k in ("version", "name", "session_id", "cwd", "agent", "kind", "args")},
                          {"version": 1, "name": "harness", "session_id": SID, "cwd": self.project,
-                          "agent": "harness", "kind": "interactive", "args": [D, "--settings", mine]})
-        self.assertEqual(rec["command"], "cd %s && claude %s --settings %s --agent harness -n harness --resume %s"
-                         % (shlex.quote(self.project), D, shlex.quote(mine), SID))
+                          "agent": "harness", "kind": "interactive", "args": [D, "--settings", S, "--settings", mine]})
+        self.assertEqual(rec["command"], "cd %s && claude %s --settings %s --settings %s --agent harness -n harness --resume %s"
+                         % (shlex.quote(self.project), D, shlex.quote(S), shlex.quote(mine), SID))
         self.assertEqual(recipe.path("harness"), self.tmp + "/data/recipes/harness.json")
 
     def test_name_from_the_transcript(self):

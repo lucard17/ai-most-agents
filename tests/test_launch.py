@@ -564,9 +564,15 @@ class Carried(Base):
 
     def test_the_persons_part_of_an_inline_settings(self):
         self.profile("go")
-        merged = json.dumps({"apiKeyHelper": "helper go", "model": "m", "env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1",
-                             "ANTHROPIC_BASE_URL": "u", "MINE": "1"}, "permissions": {"a": 1}})
-        got = launch.person_settings(merged, ["claude-go", "claude"])
+        merged = json.dumps({"apiKeyHelper": "helper go", "model": "m-flash", "env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000",
+                             "ANTHROPIC_BASE_URL": "https://p.example/x", "MINE": "1", "AIA_CONTEXT_TIERS": "1 2 3"},
+                             "permissions": {"a": 1}})
+        got = launch.person_settings(merged, ["claude-go", "claude"], "", {"AIA_CONTEXT_TIERS": "1 2 3"})
         self.assertEqual(json.loads(got), {"env": {"MINE": "1"}, "permissions": {"a": 1}})
-        self.assertIsNone(launch.person_settings('{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50"}}', ["claude"]))
+        # a value other than the builder's / the profile's is the person's, a key the builder would not set too
+        got = launch.person_settings(merged, ["claude-go"], "", {"AIA_CONTEXT_TIERS": "9 9 9"})
+        self.assertEqual(json.loads(got)["env"], {"MINE": "1", "AIA_CONTEXT_TIERS": "1 2 3"})
+        snap = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50"}}'
+        self.assertIsNone(launch.person_settings(snap, ["claude"], "", [{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"}]))
+        self.assertEqual(launch.person_settings(snap, ["claude"], "", {}), snap)
         self.assertEqual(launch.person_settings("/p/mine.json", ["claude"]), "/p/mine.json")

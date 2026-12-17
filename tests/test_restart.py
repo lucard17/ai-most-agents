@@ -657,9 +657,8 @@ class ReturnCommand(Isolated):
         """Live sessions carry the project's thresholds in --settings; with no tiers in the plugin they must come back
         with them, not without any."""
         own = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","PROJECT_TIERS":"20 35"}}'
-        mine = '{"env":{"PROJECT_TIERS":"20 35"}}'  # the managed key is the builder's: only the person's part is recorded
-        got = self.cmd(["claude", "--agent", "r", "--settings", own, "-n", "probe"])
-        self.assertEqual(got, ["claude", "--settings", mine, "--agent", "r", "-n", "probe", "--resume", "S-ID"])
+        got = self.cmd(["claude", "--agent", "r", "--settings", own, "-n", "probe"])  # no aia tiers: nothing of it is the builder's
+        self.assertEqual(got, ["claude", "--settings", own, "--agent", "r", "-n", "probe", "--resume", "S-ID"])
         got = self.cmd(["claude", "--settings=/s.json", "-n", "probe"])
         self.assertEqual(got, ["claude", "--settings=/s.json", "-n", "probe", "--resume", "S-ID"])
 
@@ -729,8 +728,8 @@ class ReturnCommand(Isolated):
         snap = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
         snap = snap[snap.index("--settings") + 1]
         self.assertIn("helper go", snap)
+        self.record(["claude", "--agent", "r", "-n", "probe", "--settings", snap])  # the builder's own snapshot: values equal
         self.config({"context": {"tiers": []}, "providers": {"go": "claude-go"}})      # nothing fresh to replace it: the live one must still go
-        self.record(["claude", "--agent", "r", "-n", "probe", "--settings", snap])
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
         self.assertNotIn("helper go", " ".join(got))
         self.assertNotIn("https://p.example/x", " ".join(got))
@@ -822,13 +821,13 @@ class ReturnCommand(Isolated):
         go = go[go.index("--settings") + 1]
         old = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "90", "AIA_CONTEXT_TIERS": "10 20 90"}},
                          separators=(",", ":"))
-        live = ["claude", "--agent", "r", "-n", "probe", "--settings", prof, "--settings", go, "--settings", old,
-                "--model", "m-old"]
-        self.config({"context": {"tiers": []}})
+        live = ["claude", "--agent", "r", "-n", "probe", "--settings", prof, "--settings", go, "--model", "m-old"]
         self.declared(applied_model="m-old")  # the editor had set it and cleared it since
         rec = self.record(live)
+        self.config({"context": {"tiers": []}})
         self.assertEqual(rec["args"], [])
-        stale = dict(rec, args=["--settings", prof, "--settings", go, "--settings", old, "--model", "m-old"])
+        stale = {k: v for k, v in rec.items() if k != "args_observed"}  # a recipe an older version wrote
+        stale["args"] = ["--settings", prof, "--settings", go, "--settings", old, "--model", "m-old"]
         got = restart.return_command(config.load(), 100, "S-ID", "probe", stale, program="claude")
         text = " ".join(got)
         for gone in (prof, "helper go", "https://p.example/x", "m-old", "10 20 90"):
@@ -837,15 +836,36 @@ class ReturnCommand(Isolated):
         self.assertNotIn("--settings", got)
         self.assertEqual(got[:5], ["claude", "--agent", "r", "-n", "probe"])
 
-    def test_the_old_snapshot_of_plain_claude_is_not_an_explicit_layer(self):
-        """The builder wrote this snapshot of the thresholds on an earlier launch. Nothing declares thresholds now (and no
-        provider is configured, so no provider's matcher would drop it by accident): it does not come back as the person's."""
+    def test_the_old_snapshot_of_plain_claude_in_an_older_recipe_is_not_an_explicit_layer(self):
+        """A recipe an older version wrote (no `args_observed` mark) may hold the builder's snapshot of earlier thresholds:
+        it is cleaned by shape at a return and does not beat the declared ones."""
         old = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "90", "AIA_CONTEXT_TIERS": "10 20 90"}},
                          separators=(",", ":"))
-        got = self.cmd(["claude", "-n", "probe", "--settings", old])
-        self.assertNotIn("--settings", got)
-        got = self.cmd(["claude", "-n", "probe", "--settings", old], TIERS)
+        self.declared(args=["--settings", old])
+        self.config({"context": {"tiers": []}})
+        self.assertNotIn("--settings", restart.return_command(config.load(), None, "S-ID", "probe", program="claude"))
+        self.config({"context": {"tiers": TIERS}})
+        got = restart.return_command(config.load(), None, "S-ID", "probe", program="claude")
         self.assertEqual(self._settings_env(got)["AIA_CONTEXT_TIERS"], "20 35 50")
+
+    def test_the_projects_own_thresholds_stay_when_the_builder_sets_none(self):
+        """(a) The project's line carries its own `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and `MP_CONTEXT_TIERS`; the plugin has no
+        tiers for the session, so nothing of it is the builder's: both keys stay in `args` and in the return line."""
+        proj = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","MP_CONTEXT_TIERS":"20 35"}}'
+        got = self.cmd(["claude", "--agent", "r", "-n", "probe", "--settings", proj])
+        self.assertEqual(recipe.read("probe")["args"], ["--settings", proj])
+        self.assertEqual(self._settings_env(got), {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "MP_CONTEXT_TIERS": "20 35"})
+
+    def test_the_builders_own_snapshot_is_subtracted_and_a_different_value_is_kept(self):
+        """(b) The snapshot the builder wrote under the configured tiers is not the person's; the same key with another value
+        is."""
+        snap = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","AIA_CONTEXT_TIERS":"20 35 50"}}'
+        self.config({"context": {"tiers": TIERS}})
+        self.record(["claude", "-n", "probe", "--settings", snap])
+        self.assertEqual(recipe.read("probe")["args"], [])
+        other = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"70","AIA_CONTEXT_TIERS":"20 35 50"}}'
+        self.record(["claude", "-n", "probe", "--settings", other])
+        self.assertEqual(json.loads(recipe.read("probe")["args"][1]), {"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "70"}})
 
     def test_a_persons_extras_and_hand_written_settings_survive(self):
         """Through the recipe: the recorder puts the person's extras into `args`, the return takes them from there."""

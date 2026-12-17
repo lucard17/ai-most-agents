@@ -217,7 +217,7 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     if mark is not None:  # the recipe is the declared state: the line of THIS process is not read back into it
         args, skipped = args_of(mark.get("args")), list(mark.get("args_skipped") or [])
     elif pid:  # the one reading of a live line (the migration)
-        args, skipped = observed_args(cfg, pid, program, cwd)
+        args, skipped = observed_args(cfg, pid, program, cwd, name or title, sid)
         if (smodel or applied) and _value(args, "--model") in (smodel, applied):
             args = launch_mod.without_model(args)  # the session's own setting puts it back at every start; a copy here would outlive it
     else:
@@ -262,20 +262,31 @@ def observed_ident(pid: Optional[int]) -> Tuple[Optional[str], Optional[str]]:
     return agent or None, (_flag(argv, "-n") or _flag(argv, "--name")) or None
 
 
-def observed_args(cfg: dict, pid: Optional[int], program: str, cwd: str = "") -> Tuple[List[str], List[str]]:
+def observed_args(cfg: dict, pid: Optional[int], program: str, cwd: str = "", name: str = "",
+                  sid: str = "") -> Tuple[List[str], List[str]]:
     """(the person's own extras, the value flags refused) of the LIVE process's command line — the migration into the
     recipe, taken ONCE (while the recipe has no `args_observed` mark; `record`). After it the recipe is the declared state:
     a later process carries what the builder merged into its line, and reading that back would freeze it. The extras are
-    everything but the OWNED set (`launch.OWNED`): no conversation flags, no prompt, no generated `--settings` (of an inline
-    one that the person extended only the person's keys stay — a file path stays a path), no `--agent`/`-n`, no flag the
+    everything but the OWNED set (`launch.OWNED`): no conversation flags, no prompt, no `--settings` the builder wrote (a profile
+    file; of an inline one only the keys whose VALUE equals what the builder gives now — a project's own value under a
+    managed key stays; a file path stays a path), no `--agent`/`-n`, no flag the
     role's `launch:` line carries or the shell's wrapper adds, no bypass flag that a provider launcher adds itself (`tab.bg_args`).
     A value flag whose next token is another flag is refused (it would eat that flag at a return) and reported."""
-    from . import launch as lb, procs, restart, tiers
+    from . import claude, launch as lb, procs, restart, session_settings, tiers
     argv = (procs.cmdline(pid) if pid else [])[1:]
     wrapper = set((cfg.get("restart") or {}).get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     agent, name = _flag(argv, "--agent"), _flag(argv, "-n") or _flag(argv, "--name")
     skipped: List[str] = []
-    args = lb.carried(argv, restart._provider_programs(cfg, True), cwd, wrapper=wrapper, subtract=True, skipped=skipped)
+    name = name or _flag(argv, "-n") or _flag(argv, "--name")
+    benv = []  # what the builder writes into `env` now: for the program of this session and for each configured one
+    for prog in [program] + [p for p in restart._provider_programs(cfg, True) if p != program]:
+        built = lb.build(cfg, name, prog, requested_window=(claude.session_setting(sid) if sid else None) or None,
+                         settings=session_settings.of(name) if name else None, cwd=cwd)
+        try:
+            benv.append(json.loads(built.settings).get("env") or {} if built.settings else {})
+        except ValueError:
+            pass
+    args = lb.carried(argv, restart._provider_programs(cfg, True), cwd, wrapper=wrapper, subtract=benv, skipped=skipped)
     args = restart.person_args(cfg, program, agent, name, args)
     if lb.BYPASS in ((cfg.get("tab") or {}).get("bg_args") or []) and tiers.provider_settings(program):
         args = [a for a in args if a != lb.BYPASS]  # the return adds it for a provider; plain claude never had it

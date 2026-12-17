@@ -351,7 +351,8 @@ def recipe_extras(cfg: dict, rec: Optional[dict], program: str, name: str, drop_
     the same cleaning as a return, without `--agent`/`-n`."""
     rec = rec or {}
     wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
-    args = lb.carried(recipe.args_of(rec.get("args")), _provider_programs(cfg, True), rec.get("cwd") or "", drop_model, wrapper)
+    args = lb.carried(recipe.args_of(rec.get("args")), [] if rec.get("args_observed") else _provider_programs(cfg, True),
+                      rec.get("cwd") or "", drop_model, wrapper)
     return person_args(cfg, program, rec.get("agent") or "", name, args)
 
 
@@ -380,7 +381,10 @@ def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Opti
         drop = bool(applied and lb._flag_value(recipe.args_of(rec.get("args")), "--model") == applied)
     wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     cwd = rec.get("cwd") or ""
-    args = lb.carried(recipe.args_of(rec.get("args")), _provider_programs(cfg, True), cwd, drop, wrapper)
+    # a recipe whose `args` were recorded or set (the mark) is curated: only a provider profile FILE is still taken out; an older
+    # one may hold the builder's snapshots, which are cleaned by shape
+    progs = [] if rec.get("args_observed") else _provider_programs(cfg, True)
+    args = lb.carried(recipe.args_of(rec.get("args")), progs, cwd, drop, wrapper)
     from . import tab
     launch = tab.role_launch(cfg, agent, name) if agent else []
     rest = person_args(cfg, program, agent, name, args)

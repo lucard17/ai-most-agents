@@ -128,9 +128,14 @@ One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, t
   for background sessions (`tab.bg_args`): the return adds it for a provider itself, so it is not copied and does not follow
   the session to plain claude. The restart refuses when the session needs the bypass (recipe `args` have it, or the config wants
   it and the program is a provider) and the line lost it.
-- **Limit**: an inline `--settings` is recorded without the keys of every configured provider's profile and the managed env
-  keys (thresholds, autocompact, window): a person's own value under such a key is not kept; the rest of the person's keys
-  stay, and a file path stays a path (never inlined).
+- **Decision, an inline `--settings` is subtracted by VALUE** (first reading only, `launch.person_settings`): a key is taken
+  out when its value equals what the builder gives for it now — a configured provider's profile value (`apiKeyHelper`,
+  `model`, `ANTHROPIC_BASE_URL`…) or, for a managed env key (thresholds, autocompact, window), the value the builder would write
+  for this session (for its program and for each configured provider). A key the builder would not set, or sets differently,
+  is the person's or the project's and stays in `args` (a project's own `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` with no plugin tiers
+  keeps working). A snapshot of OLDER thresholds that differ from today's cannot be told from a person's value and stays too;
+  at a return only a provider profile FILE is dropped from marked `args` (an older recipe without the mark is still cleaned by
+  shape). A file path stays a path (never inlined).
 - **Limit**: the panel's session form does not show or edit `args` yet (the CLI does).
 - Two reads of the process stay outside the line itself: `restart.provider_note` (a SessionStart context note) reads `--agent`
   of the process it was started with, and `restart.run` reads the pane shell's parent line to type the fresh environment. `compact.relaunch_bg` carries the recipe's

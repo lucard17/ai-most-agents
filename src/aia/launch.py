@@ -171,34 +171,39 @@ _DROP_VALUE = frozenset({"--session-id"})          # dropped with its value
 _DROP_OPTIONAL = frozenset({"--resume", "-r"})     # dropped with its value only if one follows (alone it opens the picker)
 
 
-def _profile_keys(programs) -> tuple:
-    """(top-level keys, env keys) of the profiles of `programs`: what the builder itself puts into `--settings`."""
-    top, env = set(), set(MANAGED_ENV)
-    for p in programs:
-        prof = strip(tiers.provider_settings(p)) if p else {}
-        top |= {k for k in prof if k != "env"}
-        env |= set((prof.get("env") or {}).keys())
-    return top, env
-
-
-def person_settings(value: str, programs, cwd: str = "") -> Optional[str]:
-    """What of an INLINE `--settings` value the builder did not write: the keys of the configured providers' profiles and
-    the managed env keys (thresholds, autocompact, window) are taken out; the rest, compact JSON, is the person's (None —
-    nothing left). A file path, or text that is not a JSON object, is returned as it is: the path stays a path."""
+def person_settings(value: str, programs, cwd: str = "", builder_env=None) -> Optional[str]:
+    """What of an INLINE `--settings` value is the person's (or the project's), not the builder's: a key is taken out only
+    when its value EQUALS what the builder gives for it — the value in a configured provider's profile (top-level keys and
+    env keys: `apiKeyHelper`, `model`, `ANTHROPIC_BASE_URL`…), or, for a managed env key (thresholds, autocompact, window),
+    a value in `builder_env` (a dict, or a list of dicts: what the builder would write for this session now, as each
+    configured program). A key the builder would not set, or set to
+    another value, is kept. The rest, compact JSON, is returned (None — nothing left). A file path, or text that is not a
+    JSON object, is returned as it is: the path stays a path."""
     if not isinstance(value, str) or value.strip()[:1] != "{":
         return value
     try:
         data = _load(value, cwd)
     except ValueError:
         return value
-    top, env = _profile_keys(programs)
+    profiles = [strip(tiers.provider_settings(p)) for p in programs if p]
+    envs = [builder_env] if isinstance(builder_env, dict) else list(builder_env or [])
+
+    def same(a, b) -> bool:
+        return a == b or str(a) == str(b)
+
     rest = {}
     for k, v in data.items():
         if k == "env" and isinstance(v, dict):
-            kept = {ek: ev for ek, ev in v.items() if ek not in env}
+            kept = {}
+            for ek, ev in v.items():
+                if ek in MANAGED_ENV and any(ek in be and same(be[ek], ev) for be in envs):
+                    continue
+                if any(ek in (pr.get("env") or {}) and same(pr["env"][ek], ev) for pr in profiles):
+                    continue
+                kept[ek] = ev
             if kept:
                 rest["env"] = kept
-        elif k not in top:
+        elif not any(k in pr and same(pr[k], v) for pr in profiles):
             rest[k] = v
     return json.dumps(rest, separators=(",", ":")) if rest else None
 
@@ -220,12 +225,12 @@ def without_derived(args: Sequence[str], programs, cwd: str = "") -> List[str]:
 
 
 def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = False, wrapper=(),
-            subtract: bool = False, skipped: Optional[list] = None) -> List[str]:
+            subtract: Optional[dict] = None, skipped: Optional[list] = None) -> List[str]:
     """The part of a command line (without the program) that is the person's own: everything but the OWNED set above.
     `programs` — the launchers whose generated `--settings` are old snapshots; `drop_model` — the model is declared
     elsewhere, so the `--model` is not carried; `wrapper` — bare flags the shell's wrapper adds again by itself;
-    `subtract` (the recorder's first reading of a live line) — also take the builder's keys out of an inline `--settings`
-    that the person extended (`person_settings`). A flag without a value is carried once. A value flag whose next token is
+    `subtract` (the recorder's first reading of a live line: a dict or list of dicts, what the builder writes into the env)
+    — take the builder's own keys out of an inline `--settings`, by value (`person_settings`). A flag without a value is carried once. A value flag whose next token is
     another flag (or nothing) is NOT carried — it would eat that flag at a return; its name goes to `skipped`."""
     out, i, args = [], 0, list(args)
     while i < len(args):
@@ -243,10 +248,10 @@ def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = 
             if val is None:
                 out.append(a)
                 continue
-            if old_provider_settings(val, programs, cwd):
+            if any_profile(val, cwd) if subtract is not None else old_provider_settings(val, programs, cwd):
                 continue
-            if subtract:
-                val = person_settings(val, programs, cwd)
+            if subtract is not None:
+                val = person_settings(val, programs, cwd, subtract)
                 if val is None:
                     continue
             out += ["--settings=" + val] if joined else [a, val]

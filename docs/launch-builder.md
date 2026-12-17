@@ -80,7 +80,7 @@ session on it without the flag stops at the first permission question.
 A return is built from the recipe alone. A live command line is read in one place, the recorder (`recipe.record`, the
 SessionStart hook), and only ONCE per recipe (until it has the `args_observed` mark): `launch.carried` puts into the
 recipe's `args` everything of the line except the OWNED set (`launch.OWNED`): the conversation flags and the prompt, a
-generated `--settings` (of a person-extended inline one only the person's keys stay: `launch.person_settings`), a declared
+generated `--settings` (of an inline one only the keys whose value is not the builder's now stay: `launch.person_settings`), a declared
 `--model`, `--agent`/`-n`. A hand-written `--settings` (a file path stays a path) and unknown flags are kept; at a return the
 hand-written one goes to the builder as the explicit layer (one merged `--settings`). Details and decisions — [`session-lifecycle.md`](session-lifecycle.md).
 `Test: tests/test_launch.py::Carried`.
