@@ -15,3 +15,6 @@ export async function runAction(action, name, { label = action, provider = '', a
 // алиасы из конфига aia (ключ providers); массив заполняется при загрузке страницы
 export const PROVIDERS = ['claude'];
 fetch('/api/providers').then(r => r.json()).then(l => { if (Array.isArray(l) && l.length) PROVIDERS.splice(0, PROVIDERS.length, ...l); }).catch(() => { });
+// модели из профилей провайдеров: {алиас: [модель, …]}; объект заполняется при загрузке страницы
+export const MODELS = {};
+fetch('/api/provider-models').then(r => r.json()).then(m => { if (m && typeof m === 'object' && !Array.isArray(m)) Object.assign(MODELS, m); }).catch(() => { });

@@ -285,6 +285,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, cached(("models", days), 60, lambda: json.dumps(cmodels.data(days))))
             if path == "/api/providers":                    # алиасы для кнопок «поднять / перезапустить на …»
                 return self._send(200, json.dumps(actions.providers()))
+            if path == "/api/provider-models":              # {алиас: [модель, …]} из профилей провайдеров
+                return self._send(200, json.dumps(actions.provider_models()))
             if path == "/api/roles":                        # roles for the «new agent» form: *.md of the aia tab.agent_dirs
                 return self._send(200, json.dumps(actions.list_roles(), ensure_ascii=False))
             if path == "/api/actions":                      # журнал действий панели
@@ -337,7 +339,7 @@ class H(BaseHTTPRequestHandler):
                 taken = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]} | set(idx) | {i["name"] for i in tmux_items(idx)}
                 try:
                     r = actions.run_new(str(b.get("kind")), str(b.get("name") or ""), str(b.get("role") or ""), str(b.get("dir") or ""), str(b.get("provider") or ""),
-                                        b.get("dry") is not False, taken, DB)
+                                        b.get("dry") is not False, taken, DB, model=str(b.get("model") or ""))
                     _cache.pop("tree", None)
                 except ValueError as e:
                     return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
@@ -350,13 +352,14 @@ class H(BaseHTTPRequestHandler):
             try:
                 b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 2000)) or b"{}")
                 try:
+                    model = str(b.get("model") or "")
                     it = remote_item(str(b.get("name")))
                     if it:                                           # remote agent: only the operator's configured `actions`, else read-only
-                        r = actions.run_remote(str(b.get("action")), it, (POLL.nodes if POLL else {}).get(it["node"]), str(b.get("provider") or ""), b.get("dry") is not False, DB)
+                        r = actions.run_remote(str(b.get("action")), it, (POLL.nodes if POLL else {}).get(it["node"]), str(b.get("provider") or ""), b.get("dry") is not False, DB, model=model)
                         _cache.pop("tree", None)
                         return self._send(200, json.dumps(r, ensure_ascii=False))
                     names = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
-                    r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()))
+                    r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()), model=model)
                     _cache.pop("tree", None)
                 except ValueError as e:
                     return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))

@@ -227,6 +227,57 @@ class Up(Base):
             out_of(tab.cmd_open, ["probe", "--new", "--no-verify"])
         self.assertTrue(opened[0].split("&& ", 1)[1].startswith("claude-go "), opened)
 
+    def test_model_rides_to_tab_open_for_a_role_session(self):
+        M = "Qwen3/Flash-32B:@+[1m]"
+        self.recipe("harness")
+        seen = []
+        with mock.patch.object(tab, "role_file", return_value="/x/harness.md"), \
+                mock.patch.object(tab, "transcript_cwd", return_value=self.project), \
+                mock.patch.object(tab, "cmd_open", side_effect=lambda a: seen.append(a) or 0), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["harness", "--model", M])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(seen, [["harness", "--session", "agents", "--resume", SID, "--", "--model", M]])
+        seen = []
+        with mock.patch.object(tab, "role_file", return_value="/x/harness.md"), \
+                mock.patch.object(tab, "transcript_cwd", return_value=""), \
+                mock.patch.object(tab, "cmd_open", side_effect=lambda a: seen.append(a) or 0), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["harness", "--model", M])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(seen, [["harness", "--session", "agents", "--", "--model", M]])
+
+    def test_model_overrides_the_recipes_old_model(self):
+        M = "qwen3-flash[1m]"
+        for old in (["--model", "sonnet"], ["--model=sonnet"]):
+            seen = []
+            self.recipe("plain", args=old + ["--verbose"])
+            with mock.patch.object(tab, "cmd_open", side_effect=lambda a, seen=seen: seen.append(a) or 0), \
+                    mock.patch.object(sessions, "check_wrapper", return_value=0):
+                rc, out = out_of(sessions.up, ["plain", "--model", M])
+            self.assertEqual(rc, 0, out)
+            argv = seen[0]
+            self.assertEqual(argv.count("--model"), 1, argv)
+            self.assertEqual(argv[argv.index("--model") + 1], M)
+            self.assertIn("--verbose", argv)
+            self.assertEqual(argv[-2:], ["--model", M])
+
+    def test_bad_model_is_a_usage_error_and_starts_nothing(self):
+        self.recipe("plain")
+        for argv in (["plain", "--model", "bad model"], ["plain", "--model", "-x"], ["plain", "--model"]):
+            with mock.patch.object(tab, "cmd_open") as m:
+                rc, out = out_of(sessions.up, argv)
+            self.assertEqual(rc, 2, (argv, out))
+            m.assert_not_called()
+
+    def test_dry_shows_the_model_and_starts_nothing(self):
+        self.recipe("plain")
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["plain", "--model", "m-new", "--dry"])
+        self.assertEqual(rc, 0, out)
+        m.assert_not_called()
+        self.assertIn("--model m-new", out)
+
 
 class Close(Base):
     def test_busy_is_refused(self):

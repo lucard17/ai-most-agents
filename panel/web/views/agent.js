@@ -2,7 +2,7 @@
 import { html, usePoll, navigate, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
 import { useState } from 'preact/hooks';
 import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
-import { PROVIDERS } from '/ui/actions.js';
+import { PROVIDERS, MODELS } from '/ui/actions.js';
 import { ModelSpend } from '/ui/models.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
@@ -30,20 +30,22 @@ function RemoteControls({ name, ops }) {
 }
 
 function Controls({ name, live, mux }) {
-  const [provider, setProvider] = useState(''); const [busy, setBusy] = useState(false); const [res, setRes] = useState(null);
+  const [provider, setProvider] = useState(''); const [model, setModel] = useState(''); const [busy, setBusy] = useState(false); const [res, setRes] = useState(null);
   const act = async (action, label) => {
     setBusy(true); setRes(null);
     try {
-      const show = await (await post('/api/action', { action, name, provider, dry: true })).json();
+      const show = await (await post('/api/action', { action, name, provider, model, dry: true })).json();
       if (show.error) { setRes({ out: show.error, rc: 1 }); return; }
       if (!confirm(`${label} «${name}»?\n\nБудет выполнено:\n${show.out || show.cmd}`)) return;
       setRes({ out: 'выполняется…', rc: null });
-      setRes(await (await post('/api/action', { action, name, provider, dry: false })).json());
+      setRes(await (await post('/api/action', { action, name, provider, model, dry: false })).json());
     } catch (e) { setRes({ out: 'ошибка запроса', rc: 1 }); } finally { setBusy(false); }
   };
   return html`<div class="card"><b>Управление</b>
     <div class="row"><select value=${provider} onChange=${e => setProvider(e.target.value)} title="провайдер; пусто — как в рецепте">
       <option value="">провайдер: как в рецепте</option>${PROVIDERS.map(p => html`<option value=${p}>${p}</option>`)}</select></div>
+    <div class="row"><select value=${model} onChange=${e => setModel(e.target.value)} title="модель (--model) для запуска; пусто — как в рецепте/роли">
+      <option value="">модель: как в рецепте/роли</option>${Object.keys(MODELS).filter(a => (MODELS[a] || []).length).map(a => html`<optgroup label=${a}>${MODELS[a].map(m => html`<option value=${m}>${m}</option>`)}</optgroup>`)}</select></div>
     <div class="row">${live ? html`<button disabled=${busy} onClick=${() => act('restart', 'Перезапустить')}>Перезапустить</button>`
       : html`<button disabled=${busy} onClick=${() => act('up', 'Поднять')}>Поднять</button>`}</div>
     ${res && html`<pre class=${'res' + (res.rc ? ' bad' : '')}>${res.out}</pre>`}</div>`;

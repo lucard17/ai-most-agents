@@ -681,3 +681,34 @@ class ReturnCommand(Isolated):
         got = self.cmd(["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan"])
         self.assertEqual(got, ["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan",
                                "--resume", "S-ID"])
+
+    def test_model_override_drops_the_old_model_and_the_builder_sees_the_new_one(self):
+        self.provider("go", model="m-old", aia={"max_context": {"m-old": 900000, "m-new": 400000}},
+                      env={"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"})
+        for argv in (["claude-go", "--model", "m-old", "-n", "probe"],
+                     ["claude-go", "--model=m-old", "--verbose", "-n", "probe"]):
+            self.proc(100, 1, argv)
+            got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go", model="m-new")
+            self.assertEqual(got.count("--model"), 1, got)
+            self.assertNotIn("--model=m-old", got)
+            self.assertEqual(got[got.index("--model") + 1], "m-new")
+            self.assertLess(got.index("--model"), got.index("--resume"))
+            self.assertEqual(got[-2:], ["--resume", "S-ID"])
+            env = json.loads(got[got.index("--settings") + 1])["env"]
+            self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "400000")
+
+
+class ModelRestart(RestartWorld):
+    def test_background_run_passes_model_to_relaunch_bg(self):
+        from unittest import mock
+        with mock.patch.object(restart.compact, "relaunch_bg", return_value="NEW-SID") as m:
+            rc, _, err = run("run", "worker-1", "--model", "m-new")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(m.call_args.kwargs.get("model"), "m-new")
+
+    def test_model_usage_and_validation(self):
+        self.assertEqual(run("run", "probe", "--model")[0], 2)
+        self.assertEqual(run("run", "probe", "--model", "bad model")[0], 2)
+        rc, out, err = run("run", "probe", "--model", "m-new", "--dry")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("m-new", out)

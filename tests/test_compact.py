@@ -302,6 +302,17 @@ class Background(Isolated):
         self.assertEqual([r[-1] for r in resumes], ["/compact f"])
         self.assertIn("no compaction boundary", self.log())
 
+    def test_relaunch_bg_with_a_model_puts_it_before_resume(self):
+        from aia import config
+        new = compact.relaunch_bg(config.load(), SID, self.project, "worker-2", "/wake-up", lambda m: None, model="m-new")
+        self.assertTrue(new)
+        resumes = [c for c in self.calls("claude") if "--resume" in c]
+        self.assertEqual(len(resumes), 1)
+        args = resumes[0]
+        self.assertIn("--model", args)
+        self.assertEqual(args[args.index("--model") + 1], "m-new")
+        self.assertLess(args.index("--model"), args.index("--resume"))
+
 
 if __name__ == "__main__":
     unittest.main()

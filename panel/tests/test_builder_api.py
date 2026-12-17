@@ -84,6 +84,20 @@ class Api(unittest.TestCase):
             self.assertIn("error", r)
         self.assertEqual(self.calls, [])
 
+    def test_new_with_model_shows_it_in_the_dry_command(self):
+        st, r = self.post({"kind": "dir", "name": "fresh", "dir": self.d, "model": "m-x"})
+        self.assertEqual(st, 200, r)
+        self.assertIn("-- --model m-x", r["cmd"])
+        self.assertIn("-- --model m-x", r["out"])
+        self.assertEqual(self.calls, [])
+
+    def test_provider_models_endpoint_answers_json(self):
+        req = urllib.request.Request("http://127.0.0.1:%d/api/provider-models" % self.port, headers={"Host": "localhost"})
+        with urllib.request.urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            d = json.loads(resp.read())
+        self.assertIsInstance(d, dict)
+
 
 if __name__ == "__main__":
     unittest.main()

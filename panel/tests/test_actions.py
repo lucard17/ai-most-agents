@@ -56,6 +56,75 @@ class T(unittest.TestCase):
             with self.assertRaises(ValueError, msg=(a, n, p)):
                 actions.build(a, n, p, True, N)
 
+    def test_model_on_up_and_restart(self):
+        A = actions.AIA
+        M = "Qwen3/Flash-32B:@+[1m]"
+        self.assertEqual(actions.build("up", "deployer", "", True, N, model=M),
+                         [A, "up", "deployer", "--model", M, "--dry"])
+        self.assertEqual(actions.build("restart", "a-b", "go", False, N, model="m-x"),
+                         [A, "restart", "run", "a-b", "--provider", "go", "--model", "m-x"])
+        self.assertEqual(actions.build("up", "deployer", "go", True, N, model="m-x"),
+                         [A, "up", "deployer", "--provider", "go", "--model", "m-x", "--dry"])
+
+    def test_model_is_refused_for_other_actions_and_bad_strings(self):
+        for action in ("close", "compact", "forget"):
+            with self.assertRaises(ValueError, msg=action):
+                actions.build(action, "deployer", "", True, N, model="m-x")
+        for bad in ("m x", "-x", "a;b", "m\n", "m" * 102):
+            with self.assertRaises(ValueError, msg=bad):
+                actions.build("up", "deployer", "", True, N, model=bad)
+
+    def test_run_journals_the_model(self):
+        import sqlite3
+        from collectors import registry
+        db = sqlite3.connect(":memory:", check_same_thread=False)
+        registry.init(db, tempfile.mkdtemp())
+        calls = []
+        old = actions._run
+        actions._run = lambda argv, t: calls.append(argv) or (0, "ok")
+        try:
+            r = actions.run("restart", "deployer", "go", False, N, db=db, model="m-x")
+        finally:
+            actions._run = old
+        self.assertEqual(r["rc"], 0)
+        self.assertEqual(calls, [[actions.AIA, "restart", "run", "deployer", "--provider", "go", "--model", "m-x"]])
+        self.assertEqual(registry.recent(db, 1)[0]["detail"], "provider=go model=m-x")
+
+    def test_provider_models_from_profiles(self):
+        d = tempfile.mkdtemp()
+        old = os.environ.get("AI_DELEGATE_PROVIDERS_DIR")
+        os.environ["AI_DELEGATE_PROVIDERS_DIR"] = d
+        try:
+            with open(os.path.join(d, "go.json"), "w") as f:
+                json.dump({"model": "m-base", "env": {"ANTHROPIC_DEFAULT_OPUS_MODEL": "m-opus",
+                                                      "ANTHROPIC_DEFAULT_SONNET_MODEL": "m-base",
+                                                      "ANTHROPIC_DEFAULT_HAIKU_MODEL": "m-haiku"}}, f)
+            with open(os.path.join(d, "go.aia.json"), "w") as f:
+                json.dump({"max_context": {"m-ctx2": 300000, "m-base": 100000, "m-ctx1": 200000}}, f)
+            self.assertEqual(actions.provider_models(),
+                             {"go": ["m-base", "m-opus", "m-haiku", "m-ctx2", "m-ctx1"]})
+        finally:
+            if old is None:
+                os.environ.pop("AI_DELEGATE_PROVIDERS_DIR", None)
+            else:
+                os.environ["AI_DELEGATE_PROVIDERS_DIR"] = old
+            import shutil
+            shutil.rmtree(d)
+
+    def test_provider_models_without_profiles_is_empty(self):
+        d = tempfile.mkdtemp()
+        old = os.environ.get("AI_DELEGATE_PROVIDERS_DIR")
+        os.environ["AI_DELEGATE_PROVIDERS_DIR"] = d
+        try:
+            self.assertEqual(actions.provider_models(), {})
+        finally:
+            if old is None:
+                os.environ.pop("AI_DELEGATE_PROVIDERS_DIR", None)
+            else:
+                os.environ["AI_DELEGATE_PROVIDERS_DIR"] = old
+            import shutil
+            shutil.rmtree(d)
+
 
 if __name__ == "__main__":
     unittest.main()

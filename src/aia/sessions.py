@@ -1,8 +1,9 @@
 """aia up | close | provider | check — bring a named session up, stop it cleanly, see its provider, find wrong wrappers.
 
-  aia up <name> [--provider P] [--dry] [-- <extra args for aia tab open>]
+  aia up <name> [--provider P] [--model M] [--dry] [-- <extra args for aia tab open>]
         refuses a live name; records the provider in the recipe; a session without a role file is opened from its
-        recipe (cwd, conversation id, args); opens it in the tmux session `agents`; then checks the wrapper
+        recipe (cwd, conversation id, args); --model overrides a recipe's --model; opens it in the tmux session
+        `agents`; then checks the wrapper
   aia close <name> [--yes]    only an idle session: TERM claude and its wrappers, wait, remove its tmux window (no --yes: show)
   aia provider <name>         the launcher of the recipe and whether a person set it
   aia check                   live sessions started around their wrapper (exit 1 if any)
@@ -67,8 +68,8 @@ def check_wrapper(name: str, timeout: float = 20) -> int:
 # up ------------------------------------------------------------------------------------------------------------------
 
 def _take(argv: List[str]):
-    """-> (positional, provider|None, dry, after `--`) ."""
-    pos, prov, dry, rest, i = [], None, False, [], 0
+    """-> (positional, provider|None, dry, after `--`, model|None) ."""
+    pos, prov, dry, rest, model, i = [], None, False, [], None, 0
     while i < len(argv):
         a = argv[i]
         if a == "--":
@@ -77,12 +78,15 @@ def _take(argv: List[str]):
         if a == "--provider":
             prov = argv[i + 1] if i + 1 < len(argv) else ""
             i += 1
+        elif a == "--model":
+            model = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 1
         elif a == "--dry":
             dry = True
         else:
             pos.append(a)
         i += 1
-    return pos, prov, dry, rest
+    return pos, prov, dry, rest, model
 
 
 def _recipe_claude_args(rec: dict) -> List[str]:
@@ -122,12 +126,32 @@ def no_role_args(name: str, extra: List[str]) -> Optional[List[str]]:
     elif rec.get("session_id") and "--resume" not in flags:
         out += ["--resume", rec["session_id"]]
     out += flags
-    tail = _recipe_claude_args(rec) + claude_args
+    tail = _recipe_claude_args(rec)
+    if any(a == "--model" or a.startswith("--model=") for a in claude_args):
+        # the caller's --model overrides the recipe's own one: the recipe's pair is dropped so the launch has exactly one
+        tail = _without_model(tail)
+    tail = tail + claude_args
     return out + (["--"] + tail if tail else [])
 
 
+def _without_model(args: List[str]) -> List[str]:
+    """The args without any `--model <v>` / `--model=<v>` pair."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--model":
+            i += 2
+            continue
+        if a.startswith("--model="):
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
 def up(argv: List[str]) -> int:
-    pos, prov, dry, extra = _take(argv)
+    pos, prov, dry, extra, model = _take(argv)
     cfg = config.load()
     if len(pos) != 1:
         print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
@@ -135,6 +159,13 @@ def up(argv: List[str]) -> int:
     name = pos[0]
     if prov is not None and providers.resolve(cfg, prov) is None:
         _say(providers.unknown(cfg, prov))
+        return 2
+    if model == "":
+        _say("--model needs a value")
+        return 2
+    if model is not None and not tab.MODEL.match(model):
+        _say("model %r: latin letters (any case), digits and . _ / ~ : @ + [ ] - , starting with a letter, digit or ~, "
+             "at most 101 characters, no spaces" % model)
         return 2
     row = _row(name)
     if row:
@@ -144,6 +175,8 @@ def up(argv: List[str]) -> int:
         rc = providers.apply(cfg, name, prov, dry, _say)
         if rc:
             return rc
+    if model is not None:
+        extra = extra + (["--model", model] if "--" in extra else ["--", "--model", model])
     args = [name] + extra
     rec = recipe.read(name) or {}
     if tab.role_file(cfg, name) and rec.get("session_id") and not {"--new", "--resume", "--cwd"} & set(extra) \

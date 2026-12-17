@@ -98,9 +98,20 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `aia tab open … --new`), **Расходы** (`aia dashboard` in an iframe behind nginx `usage.localhost` + the DeepSeek
   block), **Внимание** overlay (`/api/attention`).
 - Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`), names must be known agents, providers
-  config keys; every action is logged; commands run without a shell; the panel first shows a dry run and runs after
+  config keys; every action is logged; commands run without a shell; `POST /api/action` takes `model` for `up` and
+  `restart` (passed as `--model`; refused for other actions and for remote agents; a bad model string is refused) and
+  the journal detail names `provider=… model=…`; the panel first shows a dry run and runs after
   confirmation. `aia restart ask` is the per-agent path for agents.
   `Test: panel/tests/test_actions.py`, `panel/tests/test_registry.py`.
+- The agent card's control has a model select beside the provider one: options come from `GET /api/provider-models`
+  (`{alias: [model, …]}`: `model`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` and `aia.max_context` keys of the
+  provider profiles of the configured aliases; no secrets, a missing profile is skipped); the chosen model is sent in
+  both `POST /api/action` bodies. `Test: panel/tests/test_actions.py::T::test_provider_models_from_profiles`.
+- The Constructor's address keeps the model in `mo=` (`#/builder?t=…&r=…&n=…&d=…&p=…&mo=…`, not `m`: `m` is the
+  attention overlay); the form's model select is sent as `model` to `POST /api/agent/new`, and the dry command shows
+  `-- --model <m>` (`aia tab open … -- --model <m>`).
+  `Test: panel/tests/test_builder.py::New::test_model_rides_as_a_claude_arg_for_role_and_dir`,
+  `panel/tests/test_builder_api.py::Api::test_new_with_model_shows_it_in_the_dry_command`.
 - MiniMax Code (`mcode`) tmux windows are read-only in the panel (`collectors/mcode.py`): status from the journal
   tail, model/context from the lower pane line, window→session id from `~/.local/state/aimost/adapters/mcode-sessions.json`;
   no registry entry, Claude actions hidden. `Test: panel/tests/test_mcode.py`.
@@ -114,8 +125,11 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 ### Panel API (agents use only the read-only GETs)
 
 GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/role?name=<name>&days=N`
-(proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/roles`, `/api/deepseek`,
-`/api/models`, `/api/attention`, `/api/actions` (journal), `/api/groups`, `/api/layouts`. POST (Host and `Origin`
-checked): `/api/action` (the allow-listed actions), `/api/agent/new` (the «Конструктор» form → `aia tab open`),
-`/api/groups`, `/api/layouts` (the page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and
-`/api/agent` do (`cwd`, `window`, `pid` — the page needs them), so the API is for the person's machine only. `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`.
+(proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
+(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/attention`,
+`/api/actions` (journal), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
+allow-listed actions), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/groups`, `/api/layouts` (the
+page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
+`pid` — the page needs them), so the API is for the person's machine only.
+`Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`,
+`panel/tests/test_builder_api.py::Api::test_provider_models_endpoint_answers_json`.

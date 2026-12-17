@@ -71,8 +71,8 @@ class New(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.d)
 
-    def b(self, kind, name, role="", dir="", provider=""):
-        return actions.build_new(kind, name, role, dir, provider, TAKEN, ROLES)
+    def b(self, kind, name, role="", dir="", provider="", model=""):
+        return actions.build_new(kind, name, role, dir, provider, TAKEN, ROLES, model=model)
 
     def test_role_form(self):
         self.assertEqual(self.b("role", "builder-2", role="builder"),
@@ -133,6 +133,25 @@ class New(unittest.TestCase):
                          [A, "tab", "open", "scratch", "--session", "agents", "--cwd", os.path.normpath(self.d), "--new", "--provider", "go"])
         self.assertEqual(self.b("role", "builder-2", role="builder", provider="go")[-2:], ["--provider", "go"])
         self.assertNotIn("--provider", self.b("role", "builder-3", role="builder"))
+
+    def test_model_rides_as_a_claude_arg_for_role_and_dir(self):
+        M = "Qwen3/Flash-32B:@+[1m]"
+        self.assertEqual(self.b("role", "builder-2", role="builder", model=M),
+                         [A, "tab", "open", "builder", "--session", "agents", "--name", "builder-2", "--new", "--", "--model", M])
+        self.assertEqual(self.b("dir", "scratch", dir=self.d, model=M),
+                         [A, "tab", "open", "scratch", "--session", "agents", "--cwd", os.path.normpath(self.d), "--new", "--", "--model", M])
+        self.assertEqual(self.b("dir", "scratch", dir=self.d, provider="go", model=M)[-5:],
+                         ["--provider", "go", "--", "--model", M])
+
+    def test_bad_model_is_refused(self):
+        for bad in ("m x", "-x", "a;b", "m\n", "m" * 102):
+            with self.assertRaises(ValueError, msg=bad):
+                self.b("dir", "scratch", dir=self.d, model=bad)
+
+    def test_run_new_dry_shows_the_model(self):
+        r = actions.run_new("dir", "scratch", dir=self.d, dry=True, taken=TAKEN, roles=ROLES, model="m-x")
+        self.assertIn("-- --model m-x", r["cmd"])
+        self.assertIn("-- --model m-x", r["out"])
 
     def test_run_dry_shows_the_command_and_does_not_run(self):
         calls = []

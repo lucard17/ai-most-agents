@@ -29,7 +29,7 @@ from typing import List, Optional
 from . import claude, config, home, launch, providers, recipe, session_settings, state, terminal
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-MODEL = re.compile(r"^[a-z0-9][a-z0-9.\[\]-]*$")
+MODEL = re.compile(r"^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}$")
 
 
 class Fail(Exception):
@@ -437,7 +437,8 @@ def cmd_bg(argv: List[str]) -> int:
     name = name or role
     _check_name(name)
     if model and not MODEL.match(model):
-        raise Fail("model %r: lowercase latin letters, digits, dots and dashes" % model, 2)
+        raise Fail("model %r: latin letters (any case), digits and . _ / ~ : @ + [ ] - , starting with a letter, "
+                   "digit or ~, at most 101 characters, no spaces" % model, 2)
     refuse_live(name)
     wd = role_workdir(cfg, role)
     program = (recipe.read(name) or {}).get("launcher") or "claude"  # the provider of this session, not plain claude

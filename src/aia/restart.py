@@ -4,9 +4,10 @@ idle, and only after it was asked.
   aia restart ls                     live sessions: name, kind, status, last answer, watched child processes
   aia restart ask <name>             ask an idle session whether it may be restarted now (busy / waiting — code 1)
   aia restart answer yes|no "<why>"  the asked session answers (its name from CLAUDE_CODE_SESSION_ID)
-  aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--dry]
+  aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--dry]
                                      --provider: record the provider (config `providers`) in the recipe first, then
-                                     restart and check the wrapper; --dry: only say what would be done
+                                     restart and check the wrapper; --model: relaunch on this model instead of the
+                                     role's / recipe's / live command's one; --dry: only say what would be done
                                      restart: idle checked again (--wait: up to <s> seconds for idle); a stored "no"
                                      refuses unless --force; --then: typed into the session once it is back
   aia restart self [--no-wake]       the calling session: restart me after this turn (/self-restart), then /wake-up
@@ -284,16 +285,35 @@ def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str
     return program
 
 
+def _without_model(args: list) -> list:
+    """The args without any `--model <v>` / `--model=<v>` pair."""
+    out, i = [], 0
+    args = list(args)
+    while i < len(args):
+        a = args[i]
+        if a == "--model":
+            i += 2
+            continue
+        if a.startswith("--model="):
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
 def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict] = None,
-                   program: str = "") -> list:
+                   program: str = "", model: str = "") -> list:
     """The launch of `pid` again: the program of `return_program` (`program` — already decided by the caller) + its
     arguments without resume/continue/session-id and the prompt, + `--resume <sid>`. A flag without a value is kept
     once, and not at all if `restart.wrapper_adds` says the shell's `claude` wrapper adds it. `--settings`: fresh tiers
     when the plugin has tiers for this name, else the session's own `--settings` as it was (it may carry the
-    project's thresholds). Raises Refused."""
+    project's thresholds). `model` — relaunch on this model (replaces any `--model` of the live command line).
+    Raises Refused."""
     program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
     args = procs.cmdline(pid)[1:] if pid else []
-    fresh = lb.build(cfg, name, program, via_shell=True, have=args, requested_window=claude.session_setting(sid),
+    have = args if not model else _without_model(args) + ["--model", model]
+    fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
                      settings=session_settings.of(name)).args  # an error is the caller's to check (`run`); the hook never refuses
     # the shell's `claude` wrapper stands for plain `claude` only: another launcher (claude-go…) does not add these flags
     wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
@@ -302,6 +322,9 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     while i < len(args):
         a = args[i]
         i += 1
+        if model and (a == "--model" or a.startswith("--model=")):
+            i += 0 if "=" in a else 1
+            continue
         if fresh and (a == "--settings" or a.startswith("--settings=")):
             i += 0 if "=" in a else 1
             continue
@@ -347,10 +370,12 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
                 continue
             rest += [a] + ([v] if v is not None else [])
         out = [program] + launch[1:] + rest
+    if model:
+        out = [out[0]] + _without_model(out[1:])
     # a `--settings` of the role's launch line must not stay next to the fresh one (the second replaces the first)
     core, vals = lb.split_settings(out)
     if vals and (fresh or len(vals) > 1):
-        fresh = lb.build(cfg, name, program, via_shell=True, have=args, requested_window=claude.session_setting(sid),
+        fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
                          settings=session_settings.of(name),
                          extra_args=[x for v in vals for x in ("--settings", v)]).args
         out = core
@@ -359,7 +384,7 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     want = [f for f in (cfg.get("tab", {}).get("bg_args") or []) if f == lb.BYPASS]
     if want and tiers.provider_settings(program) and lb.BYPASS not in out and lb.BYPASS not in fresh:
         out = out + want
-    return out + fresh + ["--resume", sid]
+    return out + fresh + (["--model", model] if model else []) + ["--resume", sid]
 
 
 def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] = None,
@@ -474,7 +499,7 @@ def _until_idle(name: str, seconds: float, poll: float):
         time.sleep(poll or 1)
 
 
-def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
+def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
     cfg = config.load()
     row, err = _until_idle(name, wait, cfg["compact"]["poll"]) if wait else _row(name)
     if not row:
@@ -497,7 +522,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
         except Refused as e:
             log("refused: %s" % e)
             return _fail("%r: %s" % (name, e))
-        new = compact.relaunch_bg(cfg, sid, row.get("cwd") or cfg["_root"], name, then or "/wake-up", log)
+        new = compact.relaunch_bg(cfg, sid, row.get("cwd") or cfg["_root"], name, then or "/wake-up", log, model=model)
         if not new:
             return _fail("background %r was not resumed — see the log" % name)
         log("background, stop → resume %s" % sid)
@@ -528,7 +553,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "") -> int:
             return _fail("the working directory of %r is unknown" % name)
     rrec = recipe.read(name)
     try:
-        launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec), cwd)
+        launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec, model=model), cwd)
     except Refused as e:
         _log("run %s: refused: %s" % (name, e))
         return _fail("%r: %s" % (name, e))
@@ -685,9 +710,10 @@ def _fresh_launch(cfg: dict, pid_env: dict, parent_argv: list, parent_env: dict,
     return "exec sh %s" % shlex.quote(path)
 
 
-def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool) -> int:
+def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
+                       model: str = "") -> int:
     if prov is None and not dry:
-        return run(name, force, wait, then)
+        return run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
     from . import providers, sessions
     cfg = config.load()
     if prov is not None and providers.resolve(cfg, prov) is None:
@@ -700,9 +726,9 @@ def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Opt
         if rc:
             return rc
     if dry:
-        print("aia restart: (dry) would restart %s" % name)
+        print("aia restart: (dry) would restart %s%s" % (name, (" --model " + model) if model else ""))
         return 0
-    rc = run(name, force, wait, then)
+    rc = run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
     return rc or sessions.check_wrapper(name)
 
 
@@ -715,7 +741,7 @@ def main(argv: list) -> int:
     if cmd == "answer":
         return answer(rest)
     if cmd == "run" and rest:
-        force, wait, then, names, i, prov, dry = False, 0.0, "", [], 0, None, False
+        force, wait, then, names, i, prov, dry, model = False, 0.0, "", [], 0, None, False, ""
         while i < len(rest):
             a = rest[i]
             if a == "--force":
@@ -724,6 +750,11 @@ def main(argv: list) -> int:
                 dry = True
             elif a == "--provider" and i + 1 < len(rest):
                 prov = rest[i + 1]
+                i += 1
+            elif a == "--model":
+                if i + 1 >= len(rest) or not rest[i + 1]:
+                    return _fail("--model needs a value", 2)
+                model = rest[i + 1]
                 i += 1
             elif a in ("--wait", "--then") and i + 1 < len(rest):
                 if a == "--wait":
@@ -739,7 +770,12 @@ def main(argv: list) -> int:
             i += 1
         else:
             if len(names) == 1:
-                return _run_with_provider(names[0], force, wait, then, prov, dry)
+                if model:
+                    from . import tab
+                    if not tab.MODEL.match(model):
+                        return _fail("model %r: latin letters (any case), digits and . _ / ~ : @ + [ ] - , starting with "
+                                     "a letter, digit or ~, at most 101 characters, no spaces" % model, 2)
+                return _run_with_provider(names[0], force, wait, then, prov, dry, model)
     if cmd == "self":
         return self_request([a for a in rest])
     print(__doc__)

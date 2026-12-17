@@ -65,6 +65,10 @@ The role's `launch:` line is for the first start only; a return never takes it.
 - `--settings`: fresh from the launch builder (profile, role tiers, session settings — `launch.py`), the old settings
   on the live command line are dropped; a `--settings` of the role's launch line is merged, a person's explicit one is
   kept; a provider return carries the profile once.
+- `--model <m>` (when given): any old `--model <v>` / `--model=<v>` pair of the live command line is dropped and one
+  `--model <m>` is put before `--resume <session id>`; the builder gets the new model in its flags (old model pairs
+  stripped first), so the ceiling and thresholds are computed for it.
+  `Test: tests/test_restart.py::ReturnCommand::test_model_override_drops_the_old_model_and_the_builder_sees_the_new_one`.
 - `--resume <session id>` at the end.
 - The built launch is appended (`launch.build`), with the bypass flag when the session needs it: switching a plain
   session to a provider launcher adds `--dangerously-skip-permissions` (a plain session never had it, a provider has
@@ -82,13 +86,18 @@ A restart refuses if the return would lose a bypass flag the live command had
   session — by the ai-most bridge or into its pane; busy or waiting sessions are refused).
 - `aia restart answer yes|no "<why>"` — the asked session answers (its name from `CLAUDE_CODE_SESSION_ID`). Answers are
   kept per name in the state dir.
-- `aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--dry]`:
+- `aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--dry]`:
   - waits up to `--wait` seconds for idle (default: must be idle now); refuses busy sessions and `waiting` ones
     except on the exit dialog of an earlier `/exit`;
   - a stored answer `no` refuses unless `--force`;
   - `--provider P` — alias from config `providers` → launcher program: recorded in the recipe first (`launcher` in
     `user_set`), refused if the current launcher starts with one of `protected_launcher_prefixes` (an identity wrapper
     carries the bot's account; changing the provider would drop it);
+  - `--model M` — relaunch on this model instead of the role's `model:` / recipe's `--model` / live command's one; the
+    model name passes the rule of `aia tab bg --model` (latin letters of any case, digits and `. _ / ~ : @ + [ ] -`,
+    no spaces, not starting with `-`), a bad or missing value is a usage error (exit 2); the background resume passes
+    it to `compact.relaunch_bg`, the interactive one to `return_command` (see above);
+    `Test: tests/test_restart.py::ModelRestart::test_background_run_passes_model_to_relaunch_bg`.
   - `--dry` prints what would be done, changes nothing;
   - background session: stopped and resumed (`compact.relaunch_bg`) with `/wake-up` unless `--then <text>`;
   - interactive: the pane is located, it must hold a shell that stays after `/exit`, the input line must be empty (or be
@@ -123,14 +132,20 @@ new session id.
 
 ## `aia up` and `aia close`
 
-- `aia up <name> [--provider P] [--dry] [-- <aia tab open args>]` — refuses a live name. `--provider` records the
-  launcher in the recipe first. A role session is opened by its role (and resumes the recipe's conversation, going to
-  the transcript's directory if the role has no `workdir:`); a session without a role file is opened from its recipe:
-  the recipe's directory, session id and arguments — old builder-generated `--settings` snapshots are dropped and
-  rebuilt from the current recipe settings, a user-supplied `--settings` is kept. No role and no recipe — refused.
-  Default tmux session is `agents`; after start the wrapper is checked (`aia check` for all): the session must not
-  have `CLAUDE_CODE_CHILD_SESSION`, and must have `AIA_LAUNCHER` when its recipe names a launcher.
-  `Test: tests/test_sessions.py::Up::test_no_role_up_rebuilds_settings_from_the_recipe`.
+- `aia up <name> [--provider P] [--model M] [--dry] [-- <aia tab open args>]` — refuses a live name. `--provider`
+  records the launcher in the recipe first. `--model M` (same rule as `aia tab bg --model`; a bad name or a missing
+  value is a usage error, exit 2) rides to `aia tab open` as a claude argument after `--`
+  (`-- --model M`); for a session without a role the recipe's old `--model <old>` / `--model=<old>` pair is dropped so
+  the launch has exactly one `--model <M>` (the override), every other recipe arg stays. A role session is opened by
+  its role (and resumes the recipe's conversation, going to the transcript's directory if the role has no `workdir:`);
+  a session without a role file is opened from its recipe: the recipe's directory, session id and arguments — old
+  builder-generated `--settings` snapshots are dropped and rebuilt from the current recipe settings, a
+  user-supplied `--settings` is kept. No role and no recipe — refused. Default tmux session is `agents`; after start
+  the wrapper is checked (`aia check` for all): the session must not have `CLAUDE_CODE_CHILD_SESSION`, and must have
+  `AIA_LAUNCHER` when its recipe names a launcher.
+  `Test: tests/test_sessions.py::Up::test_no_role_up_rebuilds_settings_from_the_recipe`,
+  `tests/test_sessions.py::Up::test_model_rides_to_tab_open_for_a_role_session`,
+  `tests/test_sessions.py::Up::test_model_overrides_the_recipes_old_model`.
 - `aia close <name> [--yes]` — only an idle session whose process is a real `claude` session of its own (not the
   background daemon, not an ancestor of the command itself). Stops the process and its wrappers (shells above it that
   carry `-n <name>` or `close.wrapper_markers`, up to tmux), waits up to `close.exit_timeout`, removes tmux windows
@@ -148,7 +163,9 @@ new session id.
   `Test: tests/test_tab.py::Open::test_resumes_last_session_of_the_name_from_role_dir_with_bars`,
   `tests/test_tab.py::Open::test_role_with_a_recipe_resumes_its_conversation_from_another_directory`.
 - `aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]` — a background session
-  (`claude --bg`); with `--resume` the prompt defaults to `/wake-up`, the home pin moves to the new session id.
+  (`claude --bg`); with `--resume` the prompt defaults to `/wake-up`, the home pin moves to the new session id. The
+  model name: latin letters of any case, digits and `. _ / ~ : @ + [ ] -`, starting with a letter, digit or `~`, up to
+  101 characters, no spaces; `Test: tests/test_tab.py::Background::test_model_and_tiers`.
 - `aia tab attach <name>` — a background session in a new tab (`claude attach <name>`).
 - `aia tab ls` — tabs of the multiplexer sessions: live state, pid, status.
 

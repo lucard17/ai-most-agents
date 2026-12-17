@@ -230,7 +230,7 @@ def _bg_wait(sid: str, want: str, seconds: float, poll: float) -> bool:
         time.sleep(poll)
 
 
-def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> str:
+def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, model: str = "") -> str:
     """Stop an idle background session after its turn and resume it with `prompt`. Returns the NEW session id ("" on
     failure); the home pin follows it."""
     cc = cfg["compact"]
@@ -257,7 +257,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log) -> s
         bg_args = list(cfg["tab"].get("bg_args") or [])
         built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
                              requested_window=claude.session_setting(sid), settings=session_settings.of(name), cwd=cwd,
-                             extra_args=["--resume", sid, prompt])
+                             extra_args=(["--model", model] if model else []) + ["--resume", sid, prompt])
         if built.errors:
             log("launch refused: %s" % "; ".join(built.errors))
             return ""

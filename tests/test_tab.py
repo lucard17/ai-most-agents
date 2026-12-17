@@ -599,6 +599,14 @@ class Background(Base):
                                               '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50",'
                                               '"AIA_CONTEXT_TIERS":"20 35 50"}}', "--dangerously-skip-permissions", "--model", "sonnet", "/inbox"])
 
+    def test_model_name_with_profile_characters_is_accepted(self):
+        M = "Qwen3/Flash-32B:@+[1m]"
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-5", "--model", M, "/inbox"])
+        self.assertEqual(rc, 0, err)
+        args = self.bg_calls()[0]
+        self.assertEqual(args[args.index("--model") + 1], M)
+        self.assertEqual(run(["bg", "reviewer", "--name", "reviewer-6", "--model", "-x", "/inbox"])[0], 2)
+
     def test_resume_defaults_to_wake_up_and_moves_pin(self):  # oracle 8
         pins = self.pins()
         self.write(os.path.join(pins, SID_A), "work/review\n")
