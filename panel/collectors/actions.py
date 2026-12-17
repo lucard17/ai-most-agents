@@ -24,41 +24,15 @@ def providers():
 
 
 def provider_models():
-    """{алиас: [модель, …]} из профилей провайдеров: model, ANTHROPIC_DEFAULT_*_MODEL и ключи aia.max_context.
-    Нет/нечитаем профиль — моделей нет, без исключения; секреты не отдаются (только имена моделей)."""
-    out = {}
+    """{алиас: [модель, …]} из профилей провайдеров — `aia.providers.models`; нет профиля — моделей нет, без исключения;
+    секреты не отдаются (только имена моделей)."""
     try:
         if SRC not in sys.path:
             sys.path.insert(0, SRC)
-        from aia import config, launch, providers as aia_providers, tiers
-        cfg = config.load()
-        for alias in providers():
-            try:
-                launcher = aia_providers.resolve(cfg, alias)
-                if not launcher:
-                    continue
-                profile = tiers.provider_settings(launcher)
-                models = []
-
-                def add(v):
-                    if isinstance(v, str) and v and v not in models:
-                        models.append(v)
-
-                add(profile.get("model"))
-                env = profile.get("env") if isinstance(profile.get("env"), dict) else {}
-                for k in ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"):
-                    add(env.get(k))
-                mc = launch.aia_of(launcher, profile).get("max_context")
-                if isinstance(mc, dict):
-                    for k in mc:
-                        add(k)
-                if models:
-                    out[alias] = models
-            except Exception:
-                continue
+        from aia import config, providers as aia_providers
+        return aia_providers.models(config.load())
     except Exception:
-        pass
-    return out
+        return {}
 
 
 NAME = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")

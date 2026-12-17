@@ -115,6 +115,20 @@ class Up(Base):
         self.assertEqual(recipe.read("plain")["launcher"], "claude-go")
         self.assertIn("wrapper check passed", out)
 
+    def test_no_role_up_puts_the_session_model_in_place_of_the_recipes_and_the_explicit_one_wins(self):
+        self.config({"terminal": {"adapter": "tmux"}}, user=True)
+        for flag, want in ((None, "m-sess"), ("m-call", "m-call")):
+            self.world["tmux"] = {"agents": {"panes": [], "windows": []}}
+            self.save_world()
+            self.recipe("plain", args=["--model", "m-old"], settings={"model": "m-sess"})
+            argv = ["plain"] + (["--model", flag] if flag else []) + ["--", "--no-verify"]
+            with mock.patch.object(sessions, "check_wrapper", return_value=0):
+                rc, out = out_of(sessions.up, argv)
+            self.assertEqual(rc, 0, out)
+            cmd = self.load_world()["tmux"]["agents"]["commands"][0][2]
+            self.assertEqual(cmd.count("--model"), 1, cmd)
+            self.assertIn("--model " + want, cmd)
+
     def _no_role_up(self, recipe_args, settings):
         from aia import config, recipe
         self.config({"terminal": {"adapter": "tmux"}}, user=True)

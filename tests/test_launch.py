@@ -463,3 +463,48 @@ class Cli(Base):
             rc, out, _ = self.run_cli(cli_launch, ["show", "x"])
         self.assertIn("bypass", out)
         self.assertEqual(rc, 0)
+
+
+class SessionModel(Base):
+    """The session's own `model` setting: a layer between the provider's model and an explicit `--model`."""
+
+    def layer(self, b, key="model"):
+        return [(l["value"], l["layer"]) for l in b.layers if l["key"] == key]
+
+    def test_the_session_model_is_a_layer_and_the_builder_adds_the_flag_once(self):
+        self.profile()
+        b = launch.build(self.cfg(), "x", "claude-go", settings={"model": "m-small"}, bypass=True)
+        self.assertEqual(self.layer(b), [("m-small", "session")])
+        self.assertEqual(b.args.count("--model"), 1)
+        self.assertEqual(b.args[b.args.index("--model") + 1], "m-small")
+
+    def test_its_ceiling_is_the_window_ceiling(self):
+        self.profile()
+        b = launch.build(self.cfg([["x", 1, 2, 3, 500000]]), "x", "claude-go", settings={"model": "m-small"})
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "128000")
+        self.assertTrue(any("m-small" in w for w in b.warnings), b.warnings)
+
+    def test_an_explicit_model_flag_wins_and_is_not_doubled(self):
+        self.profile()
+        b = launch.build(self.cfg(), "x", "claude-go", settings={"model": "m-small"},
+                         extra_args=["--model", "m-flash", "p"])
+        self.assertEqual(self.layer(b), [("m-flash", "flag")])
+        self.assertEqual(b.args.count("--model"), 1)
+        self.assertEqual(b.args[b.args.index("--model") + 1], "m-flash")
+        b = launch.build(self.cfg(), "x", "claude-go", settings={"model": "m-small"}, have=["--model", "m-flash"])
+        self.assertEqual(self.layer(b), [("m-flash", "flag")])
+        self.assertNotIn("--model", b.args)
+
+    def test_an_alias_resolves_for_the_ceiling_but_the_flag_keeps_the_alias(self):
+        self.profile(env={"ANTHROPIC_DEFAULT_SONNET_MODEL": "m-small", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"})
+        b = launch.build(self.cfg(), "x", "claude-go", settings={"model": "sonnet"})
+        self.assertEqual(self.layer(b), [("m-small", "session")])
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "128000")
+        self.assertEqual(b.args[b.args.index("--model") + 1], "sonnet")
+
+    def test_no_session_model_nothing_added_and_a_bad_one_is_ignored(self):
+        self.profile()
+        for s in (None, {}, {"model": "bad model"}, {"model": 5}):
+            b = launch.build(self.cfg(), "x", "claude-go", settings=s)
+            self.assertNotIn("--model", b.args, s)
+            self.assertEqual(self.layer(b), [("m-flash", "provider")])

@@ -262,6 +262,27 @@ class Open(Base):
         self.assertEqual(rc, 0)
         self.assertTrue(self.tab_command("reviewer").endswith("-n reviewer --model opus 'a b'; exec bash"))
 
+    def test_the_session_model_is_added_and_beats_the_roles_launch_line(self):
+        from aia import recipe
+        recipe._write({"name": "reviewer", "session_id": SID_A, "cwd": self.project, "args": [], "user_set": [],
+                       "settings": {"model": "m-sess"}})
+        self.config({"tab": {"launch": ["claude", "--agent", "{role}", "-n", "{name}", "--model", "m-role"]}})
+        rc, _, err = run(["open", "reviewer", "--new", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        cmd = self.tab_command("reviewer")
+        self.assertEqual(cmd.count("--model"), 1, cmd)
+        self.assertIn("--model m-sess", cmd)
+
+    def test_an_explicit_model_of_the_call_beats_the_session_one(self):
+        from aia import recipe
+        recipe._write({"name": "ops", "session_id": SID_A, "cwd": self.project, "args": [], "user_set": [],
+                       "settings": {"model": "m-sess"}})
+        rc, _, err = run(["open", "ops", "--new", "--no-verify", "--", "--model", "m-call"])
+        self.assertEqual(rc, 0, err)
+        cmd = self.tab_command("ops")
+        self.assertEqual(cmd.count("--model"), 1, cmd)
+        self.assertIn("--model m-call", cmd)
+
     def test_copy_by_name_with_tiers_and_its_own_last_session(self):  # oracle 4b
         self.config({"context": {"tiers": [["reviewer-*", 20, 35, 50]]}})
         self.session_file(self.project, SID_A, "reviewer", age=0)

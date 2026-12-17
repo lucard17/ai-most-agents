@@ -1,7 +1,8 @@
 # Per-session settings — behaviour canon
 
-A named session may override, for itself, its context-compaction thresholds, its context window and its idle-compaction
-ping (mode, thresholds, period). The overrides are kept in the session's recipe and edited with `/session-config`.
+A named session may override, for itself, its context-compaction thresholds, its context window, its model and its
+idle-compaction ping (mode, thresholds, period). The overrides are kept in the session's recipe and edited with
+`/session-config` or `aia session set`.
 This file is the source of rules; `Test:` names the test that keeps each rule.
 
 ## Storage
@@ -9,7 +10,7 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 `{data}/recipes/<name>.json` may carry an optional `settings` object:
 
 ```json
-{"tiers": [advice, require, autocompact], "window": 1000000,
+{"tiers": [advice, require, autocompact], "window": 1000000, "model": "<a --model value>",
  "ping": {"mode": "off|remind|force", "pct": 70, "tokens": 100000, "lead": 600, "growth": 50000, "period": 0}}
 ```
 
@@ -17,7 +18,8 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
   (the next source answers).
 - Ranges: `tiers` — three integers 1..100, rising (`advice <= require <= autocompact`); `window` — 1000..10000000;
   `ping.mode` — `off`, `remind` or `force`; `ping.pct` — 1..100; `ping.tokens` and `ping.growth` — 0..10000000;
-  `ping.lead` and `ping.period` — 0..86400 (seconds).
+  `ping.lead` and `ping.period` — 0..86400 (seconds); `model` — the rule of a `--model` value (latin letters of any case,
+  digits and `. _ / ~ : @ + [ ] -`, starting with a letter, digit or `~`, at most 101 characters, no spaces).
 - `settings` is not a `recipe set` field and never appears in `user_set`. Rewriting the recipe (`recipe.record`,
   `recipe.refresh`) and renaming the session keep it.
   `Test: test_recipe.py::test_rename_keeps_the_settings`, `tests/test_session_settings.py`.
@@ -28,13 +30,24 @@ Launch builder (`launch.build`) layers, later wins:
 
 1. provider profile (`claude-<provider>` profile, `<provider>.aia.json` ceilings);
 2. role tiers row (`context.tiers`; its 5th value is the role window);
-3. the session's recipe `settings`;
+3. the session's recipe `settings` (thresholds, window, model);
 4. explicit flags (`extra_args`), including an explicit `--settings` (it is merged last and wins).
 
 - Thresholds: the session's `tiers` wins over the role row (`layer "session"`), and is emitted as `AIA_CONTEXT_TIERS`
   plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`. The budget hook reads the session `tiers` first, then the process env
   (`AIA_CONTEXT_TIERS`), then `context.default_tiers`.
   `Test: tests/test_launch.py::test_session_tiers_override_the_role_row`, `tests/test_tiers_budget.py::test_recipe_tiers_override_env`.
+- Model: an explicit `--model` of the very call (`aia up|restart run|tab bg --model`, the live command line's one on a
+  restart) → the session's `model` (`layer "session"`) → the role's launch line / provider profile. Every path that
+  starts a session applies it when the call has no `--model` of its own: `restart.return_command` (the live
+  command's old `--model` is replaced, once), `compact.relaunch_bg`, `tab.cmd_open` (also replacing a `--model` of the
+  role's launch line), `tab.cmd_bg`, `sessions.up` (also replacing the recipe's `--model`). The recipe recorder
+  (`recipe.record`) never copies the session's model into the recipe's `args`. Clearing the setting does not remove a
+  `--model` the live command line carries: a restart keeps it, and `aia session show` warns.
+  `Test: tests/test_launch.py::SessionModel`, `tests/test_restart.py::SessionModelReturn`,
+  `tests/test_compact.py` (`test_relaunch_bg_uses_the_session_model`),
+  `tests/test_tab.py` (`test_the_session_model_is_added_and_beats_the_roles_launch_line`),
+  `tests/test_sessions.py` (`test_no_role_up_puts_the_session_model_in_place_of_the_recipes_and_the_explicit_one_wins`).
 - Window precedence: `settings.window` (`layer "session"`) → legacy per-session state file (`"recipe"`) → role tiers row
   window (`"tiers"`) → model ceiling from the provider (`"provider"`) → the profile's own
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS`. A requested window above the model ceiling is clamped and a warning says so.
@@ -90,6 +103,44 @@ explains and changes nothing.
 - Invalid values keep the current setting and the reply names the range.
 - `session_config.compact_tool` in the config is ignored: the recipe is the only storage of the ping mode.
   `Test: tests/test_session_config.py::test_compact_tool_is_ignored`.
+
+## `aia session show|set` — the editor's engine
+
+`session_edit` is the one place that validates and writes a session's whole configuration; the CLI and the panel use it.
+Editable keys and when each acts:
+
+| key | acts | stored in |
+| --- | --- | --- |
+| `provider` | next start | recipe `launcher` (`providers.apply`, the protected-launcher guard applies) |
+| `model`, `window`, `tiers` | next start | recipe `settings` |
+| `cwd` | next start | recipe `cwd` (an existing directory; marks `user_set`) |
+| `ping.mode`, `ping.pct`, `ping.tokens`, `ping.lead`, `ping.growth`, `ping.period` | at once | recipe `settings` |
+| `inbox_mode` (`cli`, `chat`, `auto`) | at once | the ai-most bridge (`aimost inbox mode`) |
+| `home` (a directory, created; `off` unpins) | at once | the work-home pin of the session id |
+| `reply_shape` (`off`, `remind`, `block`, `default`) | at once | the reply-shape state of the session id |
+
+Not editable: the role (`--agent`, kept by Claude Code in the transcript), the bypass flag (it comes from the launcher
+and `tab.bg_args`), remote and mcode agents. `provider`, `cwd` and `inbox_mode` cannot be cleared; every other key is
+cleared with `None` / `default` (`home`: `off`). The session id of `home` and `reply_shape` is the live session's, else
+the recipe's `session_id`.
+
+- `aia session show <name> [--json]` — per key: the effective `value`, the recipe's `own` value (null when unset), its
+  `source` (`session`, `role`, `provider`, `config`, `default`, `recipe`), `choices`, `range`, `when` (`now` or
+  `restart`) and `pending`: a launch-time key whose recipe value differs from what the live process runs on
+  (`CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `AIA_CONTEXT_TIERS` of its command line or environment, its `--model`,
+  `AIA_LAUNCHER`, its cwd). A session that is not live, and a background session whose process is the daemon's, have no
+  pending key. Also `name`, `live`, `kind`, `providers`, `models` (per provider alias, from the profiles) and
+  `warnings`. No secrets and no environment values are ever in it.
+  `Test: tests/test_session_edit.py::Show`, `tests/test_session_edit.py::Pending`.
+- `aia session set <name> <key>=<value>… [--dry] [--json]` — validate every change by the rules of `/session-config`
+  (and `tab.MODEL` for the model), then write; one bad value and nothing is written (all-or-nothing); `--dry` only
+  validates. The inbox mode is written first (the bridge is the one write that can fail on the far side). The answer:
+  `applied`, `restart` (applied keys that wait for a restart), `now`, `errors`. Exit 0 done, 1 refused or invalid or no
+  recipe, 2 usage.
+  `Test: tests/test_session_edit.py::Apply`, `tests/test_session_edit.py::Cli`.
+- `/session-config` and the editor write through the same functions (`session_settings.set_values`,
+  `session_config.set_inbox_mode|pin|unpin`, `providers.apply`, `recipe.set_field`).
+  `Test: tests/test_session_edit.py::Apply::test_session_config_still_writes_the_same_values`.
 
 ## Panel
 

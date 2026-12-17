@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import FAKE_TMUX, SCREEN_BUSY, SCREEN_EMPTY, Isolated
 
-from aia import config, freshenv, restart
+from aia import config, freshenv, recipe, restart
 
 OLD = "aaaaaaaa-0000-0000-0000-000000000001"
 NEW = "bbbbbbbb-0000-0000-0000-000000000002"
@@ -712,3 +712,40 @@ class ModelRestart(RestartWorld):
         rc, out, err = run("run", "probe", "--model", "m-new", "--dry")
         self.assertEqual(rc, 0, err)
         self.assertIn("m-new", out)
+
+
+class SessionModelReturn(Isolated):
+    """The session's own `model` setting decides a restart like `--model` does; the call's own `--model` wins."""
+
+    def setUp(self):
+        super().setUp()
+        self.provider("go", model="m-old", aia={"max_context": {"m-old": 900000, "m-new": 400000, "m-call": 300000}})
+        recipe._write({"name": "probe", "session_id": "S-ID", "cwd": self.project, "args": [], "user_set": [],
+                       "settings": {"model": "m-new"}})
+        self.proc(100, 1, ["claude-go", "--model", "m-old", "-n", "probe"])
+
+    def test_the_live_model_is_replaced_by_the_session_one_once(self):
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        self.assertEqual(got.count("--model"), 1, got)
+        self.assertEqual(got[got.index("--model") + 1], "m-new")
+        self.assertEqual(got[-2:], ["--resume", "S-ID"])
+        env = json.loads(got[got.index("--settings") + 1])["env"]
+        self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "400000")
+
+    def test_the_explicit_parameter_of_the_call_wins(self):
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go", model="m-call")
+        self.assertEqual(got.count("--model"), 1, got)
+        self.assertEqual(got[got.index("--model") + 1], "m-call")
+
+    def test_the_recorder_describes_the_live_process_not_the_setting(self):
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go", session_model=False)
+        self.assertEqual(got[got.index("--model") + 1], "m-old")
+
+    def test_the_recipe_does_not_keep_a_copy_of_the_session_model(self):
+        self.proc(100, 1, ["claude-go", "--model", "m-new", "-n", "probe"])
+        recipe.record(config.load(), "S-ID", self.project, 100, "interactive")
+        self.assertNotIn("--model", recipe.read("probe")["args"])
+        self.assertEqual(recipe.read("probe")["settings"], {"model": "m-new"})
+        self.proc(100, 1, ["claude-go", "--model", "m-other", "-n", "probe"])
+        recipe.record(config.load(), "S-ID", self.project, 100, "interactive")
+        self.assertIn("m-other", recipe.read("probe")["args"])

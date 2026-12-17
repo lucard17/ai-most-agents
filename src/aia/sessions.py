@@ -18,7 +18,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, launch, procs, providers, recipe, tab, terminal
+from . import claude, config, launch, procs, providers, recipe, session_settings, tab, terminal
 
 NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
 
@@ -130,6 +130,8 @@ def no_role_args(name: str, extra: List[str]) -> Optional[List[str]]:
     if any(a == "--model" or a.startswith("--model=") for a in claude_args):
         # the caller's --model overrides the recipe's own one: the recipe's pair is dropped so the launch has exactly one
         tail = _without_model(tail)
+    elif session_settings.model_of(name):
+        tail = _without_model(tail)  # the session's own model setting replaces the recipe's `--model`; the launch builder adds it
     tail = tail + claude_args
     return out + (["--"] + tail if tail else [])
 

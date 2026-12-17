@@ -1,0 +1,379 @@
+"""The session's configuration in one place: `show` (everything an editor form needs) and `apply` (validate, then write).
+The CLI `aia session show|set` and the panel call these functions; nothing else validates or writes these values.
+
+Editable keys (`KEYS`) and when each acts (`WHEN`):
+  now      ping.mode ping.pct ping.tokens ping.lead ping.growth ping.period  inbox_mode  home  reply_shape
+  restart  provider  model  window  tiers  cwd      (read at the start of the process: `pending` says a live one runs on
+                                                      something else)
+Not editable: the role (`--agent`, kept by Claude Code in the transcript), the bypass flag (the launcher / `tab.bg_args`).
+
+Values live where they always did: the recipe's `settings` (`session_settings`), the recipe's `launcher` and `cwd`
+(`providers.apply`, `recipe.set_field`), the work-home pin (`home`), the inbox mode (the ai-most bridge) and the reply
+shape (`reply_shape`). `apply` is all-or-nothing: one bad value and nothing is written. No secrets pass through here:
+names, numbers and paths of the session only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from typing import Dict, List, Optional
+
+from . import claude, config, deliver, home, idle, launch, procs, providers, recipe, reply_shape, session_config, \
+    session_settings, tiers
+
+KEYS = ("provider", "model", "window", "tiers", "ping.mode", "ping.pct", "ping.tokens", "ping.lead", "ping.growth",
+        "ping.period", "inbox_mode", "home", "reply_shape", "cwd")
+RESTART_KEYS = ("provider", "model", "window", "tiers", "cwd")
+WHEN = {k: ("restart" if k in RESTART_KEYS else "now") for k in KEYS}
+# the config key behind each numeric ping default (`idle` section)
+PING_CONFIG = {"pct": ("pct", 70), "tokens": ("compact_tokens", 100000), "lead": ("lead", 600),
+               "growth": ("min_growth", 50000), "period": (None, 0)}
+SETTINGS_KEYS = frozenset(session_settings.KEYS)
+
+
+class NoSession(LookupError):
+    """The name has no recipe: there is nothing to show or change."""
+
+
+# show ----------------------------------------------------------------------------------------------------------------
+
+def _context(name: str):
+    cfg = config.load()
+    rec = recipe.read(name)
+    if not rec:
+        raise NoSession("no recipe for %r — a recipe is written when the session first starts" % name)
+    rows = claude.by_name(name)
+    row = rows[0] if rows else None
+    sid = (row or {}).get("sessionId") or rec.get("session_id") or ""
+    return cfg, rec, row, sid
+
+
+def _alias_of(cfg: dict, launcher: str) -> str:
+    launcher = launcher or "claude"
+    for alias, program in providers.table(cfg).items():
+        if program == launcher or os.path.basename(program) == os.path.basename(launcher):
+            return alias
+    return launcher
+
+
+def _live_pid(row: Optional[dict]) -> Optional[int]:
+    """The pid of a live session's own claude process (None: not live, or a background session whose pid is the
+    daemon's — its command line says nothing about the session)."""
+    pid = (row or {}).get("pid")
+    if not pid or procs.is_bg_daemon(int(pid)):
+        return None
+    return int(pid)
+
+
+def _layer(built, key: str) -> Optional[dict]:
+    for l in built.layers:
+        if l["key"] == key:
+            return l
+    return None
+
+
+def _entry(value, own, source: str, key: str, pending: bool = False, choices=None, rng=None) -> dict:
+    return {"value": value, "own": own, "source": source, "choices": choices,
+            "range": list(rng) if rng else None, "when": WHEN[key], "pending": pending}
+
+
+def _ints(text: str) -> Optional[list]:
+    try:
+        return [int(x) for x in str(text).split()]
+    except ValueError:
+        return None
+
+
+def show(name: str) -> dict:
+    """Everything the editor form needs, JSON-able. NoSession when the name has no recipe."""
+    cfg, rec, row, sid = _context(name)
+    settings = session_settings.of(name)
+    program = rec.get("launcher") or "claude"
+    built = launch.build(cfg, name, program, bypass=launch.real_bypass(cfg, rec),
+                         requested_window=claude.session_setting(rec.get("session_id") or "") or None,
+                         settings=settings)
+    pid = _live_pid(row)
+    live_env = procs.proc_env(pid, (launch.WINDOW, tiers.ENV)) if pid else {}
+    warnings = list(built.warnings) + list(built.errors)
+    keys: Dict[str, dict] = {}
+
+    # provider and cwd: the recipe's word
+    alias = _alias_of(cfg, program)
+    pending = False
+    if pid:
+        env = procs.environ_known(pid)
+        if env is not None:
+            pending = os.path.basename(env.get("AIA_LAUNCHER") or "claude") != os.path.basename(program)
+    keys["provider"] = _entry(alias, alias, "recipe", "provider", pending, choices=list(providers.table(cfg)))
+    live_cwd = (row or {}).get("cwd") if pid else None
+    keys["cwd"] = _entry(rec.get("cwd"), rec.get("cwd") if "cwd" in (rec.get("user_set") or []) else None, "recipe",
+                         "cwd", bool(live_cwd and rec.get("cwd") and
+                                     os.path.realpath(live_cwd) != os.path.realpath(rec["cwd"])))
+
+    # model
+    own_model = session_settings.model_in(settings)
+    ml = _layer(built, "model")
+    live_model = procs.model_arg(pid) if pid else ""
+    pending = bool(pid and own_model and live_model != own_model)
+    if pid and live_model and not own_model:
+        warnings.append("the live process runs with --model %s; a restart keeps it unless the model is set here" %
+                        live_model)
+    keys["model"] = _entry(own_model or (ml["value"] if ml else None), own_model,
+                           "session" if own_model else ("provider" if ml else "default"), "model", pending,
+                           choices=providers.models(cfg).get(alias) or None)
+
+    # window and thresholds
+    wl = _layer(built, "window")
+    own_window = session_settings.window_in(settings)
+    want_w = int(wl["value"]) if wl else None
+    live_w = _ints(live_env.get(launch.WINDOW, ""))
+    src = {"session": "session", "recipe": "recipe", "tiers": "role", "provider": "provider"}
+    keys["window"] = _entry(want_w, own_window, src.get(wl["layer"], "default") if wl else "default", "window",
+                            bool(pid and want_w != (live_w[0] if live_w and len(live_w) == 1 else None)),
+                            rng=(claude.WINDOW_MIN, claude.WINDOW_MAX))
+    tl = _layer(built, "thresholds")
+    own_tiers = session_settings.tiers_in(settings)
+    cfg_tiers = (cfg.get("context") or {}).get("default_tiers")
+    want_t = _ints(tl["value"]) if tl else None
+    if want_t:
+        value_t, src_t = want_t, src.get(tl["layer"], "role")
+    elif isinstance(cfg_tiers, (list, tuple)) and cfg_tiers:
+        value_t, src_t = list(cfg_tiers), "config"
+    else:
+        value_t, src_t = None, "default"
+    keys["tiers"] = _entry(value_t, list(own_tiers) if own_tiers else None, src_t, "tiers",
+                           bool(pid and want_t != _ints(live_env.get(tiers.ENV, "")) and
+                                (want_t or live_env.get(tiers.ENV))), rng=(1, 100))
+
+    # idle compaction ping
+    ic = cfg.get("idle") or {}
+    own_ping = session_settings.ping_in(settings)
+    irow = dict(row or {})
+    irow.setdefault("name", name)
+    if rec.get("agent") and not irow.get("agent"):
+        irow["agent"] = rec["agent"]
+    mode, msrc = idle.mode_of(cfg, irow, idle._load("marks.json"))
+    keys["ping.mode"] = _entry(mode, own_ping.get("mode"),
+                               "session" if msrc in ("session", "mark") else ("role" if msrc.startswith("role") else "default"),
+                               "ping.mode", choices=list(session_settings.PING_MODES))
+    for k, (ckey, default) in PING_CONFIG.items():
+        v = ic.get(ckey, default) if ckey else default
+        keys["ping." + k] = _entry(own_ping.get(k, v), own_ping.get(k),
+                                   "session" if k in own_ping else ("config" if ckey else "default"), "ping." + k,
+                                   rng=session_settings.PING_RANGES[k])
+
+    # inbox mode, home pin, reply shape: effective at once
+    mode_now = session_config.inbox_mode_of(name)
+    if not mode_now:
+        warnings.append("the ai-most bridge is not installed or does not answer: the inbox mode cannot be read or set")
+    keys["inbox_mode"] = _entry(mode_now or None, mode_now or None, "session" if mode_now else "default", "inbox_mode",
+                                choices=list(session_config.INBOX_MODES))
+    pinned = home.home_of(cfg, sid) if sid else None
+    keys["home"] = _entry(pinned, pinned, "session" if pinned else "default", "home")
+    own_rs = reply_shape.own_mode(sid) if sid else ""
+    keys["reply_shape"] = _entry(reply_shape.mode_of(cfg, sid) if sid else None, own_rs or None,
+                                 "session" if own_rs else ("config" if (cfg.get("reply_shape") or {}).get("mode") else "default"),
+                                 "reply_shape", choices=list(reply_shape.MODES))
+
+    return {"name": name, "live": bool(row), "kind": (row or {}).get("kind") or rec.get("kind"),
+            "keys": {k: keys[k] for k in KEYS}, "providers": list(providers.table(cfg)),
+            "models": providers.models(cfg), "warnings": warnings}
+
+
+def render(data: dict) -> str:
+    lines = ["%s: %s, %s" % (data["name"], "live" if data["live"] else "not live", data.get("kind") or "?")]
+    for k, e in data["keys"].items():
+        mark = ("  [restart" + (": PENDING" if e["pending"] else "") + "]") if e["when"] == "restart" else ""
+        lines.append("  %-12s %-24s (%s%s)%s" % (k, "-" if e["value"] is None else e["value"], e["source"],
+                                                 "" if e["own"] is None else ", own " + str(e["own"]), mark))
+    for w in data["warnings"]:
+        lines.append("  warning: " + w)
+    return "\n".join(lines)
+
+
+# apply ---------------------------------------------------------------------------------------------------------------
+
+def _is_clear(v) -> bool:
+    return v is None or (isinstance(v, str) and v.strip().lower() == "default")
+
+
+def _whole(v):
+    """A number from an int or its decimal text; anything else unchanged (the validator refuses it)."""
+    if isinstance(v, str) and re.fullmatch(r"\s*\d+\s*", v):
+        return int(v)
+    return v
+
+
+def _tiers(v):
+    if isinstance(v, str):
+        parts = [p for p in re.split(r"[,\s]+", v.strip()) if p]
+        return [_whole(p) for p in parts]
+    if isinstance(v, (list, tuple)):
+        return [_whole(p) for p in v]
+    return v
+
+
+def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, changes: dict):
+    """-> (plan {key: ("settings"|"provider"|..., value)}, errors {key: text})."""
+    plan: dict = {}
+    errors: dict = {}
+    for key, raw in changes.items():
+        if key not in KEYS:
+            errors[key] = "unknown setting %r; editable: %s" % (key, " ".join(KEYS))
+            continue
+        clear = _is_clear(raw)
+        try:
+            if key in SETTINGS_KEYS:
+                value = None if clear else raw
+                if value is not None:
+                    value = _tiers(value) if key == "tiers" else (value if key in ("model", "ping.mode") else _whole(value))
+                    if isinstance(value, bool):
+                        raise ValueError("%s is not a boolean" % key)
+                plan[key] = ("settings", session_settings.check(key, value))
+            elif key == "provider":
+                if clear:
+                    raise ValueError("the provider cannot be cleared; choose one of: %s" % " ".join(providers.table(cfg)))
+                said: List[str] = []
+                rc = providers.apply(cfg, name, str(raw), True, said.append)
+                if rc:
+                    raise ValueError(" ".join(said) or "provider refused")
+                launcher = providers.resolve(cfg, str(raw))
+                if launcher != "claude" and not recipe.program_ok(launcher):
+                    raise ValueError("launcher %s is not an executable file and not on PATH" % launcher)
+                plan[key] = ("provider", str(raw))
+            elif key == "cwd":
+                if clear or not isinstance(raw, str) or not raw.strip():
+                    raise ValueError("the directory cannot be cleared; give an existing directory")
+                path = os.path.abspath(os.path.expanduser(raw.strip()))
+                if not os.path.isdir(path):
+                    raise ValueError("no directory %s" % path)
+                plan[key] = ("cwd", path)
+            elif key == "home":
+                if clear or raw == "off":
+                    plan[key] = ("home", None)
+                elif not isinstance(raw, str) or not raw.strip() or "\0" in raw:
+                    raise ValueError("home is a directory path, or off")
+                else:
+                    target = os.path.expanduser(raw.strip())
+                    absolute = os.path.normpath(target if os.path.isabs(target) else os.path.join(cfg["_root"], target))
+                    if os.path.exists(absolute) and not os.path.isdir(absolute):
+                        raise ValueError("%s exists and is not a directory" % absolute)
+                    plan[key] = ("home", raw.strip())
+                if not claude.UUID.match(sid or ""):
+                    raise ValueError("the session has no valid id yet: the home pin is kept by it")
+            elif key == "inbox_mode":
+                if clear or raw not in session_config.INBOX_MODES:
+                    raise ValueError("inbox mode is cli, chat or auto (it has no default to return to)")
+                if not deliver.aimost():
+                    raise ValueError("the ai-most bridge is not installed")
+                refusal = session_config.inbox_mode_refusal(name, raw, (row or {}).get("kind") == "background")
+                if refusal:
+                    raise ValueError(refusal)
+                plan[key] = ("inbox_mode", raw)
+            elif key == "reply_shape":
+                if not claude.UUID.match(sid or ""):
+                    raise ValueError("the session has no valid id yet: the reply shape is kept by it")
+                if not clear and raw not in reply_shape.MODES:
+                    raise ValueError("reply shape is off, remind, block or default")
+                plan[key] = ("reply_shape", None if clear else raw)
+        except ValueError as e:
+            errors[key] = str(e)
+    return plan, errors
+
+
+def apply(name: str, changes: dict, dry: bool = False) -> dict:
+    """Validate every change, then write them (`dry`: only validate). `changes[key]` is the new value, or `None` /
+    "default" to clear it (`home`: "off" unpins). All-or-nothing: one error and nothing is written.
+    -> {"applied": {key: value}, "restart": [keys that need a restart], "now": [keys already in force],
+        "errors": {key: message}}. NoSession when the name has no recipe."""
+    cfg, rec, row, sid = _context(name)
+    plan, errors = _plan(cfg, name, rec, row, sid, dict(changes or {}))
+    out = {"applied": {}, "restart": [], "now": [], "errors": errors}
+    if errors:
+        return out
+    if not dry:
+        # the bridge first: it is the one write that can fail on the far side, and nothing is written before it
+        if "inbox_mode" in plan:
+            rc, text = session_config.set_inbox_mode(name, plan["inbox_mode"][1])
+            if rc != 0:
+                errors["inbox_mode"] = "mode not changed: %s" % text
+                return out
+        items = {k: v[1] for k, v in plan.items() if v[0] == "settings"}
+        if items:
+            session_settings.set_values(name, items)
+            if "window" in items and claude.UUID.match(sid or ""):
+                claude.set_session_setting(sid, None)  # the legacy state file must not answer after this
+            if "ping.mode" in items:
+                idle.clear_mark(name)
+        if "provider" in plan:
+            said: List[str] = []
+            rc = providers.apply(cfg, name, plan["provider"][1], False, said.append)
+            if rc:
+                errors["provider"] = " ".join(said) or "provider not changed"
+                return out
+        if "cwd" in plan:
+            recipe.set_field(name, "cwd", plan["cwd"][1])
+        if "home" in plan:
+            if plan["home"][1] is None:
+                session_config.unpin(cfg, sid)
+            else:
+                session_config.pin(cfg, sid, plan["home"][1])
+        if "reply_shape" in plan:
+            reply_shape.set_mode(sid, plan["reply_shape"][1] or "default")
+    for k in KEYS:
+        if k in plan:
+            out["applied"][k] = plan[k][1]
+            out["restart" if WHEN[k] == "restart" else "now"].append(k)
+    return out
+
+
+# CLI -----------------------------------------------------------------------------------------------------------------
+
+USAGE = """usage:
+  aia session show <name> [--json]
+  aia session set <name> <key>=<value>... [--dry] [--json]     key=default clears; tiers=20,35,50; home=off unpins
+keys: %s
+Exit: 0 done, 1 refused or invalid, 2 usage. `restart` keys act at the next start of the session.""" % " ".join(KEYS)
+
+
+def main(argv: List[str]) -> int:
+    if len(argv) < 2 or argv[0] not in ("show", "set"):
+        print(USAGE, file=sys.stderr if argv else sys.stdout)
+        return 2
+    cmd, name, rest = argv[0], argv[1], argv[2:]
+    as_json = "--json" in rest
+    dry = "--dry" in rest
+    rest = [a for a in rest if a not in ("--json", "--dry")]
+    if name.startswith("-") or (cmd == "show" and (rest or dry)) or (cmd == "set" and not rest):
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        if cmd == "show":
+            data = show(name)
+            print(json.dumps(data, ensure_ascii=False, indent=1) if as_json else render(data))
+            return 0
+        changes = {}
+        for a in rest:
+            k, eq, v = a.partition("=")
+            if not eq or not k or not v:
+                print("aia session: %r is not key=value (use key=default to clear)\n%s" % (a, USAGE), file=sys.stderr)
+                return 2
+            changes[k] = v
+        res = apply(name, changes, dry)
+    except NoSession as e:
+        print("aia session: %s" % e, file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        for k, v in res["errors"].items():
+            print("aia session: %s: %s" % (k, v), file=sys.stderr)
+        for k, v in res["applied"].items():
+            print("%s%s = %s%s" % ("(dry) " if dry else "", k, "default" if v is None else v,
+                                   "  (acts at the next start)" if WHEN[k] == "restart" else ""))
+        if res["restart"] and not res["errors"]:
+            print("restart to apply: " + " ".join(res["restart"]))
+    return 1 if res["errors"] else 0

@@ -303,13 +303,15 @@ def _without_model(args: list) -> list:
 
 
 def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict] = None,
-                   program: str = "", model: str = "") -> list:
+                   program: str = "", model: str = "", session_model: bool = True) -> list:
     """The launch of `pid` again: the program of `return_program` (`program` — already decided by the caller) + its
     arguments without resume/continue/session-id and the prompt, + `--resume <sid>`. A flag without a value is kept
     once, and not at all if `restart.wrapper_adds` says the shell's `claude` wrapper adds it. `--settings`: fresh tiers
     when the plugin has tiers for this name, else the session's own `--settings` as it was (it may carry the
-    project's thresholds). `model` — relaunch on this model (replaces any `--model` of the live command line).
-    Raises Refused."""
+    project's thresholds). `model` — relaunch on this model (replaces any `--model` of the live command line); without
+    it the session's own `model` setting does the same (`session_model=False`: describe the live process as it is —
+    the recipe's recorder). Raises Refused."""
+    model = model or ((session_settings.model_of(name) or "") if session_model and name else "")
     program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
     args = procs.cmdline(pid)[1:] if pid else []
     have = args if not model else _without_model(args) + ["--model", model]

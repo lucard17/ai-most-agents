@@ -128,5 +128,40 @@ class SetValue(Base):
         self.assertEqual(recipe.settings("none"), {})
 
 
+class Model(Base):
+    def test_model_is_validated_like_a_model_flag(self):
+        for good in ("sonnet", "m-flash", "Qwen3/Flash-32B:@+[1m]", "~x", "a" * 101):
+            self.record("m", SID, {"model": good})
+            self.assertEqual(session_settings.model_of("m"), good)
+        for bad in ("", "a b", "-x", "a" * 102, "x\n", 5, None, ["x"]):
+            self.record("m", SID, {"model": bad})
+            self.assertIsNone(session_settings.model_of("m"), repr(bad))
+
+    def test_set_and_clear_the_model(self):
+        session_settings.set_value("probe", "model", "m-new")
+        self.assertEqual(self.stored(), {"model": "m-new"})
+        session_settings.set_value("probe", "model", None)
+        self.assertIsNone(self.stored())
+        for bad in ("a b", "", 5):
+            with self.assertRaises(ValueError):
+                session_settings.set_value("probe", "model", bad)
+        self.assertIsNone(self.stored())
+
+    def test_set_values_writes_all_or_nothing(self):
+        session_settings.set_values("probe", {"model": "m-x", "window": 500000, "ping.pct": 60})
+        self.assertEqual(self.stored(), {"model": "m-x", "window": 500000, "ping": {"pct": 60}})
+        with self.assertRaises(ValueError):
+            session_settings.set_values("probe", {"window": 600000, "tiers": [9, 3, 1]})
+        self.assertEqual(self.stored(), {"model": "m-x", "window": 500000, "ping": {"pct": 60}})
+
+    def test_check_gives_the_stored_form_without_writing(self):
+        self.assertEqual(session_settings.check("tiers", [20, 35, 50]), [20, 35, 50])
+        self.assertEqual(session_settings.check("ping.pct", 60), 60)
+        self.assertIsNone(session_settings.check("model", None))
+        with self.assertRaises(ValueError):
+            session_settings.check("nope", 1)
+        self.assertIsNone(self.stored())
+
+
 if __name__ == "__main__":
     unittest.main()

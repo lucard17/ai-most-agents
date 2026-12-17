@@ -18,6 +18,7 @@
   aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
   aia provider <name>                  launcher of the session's recipe and whether a person set it
   aia check                            live sessions started around their wrapper (exit 1 if any)
+  aia session show|set <name> …        a session's whole configuration: read it, change it (model, provider, window, ping…)
   aia recipe show|set|off [...]        the return recipe of a named session
   aia node tree --json                 this machine's agents as JSON for a panel that polls it over ssh (read-only)
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin)
@@ -34,7 +35,7 @@ import sys
 from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
-           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "node": "node",
+           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node",
            "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")

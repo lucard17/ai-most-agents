@@ -314,6 +314,23 @@ class Background(Isolated):
         self.assertLess(args.index("--model"), args.index("--resume"))
 
 
+    def _relaunch_with_session_model(self, **kw):
+        from aia import config, session_settings
+        session_settings.set_value("worker-2", "model", "m-session")
+        compact.relaunch_bg(config.load(), SID, self.project, "worker-2", "/wake-up", lambda m: None, **kw)
+        return [c for c in self.calls("claude") if "--resume" in c][-1]
+
+    def test_relaunch_bg_uses_the_session_model(self):
+        args = self._relaunch_with_session_model()
+        self.assertEqual(args.count("--model"), 1)
+        self.assertEqual(args[args.index("--model") + 1], "m-session")
+
+    def test_relaunch_bg_explicit_model_beats_the_session_one(self):
+        args = self._relaunch_with_session_model(model="m-call")
+        self.assertEqual(args.count("--model"), 1)
+        self.assertEqual(args[args.index("--model") + 1], "m-call")
+
+
 if __name__ == "__main__":
     unittest.main()
 

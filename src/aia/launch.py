@@ -2,8 +2,9 @@
 of assembling them: a second `--settings` REPLACES the first, so the layers must be merged into ONE.
 
 Layers, later = more specific = wins:  provider profile  ->  role tiers row (thresholds, 5th value = window)  ->
-session settings (recipe `settings`: thresholds and window)  ->  recipe (`requested_window`)  ->  explicit flags
-(`extra_args`).
+session settings (recipe `settings`: thresholds, window and model)  ->  recipe (`requested_window`)  ->  explicit flags
+(`extra_args`). The model layers: provider profile -> session `model` -> an explicit `--model`; only the session one is
+emitted by the builder (`--model <m>`), the others are already on the command line.
 
 The provider profile (`~/.claude/providers/<provider>.json`) may carry a hand-written block
 `"aia": {"max_context": {"<model>": tokens}}`: a hard ceiling of the model's window. The builder strips the block before
@@ -184,6 +185,21 @@ def _merge(base: dict, top: dict) -> dict:
     return out
 
 
+def without_model(args: Sequence[str]) -> List[str]:
+    """The args without any `--model <v>` / `--model=<v>` pair."""
+    out, i, args = [], 0, list(args)
+    while i < len(args):
+        a = args[i]
+        if a == "--model":
+            i += 2
+        elif a.startswith("--model="):
+            i += 1
+        else:
+            out.append(a)
+            i += 1
+    return out
+
+
 def _flag_value(args: Sequence[str], flag: str) -> str:
     args = list(args)
     for i, a in enumerate(args):
@@ -227,8 +243,12 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
     explicit = [v for v in explicit if not _is_own_profile(v, program, cwd)]
     model = str(profile.get("model") or (profile.get("env") or {}).get("ANTHROPIC_MODEL") or "")
     mlayer = "provider"
+    smodel = session_settings.model_in(settings)
+    emit_model = ""
     if _flag_value(list(have) + rest, "--model"):
         model, mlayer = _flag_value(list(have) + rest, "--model"), "flag"
+    elif smodel:
+        model, mlayer, emit_model = smodel, "session", smodel
     model = resolve_model(model, profile)
     if model:
         b.layer("model", model, mlayer)
@@ -301,6 +321,8 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         b.layer("bypass", "on", "flag")
     elif bypass:
         b.layer("bypass", "by the launcher's wrapper", "provider")
+    if emit_model:
+        b.args += ["--model", emit_model]  # the alias as given: Claude Code maps it itself
     b.args += extra
     wants = BYPASS in set((cfg.get("tab") or {}).get("bg_args") or [])
     if provider and profile and wants and BYPASS not in b.args and BYPASS not in have:

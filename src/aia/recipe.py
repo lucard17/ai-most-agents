@@ -10,7 +10,7 @@ File: `{data}/recipes/<name>.json`, schema version 1:
    trusted when that environment is unknown), "provider_vars" (names of the provider variables the unknown launcher had), "launcher_unknown" (true: the process runs
    on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
    "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time),
-   "settings" (optional per-session overrides — tiers, window, idle ping; read and validated in `session_settings`)}
+   "settings" (optional per-session overrides — tiers, window, model, idle ping; read and validated in `session_settings`)}
 """
 
 from __future__ import annotations
@@ -109,11 +109,17 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
             program = old.get("launcher") or "claude"
         else:
             program = restart.return_program(cfg, pid, old, title, env)
-        launch = restart.return_command(cfg, pid, sid, title, old, program=program) if pid else [program]
+        launch = restart.return_command(cfg, pid, sid, title, old, program=program,
+                                            session_model=False) if pid else [program]
     except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
-        launch = restart.return_command(cfg, pid, sid, title, old, program="claude") if pid else ["claude"]
+        launch = restart.return_command(cfg, pid, sid, title, old, program="claude",
+                                            session_model=False) if pid else ["claude"]
         unknown = True
     agent, name, args = split_launch(launch)
+    from . import launch as launch_mod, session_settings
+    smodel = session_settings.model_of(name or title)
+    if smodel and _value(args, "--model") == smodel:
+        args = launch_mod.without_model(args)  # the session's own setting puts it back at every start; a copy here would outlive it
     name = name or title
     if not name or not NAME_OK.match(name) or not sid:
         return ""

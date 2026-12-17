@@ -51,3 +51,36 @@ def apply(cfg: dict, name: str, alias: str, dry: bool, say: Callable[[str], None
     if rc == 0:
         say("recipe %s: launcher = %s" % (name, launcher))
     return rc
+
+
+def models(cfg: dict) -> dict:
+    """{alias: [model, ...]} from the provider profiles: `model`, `ANTHROPIC_DEFAULT_*_MODEL` and the keys of the
+    `aia.max_context` ceiling table. A missing or unreadable profile — no models for it, no exception; names only,
+    never a secret."""
+    from . import launch, tiers
+    out = {}
+    for alias in table(cfg):
+        try:
+            launcher = resolve(cfg, alias)
+            if not launcher:
+                continue
+            profile = tiers.provider_settings(launcher)
+            found: list = []
+
+            def add(v):
+                if isinstance(v, str) and v and v not in found:
+                    found.append(v)
+
+            add(profile.get("model"))
+            env = profile.get("env") if isinstance(profile.get("env"), dict) else {}
+            for k in ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"):
+                add(env.get(k))
+            ceilings = launch.aia_of(launcher, profile).get("max_context")
+            if isinstance(ceilings, dict):
+                for k in ceilings:
+                    add(k)
+            if found:
+                out[alias] = found
+        except Exception:
+            continue
+    return out

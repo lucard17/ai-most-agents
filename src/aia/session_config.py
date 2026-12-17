@@ -64,6 +64,49 @@ def _call(argv: List[str], timeout: float = 20) -> tuple:
         return 1, str(e)
 
 
+INBOX_MODES = ("cli", "chat", "auto")
+
+
+def inbox_mode_of(name: str) -> str:
+    """The inbox mode the bridge keeps for `name` ("" — no bridge or no answer)."""
+    bridge = deliver.aimost()
+    return _call([bridge, "inbox", "mode", name])[1] if bridge else ""
+
+
+def inbox_mode_refusal(name: str, mode: str, background: bool) -> str:
+    """Why `mode` must not be set on a background session ("" — allowed): in cli mode nobody reads it in a terminal."""
+    if mode == "cli" and background:
+        return ("refused: this is a background session — in cli mode nobody reads it in a terminal. Mode unchanged: %s."
+                % inbox_mode_of(name))
+    return ""
+
+
+def set_inbox_mode(name: str, mode: str) -> tuple:
+    """(return code, the bridge's words) of `aimost inbox mode <name> <mode>`; code 1 without a bridge."""
+    bridge = deliver.aimost()
+    if not bridge:
+        return 1, "the ai-most bridge is not installed"
+    return _call([bridge, "inbox", "mode", name, mode])
+
+
+def unpin(cfg: dict, sid: str) -> str:
+    """Remove the work-home pin of a session; the pin file's path, or "" when there was none."""
+    p = home.pin_path(cfg, sid)
+    try:
+        os.unlink(p)
+        return p
+    except OSError:
+        return ""
+
+
+def pin(cfg: dict, sid: str, target: str) -> tuple:
+    """Pin `target` as the work home of a session -> (absolute path, a warning or "")."""
+    path = home.set_home(cfg, sid, target)
+    warn = ("Warning: it is inside a linked git worktree — `git worktree remove` deletes it."
+            if home.in_linked_worktree(path) else "")
+    return path, warn
+
+
 def _recipe_error(name: str) -> Optional[str]:
     if not name:
         return "the session has no name — /rename <name> first: per-session settings are kept in its recipe."
@@ -169,13 +212,12 @@ def handle(data: dict) -> Optional[str]:
         bridge = deliver.aimost()
         if not bridge:
             return say("no mode to set: the ai-most bridge is not installed.")
-        if len(rest) != 1 or rest[0] not in ("cli", "chat", "auto"):
-            return say("mode is cli, chat or auto: /session-config mode cli|chat|auto. Now: %s."
-                       % _call([bridge, "inbox", "mode", name])[1])
-        if rest[0] == "cli" and os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
-            return say("refused: this is a background session — in cli mode nobody reads it in a terminal. Mode "
-                       "unchanged: %s." % _call([bridge, "inbox", "mode", name])[1])
-        rc, out = _call([bridge, "inbox", "mode", name, rest[0]])
+        if len(rest) != 1 or rest[0] not in INBOX_MODES:
+            return say("mode is cli, chat or auto: /session-config mode cli|chat|auto. Now: %s." % inbox_mode_of(name))
+        refusal = inbox_mode_refusal(name, rest[0], os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0")
+        if refusal:
+            return say(refusal)
+        rc, out = set_inbox_mode(name, rest[0])
         return say("mode: %s" % out if rc == 0 else "mode not changed: %s" % out)
     if what == "pin":
         other = (cfg.get("session_config") or {}).get("pin_handled_by") or ""
@@ -184,12 +226,8 @@ def handle(data: dict) -> Optional[str]:
         if not sid:
             return say("no session id in the hook input — nothing to pin.")
         if rest == ["off"]:
-            p = home.pin_path(cfg, sid)
-            try:
-                os.unlink(p)
-                return say("pin removed (%s); the home folder itself is kept." % p)
-            except OSError:
-                return say("no pin to remove.")
+            p = unpin(cfg, sid)
+            return say("pin removed (%s); the home folder itself is kept." % p if p else "no pin to remove.")
         if len(rest) > 1:
             return say("pin — /session-config pin [<dir>] or pin off.")
         target = rest[0] if rest else ""
@@ -197,10 +235,8 @@ def handle(data: dict) -> Optional[str]:
             target, why = home.default_home(sid, data.get("cwd") or os.getcwd())
             if not target:
                 return say("not pinned: " + why)
-        path = home.set_home(cfg, sid, target)
-        warn = (" Warning: it is inside a linked git worktree — `git worktree remove` deletes it."
-                if home.in_linked_worktree(path) else "")
-        return say("home pinned: %s.%s" % (home.describe(path), warn))
+        path, warn = pin(cfg, sid, target)
+        return say("home pinned: %s.%s" % (home.describe(path), (" " + warn) if warn else ""))
     if what == "compact":
         err = _recipe_error(name)
         if err:

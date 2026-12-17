@@ -23,8 +23,9 @@ overrides, explicit flags — and the builder merges them into one `--settings` 
 
 ## Model and ceilings
 
-- Model: `--model` in the caller's flags (or the live command, `have`) → otherwise the profile's `model` /
-  `ANTHROPIC_MODEL`.
+- Model: `--model` in the caller's flags (or the live command, `have`) → otherwise the session's own `model` setting
+  (layer `session`; the builder adds `--model <it>` once) → otherwise the profile's `model` / `ANTHROPIC_MODEL`.
+  `Test: tests/test_launch.py::SessionModel`.
 - Model aliases `sonnet`, `opus`, `haiku` resolve through the profile's `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` to the real
   model name; the ceiling and the layer display use the resolved model. An alias the profile does not map stays as it
   is and the window is not checked.

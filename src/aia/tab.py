@@ -29,7 +29,7 @@ from typing import List, Optional
 from . import claude, config, home, launch, providers, recipe, session_settings, state, terminal
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-MODEL = re.compile(r"^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}$")
+MODEL = session_settings.MODEL  # one rule for a `--model` value (the session setting uses it too)
 
 
 class Fail(Exception):
@@ -310,8 +310,11 @@ def cmd_open(argv: List[str]) -> int:
         args[0] = launcher
     # a `--settings` of the role's launch line joins the merge (a second one would replace the first)
     program, (kept, own) = (args[0] if args else ""), launch.split_settings(args[1:])
+    settings = session_settings.of(name)
+    if session_settings.model_in(settings) and not launch._flag_value(extra, "--model"):
+        kept = launch.without_model(kept)  # the session's own model replaces the role's launch line's one (the builder adds it)
     built = launch.build(cfg, name, program, requested_window=claude.session_setting(sid) if sid else None,
-                         settings=session_settings.of(name),
+                         settings=settings,
                          extra_args=[x for v in own for x in ("--settings", v)] + (["--resume", sid] if sid else []) + list(extra),
                          have=kept, via_shell=True, cwd=wd)
     _launch_check(built)

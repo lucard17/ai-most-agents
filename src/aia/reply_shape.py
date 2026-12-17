@@ -73,6 +73,16 @@ def mode_of(cfg: dict, sid: str) -> str:
     return m if m in MODES else "remind"
 
 
+def own_mode(sid: str) -> str:
+    """The session's own mode ("" — none set: the config default applies)."""
+    try:
+        with open(os.path.join(_dir(False), sid + ".mode"), encoding="utf-8") as f:
+            m = f.read().strip()
+        return m if m in MODES else ""
+    except OSError:
+        return ""
+
+
 def set_mode(sid: str, mode: str) -> None:
     p = os.path.join(_dir(), sid + ".mode")
     if mode == "default":

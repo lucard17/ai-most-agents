@@ -1,0 +1,418 @@
+"""`aia session show|set` and `session_edit` — the one place that validates and writes a session's configuration."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import stat
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+from helpers import SID, Isolated
+
+from aia import config, home, recipe, reply_shape, session_edit, session_settings
+
+BRIDGE = """#!/bin/sh
+echo "$@" >> "%(log)s"
+if [ "$1 $2" = "inbox mode" ]; then
+  if [ -n "$4" ]; then echo "$4" > "%(state)s"; echo "$4"; else cat "%(state)s" 2>/dev/null || echo chat; fi
+  exit 0
+fi
+echo "ok $*"
+"""
+
+
+def cli(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = session_edit.main(list(argv))
+    return rc, out.getvalue(), err.getvalue()
+
+
+class Base(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.tmp, "pbin")
+        os.makedirs(self.bin)
+        for n in ("claude-go", "claude-bot-x"):
+            p = os.path.join(self.bin, n)
+            self.write(p, "#!/bin/sh\nexit 0\n")
+            os.chmod(p, stat.S_IRWXU)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = self.bin + os.pathsep + old
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+        self.config({"providers": {"claude": "claude", "go": "claude-go"},
+                     "protected_launcher_prefixes": ["claude-bot-"]}, user=True)
+        self.provider("go", model="m-flash", aia={"max_context": {"m-flash": 1000000, "m-small": 128000}})
+        self.bridge_log = os.path.join(self.tmp, "bridge.log")
+        self.bridge_state = os.path.join(self.tmp, "bridge.mode")
+        path = os.path.join(self.tmp, "aimost")
+        self.write(path, BRIDGE % {"log": self.bridge_log, "state": self.bridge_state})
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        self.rec("probe")
+
+    def rec(self, name, **more):
+        data = {"name": name, "session_id": SID, "cwd": self.project, "agent": None, "kind": "interactive",
+                "args": [], "user_set": []}
+        data.update(more)
+        recipe._write(data)
+
+    def live(self, name="probe", argv=None, env=None, kind="interactive", pid=100, cwd=None):
+        self.proc(pid, 1, argv or ["claude", "-n", name], env or {})
+        self.load_world()
+        self.world.setdefault("agents", []).append({"id": SID[:8], "sessionId": SID, "name": name, "kind": kind,
+                                                     "status": "idle", "pid": pid, "cwd": cwd or self.project})
+        self.save_world()
+
+    def own(self, name="probe"):
+        return recipe.read(name)
+
+    def bridge_calls(self):
+        return self.read(self.bridge_log).splitlines() if os.path.exists(self.bridge_log) else []
+
+
+class Show(Base):
+    def test_every_editable_key_with_the_documented_fields(self):
+        d = session_edit.show("probe")
+        json.dumps(d)  # JSON-able
+        self.assertEqual(list(d["keys"]), list(session_edit.KEYS))
+        self.assertEqual((d["name"], d["live"], d["kind"]), ("probe", False, "interactive"))
+        for k, e in d["keys"].items():
+            self.assertEqual(set(e), {"value", "own", "source", "choices", "range", "when", "pending"}, k)
+            self.assertEqual(e["when"], "restart" if k in ("provider", "model", "window", "tiers", "cwd") else "now", k)
+            self.assertFalse(e["pending"], k)  # not live: nothing pending
+        self.assertEqual(d["providers"], ["claude", "go"])
+        self.assertEqual(d["models"], {"go": ["m-flash", "m-small"]})
+        self.assertEqual(d["keys"]["ping.pct"]["range"], [1, 100])
+        self.assertEqual(d["keys"]["window"]["range"], [1000, 10_000_000])
+        self.assertEqual(d["keys"]["tiers"]["range"], [1, 100])
+        self.assertEqual(d["keys"]["ping.mode"]["choices"], ["off", "remind", "force"])
+        self.assertEqual(d["keys"]["inbox_mode"]["choices"], ["cli", "chat", "auto"])
+        self.assertEqual(d["keys"]["reply_shape"]["choices"], ["off", "remind", "block"])
+
+    def test_no_secret_and_no_env_in_the_answer(self):
+        text = json.dumps(session_edit.show("probe"))
+        for secret in ("helper go", "p.example", "apiKeyHelper", "ANTHROPIC_BASE_URL"):
+            self.assertNotIn(secret, text)
+
+    def test_sources_follow_who_decided(self):
+        d = session_edit.show("probe")["keys"]
+        self.assertEqual((d["model"]["value"], d["model"]["source"], d["model"]["own"]), (None, "default", None))
+        self.assertEqual((d["ping.pct"]["value"], d["ping.pct"]["source"]), (70, "config"))
+        self.assertEqual((d["ping.period"]["value"], d["ping.period"]["source"]), (0, "default"))
+        self.assertEqual(d["tiers"]["source"], "default")
+        self.assertEqual(d["cwd"]["value"], self.project)
+        self.config({"context": {"tiers": [["probe", 20, 35, 50]]}})
+        self.assertEqual(session_edit.show("probe")["keys"]["tiers"]["value"], [20, 35, 50])
+        self.assertEqual(session_edit.show("probe")["keys"]["tiers"]["source"], "role")
+        self.rec("probe", settings={"model": "m-small", "tiers": [40, 60, 80], "window": 500000,
+                                    "ping": {"pct": 55, "mode": "force"}})
+        d = session_edit.show("probe")["keys"]
+        self.assertEqual((d["model"]["value"], d["model"]["own"], d["model"]["source"]), ("m-small", "m-small", "session"))
+        self.assertEqual((d["tiers"]["value"], d["tiers"]["own"], d["tiers"]["source"]), ([40, 60, 80], [40, 60, 80], "session"))
+        self.assertEqual((d["window"]["value"], d["window"]["source"]), (500000, "session"))
+        self.assertEqual((d["ping.pct"]["value"], d["ping.pct"]["own"], d["ping.pct"]["source"]), (55, 55, "session"))
+        self.assertEqual((d["ping.mode"]["value"], d["ping.mode"]["source"]), ("force", "session"))
+
+    def test_the_provider_model_and_window_come_from_the_profile(self):
+        self.rec("probe", launcher="claude-go", user_set=["launcher"])
+        d = session_edit.show("probe")["keys"]
+        self.assertEqual((d["provider"]["value"], d["provider"]["source"]), ("go", "recipe"))
+        self.assertEqual((d["model"]["value"], d["model"]["source"]), ("m-flash", "provider"))
+        self.assertEqual((d["window"]["value"], d["window"]["source"]), (1000000, "provider"))
+        self.assertEqual(session_edit.show("probe")["keys"]["model"]["choices"], ["m-flash", "m-small"])
+
+    def test_inbox_home_and_reply_shape(self):
+        self.write(self.bridge_state, "auto\n")
+        self.write(self.pins(SID), self.project + "\n")
+        d = session_edit.show("probe")["keys"]
+        self.assertEqual((d["inbox_mode"]["value"], d["inbox_mode"]["source"]), ("auto", "session"))
+        self.assertEqual((d["home"]["value"], d["home"]["source"]), (self.project, "session"))
+        self.assertEqual((d["reply_shape"]["value"], d["reply_shape"]["own"], d["reply_shape"]["source"]),
+                         ("remind", None, "config"))
+        reply_shape.set_mode(SID, "block")
+        d = session_edit.show("probe")["keys"]
+        self.assertEqual((d["reply_shape"]["value"], d["reply_shape"]["own"], d["reply_shape"]["source"]),
+                         ("block", "block", "session"))
+
+    def test_no_bridge_is_a_warning_not_a_failure(self):
+        os.environ["AIA_AIMOST"] = "-"
+        d = session_edit.show("probe")
+        self.assertIsNone(d["keys"]["inbox_mode"]["value"])
+        self.assertTrue(any("bridge" in w for w in d["warnings"]), d["warnings"])
+
+    def test_no_recipe_is_refused(self):
+        with self.assertRaises(session_edit.NoSession):
+            session_edit.show("nobody")
+        with self.assertRaises(session_edit.NoSession):
+            session_edit.apply("nobody", {"model": "x"})
+
+
+class Pending(Base):
+    """`pending`: a launch-time key whose recipe value differs from what the live process runs on."""
+
+    OLD = json.dumps({"env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "400000", "AIA_CONTEXT_TIERS": "20 35 50"}})
+
+    def test_each_launch_time_key_against_the_live_process(self):
+        other = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(other)
+        self.rec("probe", launcher="claude-go", user_set=["launcher", "cwd"], cwd=other,
+                 settings={"model": "m-new", "window": 500000, "tiers": [40, 60, 80]})
+        self.live(argv=["claude-go", "--model", "m-old", "--settings", self.OLD, "-n", "probe"],
+                  env={"AIA_LAUNCHER": "claude"}, cwd=self.project)
+        d = session_edit.show("probe")
+        self.assertTrue(d["live"])
+        pend = {k for k, e in d["keys"].items() if e["pending"]}
+        self.assertEqual(pend, {"provider", "model", "window", "tiers", "cwd"})
+
+    def test_nothing_pending_when_the_process_runs_on_the_recipe(self):
+        cur = json.dumps({"env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "500000", "AIA_CONTEXT_TIERS": "40 60 80"}})
+        self.rec("probe", launcher="claude-go", user_set=["launcher"],
+                 settings={"model": "m-new", "window": 500000, "tiers": [40, 60, 80]})
+        self.live(argv=["claude-go", "--model", "m-new", "--settings", cur, "-n", "probe"],
+                  env={"AIA_LAUNCHER": "claude-go"})
+        d = session_edit.show("probe")
+        self.assertEqual({k for k, e in d["keys"].items() if e["pending"]}, set())
+
+    def test_a_live_model_the_setting_does_not_cover_is_a_warning(self):
+        self.live(argv=["claude", "--model", "m-old", "-n", "probe"])
+        d = session_edit.show("probe")
+        self.assertTrue(any("m-old" in w for w in d["warnings"]), d["warnings"])
+
+    def test_a_background_session_has_no_pending(self):
+        self.rec("probe", settings={"model": "m-new"})
+        self.live(argv=["claude", "bg-spare"], kind="background")
+        self.assertFalse(session_edit.show("probe")["keys"]["model"]["pending"])
+
+
+class Apply(Base):
+    def test_every_settings_key_is_written_and_clearable(self):
+        r = session_edit.apply("probe", {"model": "m-small", "window": 500000, "tiers": [40, 60, 80],
+                                          "ping.mode": "force", "ping.pct": 60, "ping.tokens": 90000,
+                                          "ping.lead": 300, "ping.growth": 20000, "ping.period": 120})
+        self.assertEqual(r["errors"], {})
+        self.assertEqual(self.own()["settings"], {"model": "m-small", "window": 500000, "tiers": [40, 60, 80],
+                                                  "ping": {"mode": "force", "pct": 60, "tokens": 90000, "lead": 300,
+                                                           "growth": 20000, "period": 120}})
+        self.assertEqual(r["restart"], ["model", "window", "tiers"])
+        self.assertEqual(r["now"], ["ping.mode", "ping.pct", "ping.tokens", "ping.lead", "ping.growth", "ping.period"])
+        self.assertEqual(r["applied"]["tiers"], [40, 60, 80])
+        r = session_edit.apply("probe", {k: "default" for k in r["applied"]})
+        self.assertEqual(r["errors"], {})
+        self.assertIsNone(self.own().get("settings"))
+        self.assertIsNone(r["applied"]["model"])
+
+    def test_text_values_from_the_command_line(self):
+        session_edit.apply("probe", {"window": "500000", "tiers": "20,35,50", "ping.pct": "60"})
+        self.assertEqual(self.own()["settings"], {"window": 500000, "tiers": [20, 35, 50], "ping": {"pct": 60}})
+        session_edit.apply("probe", {"tiers": "20 35 90"})
+        self.assertEqual(self.own()["settings"]["tiers"], [20, 35, 90])
+        session_edit.apply("probe", {"window": None})
+        self.assertNotIn("window", self.own()["settings"])
+
+    def test_all_or_nothing(self):
+        session_edit.apply("probe", {"window": 500000})
+        before = self.own()
+        r = session_edit.apply("probe", {"model": "m-small", "ping.pct": 101, "tiers": [50, 20, 30],
+                                          "window": 999, "ping.mode": "loud", "nope": 1})
+        self.assertEqual(set(r["errors"]), {"ping.pct", "tiers", "window", "ping.mode", "nope"})
+        self.assertEqual(r["applied"], {})
+        self.assertEqual(self.own()["settings"], before["settings"])
+        self.assertEqual(self.bridge_calls(), [])
+
+    def test_a_bad_value_in_one_key_stops_the_others_that_would_be_fine(self):
+        d = os.path.join(self.tmp, "newhome")
+        r = session_edit.apply("probe", {"home": d, "inbox_mode": "auto", "ping.pct": 0})
+        self.assertEqual(list(r["errors"]), ["ping.pct"])
+        self.assertFalse(os.path.exists(d))
+        self.assertFalse(os.path.exists(self.pins(SID)))
+        self.assertEqual(self.bridge_calls(), [])
+
+    def test_dry_validates_and_reports_but_writes_nothing(self):
+        d = os.path.join(self.tmp, "newhome")
+        r = session_edit.apply("probe", {"model": "m-small", "inbox_mode": "auto", "home": d, "reply_shape": "block",
+                                          "provider": "go"}, dry=True)
+        self.assertEqual(r["errors"], {})
+        self.assertEqual(set(r["applied"]), {"model", "inbox_mode", "home", "reply_shape", "provider"})
+        self.assertIsNone(self.own().get("settings"))
+        self.assertFalse(os.path.exists(d))
+        self.assertEqual(self.bridge_calls(), [])
+        self.assertIsNone(self.own().get("launcher"))
+        self.assertEqual(reply_shape.own_mode(SID), "")
+        bad = session_edit.apply("probe", {"model": "a b"}, dry=True)
+        self.assertIn("model", bad["errors"])
+
+    def test_provider_is_recorded_and_cannot_be_cleared(self):
+        r = session_edit.apply("probe", {"provider": "go"})
+        self.assertEqual((r["errors"], r["restart"], r["applied"]), ({}, ["provider"], {"provider": "go"}))
+        self.assertEqual(self.own()["launcher"], "claude-go")
+        self.assertIn("launcher", self.own()["user_set"])
+        for v in (None, "default"):
+            r = session_edit.apply("probe", {"provider": v})
+            self.assertIn("provider", r["errors"])
+        self.assertEqual(self.own()["launcher"], "claude-go")
+        self.assertIn("provider", session_edit.apply("probe", {"provider": "nope"})["errors"])
+
+    def test_a_protected_launcher_refuses_a_provider_change(self):
+        self.rec("probe", launcher="claude-bot-x", user_set=["launcher"])
+        r = session_edit.apply("probe", {"provider": "go", "model": "m-small"})
+        self.assertIn("provider", r["errors"])
+        self.assertIn("identity wrapper", r["errors"]["provider"])
+        self.assertEqual(self.own()["launcher"], "claude-bot-x")
+        self.assertIsNone(self.own().get("settings"))
+
+    def test_a_launcher_that_is_not_on_the_path_is_refused(self):
+        self.config({"providers": {"ghost": "claude-ghost"}}, user=True)
+        r = session_edit.apply("probe", {"provider": "ghost"})
+        self.assertIn("provider", r["errors"])
+        self.assertIsNone(self.own().get("launcher"))
+
+    def test_cwd_must_exist_and_cannot_be_cleared(self):
+        d = os.path.join(self.tmp, "other")
+        os.makedirs(d)
+        r = session_edit.apply("probe", {"cwd": d})
+        self.assertEqual((r["errors"], r["restart"]), ({}, ["cwd"]))
+        self.assertEqual(self.own()["cwd"], d)
+        self.assertIn("cwd", self.own()["user_set"])
+        self.assertIn("cwd", session_edit.apply("probe", {"cwd": os.path.join(self.tmp, "missing")})["errors"])
+        self.assertIn("cwd", session_edit.apply("probe", {"cwd": None})["errors"])
+        self.assertEqual(self.own()["cwd"], d)
+
+    def test_home_is_pinned_created_and_unpinned(self):
+        d = os.path.join(self.tmp, "work", "home-x")
+        r = session_edit.apply("probe", {"home": d})
+        self.assertEqual((r["errors"], r["now"]), ({}, ["home"]))
+        self.assertTrue(os.path.isdir(d))
+        self.assertEqual(home.home_of(config.load(), SID), d)
+        r = session_edit.apply("probe", {"home": "off"})
+        self.assertEqual((r["errors"], r["applied"]), ({}, {"home": None}))
+        self.assertIsNone(home.home_of(config.load(), SID))
+        self.assertTrue(os.path.isdir(d))  # the folder itself is kept
+        file_ = os.path.join(self.tmp, "afile")
+        self.write(file_, "x")
+        self.assertIn("home", session_edit.apply("probe", {"home": file_})["errors"])
+
+    def test_a_dead_session_uses_the_recipes_session_id_and_a_live_one_its_own(self):
+        session_edit.apply("probe", {"reply_shape": "block"})
+        self.assertEqual(reply_shape.own_mode(SID), "block")
+        other = "99999999-2222-3333-4444-555555555555"
+        self.rec("probe", session_id=other)
+        self.live()  # the live row says SID
+        session_edit.apply("probe", {"reply_shape": "off"})
+        self.assertEqual(reply_shape.own_mode(SID), "off")
+        self.assertEqual(reply_shape.own_mode(other), "")
+
+    def test_reply_shape_values_and_default(self):
+        for v in ("off", "remind", "block"):
+            self.assertEqual(session_edit.apply("probe", {"reply_shape": v})["errors"], {})
+            self.assertEqual(reply_shape.own_mode(SID), v)
+        session_edit.apply("probe", {"reply_shape": "default"})
+        self.assertEqual(reply_shape.own_mode(SID), "")
+        self.assertIn("reply_shape", session_edit.apply("probe", {"reply_shape": "loud"})["errors"])
+
+    def test_inbox_mode_goes_through_the_bridge(self):
+        r = session_edit.apply("probe", {"inbox_mode": "auto"})
+        self.assertEqual((r["errors"], r["now"]), ({}, ["inbox_mode"]))
+        self.assertIn("inbox mode probe auto", self.bridge_calls())
+        for bad in ("loud", None, "default"):
+            self.assertIn("inbox_mode", session_edit.apply("probe", {"inbox_mode": bad})["errors"])
+        os.environ["AIA_AIMOST"] = "-"
+        self.assertIn("inbox_mode", session_edit.apply("probe", {"inbox_mode": "chat"})["errors"])
+
+    def test_cli_mode_is_refused_on_a_background_session(self):
+        self.live(kind="background", argv=["claude", "--bg", "-n", "probe"])
+        r = session_edit.apply("probe", {"inbox_mode": "cli", "model": "m-small"})
+        self.assertIn("background", r["errors"]["inbox_mode"])
+        self.assertIsNone(self.own().get("settings"))
+        self.assertEqual(session_edit.apply("probe", {"inbox_mode": "chat"})["errors"], {})
+
+    def test_the_bridge_failing_writes_nothing_else(self):
+        fail = os.path.join(self.tmp, "failing")
+        self.write(fail, "#!/bin/sh\necho no >&2\nexit 3\n")
+        os.chmod(fail, 0o755)
+        os.environ["AIA_AIMOST"] = fail
+        r = session_edit.apply("probe", {"inbox_mode": "auto", "model": "m-small"})
+        self.assertIn("inbox_mode", r["errors"])
+        self.assertIsNone(self.own().get("settings"))
+
+    def test_window_clears_the_legacy_state_file(self):
+        from aia import claude
+        claude.set_session_setting(SID, 300000)
+        session_edit.apply("probe", {"window": 500000})
+        self.assertEqual(claude.session_setting(SID), 0)
+
+    def test_session_config_still_writes_the_same_values(self):
+        """`/session-config` and the editor share the writers: what one sets the other reads."""
+        from aia import session_config
+        self.named(SID, "probe")
+        session_config.handle({"session_id": SID, "prompt": "/session-config tiers 30 40 50", "cwd": self.project})
+        self.assertEqual(session_edit.show("probe")["keys"]["tiers"]["own"], [30, 40, 50])
+        session_edit.apply("probe", {"ping.pct": 65})
+        out = session_config.handle({"session_id": SID, "prompt": "/session-config ping", "cwd": self.project})
+        self.assertIn("pct=65 (session)", out)
+
+
+class Cli(Base):
+    def test_show_json_is_the_show_dict(self):
+        rc, out, err = cli("show", "probe", "--json")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(json.loads(out), json.loads(json.dumps(session_edit.show("probe"))))
+
+    def test_show_text(self):
+        rc, out, _ = cli("show", "probe")
+        self.assertEqual(rc, 0)
+        self.assertIn("probe: not live", out)
+        self.assertIn("model", out)
+        self.assertIn("[restart]", out)
+
+    def test_set_writes_clears_and_reports_what_needs_a_restart(self):
+        rc, out, err = cli("set", "probe", "model=m-small", "tiers=20,35,50", "ping.pct=60")
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(self.own()["settings"], {"model": "m-small", "tiers": [20, 35, 50], "ping": {"pct": 60}})
+        self.assertIn("restart to apply: model tiers", out)
+        rc, out, _ = cli("set", "probe", "model=default", "--json")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["applied"], {"model": None})
+        self.assertNotIn("model", self.own()["settings"])
+
+    def test_dry_writes_nothing(self):
+        rc, out, _ = cli("set", "probe", "model=m-small", "--dry")
+        self.assertEqual(rc, 0)
+        self.assertIn("(dry)", out)
+        self.assertIsNone(self.own().get("settings"))
+
+    def test_exit_codes(self):
+        self.assertEqual(cli("set", "probe", "window=999")[0], 1)
+        rc, out, err = cli("set", "probe", "window=999", "--json")
+        self.assertEqual(rc, 1)
+        self.assertIn("window", json.loads(out)["errors"])
+        self.assertEqual(cli("show", "nobody")[0], 1)
+        self.assertEqual(cli("set", "nobody", "model=x")[0], 1)
+        for argv in ([], ["show"], ["bogus", "probe"], ["set", "probe"], ["set", "probe", "model"],
+                     ["set", "probe", "model="], ["show", "probe", "extra"], ["set", "--dry", "model=x"]):
+            self.assertEqual(cli(*argv)[0], 2, argv)
+        self.assertIsNone(self.own().get("settings"))
+
+    def test_registered_in_the_main_cli(self):
+        from aia import cli as main_cli
+        self.assertEqual(main_cli.MODULES["session"], "session_edit")
+        rc, out = 0, io.StringIO()
+        with redirect_stdout(out):
+            rc = main_cli.main(["session", "show", "probe", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.getvalue())["name"], "probe")
+
+
+class ProviderModels(Base):
+    def test_models_come_from_the_profiles_and_a_missing_one_is_silent(self):
+        from aia import providers
+        got = providers.models(config.load())
+        self.assertEqual(got, {"go": ["m-flash", "m-small"]})
+        self.config({"providers": {"ghost": "claude-ghost"}}, user=True)
+        self.assertNotIn("ghost", providers.models(config.load()))
+
+
+if __name__ == "__main__":
+    unittest.main()
