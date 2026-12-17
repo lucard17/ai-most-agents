@@ -225,6 +225,18 @@ try:
     c("Page.navigate", url="http://localhost:%d/#/sessions?s=1&m=attention" % PORT)
     check("attention window renders with its old rules", wait("!!document.querySelector('.modal-bg > .modal')"), True)
     check("attention dialog colours and width unchanged", ev("(()=>{const m=document.querySelector('.modal-bg > .modal'),s=getComputedStyle(m);return [s.backgroundColor,s.paddingTop,Math.round(m.getBoundingClientRect().width)>=Math.min(760,innerWidth-32)-2].join('|')})()"), "rgb(31, 31, 31)|0px|true")
+    slot_url = "http://localhost:%d/#/sessions?s=1&o=%s&a=%s" % (PORT, NAME, NAME)        # the agent in a slot: the info window belongs to its tab
+    c("Page.navigate", url=slot_url)
+    ev("location.reload()")
+    check("slot layout: the info window is the slot's own", wait("!!document.querySelector('.panel .slotcard #cfg, .panel .slotcard .drawer')"), True)
+    check("slot layout: no shared ⓘ button in the slot header", ev("document.querySelectorAll('.ph .k').length"), 0)
+    ev("document.querySelector('.ph .tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:40,clientY:40}))")
+    check("the tab menu offers to hide the info window", wait("[...document.querySelectorAll('.tabmenu div')].some(d=>d.textContent.includes('Скрыть информацию'))"), True)
+    ev("[...document.querySelectorAll('.tabmenu div')].find(d=>d.textContent.includes('Скрыть информацию')).click()")
+    check("hiding closes the info window", wait("!document.querySelector('.slotcard')"), True)
+    ev("document.querySelector('.ph .tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:40,clientY:40}))")
+    ev("[...document.querySelectorAll('.tabmenu div')].find(d=>d.textContent.includes('Информация')).click()")
+    check("the tab menu opens it again", wait("!!document.querySelector('.slotcard')"), True)
     log = json.load(urllib.request.urlopen("http://localhost:%d/api/actions" % PORT))["actions"]
     check("journal: key names only, nothing about up", sorted((r["kind"], r["detail"]) for r in log), [("config", "keys=cwd"), ("config", "keys=identity"), ("config", "keys=ping.pct"), ("copy", "to=chk-copy"),
                                                                   ("identity-fix", "identity=claude-bot-a"), ("identity-undo", "identity=claude-bot-a")])
