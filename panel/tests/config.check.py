@@ -187,7 +187,7 @@ try:
     ev("document.querySelector('#ct-ov').click()")
     check("the card header shows the identity as a tag", wait("(document.querySelector('#ct-identity')||{}).textContent==='claude-bot-a'", 15), True)
     ev("document.querySelector('#ctl-copy').click()")
-    check("«Копия…» opens the shared dialog in the body", wait("!!document.querySelector('#cp-name') && document.querySelector('#modal').parentElement.parentElement===document.body"), True)
+    check("«Копия…» opens the shared dialog in the session's own tab", wait("!!document.querySelector('#cp-name') && document.querySelector('#modal').parentElement.classList.contains('scoped')"), True)
     check("«Показать» is off without a name", ev("document.querySelector('#cp-show').disabled"), True)
     fill("#cp-name", "Bad Name")
     check("a bad name is told at once", wait("!!document.querySelector('#cp-problem')"), True)
