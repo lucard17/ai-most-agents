@@ -1,0 +1,117 @@
+# Remote nodes and the Workbench panel — behaviour canon
+
+The Workbench panel (`panel/`, `http://agents.localhost`) is a local read-and-control page over the tmux session's
+agents. It can also show the agents of other machines (nodes) by polling `aia node tree --json` on them. This file is
+the source of rules; `Test:` names the test that keeps each rule.
+
+## The node side — `aia node tree --json`
+
+On the node, the command takes **no other arguments** (`usage` + exit 2 otherwise) and writes nothing. It reads the
+node's tmux windows, the live Claude session files and the tail of each transcript, and prints one JSON object on
+stdout:
+
+```json
+{"node": "<name>", "ts": 1730000000,
+ "items": [{"name": "…", "mark": "…", "status": "working|waiting-you|idle|waiting-others|unknown",
+            "model": "…", "ctx": 42, "idle": 60, "unread": 0, "cwd": "…", "window": "@12", "launcher": "…"}]}
+```
+
+- Items come from the tmux windows (sessions `view-*` are browser views, not agents). The window name may start with
+  the hook's mark emoji (`🔨` working, `✋` waiting-you, `💤` idle, `⏳` waiting-others); without a mark the status
+  comes from the session file, and a `shell` status older than `SHELL_STALE` (600 s) is a forgotten background shell
+  and counts as idle, not working. Names with characters outside `[A-Za-z0-9._-]{1,60}`, shells (`bash`, `sh`, …) and
+  duplicates are skipped; a window without a live process has no session fields.
+- `ctx` is the context percent of the last answer (window via `claude.session_window`), `idle` seconds since the
+  session's last status update, `unread` the ai-most inbox count, `cwd`, `window` (tmux window id matching `@digits`,
+  else empty), `launcher` (`AIA_LAUNCHER`, truncated). At most `MAX_ITEMS` 200 items and `MAX_BYTES` 256 KB (items are
+  dropped from the end until the output fits — `MAX_BYTES` counts UTF-8 bytes; see `tests/test_node.py`).
+- Never message text, environment values or keys — only the listed fields (transcript tail is 64 KB).
+  `Test: tests/test_node.py::NodeTree::test_item_fields_from_tmux_session_and_transcript`,
+  `tests/test_node.py::NodeTree::test_output_never_carries_message_text_or_environment_values`,
+  `tests/test_node.py::NodeTree::test_bad_names_and_duplicates_are_skipped`,
+  `tests/test_node.py::NodeTree::test_item_count_and_size_are_capped`,
+  `tests/test_node.py::NodeTree::test_cli_prints_json_and_refuses_other_arguments`.
+- `AIA_NODE_NAME` sets the node name (else the host name, sanitized to `[A-Za-z0-9._-]`, up to 40 chars);
+  `AIA_TMUX`, `AIA_SESSIONS`, `AIA_INBOX`, `AIA_PROJECTS`, `AIA_PROC` override the paths for odd layouts and tests.
+
+## The panel side — polling
+
+Configured in `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.json`), key `nodes`:
+
+```json
+{"nodes": {"host-a": {"cmd": ["ssh", "-o", "BatchMode=yes", "host-a", "aia", "node", "tree", "--json"], "interval": 15}}}
+```
+
+- `cmd` is an argument list run without a shell, stdin closed; the panel adds nothing to it. `interval` — seconds
+  between polls (clamped 5–3600, default 15); optional `timeout` — hard limit of one poll (clamped 2–30, default
+  `min(10, interval)`). Bad entries are dropped: a bad node wholly, a bad `attach`/action alone (the node stays with
+  less). `Test: panel/tests/test_nodes.py::Config`.
+- Polling runs in the background (one thread per node); `/api/tree` reads only the last answer, so a dead node never
+  slows the page. A failed command, a timeout (hard), output over 512 KB or an answer that is not the expected JSON
+  makes the node "unavailable": the last good answer stays on screen, marked down; once it is older than 3 intervals
+  the cards are marked "stale"; a node that never answered has no cards. Fields are sanitized; item count capped at
+  200. `Test: panel/tests/test_nodes.py::Poll::test_timeout_is_hard`,
+  `tests/test_nodes.py::Poll::test_stale_after_three_intervals_and_recovery`,
+  `tests/test_nodes.py::Poll::test_failure_after_success_keeps_the_last_answer_and_marks_it`.
+
+## Remote agents in the tree
+
+- A remote agent is always named `name@node` (list, address `&a=`, categories, slots, saved layouts); local tmux
+  windows with `@` in the name are ignored for that reason. A local window named like a remote agent does not hide it.
+  `Test: panel/tests/test_nodes.py::Merge::test_remote_name_is_always_name_at_node`,
+  `tests/test_nodes.py::Tree::test_local_window_named_like_a_remote_agent_does_not_hide_it`.
+- Remote cards carry only what the node's answer holds — no usage, no process data, no params. Remote agents are not
+  registered as known local agents, so local actions refuse them; a broken node does not break the tree.
+  `Test: panel/tests/test_nodes.py::Merge::test_remote_card_has_no_usage_or_process_data`,
+  `tests/test_nodes.py::Tree::test_remote_agents_are_not_registered_as_known_local_ones`,
+  `tests/test_nodes.py::Tree::test_broken_node_does_not_break_the_tree`.
+
+### Terminal and control (optional, off unless configured)
+
+A node may also have `attach` — a command that opens the agent's tmux window on that node — and `actions` with
+`restart` and/or `close`. All are argument lists like `cmd`: no shell, and the panel invents no command of its own.
+The only substitution is `{agent}` (the agent's name on the node) and `{window}` (its tmux window id from the node's
+own answer), replaced inside the arguments; a name or window id that does not match its pattern, or an agent not in
+the node's current answer, is refused. A node without `attach` shows no terminal, without `actions` no buttons —
+read-only behaviour. Restart and close ask first (the panel shows the command, you confirm), run the configured argv
+and are written to the action journal.
+`Test: panel/tests/test_nodes.py::RemoteConfig::test_expand_substitutes_only_inside_arguments_without_a_shell`,
+`tests/test_nodes.py::RemoteConfig::test_expand_refuses_bad_values`,
+`tests/test_nodes.py::RemoteConfig::test_no_attach_or_actions_means_read_only`,
+`tests/test_nodes.py::RemoteActions::test_dry_shows_the_command_and_runs_nothing`,
+`tests/test_nodes.py::RemoteActions::test_confirm_runs_the_argv_and_journals`.
+Security: use `ssh -o BatchMode=yes` with a key that can run only that command (`command="…"` in
+`authorized_keys`); keep passwords and keys out of the config; the reply is validated field by field before it is shown.
+
+## The local panel
+
+- `panel/server.py` on `127.0.0.1:8767`; answered only for Host `agents.localhost`, `localhost`, `127.0.0.1`; `Origin`
+  is checked on every POST (DNS rebinding, cross-site forms). Data logic lives in `panel/collectors/` (one collector
+  per source: `agent`, `attention`, `actions`, `groups`, `nodes`, `mcode`, `params`, `window`, `deepseek`, `models`);
+  `panel/store.py` is the panel's SQLite database (`~/.local/state/agents-web/panel.db`: action journal, layouts,
+  order, DeepSeek balance samples; state kept 14 days; `groups.json` holds the categories).
+- The page is a no-build app (`panel/web/`: `index.html`, `app.js`, `views/*.js`, shared `ui/`, vendored preact, htm,
+  uplot); the URL is the page state (`#/раздел?…` — layout, slots, tabs, card `&a=`, etc.).
+- Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
+  compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
+  `aia tab open … --new`), **Расходы** (`aia dashboard` in an iframe behind nginx `usage.localhost` + the DeepSeek
+  block), **Внимание** overlay (`/api/attention`).
+- Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`), names must be known agents, providers
+  config keys; every action is logged; commands run without a shell; the panel first shows a dry run and runs after
+  confirmation. `aia restart ask` is the per-agent path for agents.
+  `Test: panel/tests/test_actions.py`, `panel/tests/test_registry.py`.
+- MiniMax Code (`mcode`) tmux windows are read-only in the panel (`collectors/mcode.py`): status from the journal
+  tail, model/context from the lower pane line, window→session id from `~/.local/state/aimost/adapters/mcode-sessions.json`;
+  no registry entry, Claude actions hidden. `Test: panel/tests/test_mcode.py`.
+- Serving: user services `agents-web.service` (panel), `ttyd-agents.service` (terminals, `127.0.0.1:7682`),
+  `tmux-agents.service` (the tmux session `agents`, clean environment), `aia-dashboard.service`; nginx site
+  `agents.localhost` proxies `/term/` to ttyd and `/api/role` to the dashboard; the dashboard iframe is allowed
+  only for its page via the nginx header override (`deploy/nginx/usage.conf`). ttyd is writable and has no password —
+  keep these ports loopback-only.
+
+### Panel API (read-only for agents)
+
+`GET /api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/role?name=<name>&days=N`
+(proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/roles`,
+`/api/deepseek`, `/api/attention`; actions only through `POST /api/action`. Paths, panes and tmux window ids are not
+exposed to clients. `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`.

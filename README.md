@@ -71,7 +71,8 @@ How a launch is assembled from its layers: [`docs/launch-builder.md`](docs/launc
 `self-restart`, `up/close`, `tab`: [`docs/recipes-and-restart.md`](docs/recipes-and-restart.md). Idle compaction and
 self-compaction: [`docs/idle-compaction.md`](docs/idle-compaction.md). Work home and hooks:
 [`docs/hooks-and-work-home.md`](docs/hooks-and-work-home.md). Usage and spend:
-[`docs/usage-and-spend.md`](docs/usage-and-spend.md).
+[`docs/usage-and-spend.md`](docs/usage-and-spend.md). Remote nodes and the panel:
+[`docs/node-and-panel.md`](docs/node-and-panel.md).
 
 ## Remote agents (nodes)
 
