@@ -239,6 +239,7 @@ try:
     ev("document.querySelector('.ph .tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:40,clientY:40}))")
     ev("[...document.querySelectorAll('.tabmenu div')].find(d=>d.textContent.includes('Информация')).click()")
     check("the tab menu opens it again", wait("!!document.querySelector('.slotcard')"), True)
+    time.sleep(0.6)                                                   # the key listener is an effect: it is attached a moment after the window is drawn
     ev("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
     check("one Esc leaves the info window open", ev("!!document.querySelector('.slotcard')"), True)
     ev("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")      # the pair
