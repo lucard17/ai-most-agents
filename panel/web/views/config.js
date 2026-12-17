@@ -1,6 +1,7 @@
 // Вкладка «Конфигурация» карточки агента: форма настроек сессии из GET /api/session-config (движок — `aia session show`).
 // «Сохранить» шлёт только изменённые поля через POST /api/action {action:'config'} (обратимо, без окна); перезапуск — в окне подтверждения.
 import { html, post } from '/ui/kit.js';
+import { finish } from '/ui/actions.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Modal } from '/ui/modal.js';
 import { ModelInput, MODEL_RE, MODEL_RULE } from '/ui/modelfield.js';
@@ -108,7 +109,7 @@ export function Config({ name, visible, onDirty }) {
     runRef.current = true;
     setModal(m => ({ ...m, busy: true, res: { out: 'выполняется…', rc: null } }));
     let res;
-    try { res = await (await post('/api/action', { action: live ? 'restart' : 'up', name, dry: false, ...(live ? { force: true } : {}) })).json(); if (res.error) res = { rc: 1, out: res.error }; }
+    try { res = await finish(await post('/api/action', { action: live ? 'restart' : 'up', name, dry: false, ...(live ? { force: true } : {}) })); if (res.error) res = { rc: 1, out: res.error }; }
     catch { res = { rc: 1, out: 'ошибка запроса к панели' }; }
     runRef.current = false;
     setModal(m => m && { ...m, busy: false, res });

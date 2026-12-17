@@ -1,5 +1,5 @@
 """The /api/agent/new and /api/roles handlers of server.py, on a private HTTP server with the data sources stubbed."""
-import json, os, shutil, sqlite3, sys, tempfile, threading, unittest, urllib.error, urllib.request
+import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import server
 from collectors import actions, registry
@@ -183,7 +183,46 @@ class Api(unittest.TestCase):
         self.cfg_tree()
         st, r = self.act({"action": "restart", "name": "intree", "force": True, "dry": False})
         self.assertEqual(st, 200, r)
+        self.assertEqual(self.job(r)["rc"], 0)
         self.assertEqual(self.calls[-1][1:], ["restart", "run", "intree", "--force"])
+
+    def job(self, r, wait=10):
+        """A long action answers {job}; the result is read from /api/job."""
+        self.assertIn("job", r)
+        end = time.time() + wait
+        while time.time() < end:
+            st, j = self.get("/api/job?id=" + r["job"])
+            self.assertEqual(st, 200)
+            if j["done"]:
+                return j
+            time.sleep(0.05)
+        self.fail("job did not finish")
+
+    def test_long_action_answers_at_once_with_a_job_and_the_result_comes_later(self):
+        self.cfg_tree()
+        gate = threading.Event()
+        actions._run = lambda argv, t: gate.wait(5) and self.calls.append(argv) or (0, "done")
+        st, r = self.act({"action": "restart", "name": "intree", "dry": False})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.get("/api/job?id=" + r["job"])[1], {"done": False})
+        gate.set()
+        j = self.job(r)
+        self.assertEqual((j["rc"], j["out"]), (0, "done"))
+        self.assertEqual(self.get("/api/job?id=nope")[0], 404)
+
+    def test_a_bad_long_action_is_a_400_not_a_job(self):
+        self.cfg_tree()
+        st, r = self.act({"action": "restart", "name": "nobody", "dry": False})
+        self.assertEqual(st, 400, r)
+        self.assertNotIn("job", r)
+
+    def test_a_crashing_long_action_ends_as_a_failed_job(self):
+        self.cfg_tree()
+        def boom(argv, t):
+            raise subprocess.TimeoutExpired(argv, t)
+        actions._run = boom
+        st, r = self.act({"action": "restart", "name": "intree", "dry": False})
+        self.assertEqual(self.job(r)["rc"], 124)
 
     def test_mcode_refuses_config_force_model_changes_and_provider_on_every_path(self):
         self.cfg_tree()

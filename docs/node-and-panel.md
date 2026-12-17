@@ -100,7 +100,13 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 - Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`, `config`), names must be known agents, providers
   config keys; every action is logged; commands run without a shell; `POST /api/action` takes `model` for `up` and
   `restart` (passed as `--model`; refused for other actions and for remote agents; a bad model string is refused) and
-  the journal detail names `provider=… model=…`; the panel first shows a dry run and runs after
+  the journal detail names `provider=… model=…`; a real `up`, `restart` or `close` runs in a thread and `POST /api/action`
+  answers `{job: id}` at once — a restart is longer than a reverse proxy waits (nginx: 60 s) — the page reads the result
+  from `GET /api/job?id=` (`{done: false}` until it ends, then `{done: true, rc, out, cmd}`; unknown id 404; a bad request
+  is still a 400 before any job starts; a command over 2 minutes ends as `rc 124`; jobs are kept 10 minutes).
+  `Test: panel/tests/test_builder_api.py::Api::test_long_action_answers_at_once_with_a_job_and_the_result_comes_later`,
+  `panel/tests/test_builder_api.py::Api::test_a_bad_long_action_is_a_400_not_a_job`,
+  `panel/tests/test_builder_api.py::Api::test_a_crashing_long_action_ends_as_a_failed_job`. The panel first shows a dry run and runs after
   confirmation. `aia restart ask` is the per-agent path for agents.
   `Test: panel/tests/test_actions.py`, `panel/tests/test_registry.py`.
 - The agent card's control has a model select beside the provider one: options come from `GET /api/provider-models`
@@ -174,7 +180,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
 (`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/attention`,
-`/api/actions` (journal), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
+`/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
 allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/groups`, `/api/layouts` (the
 page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
 `pid` — the page needs them), so the API is for the person's machine only.

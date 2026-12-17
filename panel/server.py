@@ -27,6 +27,33 @@ _cache = {}
 _lock = threading.Lock()
 
 
+# Long actions (up, restart, close) run in a thread: a restart takes longer than a reverse proxy waits for an answer
+# (nginx: 60 s), so the page gets a job id at once and asks for the result with GET /api/job.
+_jobs = {}
+LONG_ACTIONS = ("up", "restart", "close")
+
+
+def start_job(fn):
+    now = time.time()
+    with _lock:
+        for k in [k for k, v in _jobs.items() if v["done"] and now - v["ts"] > 600]:
+            del _jobs[k]
+        jid = os.urandom(8).hex()
+        _jobs[jid] = job = {"done": False, "result": None, "ts": now}
+
+    def work():
+        try:
+            res = fn()
+        except subprocess.TimeoutExpired:
+            res = {"rc": 124, "out": "команда не завершилась за 2 минуты"}
+        except Exception as e:
+            res = {"rc": 1, "out": f"ошибка: {type(e).__name__}"}
+        with _lock:
+            job["result"], job["done"], job["ts"] = res, True, time.time()
+    threading.Thread(target=work, daemon=True).start()
+    return jid
+
+
 def cached(key, ttl, fn):
     with _lock:
         hit = _cache.get(key)
@@ -311,6 +338,13 @@ class H(BaseHTTPRequestHandler):
                     sid = cmcode.session_id(name)
                     mc = {"sid": sid, "journal": cmcode.find_journal_cached(it.get("window"), sid) if sid else None}
                 return self._send(200, json.dumps(agent_card.card(name, it, mc), ensure_ascii=False))
+            if path == "/api/job":                          # result of a long action started by POST /api/action ({"job": id})
+                with _lock:
+                    job = _jobs.get(q.get("id", ""))
+                    out = None if job is None else ({"done": True, **job["result"]} if job["done"] else {"done": False})
+                if out is None:
+                    return self._send(404, json.dumps({"error": "такой задачи нет"}, ensure_ascii=False))
+                return self._send(200, json.dumps(out, ensure_ascii=False))
             if path == "/api/session-config":               # the configuration form of one local session: `aia session show` in process, cached 3 s
                 name = unquote(q.get("name", ""))
                 if not actions.NAME.match(name):
@@ -383,7 +417,13 @@ class H(BaseHTTPRequestHandler):
                     if any(i["name"] == b.get("name") and i.get("launcher") == "mcode" for i in items) and \
                             (b.get("action") == "config" or force or model or changes is not None or b.get("provider")):
                         raise ValueError("mcode не сессия Claude: настройки, модель, провайдер и force для неё не применяются")
-                    r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()), model=model, changes=changes, force=force)
+                    args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()))
+                    if not args[3] and args[0] in LONG_ACTIONS:
+                        actions.build(args[0], args[1], args[2], False, args[4], model, changes, force)      # a bad request is a 400 now, not a failed job
+                        jid = start_job(lambda: actions.run(*args, model=model, changes=changes, force=force))
+                        _cache.pop("tree", None)
+                        return self._send(200, json.dumps({"job": jid}, ensure_ascii=False))
+                    r = actions.run(*args, model=model, changes=changes, force=force)
                     _cache.pop("tree", None)
                     _cache.pop(("cfg", str(b.get("name"))), None)
                 except ValueError as e:

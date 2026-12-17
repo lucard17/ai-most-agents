@@ -1,4 +1,5 @@
 // Карточка агента — панель справа на странице «Сессии» (адрес: &a=имя): управление, контекст, расход, пробуждения, лента ящика.
+import { finish } from '/ui/actions.js';
 import { html, usePoll, navigate, useRoute, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
@@ -21,7 +22,7 @@ function RemoteControls({ name, ops }) {
       if (show.error) { setRes({ out: show.error, rc: 1 }); return; }
       if (!confirm(`${label} «${name}»?\n\n${show.out || show.cmd}`)) return;
       setRes({ out: 'выполняется…', rc: null });
-      setRes(await (await post('/api/action', { action, name, dry: false })).json());
+      setRes(await finish(await post('/api/action', { action, name, dry: false })));
     } catch (e) { setRes({ out: 'ошибка запроса', rc: 1 }); } finally { setBusy(false); }
   };
   return html`<div class="card"><b>Управление</b>
@@ -39,7 +40,7 @@ function Controls({ name, live, mux }) {
       if (show.error) { setRes({ out: show.error, rc: 1 }); return; }
       if (!confirm(`${label} «${name}»?\n\nБудет выполнено:\n${show.out || show.cmd}`)) return;
       setRes({ out: 'выполняется…', rc: null });
-      setRes(await (await post('/api/action', { action, name, provider, model, dry: false })).json());
+      setRes(await finish(await post('/api/action', { action, name, provider, model, dry: false })));
     } catch (e) { setRes({ out: 'ошибка запроса', rc: 1 }); } finally { setBusy(false); }
   };
   return html`<div class="card"><b>Управление</b>
