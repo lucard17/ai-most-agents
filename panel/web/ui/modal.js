@@ -1,14 +1,18 @@
-// Окно подтверждения поверх страницы. Живёт отдельным узлом в document.body (карточка агента — свой слой наложения, внутри неё окно перекрывали бы соседи).
+// Окно подтверждения внутри карточки одной сессии: затемняет только её вкладку (слот с карточкой или боковую карточку), остальное окно работает.
+// Живёт отдельным узлом в контейнере карточки (`.panel` слота либо `.drawerwrap`), а не внутри прокручиваемой карточки; нет контейнера — в document.body на всё окно.
 // Esc, щелчок по затемнению и «Отмена» закрывают его (onClose решает, можно ли); при открытии фокус уходит в окно, при закрытии возвращается тому, кто открыл.
 import { html } from '/ui/kit.js';
 import { render } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 
 export function Modal({ title, onClose, children, actions }) {
-  const host = useRef(null); const close = useRef(onClose); close.current = onClose;
+  const host = useRef(null); const anchor = useRef(null); const close = useRef(onClose); close.current = onClose;
   useEffect(() => {
     const opener = document.activeElement, node = document.createElement('div'); node.className = 'cmodal-host';
-    document.body.appendChild(node); host.current = node;
+    const slot = anchor.current && anchor.current.closest('.slotcard'), wrap = anchor.current && anchor.current.closest('.drawerwrap');
+    const scope = slot ? slot.parentElement : wrap;               // the session's own tab; without one — the whole window
+    if (scope) node.classList.add('scoped');
+    (scope || document.body).appendChild(node); host.current = node;
     const esc = e => { if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); close.current(); } };
     addEventListener('keydown', esc, true);
     return () => {
@@ -24,5 +28,5 @@ export function Modal({ title, onClose, children, actions }) {
         <h3>${title}</h3><div class="cmodal-body">${children}</div><div class="row cmodal-actions">${actions}</div></div></div>`, node);
     if (first) { const d = node.querySelector('#modal-dialog'); if (d) d.focus(); }
   });
-  return null;
+  return html`<i class="cmodal-anchor" ref=${anchor} hidden></i>`;
 }

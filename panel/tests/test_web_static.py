@@ -28,7 +28,9 @@ class Static(unittest.TestCase):
         js = read("ui/modal.js")
         self.assertNotRegex(js, r'class="modal[ "-]')
         self.assertIn("cmodal-bg", js)
-        self.assertIn("document.body.appendChild", js)
+        self.assertIn("(scope || document.body).appendChild", js)
+        self.assertIn("closest('.slotcard')", js)
+        self.assertIn(".cmodal-host.scoped", read("style.css"))
         self.assertIn(".focus()", js)
 
     def test_a_running_action_never_locks_the_page(self):
