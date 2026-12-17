@@ -120,6 +120,11 @@ def no_role_args(name: str, extra: List[str]) -> Optional[List[str]]:
         flags = [f for f in flags if f != "--new"]
     elif rec.get("session_id") and "--resume" not in flags:
         out += ["--resume", rec["session_id"]]
+        # claude finds a conversation by the directory it STARTS in; the recipe's cwd is where the session was last seen
+        # (it may have changed directory since) — resume from the transcript's own directory, as for a role
+        there = tab.transcript_cwd(rec["session_id"])
+        if there and os.path.isdir(there) and os.path.realpath(there) != os.path.realpath(cwd):
+            out[1] = there
     out += flags
     tail = _recipe_claude_args(rec)
     if any(a == "--model" or a.startswith("--model=") for a in claude_args):

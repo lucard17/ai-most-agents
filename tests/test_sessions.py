@@ -210,6 +210,21 @@ class Up(Base):
         self.assertEqual(rc, 0, out)
         self.assertEqual(seen, [["harness", "--session", "agents", "--resume", SID]])
 
+    def test_a_session_without_a_role_resumes_from_its_transcripts_directory(self):
+        """The recipe's cwd is where the session was last seen; claude looks for the conversation in the directory it
+        starts in. A session that changed directory came back as 'no conversation found' / a folder-trust prompt."""
+        elsewhere = os.path.join(self.tmp, "start-dir")
+        os.makedirs(elsewhere)
+        self.recipe("plain")
+        self.config({"terminal": {"adapter": "tmux"}}, user=True)
+        with mock.patch.object(tab, "transcript_cwd", return_value=elsewhere):
+            more = sessions.no_role_args("plain", [])
+        self.assertEqual(more[:4], ["--cwd", elsewhere, "--resume", SID])
+        with mock.patch.object(tab, "transcript_cwd", return_value=""):
+            self.assertEqual(sessions.no_role_args("plain", [])[:2], ["--cwd", self.project])
+        with mock.patch.object(tab, "transcript_cwd", return_value=elsewhere):
+            self.assertEqual(sessions.no_role_args("plain", ["--new"])[:2], ["--cwd", self.project])
+
     def test_a_role_with_a_recipe_but_no_transcript_or_with_new_is_not_forced(self):
         self.recipe("harness")
         for extra, cwd in ((["--", "--new"], self.project), ([], "")):
