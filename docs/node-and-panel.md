@@ -158,10 +158,10 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 - «Перезапустить с этими настройками» («Поднять…» for a stopped session) is enabled when a launch-time key is pending or was
   just saved; it opens an in-page modal (`web/ui/modal.js`: its own classes `.cmodal*` — `.modal` belongs to the «Внимание» window; mounted in a node of
   `document.body`, outside the card's stacking layer; focus moves into it and returns to the opener on close; Esc, a click on
-  the overlay and «Отмена» close it, none of them while a restart runs; the opener does nothing while the modal is open) that
+  the overlay and «Отмена» close it at any moment — also while a restart runs: the job goes on, the page stays usable and reports in the jobs bar (`JobsBar`, bottom right: running / ✓ / ✗ with the output, closable); a second restart of the same session waits for the first) that
   names the session, lists the launch-time fields that change (now → new), says a busy session refuses and shows the
   dry command from the server (`restart … --force --dry` or `up … --dry`). Its «Перезапустить» calls `restart` with
-  `force: true` (or `up`) and shows the result inside the modal; the form reloads afterwards. The live check
+  `force: true` (or `up`) and shows the result inside the modal and in the jobs bar; the form reloads afterwards. The live check
   `panel/tests/config.check.py` (not in the suite) never presses it.
   `Test: panel/tests/test_web_static.py::Static::test_new_dialog_does_not_restyle_the_attention_window`,
   `panel/tests/test_web_static.py::Static::test_dialog_uses_its_own_classes_and_mounts_in_the_body`.

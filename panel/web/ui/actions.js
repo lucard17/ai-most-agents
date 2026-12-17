@@ -1,5 +1,6 @@
 // Действие над агентом: показ (dry) → подтверждение → выполнение. ask=false — без показа и вопроса (безопасное «поднять»).
-import { post } from '/ui/kit.js';
+import { html, post } from '/ui/kit.js';
+import { useState, useEffect } from 'preact/hooks';
 
 // Ответ POST /api/action: долгое действие (поднять, перезапустить, закрыть) отвечает {job} — ждём результат у /api/job (прокси не держит запрос дольше минуты)
 export async function finish(resp, maxMs = 300000) {
@@ -16,6 +17,35 @@ export async function finish(resp, maxMs = 300000) {
   return { rc: 1, out: 'не дождались ответа за 5 минут; смотри журнал действий' };
 }
 
+// Долгие действия идут в фоне и не держат страницу: каждое — строка в панели задач (JobsBar) внизу справа, её можно закрыть, а действие
+// продолжится. Окна подтверждения закрываются в любой момент.
+const JOBS = []; const subs = new Set(); let seq = 0;
+const emit = () => subs.forEach(f => f());
+export function track(label, promise) {
+  const job = { id: ++seq, label, state: 'run', out: '' };
+  JOBS.push(job); emit();
+  return promise.then(r => r, () => ({ rc: 1, out: 'ошибка запроса к панели' })).then(r => {
+    job.state = r && r.rc === 0 ? 'ok' : 'fail'; job.out = (r && (r.out || r.error)) || '';
+    emit();
+    if (job.state === 'ok') setTimeout(() => dismiss(job.id), 15000);
+    return r;
+  });
+}
+export function dismiss(id) { const i = JOBS.findIndex(j => j.id === id); if (i >= 0) { JOBS.splice(i, 1); emit(); } }
+export function useJobs() {
+  const [, tick] = useState(0);
+  useEffect(() => { const f = () => tick(n => n + 1); subs.add(f); return () => subs.delete(f); }, []);
+  return JOBS;
+}
+export function JobsBar() {
+  const jobs = useJobs();
+  if (!jobs.length) return null;
+  return html`<div id="jobs">${jobs.map(j => html`<div class=${'job ' + j.state} key=${j.id}>
+    <b>${j.state === 'run' ? '⏳' : j.state === 'ok' ? '✓' : '✗'} ${j.label}</b>
+    ${j.state === 'run' ? html`<span class="dim"> выполняется…</span>` : j.out ? html`<pre>${j.out}</pre>` : null}
+    ${j.state !== 'run' ? html`<button class="x" title="закрыть" onClick=${() => dismiss(j.id)}>×</button>` : null}</div>`)}</div>`;
+}
+
 export async function runAction(action, name, { label = action, provider = '', ask = true, onStart = () => { } } = {}) {
   try {
     if (ask) {
@@ -24,7 +54,7 @@ export async function runAction(action, name, { label = action, provider = '', a
       if (!confirm(`${label} «${name}»?\n\n${show.out || show.cmd}`)) return null;
     }
     onStart();
-    return await finish(await post('/api/action', { action, name, provider, dry: false }));
+    return await track(`${label} «${name}»`, finish(await post('/api/action', { action, name, provider, dry: false })));
   } catch (e) { return { rc: 1, out: 'ошибка запроса к панели' }; }
 }
 // алиасы из конфига aia (ключ providers) и модели из профилей провайдеров ({алиас: [модель, …]}); заполняются при загрузке страницы,

@@ -1,7 +1,7 @@
 // Вкладка «Конфигурация» карточки агента: форма настроек сессии из GET /api/session-config (движок — `aia session show`).
 // «Сохранить» шлёт только изменённые поля через POST /api/action {action:'config'} (обратимо, без окна); перезапуск — в окне подтверждения.
 import { html, post } from '/ui/kit.js';
-import { finish } from '/ui/actions.js';
+import { finish, track } from '/ui/actions.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Modal } from '/ui/modal.js';
 import { ModelInput, MODEL_RE, MODEL_RULE } from '/ui/modelfield.js';
@@ -109,14 +109,14 @@ export function Config({ name, visible, onDirty }) {
     runRef.current = true;
     setModal(m => ({ ...m, busy: true, res: { out: 'выполняется…', rc: null } }));
     let res;
-    try { res = await finish(await post('/api/action', { action: live ? 'restart' : 'up', name, dry: false, ...(live ? { force: true } : {}) })); if (res.error) res = { rc: 1, out: res.error }; }
+    try { res = await track((live ? 'Перезапуск «' : 'Запуск «') + name + '»', (async () => finish(await post('/api/action', { action: live ? 'restart' : 'up', name, dry: false, ...(live ? { force: true } : {}) })))()); if (res.error) res = { rc: 1, out: res.error }; }
     catch { res = { rc: 1, out: 'ошибка запроса к панели' }; }
     runRef.current = false;
     setModal(m => m && { ...m, busy: false, res });
     if (res.rc === 0) setSaved([]);
     load();
   };
-  const closeModal = () => setModal(m => m && m.busy ? m : null);
+  const closeModal = () => setModal(null);                  // also while it runs: the job goes on and reports in the jobs bar
 
   if (loadErr && !data) return html`<div class="card" id="cfg"><b>Конфигурация</b><div class="bad">${loadErr}</div></div>`;
   if (!data) return html`<div class="dim" id="cfg">загрузка…</div>`;
@@ -161,7 +161,7 @@ export function Config({ name, visible, onDirty }) {
       ${note ? html`<span class=${note.bad ? 'bad' : 'dim'} id="cfg-note">${note.text}</span>` : null}</div>
     <div class="row"><button id="cfg-restart" disabled=${busy || !toRestart.length} onClick=${openRestart} title=${toRestart.length ? '' : 'нечего применять: нет настроек, ждущих перезапуска'}>${live ? 'Перезапустить с этими настройками' : 'Поднять с этими настройками'}</button></div>
     ${modal ? html`<${Modal} title=${(live ? 'Перезапустить' : 'Поднять') + ' «' + name + '»?'} onClose=${closeModal}
-      actions=${html`<button id="m-cancel" disabled=${modal.busy} onClick=${closeModal}>${modal.res && modal.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
+      actions=${html`<button id="m-cancel" onClick=${closeModal}>${modal.busy ? 'Скрыть (идёт в фоне)' : modal.res && modal.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
         ${modal.res && modal.res.rc === 0 ? null : html`<button id="m-go" class="danger" disabled=${modal.busy} onClick=${doRestart}>${live ? 'Перезапустить' : 'Поднять'}</button>`}`}>
       <div>Сессия: <b class="nm">${name}</b></div>
       ${toRestart.length ? html`<div class="dim">Эти настройки вступят в силу при запуске:</div><ul class="m-list">${toRestart.map(k => html`<li><b>${LABEL[k] || k}</b>: ${keys[k].pending && keys[k].live != null ? norm(keys[k].live) + ' → ' : ''}${norm(keys[k].value) || '—'}</li>`)}</ul>` : null}

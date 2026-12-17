@@ -31,6 +31,14 @@ class Static(unittest.TestCase):
         self.assertIn("document.body.appendChild", js)
         self.assertIn(".focus()", js)
 
+    def test_a_running_action_never_locks_the_page(self):
+        cfg = read("views/config.js")
+        self.assertNotIn("m.busy ? m", cfg)                     # the modal closes while a restart runs
+        self.assertNotIn("disabled=${modal.busy} onClick=${closeModal}", cfg)
+        self.assertIn("track(", cfg)
+        self.assertIn("JobsBar", read("app.js"))
+        self.assertIn("export function track", read("ui/actions.js"))
+
     def test_model_and_provider_fields_are_dropdowns_with_an_own_value_escape(self):
         js = read("ui/modelfield.js")
         self.assertNotIn("<datalist", js)

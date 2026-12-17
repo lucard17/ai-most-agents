@@ -2,6 +2,7 @@
 import { render } from 'preact';
 import { html, useRoute, navigate, useLocal, usePoll } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
+import { JobsBar } from '/ui/actions.js';
 import { Sessions } from '/views/sessions.js';
 import { Attention } from '/views/attention.js';
 import { Usage } from '/views/usage.js';
@@ -34,6 +35,7 @@ function App() {
   return html`<div id="nav" class=${thin ? 'thin' : ''}><div class="brand"><img src="/favicon.svg" width="22" height="22" alt="" /><span class="tx">Workbench</span></div><a href="#" class=${modal ? 'on' : ''} title="Внимание" onClick=${e => { e.preventDefault(); navigate(route.path, { ...route.params, m: modal ? '' : 'attention' }); }}><span class="ic">✋</span><span class="tx"> Внимание</span>${waiting ? html`<span class="bd" style="background:#f14c4c;color:#fff">${waiting}</span>` : null}</a>${VIEWS.map(v => html`<a href=${'#' + v.path} class=${v === cur ? 'on' : ''} title=${v.title}><span class="ic">${v.ico}</span><span class="tx"> ${v.title}</span></a>`)}
       <div class="navtoggle" title=${thin ? 'развернуть меню' : 'свернуть меню'} onClick=${() => setThin(!thin)}>${thin ? '»' : '«'}</div></div>
     <div class="view"><${cur.comp} route=${route} onTitle=${setSub} /></div>
+    <${JobsBar} />
     ${modal ? html`<${Attention} onClose=${() => navigate(route.path, { ...route.params, m: '' })} />` : null}`;
 }
 render(html`<${App} />`, document.getElementById('app'));
