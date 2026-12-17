@@ -8,6 +8,7 @@ change, change the rule and its test together.
 | --- | --- |
 | [`session-settings.md`](session-settings.md) | Per-session overrides kept in the session's recipe: context thresholds, context window, idle-compaction ping; `/session-config`; the panel's «Параметры сессии» |
 | [`launch-builder.md`](launch-builder.md) | One launch builder: layers (provider profile → role tiers → session settings → explicit flags), model aliases and ceilings, one `--settings`, bypass flag, `aia launch show`, `aia providers limits` |
+| [`session-lifecycle.md`](session-lifecycle.md) | The map: where every part of a launch line comes from (declared state, never the old command line), create / configure / stop / start, invariants |
 | [`recipes-and-restart.md`](recipes-and-restart.md) | The return recipe file; which program comes back; the return command; `aia restart`, `/self-restart`; `aia up`, `aia close`, `aia tab` |
 | [`idle-compaction.md`](idle-compaction.md) | Self-compaction requests (`aia compact`), idle compaction (`aia idle`): modes, triggers, delivery, exit codes, state |
 | [`hooks-and-work-home.md`](hooks-and-work-home.md) | The work home (pin, default path, `context.md`, hygiene) and the plugin hooks: `SessionStart`, `UserPromptSubmit`, `Stop`, `PostToolUse` budget, `PreToolUse` guards; skills and project extra steps |

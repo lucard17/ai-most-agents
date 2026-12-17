@@ -33,6 +33,13 @@ class Static(unittest.TestCase):
         self.assertIn(".cmodal-host.scoped", read("style.css"))
         self.assertIn(".focus()", js)
 
+    def test_the_info_window_is_opened_from_the_tab_menu_not_a_shared_button(self):
+        js = read("views/sessions.js")
+        self.assertNotIn('class="k" title="карточка агента', js)
+        self.assertIn("Скрыть информацию", js)
+        self.assertIn("ⓘ ${card === menu.n", js)
+        self.assertIn(".slotcard{overflow:hidden}", read("style.css"))
+
     def test_a_running_action_never_locks_the_page(self):
         cfg = read("views/config.js")
         self.assertNotIn("m.busy ? m", cfg)                     # the modal closes while a restart runs

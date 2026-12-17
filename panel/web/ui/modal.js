@@ -1,5 +1,5 @@
-// Окно подтверждения внутри карточки одной сессии: затемняет только её вкладку (слот с карточкой или боковую карточку), остальное окно работает.
-// Живёт отдельным узлом в контейнере карточки (`.panel` слота либо `.drawerwrap`), а не внутри прокручиваемой карточки; нет контейнера — в document.body на всё окно.
+// Окно подтверждения внутри карточки одной сессии: затемняет только само окно информации этой сессии (карточку в слоте или боковую), остальное окно работает.
+// Живёт отдельным узлом в самой карточке (`.slotcard` слота либо `.drawerwrap`; прокручивается внутренний `.drawer`, поэтому затемнение не уезжает); нет контейнера — в document.body на всё окно.
 // Esc, щелчок по затемнению и «Отмена» закрывают его (onClose решает, можно ли); при открытии фокус уходит в окно, при закрытии возвращается тому, кто открыл.
 import { html } from '/ui/kit.js';
 import { render } from 'preact';
@@ -10,7 +10,7 @@ export function Modal({ title, onClose, children, actions }) {
   useEffect(() => {
     const opener = document.activeElement, node = document.createElement('div'); node.className = 'cmodal-host';
     const slot = anchor.current && anchor.current.closest('.slotcard'), wrap = anchor.current && anchor.current.closest('.drawerwrap');
-    const scope = slot ? slot.parentElement : wrap;               // the session's own tab; without one — the whole window
+    const scope = slot || wrap;               // the session's own tab; without one — the whole window
     if (scope) node.classList.add('scoped');
     (scope || document.body).appendChild(node); host.current = node;
     const esc = e => { if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); close.current(); } };

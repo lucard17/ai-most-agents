@@ -121,6 +121,16 @@ def any_profile(value: str, cwd: str = "") -> bool:
     return os.path.dirname(path) == d and path.endswith(".json") and not path.endswith(".aia.json")
 
 
+def old_provider_settings(value: str, programs, cwd: str = "") -> bool:
+    """A `--settings` that belongs to a provider the session ran on: its profile file, or an inline snapshot the builder wrote
+    for one of `programs` (the provider launchers of the config). On a command line it is the launch that was — the new
+    launch gets its own from the builder (live 2026-12-17: a session set to plain claude came back on Go because the inline
+    Go snapshot of its old command line was kept as the person's explicit layer)."""
+    if any_profile(value, cwd):
+        return True
+    return any(generated_settings(value, p, cwd) for p in programs if p)
+
+
 def split_settings(args: Sequence[str]) -> tuple:
     """(args without any `--settings`, the values of those). Both `--settings V` and `--settings=V`."""
     out, vals, i = [], [], 0

@@ -328,15 +328,22 @@ def _without_model(args: list) -> list:
     return out
 
 
-def _without_profile(args: list) -> list:
+def _provider_programs(cfg: dict) -> list:
+    """The programs of the configured provider aliases (`claude-go`…): the launches a provider snapshot may come from (plain
+    claude's own thresholds snapshot says nothing about a provider, and the recipe recorder keeps it as it ran)."""
+    return sorted({str(v) for v in (cfg.get("providers") or {}).values() if v and str(v) != "claude"})
+
+
+def _without_profile(args: list, cfg: Optional[dict] = None) -> list:
     """The live command line without `--settings <a provider profile file>`: the builder adds the profile of the program
     the session returns on (a switch of provider must not carry the old one)."""
+    progs = _provider_programs(cfg or {})
     out, i = [], 0
     while i < len(args):
         a = args[i]
-        if a == "--settings" and i + 1 < len(args) and lb.any_profile(args[i + 1]):
+        if a == "--settings" and i + 1 < len(args) and lb.old_provider_settings(args[i + 1], progs):
             i += 2
-        elif a.startswith("--settings=") and lb.any_profile(a[len("--settings="):]):
+        elif a.startswith("--settings=") and lb.old_provider_settings(a[len("--settings="):], progs):
             i += 1
         else:
             out.append(a)
@@ -361,7 +368,7 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
         applied = ((rec if rec is not None else recipe.read(name)) or {}).get("applied_model")
         if applied and lb._flag_value(args, "--model") == applied:
             args = _without_model(args)
-    args = _without_profile(args)
+    args = _without_profile(args, cfg)
     have = args if not model else _without_model(args) + ["--model", model]
     fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
                      settings=session_settings.of(name)).args  # an error is the caller's to check (`run`); the hook never refuses

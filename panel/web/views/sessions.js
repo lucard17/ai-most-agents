@@ -161,7 +161,7 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
 addEventListener('mousemove', () => document.body.classList.remove('dragging'), true);
 for (const ev of ['dragend', 'drop']) addEventListener(ev, () => document.body.classList.remove('dragging'), true);
 
-function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onCard, cardOpen, onCardClose }) {
+function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onCard, card, onCardClose }) {
   const [over, setOver] = useState(false);
   const [tabOver, setTabOver] = useState(null);           // над какой вкладкой тащат: {n, after} — линия до/после
   // мягкий старт: терминалы слотов подключаются по очереди (idx × 400 мс), а не все сразу при обновлении страницы
@@ -180,14 +180,15 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
           onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }} onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, n, k }); }}>
           <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
-      <span class="k" title="карточка агента: управление, расход, ящик" onClick=${e => { e.stopPropagation(); cardOpen ? onCardClose() : onCard(); }}>ⓘ</span></div>
+</div>
     ${menu && html`<div class="menu tabmenu" style=${'position:fixed;left:' + Math.min(menu.x, innerWidth - 230) + 'px;top:' + Math.min(menu.y, innerHeight - 220) + 'px'} onClick=${e => e.stopPropagation()}>
       <div onClick=${() => { onPin(menu.n); setMenu(null); }}>${(S.p || []).includes(menu.n) ? '📌 Открепить' : '📌 Закрепить'}</div>
+      <div onClick=${() => { const n = menu.n; setMenu(null); if (card === n) onCard(''); else onCard(n, menu.k); }}>ⓘ ${card === menu.n ? 'Скрыть информацию' : 'Информация'}</div>
       ${!(S.p || []).includes(menu.n) && html`<div onClick=${() => { onCloseTab(menu.k); setMenu(null); }}>✕ Закрыть вкладку</div>`}
       <hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
-    ${cardOpen && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
-    ${item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в карточке ⓘ</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    ${card === name && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
+    ${item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
 }
@@ -365,7 +366,7 @@ export function Sessions({ route, onTitle }) {
     <div id="workarea"><div id="main" ref=${mainRef} style=${`grid-template-areas:${S.t};grid-template-columns:${cf.map(f => `minmax(0,${f}fr)`).join(' ')};grid-template-rows:${rf.map(f => `minmax(0,${f}fr)`).join(' ')}`}>
       ${T.map((S, idx) => html`<${Panel} key=${idx} idx=${idx} S=${S} by=${by} scheme=${scheme} active=${idx === active} onActive=${() => setActive(idx)}
         onTab=${m => go(scheme, T.map((x, k) => k === idx ? { ...x, a: m } : x))} onCloseTab=${m => closeTab(idx, m)} onPin=${n => go(scheme, T.map((x, k) => { if (k !== idx) return x; const p = x.p || []; return { ...x, p: p.includes(n) ? p.filter(q => q !== n) : [...p, n] }; }))}
-        onCard=${() => openCard(cur(S))} cardOpen=${!!cur(S) && card === cur(S)} onCardClose=${() => openCard('')}
+        onCard=${(n, m) => go(scheme, m == null ? T : T.map((x, k) => k === idx ? { ...x, a: m } : x), collapsed, n)} card=${card} onCardClose=${() => openCard('')}
         onDrop=${(n, near, after) => dropTab(idx, n, near, after)} />`)}
       ${bd.cols.map(b => html`<div key=${'c' + b.k + '_' + b.from} class="bgrip c" style=${`left:calc(${pos(cf, b.k)});top:calc(${off(rf, b.from)});height:calc(${span(rf, b.from, b.to)});width:${HW}px`} onPointerDown=${dragBorder('c', b.k)}></div>`)}
       ${bd.rows.map(b => html`<div key=${'r' + b.k + '_' + b.from} class="bgrip r" style=${`top:calc(${pos(rf, b.k)});left:calc(${off(cf, b.from)});width:calc(${span(cf, b.from, b.to)});height:${HW}px`} onPointerDown=${dragBorder('r', b.k)}></div>`)}</div>

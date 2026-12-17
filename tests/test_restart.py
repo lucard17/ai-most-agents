@@ -671,6 +671,20 @@ class ReturnCommand(Isolated):
         self.assertNotIn(prof, back)
         self.assertEqual(json.loads(back[back.index("--settings") + 1])["apiKeyHelper"], "helper go")
 
+    def test_a_switch_to_plain_claude_drops_the_old_providers_inline_snapshot(self):
+        """The builder writes the provider's profile inline into `--settings` (a restart of a Go session shows it on the
+        command line); a session switched to plain claude must not take that snapshot back as its own explicit layer."""
+        self.provider("go")
+        self.config({"context": {"tiers": TIERS}, "providers": {"go": "claude-go"}})
+        snap = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        snap = snap[snap.index("--settings") + 1]
+        self.assertIn("helper go", snap)
+        self.proc(100, 1, ["claude", "--agent", "r", "-n", "probe", "--settings", snap])
+        self.config({"context": {"tiers": []}, "providers": {"go": "claude-go"}})      # nothing fresh to replace it: the live one must still go
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
+        self.assertNotIn("helper go", " ".join(got))
+        self.assertNotIn("https://p.example/x", " ".join(got))
+
     def test_a_switch_to_a_provider_adds_the_bypass_the_plain_session_never_had(self):
         """claude -> claude-go: the provider has no permission classifier, so the session would stop at the first
         question; the bypass the config asks for background sessions is added once."""

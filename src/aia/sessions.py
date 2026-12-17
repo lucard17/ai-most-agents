@@ -100,15 +100,16 @@ def _recipe_claude_args(rec: dict) -> List[str]:
     """The recipe's claude args without old builder-generated `--settings` snapshots: thresholds and window come from
     the current recipe settings, while a genuinely user-supplied `--settings` stays."""
     args, program, cwd = list(rec.get("args") or []), rec.get("launcher") or "claude", rec.get("cwd") or ""
+    progs = sorted({str(v) for v in (config.load().get("providers") or {}).values() if v} | {"claude"})
     out, i = [], 0
     while i < len(args):
         a = args[i]
         if a == "--settings":
-            if i + 1 < len(args) and not launch.generated_settings(args[i + 1], program, cwd) and not launch.any_profile(args[i + 1], cwd):
+            if i + 1 < len(args) and not launch.generated_settings(args[i + 1], program, cwd) and not launch.old_provider_settings(args[i + 1], progs, cwd):
                 out += [a, args[i + 1]]
             i += 2
         elif a.startswith("--settings="):
-            if not launch.generated_settings(a[len("--settings="):], program, cwd) and not launch.any_profile(a[len("--settings="):], cwd):
+            if not launch.generated_settings(a[len("--settings="):], program, cwd) and not launch.old_provider_settings(a[len("--settings="):], progs, cwd):
                 out.append(a)
             i += 1
         else:
