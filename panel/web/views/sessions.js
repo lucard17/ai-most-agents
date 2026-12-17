@@ -180,13 +180,15 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
     addEventListener('keydown', h);
     return () => removeEventListener('keydown', h);
   }, [infoOpen0]);
+  const phRef = useRef(null), [phH, setPhH] = useState(34);   // the tab strip's real height (ctx second row makes it taller): the info window starts below it
+  useEffect(() => { const el = phRef.current; if (!el) return; const f = () => setPhH(el.offsetHeight || 34); f(); if (typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect(); }, [name]);
   const infoOpen = card === name, wasOpen = useRef(false);   // the info window closed: the input goes back to this slot's terminal
   useEffect(() => { if (wasOpen.current && !infoOpen) setTimeout(() => dispatchEvent(new Event('termrefocus')), 0); wasOpen.current = infoOpen; }, [infoOpen]);
   const area = SCHEMES[scheme].a[idx]; const cls = 'panel' + (active ? ' active' : '') + (over ? ' over' : '');
   const dnd = { onDragOver: e => { e.preventDefault(); setOver(true); }, onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) { setOver(false); setTabOver(null); } }, onDrop: e => { e.preventDefault(); setOver(false); setTabOver(null); const n = e.dataTransfer.getData('text/plain'); if (n) onDrop(n); } };
   if (!name) return html`<div class=${cls + ' empty'} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>слот ${idx + 1}: пусто<br /><small>выберите слот и нажмите агента слева — или перетащите его сюда</small></div>`;
   return html`<div class=${cls} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>
-    <div class="ph">
+    <div class="ph" ref=${phRef}>
       <div class="tabs" onDragOver=${() => { const l = S.tabs[S.tabs.length - 1]; if (!tabOver || tabOver.n !== l || !tabOver.after) setTabOver({ n: l, after: true }); }}>${S.tabs.map((n, k) => { const it = by[n]; return html`<span key=${n} draggable="true" class=${'tab' + (k === S.a ? ' on' : '') + (tabOver && tabOver.n === n ? (tabOver.after ? ' ins-r' : ' ins-l') : '')}
           onDragStart=${e => { e.stopPropagation(); e.dataTransfer.setData('text/plain', n); setTimeout(() => document.body.classList.add('dragging'), 0); }} onDragEnd=${() => { setTabOver(null); document.body.classList.remove('dragging'); }}
           onDragOver=${e => { e.preventDefault(); e.stopPropagation(); setOver(true); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2; if (!tabOver || tabOver.n !== n || tabOver.after !== after) setTabOver({ n, after }); }}
@@ -200,7 +202,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
       ${!(S.p || []).includes(menu.n) && html`<div onClick=${() => { onCloseTab(menu.k); setMenu(null); }}>✕ Закрыть вкладку</div>`}
       <hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
-    ${infoOpen && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
+    ${infoOpen && html`<div class="slotcard" style=${'top:' + phH + 'px'} onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
     ${item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
