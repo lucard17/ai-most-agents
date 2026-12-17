@@ -19,6 +19,9 @@ moves; steps 1–7 check it against the files and the world, and where it disagr
    containers (`docker ps -a`), occupied resources, files in `/tmp` (after a reboot they are gone: `uptime`). Name what changed.
 3. **Alarms and background tasks.** Scheduled wake-ups against the anchor (after a restart of Claude Code they are gone —
    set them up again); background tasks — read their output; unfinished ones — name them.
+   A task that still "runs" after the work it served is long done (age in hours, empty or already-read output) is
+   probably a hung process — a test runner kept alive by open handles, say. Name it at once, with its age, instead of
+   treating it as live work; stop it only if it is yours.
 4. **Inbox.** Only if the `aimost` command exists (`command -v aimost`): read this session's inbox (`aimost inbox name`,
    then `aimost inbox unread <name> --ack`) — what arrived while the session slept. No `aimost` — skip this step silently.
 5. **Git.** For each repo and worktree of the anchor: `status --short`, `log @{u}..`, how far behind `origin`.
