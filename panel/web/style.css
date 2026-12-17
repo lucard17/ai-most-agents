@@ -152,3 +152,4 @@ body.dragging .dropz{display:flex}
 .cmodal-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;display:flex;align-items:center;justify-content:center}
 .cmodal{background:var(--side);border:1px solid var(--line);padding:14px 16px;width:min(520px,92vw);max-height:86vh;overflow:auto;display:flex;flex-direction:column;gap:8px;color:var(--fg)}
 .cmodal h3{margin:0}.cmodal .m-list{margin:2px 0;padding-left:18px}.cmodal-actions{justify-content:flex-end}.cmodal button{background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;padding:4px 10px;font:inherit;cursor:pointer}.cmodal button:disabled{opacity:.5;cursor:wait}.cmodal button.danger{background:#7a3a3a}.cmodal button:hover:not(:disabled){background:#37373d}.cmodal button.danger:hover:not(:disabled){background:#8f4545}
+.mf{display:block;flex:1;min-width:0}

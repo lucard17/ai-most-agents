@@ -1,7 +1,8 @@
-// Поле «модель»: текстовое поле со списком подсказок (datalist) моделей выбранного провайдера; любое значение, подходящее под правило --model, допустимо.
-// Правило — то же, что у сервера (collectors/actions.py MODEL_RE). Списки берутся из /api/provider-models (MODELS), в коде их нет.
+// Поля «провайдер» и «модель» — выпадающие списки. Модели — выбранного провайдера (из /api/provider-models, MODELS), всегда с текущим значением;
+// пункт «другая модель…» открывает текстовое поле: любое значение, подходящее под правило --model, допустимо (то же правило, что у сервера, collectors/actions.py MODEL_RE).
 import { html } from '/ui/kit.js';
-import { MODELS } from '/ui/actions.js';
+import { MODELS, PROVIDERS, LOADED } from '/ui/actions.js';
+import { useState, useEffect } from 'preact/hooks';
 
 export const MODEL_RE = /^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}$/;
 export const MODEL_RULE = 'латинские буквы, цифры и . _ / ~ : @ + [ ] -, без пробелов, не длиннее 101 знака';
@@ -9,8 +10,36 @@ export const modelProblem = v => !v || MODEL_RE.test(v) ? '' : MODEL_RULE;
 // модели провайдера; провайдер не выбран — все, без повторов
 export const modelsOf = (provider, extra = []) => [...new Set([...extra, ...(provider ? (MODELS[provider] || []) : Object.values(MODELS).flat())].filter(Boolean))];
 
-export function ModelInput({ id, value, onInput, provider = '', extra = [], disabled = false, placeholder = '', title = '', style = '' }) {
-  const list = id + '-list';
-  return html`<input id=${id} type="text" list=${list} value=${value} disabled=${disabled} placeholder=${placeholder} title=${title} style=${style} autocomplete="off" onInput=${e => onInput(e.target.value.trim())} />
-    <datalist id=${list}>${modelsOf(provider, extra).map(m => html`<option value=${m}></option>`)}</datalist>`;
+// перерисовка, когда списки провайдеров и моделей пришли (они грузятся один раз при открытии страницы)
+function useCatalog() {
+  const [, tick] = useState(0);
+  useEffect(() => { let on = true; LOADED.then(() => on && tick(n => n + 1)); return () => { on = false; }; }, []);
 }
+
+const OTHER = '\u0000other';
+
+export function ProviderSelect({ id, value, onChange, empty = '', disabled = false, title = '', style = '' }) {
+  useCatalog();
+  const list = [...new Set([...(value ? [value] : []), ...PROVIDERS])];
+  return html`<select id=${id} value=${value} disabled=${disabled} title=${title} style=${style} onChange=${e => onChange(e.target.value)}>
+    ${empty ? html`<option value="">${empty}</option>` : null}${list.map(p => html`<option value=${p}>${p}</option>`)}</select>`;
+}
+
+function ModelSelect({ id, value, onInput, provider, extra, disabled, placeholder, title, style }) {
+  useCatalog();
+  const [other, setOther] = useState(false);
+  const list = modelsOf(provider, extra);
+  const mine = value && !list.includes(value);                    // значение не из списка провайдера — показываем его как есть
+  const sel = other ? OTHER : value || '';
+  return html`<span class="mf" style=${style}>
+    <select id=${id} value=${sel} disabled=${disabled} title=${title} style="width:100%"
+      onChange=${e => { const v = e.target.value; if (v === OTHER) { setOther(true); return; } setOther(false); onInput(v); }}>
+      <option value="">${placeholder || 'по умолчанию'}</option>
+      ${mine && !other ? html`<option value=${value}>${value} · своя</option>` : null}
+      ${list.map(m => html`<option value=${m}>${m}</option>`)}
+      <option value=${OTHER}>другая модель…</option></select>
+    ${other ? html`<input id=${id + '-other'} type="text" value=${value} disabled=${disabled} placeholder="имя модели" autocomplete="off" autofocus
+      style="width:100%;margin-top:4px" onInput=${e => onInput(e.target.value.trim())} />` : null}</span>`;
+}
+
+export function ModelInput(props) { return html`<${ModelSelect} ...${props} />`; }

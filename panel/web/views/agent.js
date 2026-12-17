@@ -2,10 +2,9 @@
 import { html, usePoll, navigate, useRoute, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
-import { PROVIDERS } from '/ui/actions.js';
 import { ModelSpend } from '/ui/models.js';
 import { Config } from '/views/config.js';
-import { ModelInput, modelProblem } from '/ui/modelfield.js';
+import { ModelInput, ProviderSelect, modelProblem } from '/ui/modelfield.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 const money = v => '$' + v.toFixed(v < 1 ? 3 : 2);
@@ -44,8 +43,7 @@ function Controls({ name, live, mux }) {
     } catch (e) { setRes({ out: 'ошибка запроса', rc: 1 }); } finally { setBusy(false); }
   };
   return html`<div class="card"><b>Управление</b>
-    <div class="row"><select value=${provider} onChange=${e => setProvider(e.target.value)} title="провайдер; пусто — как в рецепте">
-      <option value="">провайдер: как в рецепте</option>${PROVIDERS.map(p => html`<option value=${p}>${p}</option>`)}</select></div>
+    <div class="row">${ProviderSelect({ id: 'ctl-provider', value: provider, onChange: setProvider, empty: 'провайдер: как в рецепте', title: 'провайдер; пусто — как в рецепте' })}</div>
     <div class="row">${ModelInput({ id: 'ctl-model', value: model, onInput: setModel, provider, placeholder: 'модель: как в рецепте/роли', title: 'модель (--model) для запуска; пусто — как в рецепте/роли; можно ввести свою', style: 'flex:1;min-width:0' })}</div>
     ${modelProblem(model) ? html`<div class="err" style="color:#f14c4c">${modelProblem(model)}</div>` : null}
     <div class="row">${live ? html`<button disabled=${busy || !!modelProblem(model)} onClick=${() => act('restart', 'Перезапустить')}>Перезапустить</button>`

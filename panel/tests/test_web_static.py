@@ -31,12 +31,18 @@ class Static(unittest.TestCase):
         self.assertIn("document.body.appendChild", js)
         self.assertIn(".focus()", js)
 
-    def test_model_fields_are_inputs_with_a_list_not_selects(self):
-        self.assertIn("<datalist", read("ui/modelfield.js"))
+    def test_model_and_provider_fields_are_dropdowns_with_an_own_value_escape(self):
+        js = read("ui/modelfield.js")
+        self.assertNotIn("<datalist", js)
+        self.assertIn("другая модель", js)
+        self.assertIn("LOADED", js)
         for f in ("views/agent.js", "views/builder.js", "views/config.js"):
             self.assertNotIn("MODELS[", read(f), f)
             self.assertIn("ModelInput", read(f), f)
         self.assertNotRegex(read("views/builder.js"), r'<select id="b-model"')
+        for f in ("views/agent.js", "views/builder.js"):
+            self.assertIn("ProviderSelect", read(f), f)
+            self.assertNotIn("PROVIDERS.map", read(f), f)
 
 
 if __name__ == "__main__":

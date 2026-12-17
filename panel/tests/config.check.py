@@ -142,10 +142,12 @@ try:
     check("Cancel closes the modal", wait("!document.querySelector('#modal')"), True)
     check("the node is removed from the body", ev("document.querySelectorAll('.cmodal-host').length"), 0)
     check("focus returns to the opener", ev("document.activeElement.id"), "cfg-restart")
-    check("model is a text input with a list", ev("(()=>{const e=document.querySelector('#cfg-model');return e.type==='text'&&e.list&&e.list.id==='cfg-model-list'})()"), True)
-    fill("#cfg-model", "bad model")
+    check("model is a dropdown", ev("document.querySelector('#cfg-model').tagName"), "SELECT")
+    ev("(()=>{const e=document.querySelector('#cfg-model');e.value='\\u0000other';e.dispatchEvent(new Event('change',{bubbles:true}))})()")
+    check("«другая модель…» opens a text field", wait("!!document.querySelector('#cfg-model-other')"), True)
+    fill("#cfg-model-other", "bad model")
     check("model rule on the client", wait("!!document.querySelector('#e-model')"), True)
-    fill("#cfg-model", "my-own/model:1")
+    fill("#cfg-model-other", "my-own/model:1")
     check("a model outside the list is accepted", wait("!document.querySelector('#e-model') && !document.querySelector('#cfg-save').disabled"), True)
     ev("window.__real=window.fetch;window.fetch=(u,o)=>o&&o.body&&o.body.includes('\"config\"')?Promise.resolve(new Response(JSON.stringify({rc:1,result:{applied:{},restart:[],now:[],written:['ping.pct'],errors:{cwd:'no directory'}}}),{status:200})):window.__real(u,o)")
     ev("document.querySelector('#cfg-save').click()")
@@ -161,6 +163,10 @@ try:
 finally:
     ch.terminate()
     srv.terminate()
+    for pr in (ch, srv):
+        try: pr.wait(10)
+        except Exception: pr.kill()
+    time.sleep(1)                      # chrome's helper processes finish writing the profile
     for d in (home, work, prof, fake):
         shutil.rmtree(d, ignore_errors=True)
 raise SystemExit(0 if ok else 1)

@@ -1,8 +1,7 @@
 // Раздел «Конструктор»: форма «Новый агент». Адрес = состояние формы: #/builder?t=role|dir&r=<роль>&n=<имя>&d=<папка>&p=<провайдер>&mo=<модель>
 // Два шага, как у действий над агентами: «Показать команду» (dry) → «Создать» (выполнение). Провайдер (p=) записывается в рецепт нового агента до запуска.
 import { html, usePoll, navigate, dec, enc, post } from '/ui/kit.js';
-import { PROVIDERS } from '/ui/actions.js';
-import { ModelInput, modelProblem } from '/ui/modelfield.js';
+import { ModelInput, ProviderSelect, modelProblem } from '/ui/modelfield.js';
 import { useState, useEffect } from 'preact/hooks';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
@@ -46,8 +45,7 @@ export function Builder({ route }) {
           <option value="">— выберите —</option>${roles.map(r => html`<option value=${r.name}>${r.name}${r.description ? ' — ' + r.description : ''}</option>`)}</select></label>
         <div class="dim">Роль сама знает свою папку. Начнётся новый разговор.</div>`
         : html`<label>Папка (существующая, можно с ~)<br /><input id="b-dir" value=${dir} onInput=${e => set('d', e.target.value)} style="width:100%" placeholder="~/p/project" /></label>`}
-      <label>Провайдер<br /><select id="b-provider" value=${provider} onChange=${e => set('p', e.target.value)} style="width:100%">
-        <option value="">по умолчанию (как у роли)</option>${PROVIDERS.map(x => html`<option value=${x}>${x}</option>`)}</select></label>
+      <label>Провайдер<br />${ProviderSelect({ id: 'b-provider', value: provider, onChange: v => set('p', v), empty: 'по умолчанию (как у роли)', style: 'width:100%' })}</label>
       <label>Модель<br />${ModelInput({ id: 'b-model', value: model, onInput: v => set('mo', v), provider, placeholder: 'по умолчанию (как у роли/провайдера)', title: 'модель (--model) для запуска; пусто — как у роли/провайдера; можно ввести свою', style: 'width:100%' })}</label>
       <label>Имя агента<br /><input id="b-name" value=${name} onInput=${e => set('n', e.target.value)} style="width:100%" placeholder="например, scratch" /></label>
       ${problem && (name || role || dir) ? html`<div class="dim" id="b-problem" style="color:#e5c07b">${problem}</div>` : null}
