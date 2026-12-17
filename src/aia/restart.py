@@ -352,6 +352,11 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
         fresh = lb.build(cfg, name, program, via_shell=True, have=args, requested_window=claude.session_setting(sid),
                          extra_args=[x for v in vals for x in ("--settings", v)]).args
         out = core
+    # a provider launcher has no permission classifier: a session that comes back on one without the flag stops at the
+    # first question (a plain-claude session never had it) — the flag the config asks for background sessions is added
+    want = [f for f in (cfg.get("tab", {}).get("bg_args") or []) if f == lb.BYPASS]
+    if want and tiers.provider_settings(program) and lb.BYPASS not in out and lb.BYPASS not in fresh:
+        out = out + want
     return out + fresh + ["--resume", sid]
 
 

@@ -655,6 +655,17 @@ class ReturnCommand(Isolated):
         self.assertNotIn("aia", settings)
         self.assertEqual(got[-2:], ["--resume", "S-ID"])
 
+    def test_a_switch_to_a_provider_adds_the_bypass_the_plain_session_never_had(self):
+        """claude -> claude-go: the provider has no permission classifier, so the session would stop at the first
+        question; the bypass the config asks for background sessions is added once."""
+        self.provider("go")
+        D = "--dangerously-skip-permissions"
+        self.proc(100, 1, ["claude", "--model", "sonnet", "-n", "probe"])
+        self.config({"context": {"tiers": []}, "tab": {"bg_args": [D]}})
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
+        self.assertEqual(got.count(D), 1)
+        self.assertEqual(got[-2:], ["--resume", "S-ID"])
+
     def test_bare_resume_does_not_eat_the_next_flag(self):
         own = '{"env":{}}'
         got = self.cmd(["claude", "-n", "probe", "--resume", "--settings", own])
