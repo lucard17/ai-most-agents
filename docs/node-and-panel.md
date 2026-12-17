@@ -127,6 +127,15 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   journal detail names it). The overview header shows the identity as a small tag (`identity` of `GET /api/agent`, the
   recipe's name only), and the recipe group of «Параметры сессии» has the row «Учётка (identity)».
   `Test: panel/tests/test_identity.py`, `panel/tests/config.check.py`.
+- **«Починить обёртку…»** (the wrapper contract, `docs/recipes-and-restart.md` «Wrapper contract»). `GET /api/identity-check?name=<identity>`
+  answers `{ok, missing}` (the engine's `aia identity check --json`; a name that is not a discovered identity is 400). The
+  configuration tab asks it for the chosen identity (the draft one, else the saved one); when it does not run `AIA_INNER` the field
+  shows «Обёртка не исполняет AIA_INNER: смена провайдера не подействует» and the button «Починить обёртку…»: a dialog of the session's
+  own tab (`web/ui/modal.js`) shows the diff (`POST /api/action {action: "identity-fix", name: <identity>, dry: true}` = `aia identity
+  fix <name> --dry`, a refusal reason is shown as is and «Применить» stays off), «Применить» runs `dry: false` (`--yes`: backup, atomic
+  write, re-check) and reports, then «Откатить» (`identity-undo` = `aia identity undo`). Synchronous (a file edit), `name` must be a
+  discovered identity, no other parameter; the journal keeps `identity=<name>` only, never the output.
+  `Test: panel/tests/test_identity_fix.py`, `panel/tests/config.check.py`.
 - **«Копия…»** on the card's «Управление»: a dialog (the shared `web/ui/modal.js`) asks the new name (the «Новый агент» rule:
   lowercase letters, digits, hyphen), «Показать» runs the dry step, «Создать копию» makes it, then «Поднять «<name>»» starts it
   (never pressed by the checks). `POST /api/action {action: "copy", name, to, dry}` runs

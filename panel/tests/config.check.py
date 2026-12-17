@@ -16,7 +16,7 @@ fake = tempfile.mkdtemp()
 SID = "11111111-2222-4333-8444-555555555555"
 NAME = "chk-agent"
 for n, body in (("tmux", "#!/bin/sh\nexit 0\n"), ("claude", "#!/bin/sh\necho '[]'\n"), ("aimost", "#!/bin/sh\necho chat\n"),
-                ("claude-bot-a", "#!/bin/sh\nexit 0\n")):             # the last one is an identity wrapper: a name with the protected prefix
+                ("claude-bot-a", '#!/bin/sh\nexec claude-capped "$@"\n')):             # the last one is an identity wrapper: a name with the protected prefix
     p = os.path.join(fake, n)
     with open(p, "w") as f:
         f.write(body)
@@ -184,6 +184,24 @@ try:
     ev("document.querySelector('#d-identity').click()")
     check("«снять» disarms nothing yet: the draft says it will be cleared", wait("(document.querySelector('#f-identity .dim')||{}).textContent?.includes('снята')"), True)
     ev("document.querySelector('#d-identity').click()")                  # cancel the clearing: the wrapper stays
+    # the wrapper contract: the fake wrapper ends with a hard exec, so the note and the fix dialog are offered; «Починить» edits the temp file only
+    wrapper = os.path.join(fake, "claude-bot-a")
+    hard = open(wrapper).read()
+    check("the contract note appears for a wrapper that does not run AIA_INNER", wait("(document.querySelector('#idfix-note')||{}).textContent?.includes('Обёртка не исполняет AIA_INNER: смена провайдера не подействует')"), True)
+    ev("document.querySelector('#idfix-open').click()")
+    check("the fix dialog shows the diff", wait("(document.querySelector('#fx-diff')||{}).textContent?.includes('AIA_INNER')"), True)
+    check("the fix dialog lives in the session's own tab", ev("document.querySelector('#modal').parentElement.classList.contains('scoped')"), True)
+    check("nothing is written by the diff", open(wrapper).read(), hard)
+    ev("document.querySelector('#fx-go').click()")
+    check("«Применить» reports", wait("(document.querySelector('#fx-res')||{}).textContent?.startsWith('Готово')"), True)
+    check("the wrapper now runs AIA_INNER and a backup lies beside it", ("AIA_INNER" in open(wrapper).read(), len([n for n in os.listdir(fake) if n.startswith("claude-bot-a.aia-bak-")])), (True, 1))
+    check("the note is gone after the fix", wait("!document.querySelector('#idfix-note')"), True)
+    ev("document.querySelector('#fx-undo').click()")
+    check("«Откатить» reports", wait("(document.querySelector('#fx-res')||{}).textContent?.startsWith('Откачено')"), True)
+    check("the wrapper is as it was", open(wrapper).read(), hard)
+    check("the note is back after the undo", wait("!!document.querySelector('#idfix-note')"), True)
+    ev("document.querySelector('#fx-cancel').click()")
+    check("the fix dialog closes and leaves no node", wait("!document.querySelector('#modal') && document.querySelectorAll('.cmodal-host').length===0"), True)
     ev("document.querySelector('#ct-ov').click()")
     check("the card header shows the identity as a tag", wait("(document.querySelector('#ct-identity')||{}).textContent==='claude-bot-a'", 15), True)
     ev("document.querySelector('#ctl-copy').click()")
@@ -208,7 +226,8 @@ try:
     check("attention window renders with its old rules", wait("!!document.querySelector('.modal-bg > .modal')"), True)
     check("attention dialog colours and width unchanged", ev("(()=>{const m=document.querySelector('.modal-bg > .modal'),s=getComputedStyle(m);return [s.backgroundColor,s.paddingTop,Math.round(m.getBoundingClientRect().width)>=Math.min(760,innerWidth-32)-2].join('|')})()"), "rgb(31, 31, 31)|0px|true")
     log = json.load(urllib.request.urlopen("http://localhost:%d/api/actions" % PORT))["actions"]
-    check("journal: key names only, nothing about up", sorted((r["kind"], r["detail"]) for r in log), [("config", "keys=cwd"), ("config", "keys=identity"), ("config", "keys=ping.pct"), ("copy", "to=chk-copy")])
+    check("journal: key names only, nothing about up", sorted((r["kind"], r["detail"]) for r in log), [("config", "keys=cwd"), ("config", "keys=identity"), ("config", "keys=ping.pct"), ("copy", "to=chk-copy"),
+                                                                  ("identity-fix", "identity=claude-bot-a"), ("identity-undo", "identity=claude-bot-a")])
 finally:
     ch.terminate()
     srv.terminate()

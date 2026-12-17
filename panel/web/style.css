@@ -157,3 +157,4 @@ body.dragging .dropz{display:flex}
 #jobs .job{position:relative;background:var(--side);border:1px solid var(--line);padding:6px 28px 6px 10px;color:var(--fg)}#jobs .job.ok{border-color:#23d18b}#jobs .job.fail{border-color:#f14c4c}
 #jobs .job pre{margin:4px 0 0;white-space:pre-wrap;max-height:160px;overflow:auto;font-size:11px}#jobs .x{position:absolute;top:2px;right:4px;background:none;border:0;color:var(--dim);cursor:pointer;font-size:16px}
 .cmodal-host.scoped{position:absolute;inset:0;z-index:10}.cmodal-host.scoped .cmodal-bg{position:absolute}.drawerwrap{position:relative}
+.fixnote{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px}.fixnote button{background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;padding:2px 8px;font:inherit;cursor:pointer}

@@ -80,7 +80,8 @@ NAME = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
 MODEL_RE = re.compile(r"^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}\Z")
 ENV_PATH = ":".join([HOME + "/.local/bin", HOME + "/.local/share/mise/shims", "/usr/local/bin", "/usr/bin", "/bin"])
 SENDER = os.environ.get("AIA_PANEL_USER") or "user"      # от чьего имени панель кладёт сообщение в ящик
-ACTIONS = ("up", "restart", "compact", "close", "forget", "config", "copy")
+ACTIONS = ("up", "restart", "compact", "close", "forget", "config", "copy", "identity-fix", "identity-undo")
+IDENTITY_ACTIONS = ("identity-fix", "identity-undo")
 CONFIG_MAX_VALUE = 300
 COMPACT_TEXT = "панель → {n}: пожалуйста, сожмись (/self-compact) на ближайшей границе шага; если сейчас нельзя — скажи почему."
 
@@ -114,6 +115,18 @@ def _config_args(changes):
     return out
 
 
+def identity_check(name):
+    """{ok, missing} — статическая проверка контракта обёртки движком (`aia identity check --json`); ValueError, если имени нет в списке учёток."""
+    if not NAME.match(name or "") or name not in identities():
+        raise ValueError("обёртки с таким именем нет в списке учёток")
+    rc, out = _run([AIA, "identity", "check", name, "--json"], 30)
+    try:
+        d = json.loads(out)
+        return {"ok": bool(d["ok"]), "missing": str(d.get("missing") or "")}
+    except (ValueError, KeyError, TypeError):
+        return {"ok": False, "missing": out.strip()[-300:] or "проверка не удалась"}
+
+
 def recipe_names():
     """Имена сессий, у которых есть рецепт (в том числе ещё не запускавшихся копий): «Поднять» работает и для них."""
     try:
@@ -130,6 +143,14 @@ def build(action, name, provider="", dry=True, names=(), model="", changes=None,
     """argv команды (None — действие внутреннее) или ValueError с причиной отказа."""
     if action not in ACTIONS:
         raise ValueError("действие не из списка")
+    if action in IDENTITY_ACTIONS:                    # `name` is an identity wrapper (a discovered one), not a session
+        if provider or model or force or to or changes is not None:
+            raise ValueError("для обёртки других параметров нет")
+        if not NAME.match(name or "") or name not in identities():
+            raise ValueError("обёртки с таким именем нет в списке учёток")
+        if action == "identity-undo":
+            return None if dry else [AIA, "identity", "undo", name]
+        return [AIA, "identity", "fix", name, "--dry" if dry else "--yes"]
     if not NAME.match(name or "") or (name not in names and not (action == "up" and name in recipe_names())):   # «Поднять» и для копии, у которой есть рецепт, но ещё нет окна
         raise ValueError("неизвестное имя")
     if provider and provider not in providers():
@@ -190,6 +211,8 @@ def _clear_stale(name):
 
 def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="", changes=None, force=False, to=""):
     argv = build(action, name, provider, dry, names, model, changes, force, to)
+    if argv is None and action == "identity-undo":    # показ без команды: откат только по «Откатить»
+        return {"cmd": f"aia identity undo {name}", "rc": 0, "out": f"Вернётся последняя копия обёртки {name} (файл .aia-bak-… рядом с ней)."}
     if argv is None:                                  # внутреннее действие или показ без команды
         if action == "forget" and not dry:
             ok = registry.forget(db, name) if db is not None else False
@@ -212,6 +235,10 @@ def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="
         except ValueError:
             result = None
         return {"cmd": shown, "rc": rc, "out": out, "result": result if isinstance(result, dict) else None}
+    if action in IDENTITY_ACTIONS:                    # names only: the output (a diff of the wrapper) is shown to the person, never kept
+        if not dry and db is not None:
+            registry.log(db, action, name, "identity=" + name, rc)
+        return {"cmd": shown, "rc": rc, "out": out}
     if action == "copy":                              # names only: no flags, settings or paths of the recipe
         if not dry and db is not None:
             registry.log(db, action, name, "to=" + to, rc)

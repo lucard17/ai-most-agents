@@ -49,6 +49,10 @@ export function Config({ name, visible, onDirty }) {
   const [written, setWritten] = useState([]);                 // keys already stored when a later write failed
   const busyRef = useRef(false), runRef = useRef(false);     // a second click or Enter before the re-render does nothing
   const [modal, setModal] = useState(null);                     // {dry, res, busy}
+  const [fix, setFix] = useState(null);                         // «Починить обёртку…»: {name, dry, dryRc, res, busy, fixed}
+  const [ident, setIdent] = useState(null);                     // контракт обёртки выбранной учётки: {name, ok, missing}
+  const [idTick, setIdTick] = useState(0);                      // +1 после починки или отката: перечитать проверку
+  const fixRef = useRef(false);
   const load = async () => {
     try {
       const r = await fetch('/api/session-config?name=' + encodeURIComponent(name)); const j = await r.json();
@@ -64,6 +68,15 @@ export function Config({ name, visible, onDirty }) {
     changes[k] = c; const p = problem(k, keys[k], draft[k]); if (p) bad[k] = p;
   }
   const dirty = Object.keys(changes).length > 0;
+  const effId = draft.identity === null ? '' : draft.identity !== undefined ? draft.identity : (keys.identity && keys.identity.value) || '';
+  useEffect(() => {                                         // обёртка без AIA_INNER: смена провайдера у неё не подействует
+    if (!visible || !effId) { setIdent(null); return; }
+    let dead = false;
+    fetch('/api/identity-check?name=' + encodeURIComponent(effId)).then(r => r.json())
+      .then(j => { if (!dead) setIdent(j.error ? null : { name: effId, ok: !!j.ok, missing: j.missing || '' }); })
+      .catch(() => { if (!dead) setIdent(null); });
+    return () => { dead = true; };
+  }, [effId, visible, idTick]);
   useEffect(() => { if (onDirty) onDirty(dirty); }, [dirty]);
   const pending = Object.keys(keys).filter(k => keys[k].when === 'restart' && keys[k].pending);
   const toRestart = [...new Set([...pending, ...saved.filter(k => keys[k])])];
@@ -116,6 +129,27 @@ export function Config({ name, visible, onDirty }) {
     if (res.rc === 0) setSaved([]);
     load();
   };
+  const openFix = async () => {
+    if (fix || fixRef.current || !ident) return;
+    const nm = ident.name;
+    setFix({ name: nm, dry: null, dryRc: null, res: null, busy: false, fixed: false });
+    try {
+      const j = await (await post('/api/action', { action: 'identity-fix', name: nm, dry: true })).json();
+      setFix(m => m && { ...m, dry: j.error ? 'показать правку не удалось: ' + j.error : (j.out || j.cmd), dryRc: j.error ? 1 : j.rc });
+    } catch { setFix(m => m && { ...m, dry: 'ошибка запроса к панели', dryRc: 1 }); }
+  };
+  const runFix = async (action) => {                        // «Применить» и «Откатить»: тот же запрос с dry:false, ответ — под диффом
+    if (fixRef.current || !fix) return;
+    fixRef.current = true;
+    setFix(m => ({ ...m, busy: true, res: { out: 'выполняется…', rc: null } }));
+    let res;
+    try { const j = await (await post('/api/action', { action, name: fix.name, dry: false })).json(); res = j.error ? { rc: 1, out: j.error } : j; }
+    catch { res = { rc: 1, out: 'ошибка запроса к панели' }; }
+    fixRef.current = false;
+    setFix(m => m && { ...m, busy: false, res, fixed: action === 'identity-fix' && res.rc === 0, undone: action === 'identity-undo' && res.rc === 0 });
+    setIdTick(t => t + 1);
+  };
+  const closeFix = () => setFix(null);
   const closeModal = () => setModal(null);                  // also while it runs: the job goes on and reports in the jobs bar
 
   if (loadErr && !data) return html`<div class="card" id="cfg"><b>Конфигурация</b><div class="bad">${loadErr}</div></div>`;
@@ -149,6 +183,8 @@ export function Config({ name, visible, onDirty }) {
       <div class="fl"><span>${label}</span>${Mark(k, e)}</div>
       <div class="fc">${Control(k, kind, e)}
         ${clearable && (e.own != null || draft[k] === null) ? html`<button class="dflt" id=${'d-' + k} onClick=${() => set(k, draft[k] === null ? undefined : null)}>${draft[k] === null ? 'отмена' : (k === 'home' || k === 'identity' ? 'снять' : 'по умолчанию')}</button>` : null}</div>
+      ${k === 'identity' && ident && !ident.ok ? html`<div class="fixnote" id="idfix-note"><span class="bad">Обёртка не исполняет AIA_INNER: смена провайдера не подействует</span>
+        <button id="idfix-open" onClick=${openFix}>Починить обёртку…</button></div>` : null}
       ${draft[k] === null ? html`<div class="dim">${k === 'identity' ? 'при сохранении учётка будет снята (запуск без обёртки)' : 'при сохранении вернётся значение по умолчанию'}</div>` : null}
       ${e.range && kind === 'num' ? html`<div class="dim">от ${e.range[0]} до ${e.range[1]}</div>` : null}
       ${e.value == null && e.detail ? html`<div class="dim">по умолчанию: ${e.detail}</div>` : e.detail ? html`<div class="dim">${e.detail}</div>` : null}
@@ -165,6 +201,14 @@ export function Config({ name, visible, onDirty }) {
       ${written.length ? html`<span class="dim" id="cfg-written">записано: ${written.map(k => LABEL[k] || k).join(', ')}</span>` : null}
       ${note ? html`<span class=${note.bad ? 'bad' : 'dim'} id="cfg-note">${note.text}</span>` : null}</div>
     <div class="row"><button id="cfg-restart" disabled=${busy || !toRestart.length} onClick=${openRestart} title=${toRestart.length ? '' : 'нечего применять: нет настроек, ждущих перезапуска'}>${live ? 'Перезапустить с этими настройками' : 'Поднять с этими настройками'}</button></div>
+    ${fix ? html`<${Modal} title=${'Починить обёртку «' + fix.name + '»?'} onClose=${closeFix}
+      actions=${html`<button id="fx-cancel" onClick=${closeFix}>${fix.res && fix.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
+        ${fix.fixed ? html`<button id="fx-undo" disabled=${fix.busy} onClick=${() => runFix('identity-undo')}>Откатить</button>`
+          : fix.undone ? null : html`<button id="fx-go" class="danger" disabled=${fix.busy || fix.dry == null || fix.dryRc !== 0} onClick=${() => runFix('identity-fix')}>Применить</button>`}`}>
+      <div class="dim">В обёртке будет заменена одна строка — последний <code>exec claude-capped</code>; перед записью рядом ляжет копия (<code>.aia-bak-…</code>), «Откатить» вернёт её.</div>
+      <pre class=${'res' + (fix.dryRc ? ' bad' : '')} id="fx-diff">${fix.dry == null ? '…' : fix.dry}</pre>
+      ${fix.res ? html`<pre class=${'res' + (fix.res.rc ? ' bad' : '')} id="fx-res">${fix.res.rc === 0 ? (fix.undone ? 'Откачено\n' : 'Готово\n') : fix.res.rc ? 'Не удалось\n' : ''}${(fix.res.out || '').trim().slice(-600)}</pre>` : null}
+    <//>` : null}
     ${modal ? html`<${Modal} title=${(live ? 'Перезапустить' : 'Поднять') + ' «' + name + '»?'} onClose=${closeModal}
       actions=${html`<button id="m-cancel" onClick=${closeModal}>${modal.busy ? 'Скрыть (идёт в фоне)' : modal.res && modal.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
         ${modal.res && modal.res.rc === 0 ? null : html`<button id="m-go" class="danger" disabled=${modal.busy} onClick=${doRestart}>${live ? 'Перезапустить' : 'Поднять'}</button>`}`}>
