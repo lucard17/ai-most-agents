@@ -126,11 +126,18 @@ the recipe's `session_id`.
 
 - `aia session show <name> [--json]` — per key: the effective `value`, the recipe's `own` value (null when unset), its
   `source` (`session`, `role`, `provider`, `config`, `default`, `recipe`), `choices`, `range`, `when` (`now` or
-  `restart`) and `pending`: a launch-time key whose recipe value differs from what the live process runs on
+  `restart`), `live` (what the live process runs on for that key — launcher name, `--model` value, window, tiers list,
+  cwd — or null when not live or unknown; other keys are always null), `detail` (a short display note or null) and
+  `pending`: a launch-time key whose recipe value differs from what the live process runs on
   (`CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `AIA_CONTEXT_TIERS` of its command line or environment, its `--model`,
   `AIA_LAUNCHER`, its cwd). A session that is not live, and a background session whose process is the daemon's, have no
   pending key. Also `name`, `live`, `kind`, `providers`, `models` (per provider alias, from the profiles) and
   `warnings`. No secrets and no environment values are ever in it.
+  `inbox_mode` `value`/`own` is exactly `cli`, `chat` or `auto`; the bridge's status text is never copied: `detail` is
+  built from the mode words only (`auto, answered in chat`), so no thread id, time or user name can reach it.
+  `tiers` `value` is three integers or null; the config's `context.default_tiers` is the hook's built-in default and
+  may have only two (advice, require — no autocompact tier): then `value` is null and `detail` says
+  `default 60/75 (advice/require; no autocompact tier)`.
   `Test: tests/test_session_edit.py::Show`, `tests/test_session_edit.py::Pending`.
 - `aia session set <name> <key>=<value>… [--dry] [--json]` — validate every change by the rules of `/session-config`
   (and `tab.MODEL` for the model), then write; one bad value and nothing is written (all-or-nothing); `--dry` only

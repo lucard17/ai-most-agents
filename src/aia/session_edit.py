@@ -75,9 +75,26 @@ def _layer(built, key: str) -> Optional[dict]:
     return None
 
 
-def _entry(value, own, source: str, key: str, pending: bool = False, choices=None, rng=None) -> dict:
+def _entry(value, own, source: str, key: str, pending: bool = False, choices=None, rng=None, live=None,
+           detail=None) -> dict:
+    """`live`: what the live process runs on for this key (None: not live or unknown) — what `pending` compares with.
+    `detail`: a short display note (None: nothing to add)."""
     return {"value": value, "own": own, "source": source, "choices": choices,
-            "range": list(rng) if rng else None, "when": WHEN[key], "pending": pending}
+            "range": list(rng) if rng else None, "when": WHEN[key], "pending": pending, "live": live,
+            "detail": detail}
+
+
+BRIDGE_MODE = re.compile(r"^\s*(cli|chat|auto)\b(?:\s*(?:→|->)\s*(cli|chat|auto)\b)?")
+
+
+def inbox_mode(text: str):
+    """(mode, detail) from the bridge's status text. The text may carry a thread id, a time or a user name: only the
+    bare mode and a note built from the known mode words are kept, never a piece of the text itself."""
+    m = BRIDGE_MODE.match(text or "")
+    if not m:
+        return None, None
+    mode, now = m.group(1), m.group(2)
+    return mode, ("%s, answered in %s" % (mode, now)) if now else None
 
 
 def _ints(text: str) -> Optional[list]:
@@ -107,11 +124,15 @@ def show(name: str) -> dict:
         env = procs.environ_known(pid)
         if env is not None:
             pending = os.path.basename(env.get("AIA_LAUNCHER") or "claude") != os.path.basename(program)
-    keys["provider"] = _entry(alias, alias, "recipe", "provider", pending, choices=list(providers.table(cfg)))
+    live_launcher = None
+    if pid and procs.environ_known(pid) is not None:
+        live_launcher = os.path.basename(procs.environ_known(pid).get("AIA_LAUNCHER") or "claude")
+    keys["provider"] = _entry(alias, alias, "recipe", "provider", pending, choices=list(providers.table(cfg)),
+                              live=live_launcher)
     live_cwd = (row or {}).get("cwd") if pid else None
     keys["cwd"] = _entry(rec.get("cwd"), rec.get("cwd") if "cwd" in (rec.get("user_set") or []) else None, "recipe",
                          "cwd", bool(live_cwd and rec.get("cwd") and
-                                     os.path.realpath(live_cwd) != os.path.realpath(rec["cwd"])))
+                                     os.path.realpath(live_cwd) != os.path.realpath(rec["cwd"])), live=live_cwd or None)
 
     # model
     own_model = session_settings.model_in(settings)
@@ -123,7 +144,7 @@ def show(name: str) -> dict:
                         live_model)
     keys["model"] = _entry(own_model or (ml["value"] if ml else None), own_model,
                            "session" if own_model else ("provider" if ml else "default"), "model", pending,
-                           choices=providers.models(cfg).get(alias) or None)
+                           choices=providers.models(cfg).get(alias) or None, live=live_model or None)
 
     # window and thresholds
     wl = _layer(built, "window")
@@ -133,20 +154,28 @@ def show(name: str) -> dict:
     src = {"session": "session", "recipe": "recipe", "tiers": "role", "provider": "provider"}
     keys["window"] = _entry(want_w, own_window, src.get(wl["layer"], "default") if wl else "default", "window",
                             bool(pid and want_w != (live_w[0] if live_w and len(live_w) == 1 else None)),
-                            rng=(claude.WINDOW_MIN, claude.WINDOW_MAX))
+                            rng=(claude.WINDOW_MIN, claude.WINDOW_MAX),
+                            live=live_w[0] if pid and live_w and len(live_w) == 1 else None)
     tl = _layer(built, "thresholds")
     own_tiers = session_settings.tiers_in(settings)
     cfg_tiers = (cfg.get("context") or {}).get("default_tiers")
     want_t = _ints(tl["value"]) if tl else None
+    detail_t = None
     if want_t:
         value_t, src_t = want_t, src.get(tl["layer"], "role")
-    elif isinstance(cfg_tiers, (list, tuple)) and cfg_tiers:
+    elif isinstance(cfg_tiers, (list, tuple)) and len(cfg_tiers) == 3 and all(isinstance(x, int) for x in cfg_tiers):
         value_t, src_t = list(cfg_tiers), "config"
     else:
         value_t, src_t = None, "default"
+        if isinstance(cfg_tiers, (list, tuple)) and 2 <= len(cfg_tiers) and all(isinstance(x, int) for x in cfg_tiers):
+            # the hook's built-in default: advice and require only (no autocompact tier) — not a launch setting
+            detail_t = "default %s (advice/require; no autocompact tier)" % "/".join(str(x) for x in cfg_tiers)
+            src_t = "config"
+    live_t = _ints(live_env.get(tiers.ENV, "")) if pid else None
+    live_t = live_t if live_t and len(live_t) == 3 else None
     keys["tiers"] = _entry(value_t, list(own_tiers) if own_tiers else None, src_t, "tiers",
                            bool(pid and want_t != _ints(live_env.get(tiers.ENV, "")) and
-                                (want_t or live_env.get(tiers.ENV))), rng=(1, 100))
+                                (want_t or live_env.get(tiers.ENV))), rng=(1, 100), live=live_t, detail=detail_t)
 
     # idle compaction ping
     ic = cfg.get("idle") or {}
@@ -167,10 +196,11 @@ def show(name: str) -> dict:
 
     # inbox mode, home pin, reply shape: effective at once
     mode_now = session_config.inbox_mode_of(name)
-    if not mode_now:
+    if not inbox_mode(mode_now)[0]:
         warnings.append("the ai-most bridge is not installed or does not answer: the inbox mode cannot be read or set")
-    keys["inbox_mode"] = _entry(mode_now or None, mode_now or None, "session" if mode_now else "default", "inbox_mode",
-                                choices=list(session_config.INBOX_MODES))
+    bare, detail_m = inbox_mode(mode_now)
+    keys["inbox_mode"] = _entry(bare, bare, "session" if bare else "default", "inbox_mode",
+                                choices=list(session_config.INBOX_MODES), detail=detail_m)
     pinned = home.home_of(cfg, sid) if sid else None
     keys["home"] = _entry(pinned, pinned, "session" if pinned else "default", "home")
     own_rs = reply_shape.own_mode(sid) if sid else ""

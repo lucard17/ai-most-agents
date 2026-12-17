@@ -80,7 +80,7 @@ class Show(Base):
         self.assertEqual(list(d["keys"]), list(session_edit.KEYS))
         self.assertEqual((d["name"], d["live"], d["kind"]), ("probe", False, "interactive"))
         for k, e in d["keys"].items():
-            self.assertEqual(set(e), {"value", "own", "source", "choices", "range", "when", "pending"}, k)
+            self.assertEqual(set(e), {"value", "own", "source", "choices", "range", "when", "pending", "live", "detail"}, k)
             self.assertEqual(e["when"], "restart" if k in ("provider", "model", "window", "tiers", "cwd") else "now", k)
             self.assertFalse(e["pending"], k)  # not live: nothing pending
         self.assertEqual(d["providers"], ["claude", "go"])
@@ -137,6 +137,43 @@ class Show(Base):
         self.assertEqual((d["reply_shape"]["value"], d["reply_shape"]["own"], d["reply_shape"]["source"]),
                          ("block", "block", "session"))
 
+    def test_the_inbox_mode_is_the_bare_word_and_the_detail_never_carries_ids_times_or_names(self):
+        self.write(self.bridge_state, "auto → chat (wake list; questions where the owner spoke last: thread t-9f3a by alice at 10:42)\n")
+        e = session_edit.show("probe")["keys"]["inbox_mode"]
+        self.assertEqual((e["value"], e["own"]), ("auto", "auto"))
+        self.assertEqual(e["detail"], "auto, answered in chat")
+        for leak in ("t-9f3a", "alice", "10:42", "thread"):
+            self.assertNotIn(leak, json.dumps(e))
+        self.write(self.bridge_state, "cli\n")
+        e = session_edit.show("probe")["keys"]["inbox_mode"]
+        self.assertEqual((e["value"], e["detail"]), ("cli", None))
+        self.write(self.bridge_state, "something odd with thread t-1\n")
+        e = session_edit.show("probe")["keys"]["inbox_mode"]
+        self.assertEqual((e["value"], e["detail"]), (None, None))
+        for m in ("cli", "chat", "auto"):
+            self.assertEqual(session_edit.apply("probe", {"inbox_mode": m})["errors"], {})
+
+    def test_tiers_value_is_three_numbers_or_null(self):
+        self.config({"context": {"default_tiers": [60, 75]}})
+        e = session_edit.show("probe")["keys"]["tiers"]
+        self.assertIsNone(e["value"])
+        self.assertIn("60/75", e["detail"])
+        self.config({"context": {"default_tiers": [60, 75, 90]}})
+        e = session_edit.show("probe")["keys"]["tiers"]
+        self.assertEqual((e["value"], e["source"], e["detail"]), ([60, 75, 90], "config", None))
+        self.config({"context": {"default_tiers": None}})
+        e = session_edit.show("probe")["keys"]["tiers"]
+        self.assertEqual((e["value"], e["detail"], e["source"]), (None, None, "default"))
+        self.rec("probe", settings={"tiers": [40, 60, 80]})
+        e = session_edit.show("probe")["keys"]["tiers"]
+        self.assertEqual((e["value"], e["detail"]), ([40, 60, 80], None))
+
+    def test_every_key_has_live_and_detail_and_live_is_none_when_not_live(self):
+        for k, e in session_edit.show("probe")["keys"].items():
+            self.assertIn("live", e, k)
+            self.assertIn("detail", e, k)
+            self.assertIsNone(e["live"], k)
+
     def test_no_bridge_is_a_warning_not_a_failure(self):
         os.environ["AIA_AIMOST"] = "-"
         d = session_edit.show("probe")
@@ -166,6 +203,16 @@ class Pending(Base):
         self.assertTrue(d["live"])
         pend = {k for k, e in d["keys"].items() if e["pending"]}
         self.assertEqual(pend, {"provider", "model", "window", "tiers", "cwd"})
+
+    def test_live_exposes_what_the_process_runs_on(self):
+        self.rec("probe", launcher="claude-go", user_set=["launcher"], settings={"model": "m-new"})
+        self.live(argv=["claude-go", "--model", "m-old", "--settings", self.OLD, "-n", "probe"],
+                  env={"AIA_LAUNCHER": "claude-go"})
+        k = session_edit.show("probe")["keys"]
+        self.assertEqual((k["provider"]["live"], k["model"]["live"], k["window"]["live"], k["tiers"]["live"],
+                          k["cwd"]["live"]), ("claude-go", "m-old", 400000, [20, 35, 50], self.project))
+        for key in ("ping.mode", "inbox_mode", "home", "reply_shape"):
+            self.assertIsNone(k[key]["live"], key)
 
     def test_nothing_pending_when_the_process_runs_on_the_recipe(self):
         cur = json.dumps({"env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "500000", "AIA_CONTEXT_TIERS": "40 60 80"}})
