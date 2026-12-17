@@ -1,18 +1,22 @@
-"""Provider aliases (`--provider go`) -> launcher programs, and the guard that keeps a bot's own wrapper.
+"""Provider aliases (`--provider go`) -> launcher programs, and the identities (account wrappers).
 
-Config (`providers`, `protected_launcher_prefixes`) — nothing personal is built in beyond the generic defaults:
+Config (`providers`, `protected_launcher_prefixes`, `identities`) — nothing personal is built in beyond the generic defaults:
   providers                   {alias: launcher}; merged over the defaults below (a launcher `claude` = plain claude)
-  protected_launcher_prefixes a recipe whose launcher starts with one of these refuses a provider change: that wrapper
-                              carries an identity (git/GitLab account of a bot), another provider would drop it
+  protected_launcher_prefixes executables on PATH whose name starts with one of these are identities: wrappers that
+                              carry an account (git/GitLab account of a bot) and run the provider program named by
+                              `AIA_INNER`; an old recipe whose `launcher` starts with one is read as `identity`
+  identities                  more identity wrapper names (optional)
+An identity and a provider are independent: changing the provider keeps the identity.
 """
 
 from __future__ import annotations
 
 import io
 from contextlib import redirect_stdout
-from typing import Callable, Optional
+import os
+from typing import Callable, List, Optional
 
-from . import cli_recipe, recipe
+from . import cli_recipe
 
 DEFAULT_PROVIDERS = {"claude": "claude"}
 DEFAULT_PROTECTED: list = []
@@ -37,12 +41,9 @@ def apply(cfg: dict, name: str, alias: str, dry: bool, say: Callable[[str], None
     if launcher is None:
         say(unknown(cfg, alias))
         return 2
-    rec = recipe.read(name) or {}
-    cur = rec.get("launcher") or ""
-    prefixes = cfg.get("protected_launcher_prefixes", DEFAULT_PROTECTED) or []
-    if any(cur.startswith(p) for p in prefixes):
-        say("%s runs through the identity wrapper %s (it sets the bot's git/GitLab account): the provider is not "
-            "changed this way. Ask the owner if another one is needed." % (name, cur))
+    if is_identity(cfg, launcher):
+        say("provider %r is the identity wrapper %s (it carries an account): choose it as the identity, not as a provider"
+            % (alias, os.path.basename(launcher)))
         return 1
     if dry:
         say("(dry) would record launcher %s in the recipe of %s" % (launcher, name))
@@ -52,6 +53,38 @@ def apply(cfg: dict, name: str, alias: str, dry: bool, say: Callable[[str], None
     if rc == 0:
         say("recipe %s: launcher = %s" % (name, launcher))
     return rc
+
+
+def prefixes(cfg: dict) -> list:
+    return [p for p in (cfg.get("protected_launcher_prefixes", DEFAULT_PROTECTED) or []) if isinstance(p, str) and p]
+
+
+def is_identity(cfg: dict, program: str) -> bool:
+    """A program name that is an identity wrapper: starts with a protected prefix, or is in the config list `identities`.
+    Names only; nothing is read from the program."""
+    base = os.path.basename(program or "")
+    if not base:
+        return False
+    return any(base.startswith(p) for p in prefixes(cfg)) or base in {
+        os.path.basename(x) for x in (cfg.get("identities") or []) if isinstance(x, str) and x}
+
+
+def identities(cfg: dict) -> List[str]:
+    """Sorted names of the identity wrappers: executables on PATH whose name starts with a protected prefix, plus the
+    config list `identities`. Names only — a wrapper's contents are never read."""
+    found = {os.path.basename(x) for x in (cfg.get("identities") or []) if isinstance(x, str) and x}
+    pre = prefixes(cfg)
+    if pre:
+        for d in (os.environ.get("PATH") or "").split(os.pathsep):
+            try:
+                names = os.listdir(d or ".")
+            except OSError:
+                continue
+            for n in names:
+                if any(n.startswith(p) for p in pre) and os.path.isfile(os.path.join(d or ".", n)) \
+                        and os.access(os.path.join(d or ".", n), os.X_OK):
+                    found.add(n)
+    return sorted(found)
 
 
 def models(cfg: dict) -> dict:

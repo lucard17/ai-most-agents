@@ -120,7 +120,8 @@ Editable keys and when each acts:
 
 | key | acts | stored in |
 | --- | --- | --- |
-| `provider` | next start | recipe `launcher` (`providers.apply`, the protected-launcher guard applies) |
+| `provider` | next start | recipe `launcher` (`providers.apply`; an identity is kept, see below) |
+| `identity` | next start | recipe `identity` (`recipe.set_field`) |
 | `model`, `window`, `tiers` | next start | recipe `settings` |
 | `cwd` | next start | recipe `cwd` (an existing directory; marks `user_set`) |
 | `ping.mode`, `ping.pct`, `ping.tokens`, `ping.lead`, `ping.growth`, `ping.period` | at once | recipe `settings` |
@@ -129,7 +130,7 @@ Editable keys and when each acts:
 | `reply_shape` (`off`, `remind`, `block`, `default`) | at once | the reply-shape state of the session id |
 
 Not editable: the role (`--agent`, kept by Claude Code in the transcript), the bypass flag (it comes from the launcher
-and `tab.bg_args`), remote and mcode agents. `provider`, `cwd` and `inbox_mode` cannot be cleared; every other key is
+and `tab.bg_args`), remote and mcode agents. `provider`, `cwd` and `inbox_mode` cannot be cleared (`identity` can: no wrapper); every other key is
 cleared with `None` / `default` (`home`: `off`). The session id of `home` and `reply_shape` is the live session's, else
 the recipe's `session_id`.
 
@@ -139,7 +140,7 @@ the recipe's `session_id`.
   cwd — or null when not live or unknown; other keys are always null), `detail` (a short display note or null) and
   `pending`: a launch-time key whose recipe value differs from what the live process runs on
   (`CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `AIA_CONTEXT_TIERS` of its command line or environment, its `--model`,
-  `AIA_LAUNCHER`, its cwd). A session that is not live, and a background session whose process is the daemon's, have no
+  `AIA_LAUNCHER` or `AIA_IDENTITY`, its cwd). A session that is not live, and a background session whose process is the daemon's, have no
   pending key. Also `name`, `live`, `kind`, `providers`, `models` (per provider alias, from the profiles) and
   `warnings`. No secrets and no environment values are ever in it.
   `inbox_mode` `value`/`own` is exactly `cli`, `chat` or `auto`; the bridge's status text is never copied: `detail` is
@@ -169,6 +170,43 @@ the recipe's `session_id`.
 - `/session-config` and the editor write through the same functions (`session_settings.set_values`,
   `session_config.set_inbox_mode|pin|unpin`, `providers.apply`, `recipe.set_field`).
   `Test: tests/test_session_edit.py::Apply::test_session_config_still_writes_the_same_values`.
+
+## Identity (the account wrapper)
+
+The identity is the account a session works under: a wrapper program (a bot's git and host-CLI configuration, push
+credentials) that ends with an `exec` of the program that runs claude. It is independent of the provider, which is the
+model backend (`claude-go`, …). Changing one never changes the other.
+
+- Contract of a wrapper (files outside this repo): it exports `AIA_LAUNCHER=<its own name>` (and may export
+  `AIA_IDENTITY=<its own name>`, so the name survives an inner program that sets `AIA_LAUNCHER` itself), then ends with
+  `exec "${AIA_INNER:-claude-capped}" …` — one line: the program named by the environment variable `AIA_INNER`,
+  `claude-capped` when it is unset. The builder starts `AIA_INNER=<provider program> <wrapper> <args>`; plain claude and
+  no identity set nothing, so a wrapper without the line keeps working with plain claude.
+- Discovery: `providers.identities(cfg)` — the sorted names of executables on `PATH` whose name starts with a
+  `protected_launcher_prefixes` entry, plus the config list `identities`. Names only; a wrapper is never read.
+- Key `identity` of `aia session show|set`: `when restart`; `choices` = the discovered list; `own` = the recipe value
+  when the person set it; `pending` when the recipe identity differs from the live process's (`AIA_IDENTITY`, else
+  `AIA_LAUNCHER` when it names an identity; none = no wrapper). `identity=default` (or `-`, `none`) clears it: no wrapper.
+  A name that is not discovered is refused and nothing is written. The `provider` key's `live` is the live
+  `AIA_LAUNCHER` unless that names an identity (a wrapper on its own is plain claude underneath).
+  `Test: tests/test_identity.py::Editor`.
+- A provider change keeps the identity. A provider alias whose program is itself an identity wrapper is refused
+  (choose it as the identity). The old guard (`protected_launcher_prefixes` refusing a provider change) is gone: an old
+  recipe whose `launcher` starts with a protected prefix is migrated by reading it (`identity=<it>`, `launcher` unset,
+  the `user_set` mark follows; the file is rewritten in the new shape by the next write), so there is nothing left to
+  refuse; `aia recipe set <name> launcher <wrapper>` with such a name is recorded as the identity.
+  `Test: tests/test_identity.py::Recipe`, `tests/test_sessions.py::Providers::test_a_provider_change_keeps_the_identity`.
+
+## `aia session copy <from> <to> [--dry] [--json]`
+
+A new named session from the recipe of `<from>`: its role (`agent`), `identity`, `launcher`, `args` (the bypass flag
+and the like), `settings` and the directory a start needs — under a NEW name, with no `session_id` (a fresh conversation)
+and no work home (the default home is created when the session starts). The person's marks (`agent`, `launcher`,
+`identity` in `user_set`) travel; the environment mark, the applied model and the id do not. Exit 1: no recipe for
+`<from>`, `<to>` is not a valid session name, a recipe or a live session of that name exists; 2: usage. The answer
+(`{"from", "to", "dry", "copied": [field names]}`, or `{"error"}` with `--json`) names fields only: no flags, no
+settings values, no paths. Start the copy with `aia up <to>`.
+`Test: tests/test_identity.py::Copy`.
 
 ## Panel
 

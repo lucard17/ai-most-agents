@@ -72,15 +72,23 @@ class Providers(Base):
         self.assertEqual(rec["launcher"], "claude-go")
         self.assertIn("launcher", rec["user_set"])
 
-    def test_protected_prefix_refuses_and_is_configurable(self):
+    def test_a_provider_change_keeps_the_identity(self):
         from aia import config
-        self.recipe("bot", launcher="claude-bot-x")
+        self.recipe("bot", launcher="claude-bot-x", user_set=["launcher"])  # the old shape
         rc, out = out_of(lambda: providers.apply(config.load(), "bot", "go", False, print))
+        self.assertEqual(rc, 0, out)
+        rec = recipe.read("bot")
+        self.assertEqual((rec["launcher"], rec["identity"]), ("claude-go", "claude-bot-x"))
+        self.assertEqual(sorted(rec["user_set"]), ["identity", "launcher"])
+
+    def test_an_alias_that_names_an_identity_wrapper_is_refused(self):
+        from aia import config
+        self.config({"providers": {"bot": "claude-bot-x"}}, user=True)
+        self.recipe("probe")
+        rc, out = out_of(lambda: providers.apply(config.load(), "probe", "bot", False, print))
         self.assertEqual(rc, 1)
         self.assertIn("identity wrapper", out)
-        self.assertEqual(recipe.read("bot")["launcher"], "claude-bot-x")
-        self.config({"protected_launcher_prefixes": []}, user=True)
-        self.assertEqual(out_of(lambda: providers.apply(config.load(), "bot", "go", True, print))[0], 0)
+        self.assertNotIn("launcher", recipe.read("probe"))
 
     def test_dry_changes_nothing(self):
         from aia import config
@@ -399,10 +407,12 @@ class RestartProvider(Base):
         r.assert_called_once_with("probe", False, 0.0, "")
         self.assertEqual(recipe.read("probe")["launcher"], "claude-go")
 
-    def test_protected_launcher_blocks_restart_with_provider(self):
+    def test_a_provider_restart_keeps_the_identity_in_the_recipe(self):
         self.recipe("bot", launcher="claude-bot-x")
-        self.live("bot")
-        with mock.patch.object(restart, "run") as r:
+        self.live("bot", env={"AIA_LAUNCHER": "claude-bot-x"})
+        with mock.patch.object(restart, "run", return_value=0) as r:
             rc, out = out_of(restart.main, ["run", "bot", "--provider", "go"])
-        self.assertEqual(rc, 1)
-        r.assert_not_called()
+        self.assertEqual(rc, 0, out)
+        r.assert_called_once_with("bot", False, 0.0, "")
+        rec = recipe.read("bot")
+        self.assertEqual((rec["launcher"], rec["identity"]), ("claude-go", "claude-bot-x"))

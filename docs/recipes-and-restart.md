@@ -11,7 +11,8 @@ names the tests that keep them.
 
 ```json
 {"version": 1, "name": "...", "session_id": "<uuid>", "cwd": "/abs/dir", "agent": "role or null",
- "kind": "interactive | background", "args": ["other launch flags"], "launcher": "program (only when not plain claude)",
+ "kind": "interactive | background", "args": ["other launch flags"], "launcher": "provider program (only when not plain claude)",
+ "identity": "account wrapper (only when set)",
  "env_read": true, "command": "cd ... && ...", "user_set": ["fields the person set"],
  "updated": "ISO time", "settings": {"per-session overrides — see session-settings.md"}}
 ```
@@ -20,11 +21,20 @@ names the tests that keep them.
   `[A-Za-z0-9][A-Za-z0-9._-]*`. One recipe per session id: after a rename the stale file is removed and what the person
   set in it (`user_set` fields) and its `settings` move to the new recipe.
   `Test: tests/test_recipe.py::test_rename_keeps_the_settings`.
-- `user_set` — the fields corrected by hand with `aia recipe set` (`cwd`, `agent`, `launcher`); the hook never
+- `user_set` — the fields corrected by hand with `aia recipe set` (`cwd`, `agent`, `launcher`, `identity`); the hook never
   overwrites them. Everything else is refreshed at session start (and by `UserPromptSubmit` when the recipe has no
   `env_read` mark or its launcher decision disagrees with the session's environment).
-- `launcher` — the program the live process came through (`AIA_LAUNCHER`, or the person's choice); never the role's
-  `launch:` line. Recorded only when it is not plain `claude`.
+- `launcher` — the PROVIDER program the live process came through (`AIA_LAUNCHER`, or the person's choice); never the
+  role's `launch:` line. Recorded only when it is not plain `claude`.
+- `identity` — the account wrapper the session runs through (the person's choice, or the live `AIA_IDENTITY` /
+  `AIA_LAUNCHER` when it names an identity — an executable on `PATH` whose name starts with a
+  `protected_launcher_prefixes` entry, or listed in `identities`). A cleared one is stored as `null` and stays a mark of
+  the person (a process cannot say otherwise). **Migration:** a recipe whose `launcher` starts with a protected prefix
+  (the old shape: the wrapper was the launcher) is read as `identity=<that>`, `launcher` unset, and its `user_set` mark
+  moves with it; the file keeps its shape until the next write, which writes the new one. Without protected prefixes
+  nothing migrates. The command of a session with an identity is `AIA_INNER=<launcher> <identity> <args>` (plain
+  claude: `<identity> <args>`) — see [`session-settings.md`](session-settings.md), "Identity", for the wrapper contract.
+  `Test: tests/test_identity.py::Recipe`.
 - `env_read: true` — the launcher decision was made from the session's real environment. Without the mark the recipe
   is not trusted when the environment is unknown.
 - `launcher_unknown: true` with `provider_vars` (names only, never values) — the session runs on a provider whose
@@ -33,14 +43,22 @@ names the tests that keep them.
 - `settings` — per-session overrides of thresholds, window, idle ping (`docs/session-settings.md`); not a `recipe set`
   field, never in `user_set`, kept by every rewrite.
 
-Commands: `aia recipe show [<name>]`, `aia recipe set [<name>] cwd <dir> | agent <role>|- | launcher <program>|claude`,
-`aia recipe off`. Without a name the calling session is meant (`CLAUDE_CODE_SESSION_ID`). A `launcher` must be an
-executable on `PATH` (or an absolute executable path). A role change takes effect only for a new conversation of that
+Commands: `aia recipe show [<name>]`, `aia recipe set [<name>] cwd <dir> | agent <role>|- | launcher <program>|claude | identity <program>|-`,
+`aia recipe off`. Without a name the calling session is meant (`CLAUDE_CODE_SESSION_ID`). A `launcher` and an `identity` must be
+executables on `PATH` (or absolute executable paths); a `launcher` that names an identity wrapper is recorded as the identity. A role change takes effect only for a new conversation of that
 name (Claude Code stores the agent in the transcript, and `--resume` brings it back).
 
 ## Which program comes back
 
-`return_program` decides before anything is stopped (names only are ever printed, never environment values):
+`return_program` decides the PROVIDER program before anything is stopped (names only are ever printed, never environment
+values); an `AIA_LAUNCHER` that names an identity is not a provider (plain `claude` underneath). `return_identity` decides the
+account wrapper in the same way: the recipe's `identity` when the person set it (also `null`) → the live `AIA_IDENTITY`, else
+`AIA_LAUNCHER` when it names an identity → the recipe's recorded one when the environment is unknown; it must exist before
+anything is stopped. The typed or started line is `launch.compose(identity, program, args)`
+(`AIA_INNER=<program> <identity> <args>`); without an identity it is exactly the program and its args.
+`Test: tests/test_identity.py::Return`, `tests/test_identity.py::Starts`.
+
+`return_program`:
 
 1. the person's `launcher` in the recipe (`user_set`; `claude` — plain);
 2. else `AIA_LAUNCHER` of the session's own environment;
@@ -91,8 +109,8 @@ A restart refuses if the return would lose a bypass flag the live command had
     except on the exit dialog of an earlier `/exit`;
   - a stored answer `no` refuses unless `--force`;
   - `--provider P` — alias from config `providers` → launcher program: recorded in the recipe first (`launcher` in
-    `user_set`), refused if the current launcher starts with one of `protected_launcher_prefixes` (an identity wrapper
-    carries the bot's account; changing the provider would drop it);
+    `user_set`); the session's identity is kept and composed with it; an alias whose program is itself an identity wrapper
+    is refused;
   - `--model M` — relaunch on this model instead of the role's `model:` / recipe's `--model` / live command's one; the
     model name passes the rule of `aia tab bg --model` (latin letters of any case, digits and `. _ / ~ : @ + [ ] -`,
     no spaces, not starting with `-`), a bad or missing value is a usage error (exit 2); the background resume passes
@@ -142,7 +160,7 @@ new session id.
   builder-generated `--settings` snapshots are dropped and rebuilt from the current recipe settings, a
   user-supplied `--settings` is kept. No role and no recipe — refused. Default tmux session is `agents`; after start
   the wrapper is checked (`aia check` for all): the session must not have `CLAUDE_CODE_CHILD_SESSION`, and must have
-  `AIA_LAUNCHER` when its recipe names a launcher.
+  `AIA_LAUNCHER` (or `AIA_IDENTITY`) when its recipe names a launcher or an identity.
   `Test: tests/test_sessions.py::Up::test_no_role_up_rebuilds_settings_from_the_recipe`,
   `tests/test_sessions.py::Up::test_model_rides_to_tab_open_for_a_role_session`,
   `tests/test_sessions.py::Up::test_model_overrides_the_recipes_old_model`.
@@ -150,16 +168,20 @@ new session id.
   background daemon, not an ancestor of the command itself). Stops the process and its wrappers (shells above it that
   carry `-n <name>` or `close.wrapper_markers`, up to tmux), waits up to `close.exit_timeout`, removes tmux windows
   named `<name>` (browser views excepted). Without `--yes` it only shows what it would stop.
-- `aia provider <name>` — the recipe's launcher and whether a person set it.
+- `aia provider <name>` — the recipe's launcher (and identity) and whether a person set it.
+- `aia session copy <from> <to>` — a new named session from a recipe (`session-settings.md`).
 
 ## `aia tab` commands
 
-- `aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--session <s>] [--no-verify] [-- <claude args>]`
+- `aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--identity <wrapper>] [--session <s>] [--no-verify] [-- <claude args>]`
   — opens the session in a tmux tab of the `agents` session. Without `--new`/`--resume` it resumes the most recent
   transcript named `<name>` in the session's directory; a role whose recipe names a conversation (`session_id`) and
   has no such transcript there takes the recipe's session and opens it in the transcript's own directory.
   `aia tab open <name> --cwd <dir>` is a session without a role.
   The launch goes through `launch.build`; the role's launch line and the person's provider choice in the recipe apply.
+  The account wrapper (identity): the recipe's, else the role's launch line's when that starts with an identity wrapper
+  (then the provider program is plain `claude`); `--identity <wrapper>` (a discovered one, else exit 2) beats both — the
+  panel's «Новый агент» uses it. The line typed is `AIA_INNER=<provider> <identity> …`.
   `Test: tests/test_tab.py::Open::test_resumes_last_session_of_the_name_from_role_dir_with_bars`,
   `tests/test_tab.py::Open::test_role_with_a_recipe_resumes_its_conversation_from_another_directory`.
 - `aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]` — a background session

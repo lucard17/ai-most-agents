@@ -230,6 +230,25 @@ def _flag_value(args: Sequence[str], flag: str) -> str:
     return ""
 
 
+def compose(identity: Optional[str], program: Optional[str], args: Sequence[str] = ()) -> List[str]:
+    """The program and its arguments as one command: `[AIA_INNER=<provider program>] <identity wrapper> <args>` when the
+    session has an identity (the wrapper ends with an `exec` of the program named by `AIA_INNER`, `claude-capped` when it is
+    unset; plain `claude` sets nothing), else `<program> <args>` exactly as before. Names only; the wrapper is never read."""
+    prog = program or "claude"
+    if not identity:
+        return [prog] + list(args)
+    return ([] if prog == "claude" else ["AIA_INNER=%s" % prog]) + [identity] + list(args)
+
+
+def runner(identity: Optional[str], program: Optional[str]) -> tuple:
+    """(program to run, env to add) of a launch that is not typed into a shell (`claude --bg`): the identity wrapper with
+    `AIA_INNER`, or the program alone."""
+    prog = program or "claude"
+    if not identity:
+        return prog, {}
+    return identity, ({} if prog == "claude" else {"AIA_INNER": prog})
+
+
 def real_bypass(cfg: dict, rec: Optional[dict]) -> Optional[bool]:
     """What a session of this recipe really runs with: True when its recipe args or the config's `tab.bg_args` have the
     bypass flag (for the panel and `aia launch show`), else None."""

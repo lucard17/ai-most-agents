@@ -44,8 +44,8 @@ def wrapper_problems(name: str, pid: int) -> List[str]:
     bad = []
     if "CLAUDE_CODE_CHILD_SESSION" in env:
         bad.append("CLAUDE_CODE_CHILD_SESSION is set (started from inside another session)")
-    launcher = _launcher(name)
-    if launcher and not env.get("AIA_LAUNCHER"):
+    launcher = _launcher(name) or (recipe.read(name) or {}).get("identity")
+    if launcher and not (env.get("AIA_LAUNCHER") or env.get("AIA_IDENTITY")):
         bad.append("no AIA_LAUNCHER (the recipe requires %s) — started around the wrapper" % launcher)
     return bad
 
@@ -301,7 +301,9 @@ def provider(argv: List[str]) -> int:
         _say("%s has no recipe" % argv[0])
         return 1
     who = "set by a person" if "launcher" in (rec.get("user_set") or []) else "from the role / process"
-    print("%s: launcher=%s (%s)" % (argv[0], rec.get("launcher") or "claude", who))
+    ident = rec.get("identity")
+    print("%s: launcher=%s (%s)%s" % (argv[0], rec.get("launcher") or "claude", who,
+                                       ", identity=%s" % ident if ident else ""))
     return 0
 
 

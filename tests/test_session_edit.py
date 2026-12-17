@@ -82,7 +82,7 @@ class Show(Base):
         self.assertEqual((d["name"], d["live"], d["kind"]), ("probe", False, "interactive"))
         for k, e in d["keys"].items():
             self.assertEqual(set(e), {"value", "own", "source", "choices", "range", "when", "pending", "live", "detail"}, k)
-            self.assertEqual(e["when"], "restart" if k in ("provider", "model", "window", "tiers", "cwd") else "now", k)
+            self.assertEqual(e["when"], "restart" if k in ("provider", "identity", "model", "window", "tiers", "cwd") else "now", k)
             self.assertFalse(e["pending"], k)  # not live: nothing pending
         self.assertEqual(d["providers"], ["claude", "go"])
         self.assertEqual(d["models"], {"claude": ["opus", "sonnet", "haiku"], "go": ["m-flash", "m-small"]})
@@ -303,13 +303,18 @@ class Apply(Base):
         self.assertEqual(self.own()["launcher"], "claude-go")
         self.assertIn("provider", session_edit.apply("probe", {"provider": "nope"})["errors"])
 
-    def test_a_protected_launcher_refuses_a_provider_change(self):
-        self.rec("probe", launcher="claude-bot-x", user_set=["launcher"])
+    def test_a_provider_change_keeps_the_identity(self):
+        self.rec("probe", launcher="claude-bot-x", user_set=["launcher"])  # the old shape: the wrapper was the launcher
         r = session_edit.apply("probe", {"provider": "go", "model": "m-small"})
-        self.assertIn("provider", r["errors"])
+        self.assertEqual((r["errors"], r["restart"]), ({}, ["provider", "model"]))
+        self.assertEqual((self.own()["launcher"], self.own()["identity"]), ("claude-go", "claude-bot-x"))
+        self.assertEqual(self.own()["settings"]["model"], "m-small")
+
+    def test_a_provider_that_is_an_identity_wrapper_is_refused(self):
+        self.config({"providers": {"claude": "claude", "go": "claude-go", "bot": "claude-bot-x"}}, user=True)
+        r = session_edit.apply("probe", {"provider": "bot"})
         self.assertIn("identity wrapper", r["errors"]["provider"])
-        self.assertEqual(self.own()["launcher"], "claude-bot-x")
-        self.assertIsNone(self.own().get("settings"))
+        self.assertIsNone(self.own().get("launcher"))
 
     def test_a_launcher_that_is_not_on_the_path_is_refused(self):
         self.config({"providers": {"ghost": "claude-ghost"}}, user=True)

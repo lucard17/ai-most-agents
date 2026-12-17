@@ -2,7 +2,7 @@
 
 Движок сессий, панель «Workbench» в браузере и управление сессиями — одно место, логичное продолжение ai-most.
 
-- `src/aia/` — движок: дом с `context.md`, `/self-compact`, `/wake-up`, перезапуск, вкладки tmux, дашборд расходов (`aia dashboard`); `aia up|close|provider|check` и `aia restart run --provider` — `sessions.py`, `providers.py` (алиасы провайдеров и защищённые префиксы — ключи конфига `providers`, `protected_launcher_prefixes`).
+- `src/aia/` — движок: дом с `context.md`, `/self-compact`, `/wake-up`, перезапуск, вкладки tmux, дашборд расходов (`aia dashboard`); `aia up|close|provider|check` и `aia restart run --provider` — `sessions.py`, `providers.py` (алиасы провайдеров и учётки-обёртки — ключи конфига `providers`, `protected_launcher_prefixes`, `identities`; учётка и провайдер независимы).
 - `panel/` — панель `http://agents.localhost` только про агентов (Сессии, Внимание, Расходы): сервер, сборщики, `web/`, свои тесты и `CLAUDE.md`. Действия зовут `bin/aia` этого репозитория.
 - `deploy/` — systemd и nginx панели. `contrib/systemd` — таймер idle.
 - `skills/`, `hooks/` — команды и хуки плагина (плагин ставится из этой папки).

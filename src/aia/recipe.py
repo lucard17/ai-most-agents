@@ -5,8 +5,10 @@ the hook. `aia restart run` and `/self-restart` follow it; an outside restorer (
 
 File: `{data}/recipes/<name>.json`, schema version 1:
   {"version": 1, "name", "session_id", "cwd", "agent" (or null), "kind" ("interactive" | "background"),
-   "args" (other launch flags), "launcher" (only when not plain claude: the program the live process came through —
-   the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
+   "args" (other launch flags), "launcher" (only when not plain claude: the PROVIDER program the live process came through —
+   the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "identity" (optional: the account wrapper the
+   session runs through — `AIA_INNER=<launcher> <identity> …`; an old recipe whose `launcher` starts with a protected
+   prefix is read as identity, see `_migrate`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
    trusted when that environment is unknown), "provider_vars" (names of the provider variables the unknown launcher had), "launcher_unknown" (true: the process runs
    on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
    "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time),
@@ -27,12 +29,41 @@ from typing import List, Optional, Tuple
 from . import state
 
 VERSION = 1
-EDITABLE = ("cwd", "agent", "launcher")
+EDITABLE = ("cwd", "agent", "launcher", "identity")
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def path(name: str) -> str:
     return os.path.join(state.data_dir("recipes"), name + ".json")
+
+
+def protected_prefixes(rec: Optional[dict]) -> list:
+    """`protected_launcher_prefixes` of the session's own project config (its recipe directory), else of the user config."""
+    from . import config
+    cwd = (rec or {}).get("cwd")
+    cfg = config.load(cwd if isinstance(cwd, str) and os.path.isdir(cwd) else config.config_home())
+    return [p for p in (cfg.get("protected_launcher_prefixes") or []) if isinstance(p, str) and p]
+
+
+def is_protected(program: str, prefixes: list) -> bool:
+    base = os.path.basename(program or "")
+    return bool(program) and any(program.startswith(p) or base.startswith(p) for p in prefixes)
+
+
+def _migrate(rec: dict) -> dict:
+    """The old shape: an account wrapper was the recipe's `launcher`. Read as `identity=<it>`, `launcher` unset (and the
+    `user_set` mark follows); the new shape is written on the next rewrite. Nothing is written here."""
+    launcher = rec.get("launcher")
+    if rec.get("identity") is not None or "identity" in (rec.get("user_set") or []) or not isinstance(launcher, str) \
+            or not launcher:
+        return rec
+    if not is_protected(launcher, protected_prefixes(rec)):
+        return rec
+    rec = dict(rec, identity=launcher)
+    rec.pop("launcher")
+    if "launcher" in (rec.get("user_set") or []):
+        rec["user_set"] = sorted({f for f in rec["user_set"] if f != "launcher"} | {"identity"})
+    return rec
 
 
 def read(name: str) -> Optional[dict]:
@@ -41,7 +72,7 @@ def read(name: str) -> Optional[dict]:
     try:
         with open(path(name), encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else None
+        return _migrate(data) if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
 
@@ -51,10 +82,13 @@ def command(rec: dict) -> str:
         # a shell comment: pasted, it does nothing and says why; never a plain `claude` on a provider it cannot repeat
         return "# launcher unknown (the session runs on a provider nothing names): " \
                "aia recipe set %s launcher <program>|claude" % rec.get("name")
-    argv = [rec.get("launcher") or "claude"] + list(rec.get("args") or [])
+    from . import launch
+    argv = launch.compose(rec.get("identity"), rec.get("launcher"), list(rec.get("args") or []))
     if rec.get("agent"):
         argv += ["--agent", rec["agent"]]
-    argv += ["-n", rec["name"], "--resume", rec["session_id"]]
+    argv += ["-n", rec["name"]]
+    if rec.get("session_id"):  # a copy of a session (`aia session copy`) has no conversation yet
+        argv += ["--resume", rec["session_id"]]
     return "cd %s && %s" % (shlex.quote(rec["cwd"]), " ".join(shlex.quote(a) for a in argv))
 
 
@@ -104,6 +138,7 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     own = _value(argv, "-n") or _value(argv, "--name")
     old = read(title) or read(own) or find_by_sid(sid) or {}
     unknown = False
+    ident = None
     saw = env is not None or restart.known_env(pid) is not None  # this record saw the session's real environment
     try:
         if "launcher" in (old.get("user_set") or []):  # the person's word: kept, checked at return time, never "unknown"
@@ -112,6 +147,7 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
             program = restart.return_program(cfg, pid, old, title, env)
         launch = restart.return_command(cfg, pid, sid, title, old, program=program,
                                             session_model=False) if pid else [program]
+        ident = restart.return_identity(cfg, pid, old, title, env)
     except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
         launch = restart.return_command(cfg, pid, sid, title, old, program="claude",
                                             session_model=False) if pid else ["claude"]
@@ -148,6 +184,8 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
             rec["provider_vars"] = names  # names only, so a later refusal can say what the session had
     elif launch and launch[0] != "claude":  # the program the live process came through, not claude itself
         rec["launcher"] = launch[0]
+    if ident and "identity" not in user_set:  # the account wrapper the process came through (names only)
+        rec["identity"] = ident
     for f in user_set:
         rec[f] = old.get(f)
     out = _write(rec)
@@ -282,6 +320,9 @@ def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False)
         program = restart.return_program(cfg, None, rec, title, env)
         if program != "claude":
             new["launcher"] = program
+        ident = restart.return_identity(cfg, None, rec, title, env)
+        if ident and "identity" not in (rec.get("user_set") or []):
+            new["identity"] = ident
         new["env_read"] = True
     except restart.Refused:
         new["launcher_unknown"] = True
@@ -328,6 +369,8 @@ def set_field(name: str, field: str, value: Optional[str]) -> str:
         value = os.path.abspath(os.path.expanduser(value or ""))
         if not os.path.isdir(value):
             raise FileNotFoundError(value)
+    if field == "launcher" and value and is_protected(value.strip(), protected_prefixes(rec)):
+        field = "identity"  # an account wrapper typed as the old `launcher`: it is the identity, the provider stays
     if field == "launcher":
         value = (value or "claude").strip()
         if value == "claude":
@@ -335,6 +378,12 @@ def set_field(name: str, field: str, value: Optional[str]) -> str:
         elif not program_ok(value):
             raise NotOnPath(value)
         rec.pop("launcher_unknown", None)
+    if field == "identity":
+        value = (value or "").strip()
+        if value in ("", "-"):
+            value = None  # no wrapper: kept in user_set, so the process cannot say otherwise
+        elif not program_ok(value):
+            raise NotOnPath(value)
     rec[field] = value or None
     rec["user_set"] = sorted(set(rec.get("user_set") or []) | {field})
     return _write(rec)

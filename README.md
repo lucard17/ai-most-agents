@@ -164,8 +164,9 @@ User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.js
   memory, recipe and config with placeholders, launchers, `INSTALL.md`, `manifest.json` with sha256). A deterministic scan refuses
   files that look like secrets (skipped, only name and rule recorded; exit 3; `--strict` writes nothing then); `--check` prints the
   plan and writes nothing. The token is never in the kit: write it on the new machine with `aia key set <agent>`.
-- `protected_launcher_prefixes` — a session whose recipe launcher starts with one of these refuses a provider change (the wrapper
-  carries an identity, e.g. a git account, that another launcher would drop). Empty by default.
+- `protected_launcher_prefixes` — executables on `PATH` whose name starts with one of these are **identities**: wrappers that carry
+  an account (e.g. a git account) and run the provider program named by `AIA_INNER` (`claude-capped` when unset). A recipe
+  `launcher` that starts with one is read as the session's `identity`. `identities` — more wrapper names, optional. Empty by default.
 - `close.wrapper_markers` — substrings of command lines of wrapper processes that `aia close` stops together with `claude`.
 - `AIA_PANEL_USER` (environment of `agents-web`) — the sender name the panel uses for "Сжать" (default `user`).
 

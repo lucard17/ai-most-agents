@@ -29,7 +29,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, compact, config, deliver, freshenv, home, procs, recipe, session_settings, state, terminal, tiers
+from . import claude, compact, config, deliver, freshenv, home, procs, providers, recipe, session_settings, state, terminal, tiers
 from . import launch as lb
 
 C = "restart"
@@ -260,6 +260,8 @@ def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str
         if env is not None:
             if env.get("AIA_LAUNCHER"):
                 program = env["AIA_LAUNCHER"]
+                if providers.is_identity(cfg, program):
+                    program = "claude"  # an account wrapper is the identity (`return_identity`), not the provider
             elif not env.get("ANTHROPIC_BASE_URL"):
                 program = "claude"
             else:
@@ -283,6 +285,30 @@ def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str
         raise Refused("the program %r that this session came through is not an executable on PATH (nor an absolute "
                       "path to one) — not stopping it. Fix: %s." % (program, fix))
     return program
+
+
+def return_identity(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str = "",
+                    env: Optional[dict] = None) -> Optional[str]:
+    """The account wrapper a return runs through, or None (no wrapper): the person's `identity` in the recipe (a cleared
+    one is `None` and stays so) → the live environment's `AIA_IDENTITY`, else its `AIA_LAUNCHER` when that names an
+    identity → the recipe's recorded `identity` when the environment is not known. The wrapper must exist (PATH or an
+    absolute executable) — checked here, before anything is stopped. Names only. Raises Refused."""
+    rec = rec or {}
+    if "identity" in (rec.get("user_set") or []):
+        ident = rec.get("identity") or None
+    else:
+        if env is None:
+            env = known_env(pid)
+        if env is not None:
+            live = env.get("AIA_IDENTITY") or env.get("AIA_LAUNCHER") or ""
+            ident = live if live and providers.is_identity(cfg, live) else None
+        else:
+            ident = rec.get("identity") or None
+    if ident and not recipe.program_ok(ident):
+        raise Refused("the identity wrapper %r of this session is not an executable on PATH (nor an absolute path to "
+                      "one) — not stopping it. Fix: `aia recipe set %s identity <program>|-`."
+                      % (ident, name or rec.get("name") or "<name>"))
+    return ident
 
 
 def _without_model(args: list) -> list:
@@ -439,7 +465,7 @@ def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] =
         else:
             have = "claude"
         rec = recipe.read(title) or {}
-        if "launcher" in (rec.get("user_set") or []) or os.path.basename(want) == have:
+        if {"launcher", "identity"} & set(rec.get("user_set") or []) or os.path.basename(want) == have:
             return ""
         mark = os.path.join(state.state_dir(C), "provider-note-%s" % sid)
         if os.path.exists(mark):
@@ -543,6 +569,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
     if kind == "background":
         try:
             return_program(cfg, row.get("pid"), recipe.read(name), name)
+            return_identity(cfg, row.get("pid"), recipe.read(name), name)
         except Refused as e:
             log("refused: %s" % e)
             return _fail("%r: %s" % (name, e))
@@ -578,6 +605,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
     rrec = recipe.read(name)
     try:
         launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec, model=model), cwd)
+        identity = return_identity(cfg, pid, rrec, name)
     except Refused as e:
         _log("run %s: refused: %s" % (name, e))
         return _fail("%r: %s" % (name, e))
@@ -588,7 +616,8 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
     if bad:
         _log("run %s: refused: %s" % (name, "; ".join(bad)))
         return _fail("%r: %s" % (name, "; ".join(bad)))
-    back = "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in launch))
+    typed_launch = lb.compose(identity, launch[0], launch[1:]) if launch else launch
+    back = "cd %s && %s" % (shlex.quote(cwd), " ".join(shlex.quote(a) for a in typed_launch))
     cc = cfg["compact"]
     # read before /exit: the process and its environment are gone afterwards
     pid_env = procs.environ(pid)
@@ -616,7 +645,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
         time.sleep(cc["poll"])
     typed = back
     if cfg[C].get("fresh_env", True):
-        typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back, plain=launch[0] == "claude")
+        typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back, plain=launch[0] == "claude" and not identity)
     if not terminal.type_line(adapter, addr, typed, shell=True):
         return _fail("%s did not type the return command: %s" % (addr["adapter"], back))
     new = _wait_idle(name, float(cfg[C].get("up_timeout") or 90), cc["poll"])
@@ -664,6 +693,7 @@ def self_request(argv: list) -> int:
         # decide by the same recipe the deferred run will use
         recipe.refresh(cfg, sid, force=True)
         return_program(cfg, procs.claude_ancestor(), recipe.read(name), name)
+        return_identity(cfg, procs.claude_ancestor(), recipe.read(name), name)
     except Refused as e:
         _log("self %s (%s): refused: %s" % (name, sid, e))
         return _fail(str(e))

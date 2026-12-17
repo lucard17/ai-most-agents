@@ -1,6 +1,6 @@
 """Named sessions in a multiplexer tab or in the background (tab spec): `aia tab open|bg|attach|ls`.
 
-  aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--session <s>] [--no-verify] [-- <claude args>…]
+  aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--identity <wrapper>] [--session <s>] [--no-verify] [-- <claude args>…]
   aia tab open <name> --cwd <dir> …        a session without a role: `claude -n <name>` in that directory
   aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]
                                               background (`claude --bg`); with --resume the prompt defaults to /wake-up
@@ -215,7 +215,7 @@ def launch_args(cfg: dict, role: str, name: str) -> List[str]:
 
 def cmd_open(argv: List[str]) -> int:
     cfg = config.load()
-    first = name = sid = sess = cwd = home_dir = provider = ""
+    first = name = sid = sess = cwd = home_dir = provider = ident_arg = ""
     mode, verify_on, extra = "auto", True, []
     i = 0
     while i < len(argv):
@@ -239,6 +239,9 @@ def cmd_open(argv: List[str]) -> int:
             i += 1
         elif a == "--provider":
             provider = _need(argv, i, a)
+            i += 1
+        elif a == "--identity":
+            ident_arg = _need(argv, i, a)
             i += 1
         elif a == "--no-verify":
             verify_on = False
@@ -301,8 +304,18 @@ def cmd_open(argv: List[str]) -> int:
                     wd = there
     args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
     rec = recipe.read(name)
+    identity = None
+    if args and providers.is_identity(cfg, args[0]):  # the role's launch line starts with an account wrapper
+        identity, args[0] = args[0], "claude"
     if rec and "launcher" in (rec.get("user_set") or []) and args:  # the person's word on the provider beats the role's
         args[0] = rec.get("launcher") or "claude"
+    if rec and ("identity" in (rec.get("user_set") or []) or identity is None):  # the person's word on the account too
+        identity = rec.get("identity") or None
+    if ident_arg:  # the account wrapper of this start: a discovered identity, the call's word beats the recipe's and the role's
+        if ident_arg not in providers.identities(cfg):
+            raise Fail("identity %r is not a discovered identity; known: %s" % (ident_arg, " ".join(providers.identities(cfg))
+                                                                                or "none"), 2)
+        identity = ident_arg
     if provider:  # a new session on another provider: the program of an alias (`aia up --provider` does it by the recipe)
         launcher = providers.resolve(cfg, provider)
         if launcher is None:
@@ -320,7 +333,7 @@ def cmd_open(argv: List[str]) -> int:
                          extra_args=[x for v in own for x in ("--settings", v)] + (["--resume", sid] if sid else []) + list(extra),
                          have=kept, via_shell=True, cwd=wd)
     _launch_check(built)
-    args = ([program] if program else []) + kept + built.args
+    args = launch.compose(identity, program, kept + built.args) if program else kept + built.args
     # the tab stays after the session ends: what it ended with is visible
     # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
     command = "cd %s && %s%s; exec bash" % (shlex.quote(wd),
@@ -446,7 +459,9 @@ def cmd_bg(argv: List[str]) -> int:
                    "digit or ~, at most 101 characters, no spaces" % model, 2)
     refuse_live(name)
     wd = role_workdir(cfg, role)
-    program = (recipe.read(name) or {}).get("launcher") or "claude"  # the provider of this session, not plain claude
+    brec = recipe.read(name) or {}
+    program = brec.get("launcher") or "claude"  # the provider of this session, not plain claude
+    run_program, run_env = launch.runner(brec.get("identity") or None, program)  # an account wrapper runs it (AIA_INNER)
     bg_args = list(cfg["tab"].get("bg_args") or [])
     built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
                          requested_window=claude.session_setting(resume) if resume else None,
@@ -456,8 +471,8 @@ def cmd_bg(argv: List[str]) -> int:
     args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + ["--agent", role, "-n", name] + built.args + [prompt]
     try:
         # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
-        p = claude.run(args, timeout=60, cwd=wd, program=program, env_drop=(cfg.get("restart") or {}).get("env_drop") or [],
-                       env_add={"AIA_HOME_PIN": home_dir} if home_dir else None)
+        p = claude.run(args, timeout=60, cwd=wd, program=run_program, env_drop=(cfg.get("restart") or {}).get("env_drop") or [],
+                       env_add=dict(run_env, **({"AIA_HOME_PIN": home_dir} if home_dir else {})) or None)
     except (OSError, subprocess.SubprocessError) as e:
         raise Fail("claude --bg failed: %s" % e)
     if p.returncode != 0:

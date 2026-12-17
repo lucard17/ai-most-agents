@@ -18,7 +18,8 @@
   aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
   aia provider <name>                  launcher of the session's recipe and whether a person set it
   aia check                            live sessions started around their wrapper (exit 1 if any)
-  aia session show|set <name> …        a session's whole configuration: read it, change it (model, provider, window, ping…)
+  aia session show|set <name> …        a session's whole configuration: read it, change it (model, provider, identity, window, ping…)
+  aia session copy <from> <to>         a new named session from a recipe (role, identity, provider, flags, settings)
   aia recipe show|set|off [...]        the return recipe of a named session
   aia node tree --json                 this machine's agents as JSON for a panel that polls it over ssh (read-only)
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin)

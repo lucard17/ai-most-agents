@@ -237,7 +237,9 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
     orig = sid
     from . import recipe, restart
     try:  # the program of the return is decided once, from the live process, before it is stopped
-        program = restart.return_program(cfg, (claude.by_sid(sid) or {}).get("pid"), recipe.read(name), name)
+        pid0 = (claude.by_sid(sid) or {}).get("pid")
+        program = restart.return_program(cfg, pid0, recipe.read(name), name)
+        identity = restart.return_identity(cfg, pid0, recipe.read(name), name)
     except restart.Refused as e:
         log("refused: %s" % e)
         restart.tell_person(cfg, name, sid, str(e))
@@ -272,10 +274,12 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
                 for k in ("AIA_CLAUDE", "AIA_TEST_DIR", "AIA_PROC"):  # the plugin's own overrides (tests, opt-in)
                     if k in os.environ:
                         env[k] = os.environ[k]
-            if program == "claude":  # plain claude must not inherit the provider of whoever runs this
+            if program == "claude" and not identity:  # plain claude must not inherit the provider of whoever runs this
                 from . import freshenv
                 env = freshenv.without_provider(env if env is not None else freshenv.without_markers(dict(os.environ)))
-            ok = claude.run(args, timeout=60, cwd=cwd, env=env, program=program).returncode == 0
+            run_program, env_add = launch.runner(identity, program)  # an identity wrapper runs the provider program (AIA_INNER)
+            ok = claude.run(args, timeout=60, cwd=cwd, env=env, env_add=env_add or None,
+                            program=run_program).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
         if ok:

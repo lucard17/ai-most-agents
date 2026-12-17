@@ -94,6 +94,16 @@ session on it without the flag stops at the first permission question.
   hand; the key goes only into the request header and is never printed.
   `Test: tests/test_launch.py::test_providers_limits_prints_a_diff_and_writes_nothing`.
 
+## Identity composition
+
+The builder's arguments are for the provider program; an identity (account wrapper) is put in front of it by the
+caller: `launch.compose(identity, program, args)` gives `[AIA_INNER=<program>,] <identity> <args>` (no identity — `<program> <args>`,
+exactly as before; plain `claude` sets no `AIA_INNER`), `launch.runner(identity, program)` gives `(program to run,
+env to add)` for a launch that is not typed into a shell (`claude --bg`). The window, thresholds and model are computed for
+the provider program, never for the wrapper. Used by `aia tab open|bg`, `aia up`, `aia restart run` and `/self-restart`,
+the background resume of idle compaction, and the recipe's `command`.
+`Test: tests/test_identity.py::Compose`, `tests/test_identity.py::Starts`.
+
 ## Callers
 
 `aia tab open` / `aia tab bg`, `aia restart run` / `/self-restart` (the return command), background resume in idle

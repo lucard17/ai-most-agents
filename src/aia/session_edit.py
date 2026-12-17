@@ -3,12 +3,12 @@ The CLI `aia session show|set` and the panel call these functions; nothing else 
 
 Editable keys (`KEYS`) and when each acts (`WHEN`):
   now      ping.mode ping.pct ping.tokens ping.lead ping.growth ping.period  inbox_mode  home  reply_shape
-  restart  provider  model  window  tiers  cwd      (read at the start of the process: `pending` says a live one runs on
+  restart  provider  identity  model  window  tiers  cwd      (read at the start of the process: `pending` says a live one runs on
                                                       something else)
 Not editable: the role (`--agent`, kept by Claude Code in the transcript), the bypass flag (the launcher / `tab.bg_args`).
 
-Values live where they always did: the recipe's `settings` (`session_settings`), the recipe's `launcher` and `cwd`
-(`providers.apply`, `recipe.set_field`), the work-home pin (`home`), the inbox mode (the ai-most bridge) and the reply
+Values live where they always did: the recipe's `settings` (`session_settings`), the recipe's `launcher`, `identity` and
+`cwd` (`providers.apply`, `recipe.set_field`), the work-home pin (`home`), the inbox mode (the ai-most bridge) and the reply
 shape (`reply_shape`). `apply` is all-or-nothing: one bad value and nothing is written. No secrets pass through here:
 names, numbers and paths of the session only.
 """
@@ -24,9 +24,9 @@ from typing import Dict, List, Optional
 from . import claude, config, deliver, home, idle, launch, procs, providers, recipe, reply_shape, session_config, \
     session_settings, tiers
 
-KEYS = ("provider", "model", "window", "tiers", "ping.mode", "ping.pct", "ping.tokens", "ping.lead", "ping.growth",
+KEYS = ("provider", "identity", "model", "window", "tiers", "ping.mode", "ping.pct", "ping.tokens", "ping.lead", "ping.growth",
         "ping.period", "inbox_mode", "home", "reply_shape", "cwd")
-RESTART_KEYS = ("provider", "model", "window", "tiers", "cwd")
+RESTART_KEYS = ("provider", "identity", "model", "window", "tiers", "cwd")
 WHEN = {k: ("restart" if k in RESTART_KEYS else "now") for k in KEYS}
 # the config key behind each numeric ping default (`idle` section)
 PING_CONFIG = {"pct": ("pct", 70), "tokens": ("compact_tokens", 100000), "lead": ("lead", 600),
@@ -115,15 +115,26 @@ def show(name: str) -> dict:
     # provider and cwd: the recipe's word
     alias = _alias_of(cfg, program)
     pending = False
-    if pid:
-        env = procs.environ_known(pid)
-        if env is not None:
-            pending = os.path.basename(env.get("AIA_LAUNCHER") or "claude") != os.path.basename(program)
     live_launcher = None
-    if pid and procs.environ_known(pid) is not None:
-        live_launcher = os.path.basename(procs.environ_known(pid).get("AIA_LAUNCHER") or "claude")
+    live_identity = None
+    live_known = pid and procs.environ_known(pid) is not None
+    if live_known:
+        lenv = procs.environ_known(pid)
+        live_launcher = os.path.basename(lenv.get("AIA_LAUNCHER") or "claude")
+        if providers.is_identity(cfg, live_launcher):  # an account wrapper on its own: the provider is plain claude
+            live_launcher = "claude"
+        pending = live_launcher != os.path.basename(program)
+        wrap = lenv.get("AIA_IDENTITY") or lenv.get("AIA_LAUNCHER") or ""
+        live_identity = os.path.basename(wrap) if wrap and providers.is_identity(cfg, wrap) else None
     keys["provider"] = _entry(alias, alias, "recipe", "provider", pending, choices=list(providers.table(cfg)),
                               live=live_launcher)
+    want_identity = rec.get("identity") or None  # a name only: the wrapper file is never read
+    keys["identity"] = _entry(want_identity, want_identity,
+                              "recipe" if want_identity else "default", "identity",
+                              bool(live_known and live_identity != (os.path.basename(want_identity) if want_identity else None)),
+                              choices=providers.identities(cfg), live=live_identity,
+                              detail=None if not want_identity or recipe.program_ok(want_identity)
+                              else "not an executable on PATH")
     live_cwd = (row or {}).get("cwd") if pid else None
     keys["cwd"] = _entry(rec.get("cwd"), rec.get("cwd") if "cwd" in (rec.get("user_set") or []) else None, "recipe",
                          "cwd", bool(live_cwd and rec.get("cwd") and
@@ -207,6 +218,7 @@ def show(name: str) -> dict:
 
     return {"name": name, "live": bool(row), "kind": (row or {}).get("kind") or rec.get("kind"),
             "keys": {k: keys[k] for k in KEYS}, "providers": list(providers.table(cfg)),
+            "identities": providers.identities(cfg),
             "models": providers.models(cfg), "warnings": warnings}
 
 
@@ -287,6 +299,16 @@ def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, change
                 if launcher != "claude" and not recipe.program_ok(launcher):
                     raise ValueError("launcher %s is not an executable file and not on PATH" % launcher)
                 plan[key] = ("provider", str(raw))
+            elif key == "identity":
+                if clear or (isinstance(raw, str) and raw.strip().lower() in ("-", "none")):
+                    plan[key] = ("identity", None)
+                else:
+                    if not isinstance(raw, str) or raw.strip() not in providers.identities(cfg):
+                        raise ValueError("%r is not a discovered identity; choose one of: %s (or default to clear)"
+                                         % (raw, " ".join(providers.identities(cfg)) or "none found"))
+                    if not recipe.program_ok(raw.strip()):
+                        raise ValueError("identity %s is not an executable file and not on PATH" % raw.strip())
+                    plan[key] = ("identity", raw.strip())
             elif key == "cwd":
                 if clear or not isinstance(raw, str) or not raw.strip():
                     raise ValueError("the directory cannot be cleared; give an existing directory")
@@ -387,6 +409,10 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
             recipe.set_field(name, "cwd", plan["cwd"][1])
             return ""
 
+        def identity():
+            recipe.set_field(name, "identity", plan["identity"][1])
+            return ""
+
         # the bridge first: it is the one write that can fail on the far side; then the recipe, then the rest
         ok = True
         if "inbox_mode" in plan:
@@ -395,6 +421,8 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
             ok = step([k for k in KEYS if k in items], "settings", settings)
         if ok and "provider" in plan:
             ok = step(["provider"], "provider", provider)
+        if ok and "identity" in plan:
+            ok = step(["identity"], "identity", identity)
         if ok and "cwd" in plan:
             ok = step(["cwd"], "cwd", cwd)
         if ok and "home" in plan:
@@ -410,19 +438,63 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
     return out
 
 
+# copy ----------------------------------------------------------------------------------------------------------------
+
+COPIED = ("agent", "identity", "launcher", "args", "settings", "cwd")  # what a copy takes from the recipe it is made from
+COPIED_USER_SET = ("agent", "identity", "launcher")  # the person's words that stay the person's words in the copy
+
+
+class CopyRefused(ValueError):
+    """The copy cannot be made: a bad or taken name, or no recipe to copy."""
+
+
+def copy(src: str, dst: str, dry: bool = False) -> dict:
+    """A new named session from the recipe of `src`: its role (`agent`), `identity`, `launcher`, `args` and `settings`
+    (and the directory, which a start needs), under a NEW name, with no `session_id` (a fresh conversation) and no work
+    home (it is created when the session starts). Nothing else crosses: no id, no environment mark, no applied model.
+    -> {"from", "to", "dry", "copied": [field names]}. CopyRefused: no recipe for `src`, `dst` is not a valid name, a
+    recipe of `dst` exists, or a live session carries that name. Names only: no args, no settings, no path in the answer."""
+    rec = recipe.read(src)
+    if not rec:
+        raise CopyRefused("no recipe for %r — a recipe is written when the session first starts" % src)
+    if not recipe.NAME_OK.match(dst or ""):
+        raise CopyRefused("%r is not a session name (letters, digits, . _ -; starting with a letter or digit)" % dst)
+    if recipe.read(dst) is not None or os.path.exists(recipe.path(dst)):
+        raise CopyRefused("a session named %r already exists" % dst)
+    if claude.by_name(dst):
+        raise CopyRefused("a live session is already named %r" % dst)
+    new = {"name": dst, "cwd": rec.get("cwd"), "agent": rec.get("agent"), "kind": rec.get("kind") or "interactive",
+           "args": list(rec.get("args") or []),
+           "user_set": sorted(f for f in (rec.get("user_set") or []) if f in COPIED_USER_SET)}
+    if rec.get("launcher"):
+        new["launcher"] = rec["launcher"]
+    if "identity" in rec:
+        new["identity"] = rec["identity"]
+    if isinstance(rec.get("settings"), dict) and rec["settings"]:
+        new["settings"] = json.loads(json.dumps(rec["settings"]))
+    if not dry:
+        recipe._write(new)
+    copied = [f for f in COPIED if (f == "args" and new["args"]) or (f != "args" and new.get(f))]
+    return {"from": src, "to": dst, "dry": dry, "copied": copied}
+
+
 # CLI -----------------------------------------------------------------------------------------------------------------
 
 USAGE = """usage:
   aia session show <name> [--json]
   aia session set <name> <key>=<value>... [--dry] [--json]     key=default clears; tiers=20,35,50; home=off unpins
+  aia session copy <from> <to> [--dry] [--json]                a new named session from the recipe of <from> (role, identity,
+                                                               provider, flags, settings; fresh conversation, new home)
 keys: %s
-Exit: 0 done, 1 refused or invalid, 2 usage. `restart` keys act at the next start of the session.""" % " ".join(KEYS)
+Exit: 0 done, 1 refused or invalid (copy: no recipe, name taken or bad), 2 usage. `restart` keys act at the next start of the session.""" % " ".join(KEYS)
 
 
 def main(argv: List[str]) -> int:
-    if len(argv) < 2 or argv[0] not in ("show", "set"):
+    if len(argv) < 2 or argv[0] not in ("show", "set", "copy"):
         print(USAGE, file=sys.stderr if argv else sys.stdout)
         return 2
+    if argv[0] == "copy":
+        return _copy_main(argv[1:])
     cmd, name, rest = argv[0], argv[1], argv[2:]
     as_json = "--json" in rest
     dry = "--dry" in rest
@@ -459,3 +531,26 @@ def main(argv: List[str]) -> int:
         if res["restart"] and not res["errors"]:
             print("restart to apply: " + " ".join(res["restart"]))
     return 1 if res["errors"] else 0
+
+
+def _copy_main(argv: List[str]) -> int:
+    as_json = "--json" in argv
+    dry = "--dry" in argv
+    pos = [a for a in argv if a not in ("--json", "--dry")]
+    if len(pos) != 2 or any(a.startswith("-") for a in pos):
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        res = copy(pos[0], pos[1], dry)
+    except CopyRefused as e:
+        if as_json:
+            print(json.dumps({"from": pos[0], "to": pos[1], "dry": dry, "error": str(e)}, ensure_ascii=False))
+        else:
+            print("aia session: %s" % e, file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        print("%s%s -> %s: copied %s; a fresh conversation, its work home is created when it starts; start it: aia up %s"
+              % ("(dry) " if dry else "", res["from"], res["to"], " ".join(res["copied"]) or "nothing", res["to"]))
+    return 0

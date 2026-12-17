@@ -64,7 +64,8 @@ DEFAULTS = {
     "deepseek": {},   # key source for the balance check, as for bin/claude-deepseek: key_file + key_var, or key_env; per agent under "agents"
     "agents": {},     # {"<name>": {"deepseek": {...}}} overrides of the above for one agent
     "providers": {"claude": "claude"},  # `--provider <alias>` -> launcher program; add your own wrappers in the user config
-    "protected_launcher_prefixes": [],  # a recipe with such a launcher refuses a provider change
+    "protected_launcher_prefixes": [],  # executables on PATH with such a name prefix are identities (account wrappers); an old recipe launcher with one is read as `identity`
+    "identities": [],  # more identity wrapper names (besides the PATH scan by the prefixes above)
     "close": {
         "exit_timeout": 30,
         "wrapper_markers": [],  # substrings of command lines of wrappers that `aia close` stops together with claude
