@@ -10,7 +10,8 @@ File: `{data}/recipes/<name>.json`, schema version 1:
    trusted when that environment is unknown), "provider_vars" (names of the provider variables the unknown launcher had), "launcher_unknown" (true: the process runs
    on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
    "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time),
-   "settings" (optional per-session overrides — tiers, window, model, idle ping; read and validated in `session_settings`)}
+   "settings" (optional per-session overrides — tiers, window, model, idle ping; read and validated in `session_settings`),
+   "applied_model" (optional: the model the editor last put on the session, kept after it is cleared — a restart drops a live `--model` equal to it)}
 """
 
 from __future__ import annotations
@@ -118,7 +119,8 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     agent, name, args = split_launch(launch)
     from . import launch as launch_mod, session_settings
     smodel = session_settings.model_of(name or title)
-    if smodel and _value(args, "--model") == smodel:
+    applied = old.get("applied_model") if isinstance(old.get("applied_model"), str) else ""
+    if (smodel or applied) and _value(args, "--model") in (smodel, applied):
         args = launch_mod.without_model(args)  # the session's own setting puts it back at every start; a copy here would outlive it
     name = name or title
     if not name or not NAME_OK.match(name) or not sid:
@@ -132,6 +134,11 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
            "user_set": user_set}
     if isinstance(old.get("settings"), dict):  # per-session settings outlive every rewrite of the recipe
         rec["settings"] = old["settings"]
+    keep = old.get("applied_model") if isinstance(old.get("applied_model"), str) else ""
+    if keep and not smodel and argv and launch_mod.flag_model(argv[1:]) != keep:
+        keep = ""  # the session started without it: the cleared model has really gone
+    if keep:
+        rec["applied_model"] = keep
     if not unknown and (saw or old.get("env_read")):
         rec["env_read"] = True  # the program above was decided from a read environment (see restart.return_program)
     if unknown:
@@ -292,11 +299,18 @@ def settings(name: str) -> dict:
     return session_settings.of(name)
 
 
-def set_settings(name: str, settings: dict) -> str:
-    """Write the recipe's `settings` block ({} removes it)."""
+def set_settings(name: str, settings: dict, applied_model: Optional[str] = "-") -> str:
+    """Write the recipe's `settings` block ({} removes it). `applied_model` — the model the editor last put on the
+    session (kept after the setting is cleared, so a restart can drop the live `--model` that came from it); "-" leaves
+    it alone, None or "" removes it."""
     rec = read(name)
     if not rec:
         raise KeyError(name)
+    if applied_model != "-":
+        if applied_model:
+            rec["applied_model"] = applied_model
+        else:
+            rec.pop("applied_model", None)
     if settings:
         rec["settings"] = settings
     else:

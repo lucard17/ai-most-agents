@@ -164,7 +164,11 @@ def set_values(name: str, items: dict) -> None:
     s = copy.deepcopy(old) if isinstance(old, dict) else {}
     for key, value in items.items():
         _apply(s, key, value)
-    recipe.set_settings(name, s)
+    if "model" in items:
+        # remember the model the editor put on the session, also after it is cleared (see restart.return_command)
+        recipe.set_settings(name, s, applied_model=s.get("model") or model_in(old))
+    else:
+        recipe.set_settings(name, s)
 
 
 def set_value(name: str, key: str, value_or_none) -> None:

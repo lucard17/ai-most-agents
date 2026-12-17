@@ -16,6 +16,7 @@ from . import cli_recipe, recipe
 
 DEFAULT_PROVIDERS = {"claude": "claude"}
 DEFAULT_PROTECTED: list = []
+PLAIN_MODELS = ("opus", "sonnet", "haiku")  # the model aliases plain `claude` takes with no profile
 
 
 def table(cfg: dict) -> dict:
@@ -79,6 +80,8 @@ def models(cfg: dict) -> dict:
             if isinstance(ceilings, dict):
                 for k in ceilings:
                     add(k)
+            if launcher == "claude":  # plain Claude Code: its model aliases, then whatever a profile names
+                found = [m for m in PLAIN_MODELS if m not in found] + found
             if found:
                 out[alias] = found
         except Exception:

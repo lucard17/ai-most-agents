@@ -273,6 +273,24 @@ class Open(Base):
         self.assertEqual(cmd.count("--model"), 1, cmd)
         self.assertIn("--model m-sess", cmd)
 
+    def test_the_calls_model_replaces_the_roles_launch_lines_model_without_a_session_model(self):
+        self.config({"tab": {"launch": ["claude", "--agent", "{role}", "-n", "{name}", "--model", "m-role"]}})
+        rc, _, err = run(["open", "reviewer", "--new", "--no-verify", "--", "--model", "m-call"])
+        self.assertEqual(rc, 0, err)
+        cmd = self.tab_command("reviewer")
+        self.assertEqual(cmd.count("--model"), 1, cmd)
+        self.assertIn("--model m-call", cmd)
+
+    def test_up_with_a_model_replaces_the_roles_launch_lines_model(self):
+        from unittest import mock
+        from aia import sessions
+        self.config({"tab": {"launch": ["claude", "--agent", "{role}", "-n", "{name}", "--model", "m-role"]}})
+        with mock.patch.object(sessions, "check_wrapper", return_value=0):
+            sessions.up(["reviewer", "--model", "m-call"])
+        cmd = self.tab_command("reviewer")
+        self.assertEqual(cmd.count("--model"), 1, cmd)
+        self.assertIn("--model m-call", cmd)
+
     def test_an_explicit_model_of_the_call_beats_the_session_one(self):
         from aia import recipe
         recipe._write({"name": "ops", "session_id": SID_A, "cwd": self.project, "args": [], "user_set": [],

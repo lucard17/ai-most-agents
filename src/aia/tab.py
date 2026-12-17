@@ -311,8 +311,10 @@ def cmd_open(argv: List[str]) -> int:
     # a `--settings` of the role's launch line joins the merge (a second one would replace the first)
     program, (kept, own) = (args[0] if args else ""), launch.split_settings(args[1:])
     settings = session_settings.of(name)
-    if session_settings.model_in(settings) and not launch._flag_value(extra, "--model"):
-        kept = launch.without_model(kept)  # the session's own model replaces the role's launch line's one (the builder adds it)
+    if session_settings.model_in(settings) or launch._flag_value(extra, "--model"):
+        # the session's own model, or the call's `--model`, replaces the role's launch line's one: two `--model` would
+        # make the builder take the first for the window ceiling
+        kept = launch.without_model(kept)
     built = launch.build(cfg, name, program, requested_window=claude.session_setting(sid) if sid else None,
                          settings=settings,
                          extra_args=[x for v in own for x in ("--settings", v)] + (["--resume", sid] if sid else []) + list(extra),

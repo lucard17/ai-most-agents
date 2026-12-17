@@ -12,6 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from helpers import SID, Isolated
 
 from aia import config, home, recipe, reply_shape, session_edit, session_settings
+from aia import session_config as session_config_mod
 
 BRIDGE = """#!/bin/sh
 echo "$@" >> "%(log)s"
@@ -84,7 +85,7 @@ class Show(Base):
             self.assertEqual(e["when"], "restart" if k in ("provider", "model", "window", "tiers", "cwd") else "now", k)
             self.assertFalse(e["pending"], k)  # not live: nothing pending
         self.assertEqual(d["providers"], ["claude", "go"])
-        self.assertEqual(d["models"], {"go": ["m-flash", "m-small"]})
+        self.assertEqual(d["models"], {"claude": ["opus", "sonnet", "haiku"], "go": ["m-flash", "m-small"]})
         self.assertEqual(d["keys"]["ping.pct"]["range"], [1, 100])
         self.assertEqual(d["keys"]["window"]["range"], [1000, 10_000_000])
         self.assertEqual(d["keys"]["tiers"]["range"], [1, 100])
@@ -401,6 +402,188 @@ class Apply(Base):
         self.assertIn("pct=65 (session)", out)
 
 
+class WriteFailures(Base):
+    """A write that fails after validation: nothing escapes, `written` tells what was done, the state is as reported."""
+
+    def check(self, r, key, written):
+        self.assertIn(key, r["errors"])
+        self.assertEqual(r["written"], written)
+        self.assertEqual(r["applied"], {})
+        self.assertEqual((r["restart"], r["now"]), ([], []))
+
+    def test_a_clean_validation_failure_wrote_nothing(self):
+        r = session_edit.apply("probe", {"model": "m-small", "ping.pct": 0})
+        self.assertEqual((list(r["errors"]), r["written"]), (["ping.pct"], []))
+
+    def test_an_uncreatable_home_is_refused_before_anything_is_written(self):
+        r = session_edit.apply("probe", {"model": "m-small", "home": "/proc/nope/x"})
+        self.check(r, "home", [])
+        self.assertIsNone(self.own().get("settings"))
+
+    def test_a_failing_home_write_reports_what_was_written(self):
+        from unittest import mock
+        with mock.patch.object(session_config_mod, "pin", side_effect=OSError("disk")):
+            r = session_edit.apply("probe", {"model": "m-small", "home": os.path.join(self.tmp, "h1")})
+        self.check(r, "home", ["model"])
+        self.assertEqual(self.own()["settings"], {"model": "m-small"})
+        self.assertNotIn("disk", json.dumps(r))
+
+    def test_a_failing_provider_write(self):
+        from unittest import mock
+        from aia import providers
+        with mock.patch.object(providers, "apply", side_effect=[0, 1]):
+            r = session_edit.apply("probe", {"model": "m-small", "provider": "go", "cwd": self.tmp})
+        self.check(r, "provider", ["model"])
+        self.assertEqual(self.own()["cwd"], self.project)
+
+    def test_a_failing_cwd_write(self):
+        from unittest import mock
+        with mock.patch.object(recipe, "set_field", side_effect=OSError("ro")):
+            r = session_edit.apply("probe", {"window": 500000, "cwd": self.tmp, "home": os.path.join(self.tmp, "h2")})
+        self.check(r, "cwd", ["window"])
+        self.assertFalse(os.path.exists(self.pins(SID)))
+
+    def test_a_failing_bridge_writes_nothing_and_does_not_echo_its_text(self):
+        fail = os.path.join(self.tmp, "failing")
+        self.write(fail, "#!/bin/sh\necho 'secret thread t-77 by alice' >&2\nexit 3\n")
+        os.chmod(fail, 0o755)
+        os.environ["AIA_AIMOST"] = fail
+        r = session_edit.apply("probe", {"inbox_mode": "auto", "model": "m-small"})
+        self.check(r, "inbox_mode", [])
+        self.assertIsNone(self.own().get("settings"))
+        for leak in ("t-77", "alice", "secret"):
+            self.assertNotIn(leak, json.dumps(r))
+
+    def test_a_success_lists_what_was_written(self):
+        r = session_edit.apply("probe", {"model": "m-small", "ping.pct": 60, "reply_shape": "block"})
+        self.assertEqual(r["written"], ["model", "ping.pct", "reply_shape"])
+        self.assertEqual(session_edit.apply("probe", {"model": "x"}, dry=True)["written"], [])
+
+    def test_the_cli_prints_written_and_exits_1(self):
+        from unittest import mock
+        with mock.patch.object(session_config_mod, "pin", side_effect=OSError("disk")):
+            rc, out, err = cli("set", "probe", "model=m-small", "home=" + os.path.join(self.tmp, "h3"))
+        self.assertEqual(rc, 1)
+        self.assertIn("written before the failure: model", err)
+
+
+class Paths(Base):
+    def test_a_relative_cwd_is_refused(self):
+        r = session_edit.apply("probe", {"cwd": "some/dir"})
+        self.assertIn("absolute", r["errors"]["cwd"])
+        self.assertEqual(r["written"], [])
+
+    def test_a_tilde_cwd_is_expanded(self):
+        h = os.path.join(self.tmp, "homedir")
+        os.makedirs(os.path.join(h, "w"))
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = h
+        self.addCleanup(lambda: os.environ.__setitem__("HOME", old) if old else os.environ.pop("HOME", None))
+        self.assertEqual(session_edit.apply("probe", {"cwd": "~/w"})["errors"], {})
+        self.assertEqual(self.own()["cwd"], os.path.join(h, "w"))
+
+    def test_a_relative_home_is_resolved_against_the_sessions_project_not_the_callers_directory(self):
+        proj = os.path.join(self.tmp, "proj2")
+        os.makedirs(os.path.join(proj, ".claude"))
+        self.write(os.path.join(proj, ".claude", "ai-most-agents.json"), "{}")
+        self.rec("probe", cwd=proj)
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        here = os.getcwd()
+        os.chdir(elsewhere)
+        self.addCleanup(os.chdir, here)
+        r = session_edit.apply("probe", {"home": "work/h"})
+        self.assertEqual(r["errors"], {})
+        got = home.home_of(config.load(proj), SID)
+        self.assertTrue(got.startswith(proj), got)
+        self.assertFalse(os.path.exists(os.path.join(elsewhere, "work")))
+
+    def test_the_sessions_own_project_config_decides_providers(self):
+        proj = os.path.join(self.tmp, "proj3")
+        os.makedirs(os.path.join(proj, ".claude"))
+        self.write(os.path.join(proj, ".claude", "ai-most-agents.json"), json.dumps({"providers": {"mine": "claude-go"}}))
+        self.rec("probe", cwd=proj)
+        self.assertIn("mine", session_edit.show("probe")["providers"])
+        self.assertEqual(session_edit.apply("probe", {"provider": "mine"})["errors"], {})
+
+
+class ClearModel(Base):
+    """A cleared session model: the next start must not carry the `--model` the editor put there."""
+
+    def setUp(self):
+        super().setUp()
+        self.config({"context": {"tiers": []}})
+        self.rec("probe", launcher="claude-go", user_set=["launcher"])
+        session_edit.apply("probe", {"model": "m-small"})
+        self.live(argv=["claude-go", "--model", "m-small", "-n", "probe"], env={"AIA_LAUNCHER": "claude-go"})
+
+    def cmd(self):
+        from aia import restart
+        return restart.return_command(config.load(), 100, SID, "probe", program="claude-go")
+
+    def test_still_set_the_restart_carries_it_once(self):
+        got = self.cmd()
+        self.assertEqual(got.count("--model"), 1)
+        self.assertEqual(got[got.index("--model") + 1], "m-small")
+
+    def test_cleared_the_restart_drops_the_flag_and_the_window_follows_the_default_model(self):
+        session_edit.apply("probe", {"model": "default"})
+        got = self.cmd()
+        self.assertNotIn("--model", got)
+        env = json.loads(got[got.index("--settings") + 1])["env"] if "--settings" in got else {}
+        self.assertNotEqual(env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS"), "128000")
+
+    def test_show_tells_the_truth_meanwhile(self):
+        session_edit.apply("probe", {"model": "default"})
+        e = session_edit.show("probe")["keys"]["model"]
+        self.assertEqual((e["value"], e["source"], e["live"], e["pending"]), ("m-flash", "provider", "m-small", True))
+        self.assertFalse(any("keeps it" in w for w in session_edit.show("probe")["warnings"]))
+
+    def test_a_flag_nobody_set_through_the_editor_survives(self):
+        self.live(argv=["claude-go", "--model", "m-hand", "-n", "probe"], env={"AIA_LAUNCHER": "claude-go"}, pid=101)
+        from aia import restart
+        session_edit.apply("probe", {"model": "default"})
+        got = restart.return_command(config.load(), 101, SID, "probe", program="claude-go")
+        self.assertEqual(got[got.index("--model") + 1], "m-hand")
+        e = session_edit.show("probe")["keys"]["model"]
+        self.assertTrue(any("m-hand" in w for w in session_edit.show("probe")["warnings"]) or e["live"] != "m-hand")
+
+    def test_the_recorder_forgets_the_applied_model_once_the_session_runs_without_it(self):
+        session_edit.apply("probe", {"model": "default"})
+        self.assertEqual(self.own()["applied_model"], "m-small")
+        self.proc(100, 1, ["claude-go", "-n", "probe"], {"AIA_LAUNCHER": "claude-go"})
+        recipe.record(config.load(), SID, self.project, 100, "interactive")
+        self.assertNotIn("applied_model", recipe.read("probe"))
+
+    def test_up_from_the_recipe_does_not_revive_the_cleared_model(self):
+        from aia import sessions
+        self.rec("plain", args=["--model", "m-small"], settings={"model": "m-small"})
+        session_edit.apply("plain", {"model": "default"})
+        self.assertNotIn("--model", sessions.no_role_args("plain", []))
+
+
+class Nits(Base):
+    def test_cli_mode_is_refused_for_a_background_session_that_is_not_running(self):
+        self.rec("probe", kind="background")
+        r = session_edit.apply("probe", {"inbox_mode": "cli"})
+        self.assertIn("background", r["errors"]["inbox_mode"])
+
+    def test_the_refusal_keeps_only_the_bare_mode_word(self):
+        self.rec("probe", kind="background")
+        self.write(self.bridge_state, "auto → chat (thread t-5 by alice at 09:00)\n")
+        r = session_edit.apply("probe", {"inbox_mode": "cli"})
+        self.assertIn("unchanged: auto", r["errors"]["inbox_mode"])
+        for leak in ("t-5", "alice", "09:00"):
+            self.assertNotIn(leak, r["errors"]["inbox_mode"])
+
+    def test_plain_claude_lists_its_model_aliases(self):
+        from aia import providers
+        got = providers.models(config.load())
+        self.assertEqual(got["claude"], ["opus", "sonnet", "haiku"])
+        self.assertEqual(got["go"], ["m-flash", "m-small"])
+        self.assertEqual(session_edit.show("probe")["models"]["claude"], ["opus", "sonnet", "haiku"])
+
+
 class Cli(Base):
     def test_show_json_is_the_show_dict(self):
         rc, out, err = cli("show", "probe", "--json")
@@ -456,7 +639,7 @@ class ProviderModels(Base):
     def test_models_come_from_the_profiles_and_a_missing_one_is_silent(self):
         from aia import providers
         got = providers.models(config.load())
-        self.assertEqual(got, {"go": ["m-flash", "m-small"]})
+        self.assertEqual(got, {"claude": ["opus", "sonnet", "haiku"], "go": ["m-flash", "m-small"]})
         self.config({"providers": {"ghost": "claude-ghost"}}, user=True)
         self.assertNotIn("ghost", providers.models(config.load()))
 

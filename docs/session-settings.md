@@ -37,14 +37,23 @@ Launch builder (`launch.build`) layers, later wins:
   plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`. The budget hook reads the session `tiers` first, then the process env
   (`AIA_CONTEXT_TIERS`), then `context.default_tiers`.
   `Test: tests/test_launch.py::test_session_tiers_override_the_role_row`, `tests/test_tiers_budget.py::test_recipe_tiers_override_env`.
-- Model: an explicit `--model` of the very call (`aia up|restart run|tab bg --model`, the live command line's one on a
-  restart) → the session's `model` (`layer "session"`) → the role's launch line / provider profile. Every path that
+- Model: an explicit `--model` of the very call (`aia up|restart run|tab open|tab bg --model`) → the session's `model` (`layer "session"`) → the role's launch line / provider profile. Every path that
   starts a session applies it when the call has no `--model` of its own: `restart.return_command` (the live
-  command's old `--model` is replaced, once), `compact.relaunch_bg`, `tab.cmd_open` (also replacing a `--model` of the
-  role's launch line), `tab.cmd_bg`, `sessions.up` (also replacing the recipe's `--model`). The recipe recorder
-  (`recipe.record`) never copies the session's model into the recipe's `args`. Clearing the setting does not remove a
-  `--model` the live command line carries: a restart keeps it, and `aia session show` warns.
+  command's old `--model` is replaced, once), `compact.relaunch_bg`, `tab.cmd_open` (the role's launch line's `--model` is
+  replaced whenever the session has a model or the call has its own: two `--model` would make the builder take the
+  first for the window ceiling), `tab.cmd_bg`, `sessions.up` (also replacing the recipe's `--model`). The recipe recorder
+  (`recipe.record`) never copies the session's model into the recipe's `args`. A session model REPLACES the live
+  command line's `--model` on a restart.
+  **Clearing the model.** The editor remembers the model it last put on the session in the recipe field
+  `applied_model` (kept when the setting is cleared). A restart (`return_command`) and `aia up` from the recipe drop a
+  `--model` equal to `applied_model` when the session model is not set, so the provider/role default applies and the
+  window follows it; the recorder forgets `applied_model` once the session runs without that flag. Until the restart
+  `aia session show` says `value` = what will run, `live` = the old model, `pending: true`. A `--model` nobody set
+  through the editor (e.g. from the launch line) survives a restart when the session model is not set, and `show`
+  warns about it.
   `Test: tests/test_launch.py::SessionModel`, `tests/test_restart.py::SessionModelReturn`,
+  `tests/test_session_edit.py::ClearModel`, `tests/test_tab.py` (`test_up_with_a_model_replaces_the_roles_launch_lines_model`,
+  `test_the_calls_model_replaces_the_roles_launch_lines_model_without_a_session_model`),
   `tests/test_compact.py` (`test_relaunch_bg_uses_the_session_model`),
   `tests/test_tab.py` (`test_the_session_model_is_added_and_beats_the_roles_launch_line`),
   `tests/test_sessions.py` (`test_no_role_up_puts_the_session_model_in_place_of_the_recipes_and_the_explicit_one_wins`).
@@ -141,10 +150,22 @@ the recipe's `session_id`.
   `Test: tests/test_session_edit.py::Show`, `tests/test_session_edit.py::Pending`.
 - `aia session set <name> <key>=<value>… [--dry] [--json]` — validate every change by the rules of `/session-config`
   (and `tab.MODEL` for the model), then write; one bad value and nothing is written (all-or-nothing); `--dry` only
-  validates. The inbox mode is written first (the bridge is the one write that can fail on the far side). The answer:
-  `applied`, `restart` (applied keys that wait for a restart), `now`, `errors`. Exit 0 done, 1 refused or invalid or no
-  recipe, 2 usage.
-  `Test: tests/test_session_edit.py::Apply`, `tests/test_session_edit.py::Cli`.
+  validates. Everything that can fail is checked before the first write, including that a `home` folder can be created.
+  The inbox mode is written first (the bridge is the one write that can fail on the far side), then the settings, the
+  provider, the cwd, the home pin and the reply shape. A write that still fails stops the rest and never raises: the
+  answer is `{"applied": {...}, "restart": [...], "now": [...], "errors": {key: short message}, "written": [...]}`;
+  `written` lists the keys that WERE written (empty on a validation failure and on `--dry`), and after a failed write
+  `applied`, `restart` and `now` are empty. Error messages never carry the bridge's own text. The CLI prints
+  `written before the failure: …` and exits 1. Exit 0 done, 1 refused or invalid or no recipe, 2 usage.
+  `Test: tests/test_session_edit.py::Apply`, `tests/test_session_edit.py::WriteFailures`, `tests/test_session_edit.py::Cli`.
+- Paths: the session's own project config (`config.load(<recipe cwd>)`: providers, protected launchers, idle, context)
+  decides, never the caller's directory. A relative `home` is resolved against that project's root like
+  `/session-config pin` does; a `cwd` must be absolute or start with `~`, a relative one is refused.
+  `Test: tests/test_session_edit.py::Paths`.
+- `inbox_mode=cli` is refused for a background session also when it is not running (the recipe's `kind`).
+  `Test: tests/test_session_edit.py::Nits`.
+- `models` of plain `claude` are the aliases `opus`, `sonnet`, `haiku`; provider aliases list what their profiles name.
+  `Test: tests/test_session_edit.py::Nits::test_plain_claude_lists_its_model_aliases`.
 - `/session-config` and the editor write through the same functions (`session_settings.set_values`,
   `session_config.set_inbox_mode|pin|unpin`, `providers.apply`, `recipe.set_field`).
   `Test: tests/test_session_edit.py::Apply::test_session_config_still_writes_the_same_values`.

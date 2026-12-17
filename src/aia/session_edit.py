@@ -41,10 +41,11 @@ class NoSession(LookupError):
 # show ----------------------------------------------------------------------------------------------------------------
 
 def _context(name: str):
-    cfg = config.load()
     rec = recipe.read(name)
     if not rec:
         raise NoSession("no recipe for %r — a recipe is written when the session first starts" % name)
+    # the session's own project config (providers, protected launchers, idle, context), not the caller's directory
+    cfg = config.load(rec["cwd"] if os.path.isdir(rec.get("cwd") or "") else None)
     rows = claude.by_name(name)
     row = rows[0] if rows else None
     sid = (row or {}).get("sessionId") or rec.get("session_id") or ""
@@ -84,24 +85,18 @@ def _entry(value, own, source: str, key: str, pending: bool = False, choices=Non
             "detail": detail}
 
 
-BRIDGE_MODE = re.compile(r"^\s*(cli|chat|auto)\b(?:\s*(?:→|->)\s*(cli|chat|auto)\b)?")
-
-
-def inbox_mode(text: str):
-    """(mode, detail) from the bridge's status text. The text may carry a thread id, a time or a user name: only the
-    bare mode and a note built from the known mode words are kept, never a piece of the text itself."""
-    m = BRIDGE_MODE.match(text or "")
-    if not m:
-        return None, None
-    mode, now = m.group(1), m.group(2)
-    return mode, ("%s, answered in %s" % (mode, now)) if now else None
-
-
 def _ints(text: str) -> Optional[list]:
     try:
         return [int(x) for x in str(text).split()]
     except ValueError:
         return None
+
+
+def inbox_mode(text: str):
+    """(mode, detail) from the bridge's status text: the bare mode and a note built from the known mode words only,
+    never a piece of the text itself (it may carry a thread id, a time or a user name)."""
+    mode, now = session_config.bare_mode(text)
+    return mode, ("%s, answered in %s" % (mode, now)) if mode and now else None
 
 
 def show(name: str) -> dict:
@@ -138,9 +133,11 @@ def show(name: str) -> dict:
     own_model = session_settings.model_in(settings)
     ml = _layer(built, "model")
     live_model = procs.model_arg(pid) if pid else ""
-    pending = bool(pid and own_model and live_model != own_model)
-    if pid and live_model and not own_model:
-        warnings.append("the live process runs with --model %s; a restart keeps it unless the model is set here" %
+    applied = rec.get("applied_model") if isinstance(rec.get("applied_model"), str) else ""
+    # a cleared setting: the live `--model` the editor put there is dropped by the next start
+    pending = bool(pid and ((own_model and live_model != own_model) or (not own_model and applied and live_model == applied)))
+    if pid and live_model and not own_model and live_model != applied:
+        warnings.append("the live process runs with --model %s, which the editor did not set: a restart keeps it unless the model is set here" %
                         live_model)
     keys["model"] = _entry(own_model or (ml["value"] if ml else None), own_model,
                            "session" if own_model else ("provider" if ml else "default"), "model", pending,
@@ -246,6 +243,22 @@ def _tiers(v):
     return v
 
 
+def _check_creatable(path: str) -> None:
+    """ValueError unless `path` is a directory or can be created (its nearest existing ancestor is a writable folder)."""
+    if os.path.isdir(path):
+        return
+    if os.path.exists(path):
+        raise ValueError("%s exists and is not a directory" % path)
+    d = os.path.dirname(path)
+    while d and not os.path.exists(d):
+        nd = os.path.dirname(d)
+        if nd == d:
+            break
+        d = nd
+    if not os.path.isdir(d) or not os.access(d, os.W_OK | os.X_OK):
+        raise ValueError("cannot create %s: %s is not a writable folder" % (path, d))
+
+
 def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, changes: dict):
     """-> (plan {key: ("settings"|"provider"|..., value)}, errors {key: text})."""
     plan: dict = {}
@@ -277,7 +290,10 @@ def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, change
             elif key == "cwd":
                 if clear or not isinstance(raw, str) or not raw.strip():
                     raise ValueError("the directory cannot be cleared; give an existing directory")
-                path = os.path.abspath(os.path.expanduser(raw.strip()))
+                path = os.path.expanduser(raw.strip())
+                if not os.path.isabs(path):
+                    raise ValueError("the directory must be an absolute path (or start with ~): %r is relative" % raw.strip())
+                path = os.path.normpath(path)
                 if not os.path.isdir(path):
                     raise ValueError("no directory %s" % path)
                 plan[key] = ("cwd", path)
@@ -289,9 +305,8 @@ def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, change
                 else:
                     target = os.path.expanduser(raw.strip())
                     absolute = os.path.normpath(target if os.path.isabs(target) else os.path.join(cfg["_root"], target))
-                    if os.path.exists(absolute) and not os.path.isdir(absolute):
-                        raise ValueError("%s exists and is not a directory" % absolute)
-                    plan[key] = ("home", raw.strip())
+                    _check_creatable(absolute)
+                    plan[key] = ("home", absolute)
                 if not claude.UUID.match(sid or ""):
                     raise ValueError("the session has no valid id yet: the home pin is kept by it")
             elif key == "inbox_mode":
@@ -299,7 +314,7 @@ def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, change
                     raise ValueError("inbox mode is cli, chat or auto (it has no default to return to)")
                 if not deliver.aimost():
                     raise ValueError("the ai-most bridge is not installed")
-                refusal = session_config.inbox_mode_refusal(name, raw, (row or {}).get("kind") == "background")
+                refusal = session_config.inbox_mode_refusal(name, raw, (row or rec).get("kind") == "background")
                 if refusal:
                     raise ValueError(refusal)
                 plan[key] = ("inbox_mode", raw)
@@ -316,43 +331,78 @@ def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, change
 
 def apply(name: str, changes: dict, dry: bool = False) -> dict:
     """Validate every change, then write them (`dry`: only validate). `changes[key]` is the new value, or `None` /
-    "default" to clear it (`home`: "off" unpins). All-or-nothing: one error and nothing is written.
+    "default" to clear it (`home`: "off" unpins). Everything that can be checked is checked before the first write; one
+    error there and nothing is written. A write that still fails stops the rest and is reported, never raised.
     -> {"applied": {key: value}, "restart": [keys that need a restart], "now": [keys already in force],
-        "errors": {key: message}}. NoSession when the name has no recipe."""
+        "errors": {key: message}, "written": [keys that WERE written]} (a failed write: `applied` is empty and `written`
+        says what was done before it). NoSession when the name has no recipe."""
     cfg, rec, row, sid = _context(name)
     plan, errors = _plan(cfg, name, rec, row, sid, dict(changes or {}))
-    out = {"applied": {}, "restart": [], "now": [], "errors": errors}
+    out = {"applied": {}, "restart": [], "now": [], "errors": errors, "written": []}
     if errors:
         return out
     if not dry:
-        # the bridge first: it is the one write that can fail on the far side, and nothing is written before it
-        if "inbox_mode" in plan:
-            rc, text = session_config.set_inbox_mode(name, plan["inbox_mode"][1])
-            if rc != 0:
-                errors["inbox_mode"] = "mode not changed: %s" % text
-                return out
+        written = out["written"]
         items = {k: v[1] for k, v in plan.items() if v[0] == "settings"}
-        if items:
+
+        def step(keys, text, fn) -> bool:
+            """Run one write; on a failure record it under the first key and say False."""
+            try:
+                bad = fn()
+            except Exception as e:  # a write never escapes: the caller must see what was and was not done
+                bad = "%s: %s" % (text, type(e).__name__)
+            if bad:
+                errors[keys[0]] = bad
+                return False
+            written.extend(keys)
+            return True
+
+        def bridge():
+            rc, _ = session_config.set_inbox_mode(name, plan["inbox_mode"][1])
+            return "the bridge did not change the inbox mode" if rc != 0 else ""
+
+        def settings():
             session_settings.set_values(name, items)
             if "window" in items and claude.UUID.match(sid or ""):
                 claude.set_session_setting(sid, None)  # the legacy state file must not answer after this
             if "ping.mode" in items:
                 idle.clear_mark(name)
-        if "provider" in plan:
-            said: List[str] = []
-            rc = providers.apply(cfg, name, plan["provider"][1], False, said.append)
-            if rc:
-                errors["provider"] = " ".join(said) or "provider not changed"
-                return out
-        if "cwd" in plan:
-            recipe.set_field(name, "cwd", plan["cwd"][1])
-        if "home" in plan:
+            return ""
+
+        def provider():
+            return "provider not changed" if providers.apply(cfg, name, plan["provider"][1], False, lambda t: None) else ""
+
+        def pin_home():
             if plan["home"][1] is None:
                 session_config.unpin(cfg, sid)
             else:
                 session_config.pin(cfg, sid, plan["home"][1])
-        if "reply_shape" in plan:
+            return ""
+
+        def shape():
             reply_shape.set_mode(sid, plan["reply_shape"][1] or "default")
+            return ""
+
+        def cwd():
+            recipe.set_field(name, "cwd", plan["cwd"][1])
+            return ""
+
+        # the bridge first: it is the one write that can fail on the far side; then the recipe, then the rest
+        ok = True
+        if "inbox_mode" in plan:
+            ok = step(["inbox_mode"], "inbox mode", bridge)
+        if ok and items:
+            ok = step([k for k in KEYS if k in items], "settings", settings)
+        if ok and "provider" in plan:
+            ok = step(["provider"], "provider", provider)
+        if ok and "cwd" in plan:
+            ok = step(["cwd"], "cwd", cwd)
+        if ok and "home" in plan:
+            ok = step(["home"], "home", pin_home)
+        if ok and "reply_shape" in plan:
+            ok = step(["reply_shape"], "reply shape", shape)
+        if not ok:
+            return out
     for k in KEYS:
         if k in plan:
             out["applied"][k] = plan[k][1]
@@ -401,6 +451,8 @@ def main(argv: List[str]) -> int:
     else:
         for k, v in res["errors"].items():
             print("aia session: %s: %s" % (k, v), file=sys.stderr)
+        if res["errors"] and res["written"]:
+            print("written before the failure: " + " ".join(res["written"]), file=sys.stderr)
         for k, v in res["applied"].items():
             print("%s%s = %s%s" % ("(dry) " if dry else "", k, "default" if v is None else v,
                                    "  (acts at the next start)" if WHEN[k] == "restart" else ""))

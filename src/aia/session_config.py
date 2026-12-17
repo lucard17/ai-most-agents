@@ -67,6 +67,16 @@ def _call(argv: List[str], timeout: float = 20) -> tuple:
 INBOX_MODES = ("cli", "chat", "auto")
 
 
+BRIDGE_MODE = re.compile(r"^\s*(cli|chat|auto)\b(?:\s*(?:→|->)\s*(cli|chat|auto)\b)?")
+
+
+def bare_mode(text: str) -> tuple:
+    """(mode, now) from the bridge's status text — the bare mode word and the mode it is answered in now (None when the
+    text names none). Nothing else of the text is ever kept: it may carry a thread id, a time or a user name."""
+    m = BRIDGE_MODE.match(text or "")
+    return (m.group(1), m.group(2)) if m else (None, None)
+
+
 def inbox_mode_of(name: str) -> str:
     """The inbox mode the bridge keeps for `name` ("" — no bridge or no answer)."""
     bridge = deliver.aimost()
@@ -77,7 +87,7 @@ def inbox_mode_refusal(name: str, mode: str, background: bool) -> str:
     """Why `mode` must not be set on a background session ("" — allowed): in cli mode nobody reads it in a terminal."""
     if mode == "cli" and background:
         return ("refused: this is a background session — in cli mode nobody reads it in a terminal. Mode unchanged: %s."
-                % inbox_mode_of(name))
+                % (bare_mode(inbox_mode_of(name))[0] or "unknown"))
     return ""
 
 

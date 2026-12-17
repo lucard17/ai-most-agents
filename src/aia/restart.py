@@ -314,6 +314,11 @@ def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict]
     model = model or ((session_settings.model_of(name) or "") if session_model and name else "")
     program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
     args = procs.cmdline(pid)[1:] if pid else []
+    if not model and session_model and name:
+        # the session's model was cleared in the editor: the live `--model` the editor itself set must not come back
+        applied = ((rec if rec is not None else recipe.read(name)) or {}).get("applied_model")
+        if applied and lb._flag_value(args, "--model") == applied:
+            args = _without_model(args)
     have = args if not model else _without_model(args) + ["--model", model]
     fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
                      settings=session_settings.of(name)).args  # an error is the caller's to check (`run`); the hook never refuses

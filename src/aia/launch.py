@@ -200,6 +200,10 @@ def without_model(args: Sequence[str]) -> List[str]:
     return out
 
 
+def flag_model(args: Sequence[str]) -> str:
+    return _flag_value(args, "--model")
+
+
 def _flag_value(args: Sequence[str], flag: str) -> str:
     args = list(args)
     for i, a in enumerate(args):
