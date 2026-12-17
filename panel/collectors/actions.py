@@ -36,8 +36,18 @@ def provider_models():
         return {}
 
 
+def _ensure_path():
+    """The panel's service has a bare PATH without `claude` (a mise shim): in process, `claude agents --json` then fails and
+    every session looks stopped. The directories `_run` already adds for the commands it starts are added once here too."""
+    have = os.environ.get("PATH", "").split(":")
+    missing = [d for d in ENV_PATH.split(":") if d not in have]
+    if missing:
+        os.environ["PATH"] = ":".join(missing + [x for x in have if x])
+
+
 def session_show(name):
     """The session editor's form data (`aia.session_edit.show`), in process; LookupError when the name has no recipe."""
+    _ensure_path()
     if SRC not in sys.path:
         sys.path.insert(0, SRC)
     from aia import session_edit

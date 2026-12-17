@@ -210,6 +210,26 @@ class T(unittest.TestCase):
             import shutil
             shutil.rmtree(d)
 
+    def test_the_service_path_gets_the_directories_claude_lives_in(self):
+        """Live 2026-12-17: the panel service's bare PATH had no `claude`, so `session_show` saw every session as stopped."""
+        d = tempfile.mkdtemp()
+        old_path, old_env = os.environ.get("PATH"), actions.ENV_PATH
+        try:
+            os.environ["PATH"] = "/nonexistent-dir-for-test"
+            actions.ENV_PATH = d + ":/nonexistent-other-dir"
+            actions._ensure_path()
+            parts = os.environ["PATH"].split(":")
+            self.assertIn(d, parts)
+            self.assertEqual(parts.count(d), 1)
+            self.assertIn("/nonexistent-dir-for-test", parts)
+            actions._ensure_path()                                  # idempotent
+            self.assertEqual(os.environ["PATH"].split(":").count(d), 1)
+        finally:
+            actions.ENV_PATH = old_env
+            os.environ["PATH"] = old_path or ""
+            import shutil
+            shutil.rmtree(d)
+
 
 if __name__ == "__main__":
     unittest.main()
