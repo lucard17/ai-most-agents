@@ -21,7 +21,7 @@ from typing import Dict, Iterable, List, Optional
 PANE_KEYS = ["PATH", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TMUX", "TMUX_PANE",
              "SSH_AUTH_SOCK", "SSH_CONNECTION", "SSH_TTY"]
 # never passed on: Claude Code's markers of "a session runs here" (inherited, they break the new session)
-DROP = ["CLAUDECODE", "CLAUDE_CODE_*", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_PROJECT_DIR"]
+DROP = ["CLAUDECODE", "CLAUDE_CODE_*", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_PROJECT_DIR", "AIA_INNER", "AIA_IDENTITY"]
 # a setting, not a marker: `build` keeps the window of the model when the shell the session comes back in has it (a
 # container's pane shell does); a launcher that sets it for itself overrides it, a plain claude gets it dropped (without_provider)
 KEEP = ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]

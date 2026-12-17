@@ -32,8 +32,8 @@ names the tests that keep them.
   the person (a process cannot say otherwise). **Migration:** a recipe whose `launcher` starts with a protected prefix
   (the old shape: the wrapper was the launcher) is read as `identity=<that>`, `launcher` unset, and its `user_set` mark
   moves with it; the file keeps its shape until the next write, which writes the new one. Without protected prefixes
-  nothing migrates. The command of a session with an identity is `AIA_INNER=<launcher> <identity> <args>` (plain
-  claude: `<identity> <args>`) — see [`session-settings.md`](session-settings.md), "Identity", for the wrapper contract.
+  nothing migrates (the `identities` config list counts as well). The command of a session with an identity is
+  `AIA_INNER=<launcher> AIA_IDENTITY=<identity> <identity> <args>` (plain claude: `AIA_INNER=claude-capped`) — see [`session-settings.md`](session-settings.md), "Identity", for the wrapper contract.
   `Test: tests/test_identity.py::Recipe`.
 - `env_read: true` — the launcher decision was made from the session's real environment. Without the mark the recipe
   is not trusted when the environment is unknown.
@@ -55,7 +55,7 @@ values); an `AIA_LAUNCHER` that names an identity is not a provider (plain `clau
 account wrapper in the same way: the recipe's `identity` when the person set it (also `null`) → the live `AIA_IDENTITY`, else
 `AIA_LAUNCHER` when it names an identity → the recipe's recorded one when the environment is unknown; it must exist before
 anything is stopped. The typed or started line is `launch.compose(identity, program, args)`
-(`AIA_INNER=<program> <identity> <args>`); without an identity it is exactly the program and its args.
+(`AIA_INNER=<program> AIA_IDENTITY=<identity> <identity> <args>`); without an identity it is exactly the program and its args.
 `Test: tests/test_identity.py::Return`, `tests/test_identity.py::Starts`.
 
 `return_program`:
@@ -179,9 +179,10 @@ new session id.
   has no such transcript there takes the recipe's session and opens it in the transcript's own directory.
   `aia tab open <name> --cwd <dir>` is a session without a role.
   The launch goes through `launch.build`; the role's launch line and the person's provider choice in the recipe apply.
-  The account wrapper (identity): the recipe's, else the role's launch line's when that starts with an identity wrapper
-  (then the provider program is plain `claude`); `--identity <wrapper>` (a discovered one, else exit 2) beats both — the
-  panel's «Новый агент» uses it. The line typed is `AIA_INNER=<provider> <identity> …`.
+  The account wrapper (identity): the recipe's when it is the person's word (`user_set`, also a cleared one), else the
+  role's launch line's when that starts with an identity wrapper (then the provider program is plain `claude`), else the
+  recipe's recorded one; `--identity <wrapper>` (a discovered one, else exit 2) beats all — the
+  panel's «Новый агент» uses it. The line typed is `AIA_INNER=<provider> AIA_IDENTITY=<identity> <identity> …`.
   `Test: tests/test_tab.py::Open::test_resumes_last_session_of_the_name_from_role_dir_with_bars`,
   `tests/test_tab.py::Open::test_role_with_a_recipe_resumes_its_conversation_from_another_directory`.
 - `aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]` — a background session

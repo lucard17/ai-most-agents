@@ -36,19 +36,30 @@ class Compose(Isolated):
 
     def test_an_identity_runs_the_provider_program_through_aia_inner(self):
         self.assertEqual(launch.compose("claude-bot-x", "claude-go", ["-n", "a"]),
-                         ["AIA_INNER=claude-go", "claude-bot-x", "-n", "a"])
+                         ["AIA_INNER=claude-go", "AIA_IDENTITY=claude-bot-x", "claude-bot-x", "-n", "a"])
 
-    def test_an_identity_over_plain_claude_sets_nothing(self):
-        self.assertEqual(launch.compose("claude-bot-x", "claude", ["-n", "a"]), ["claude-bot-x", "-n", "a"])
+    def test_an_identity_over_plain_claude_names_the_capped_default_explicitly(self):
+        self.assertEqual(launch.compose("claude-bot-x", "claude", ["-n", "a"]),
+                         ["AIA_INNER=claude-capped", "AIA_IDENTITY=claude-bot-x", "claude-bot-x", "-n", "a"])
 
     def test_the_assignment_survives_shell_quoting(self):
         line = " ".join(shlex.quote(a) for a in launch.compose("claude-bot-x", "claude-go", ["-n", "a b"]))
-        self.assertEqual(line, "AIA_INNER=claude-go claude-bot-x -n 'a b'")
+        self.assertEqual(line, "AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x -n 'a b'")
+
+    def test_a_path_with_a_space_stays_an_assignment(self):
+        words = launch.compose("claude-bot-x", "/opt/my tools/claude-go", ["-n", "a"])
+        line = launch.shell_join(words)
+        self.assertTrue(line.startswith("AIA_INNER='/opt/my tools/claude-go' AIA_IDENTITY=claude-bot-x claude-bot-x"), line)
+        import subprocess
+        out = subprocess.run(["sh", "-c", line.replace("claude-bot-x -n a", "") + "env"], capture_output=True, text=True).stdout
+        self.assertIn("AIA_INNER=/opt/my tools/claude-go", out)
 
     def test_runner_for_a_launch_that_is_not_typed(self):
-        self.assertEqual(launch.runner("claude-bot-x", "claude-go"), ("claude-bot-x", {"AIA_INNER": "claude-go"}))
-        self.assertEqual(launch.runner("claude-bot-x", "claude"), ("claude-bot-x", {}))
-        self.assertEqual(launch.runner(None, "claude-go"), ("claude-go", {}))
+        self.assertEqual(launch.runner("claude-bot-x", "claude-go"),
+                         ("claude-bot-x", {"AIA_INNER": "claude-go", "AIA_IDENTITY": "claude-bot-x"}))
+        self.assertEqual(launch.runner("claude-bot-x", "claude"),
+                         ("claude-bot-x", {"AIA_INNER": "claude-capped", "AIA_IDENTITY": "claude-bot-x"}))
+        self.assertEqual(launch.runner(None, "claude-go"), ("claude-go", {"AIA_INNER": None, "AIA_IDENTITY": None}))
 
 
 class Discovery(Isolated):
@@ -108,7 +119,7 @@ class Recipe(Isolated):
         recipe.set_settings("bot", {"window": 700000})
         raw = json.loads(self.read(recipe.path("bot")))
         self.assertEqual((raw["identity"], raw.get("launcher"), raw["user_set"]), ("claude-bot-x", None, ["identity"]))
-        self.assertEqual(raw["command"].split(" && ")[1].split()[0], "claude-bot-x")
+        self.assertEqual(raw["command"].split(" && ")[1].split()[2], "claude-bot-x")
 
     def test_a_launcher_that_is_not_protected_stays_a_launcher(self):
         self.old_shape(launcher="claude-go")
@@ -129,7 +140,7 @@ class Recipe(Isolated):
         recipe._write(dict(name="bot", session_id=SID, cwd=self.project, agent="devops", kind="interactive",
                            args=["--x"], launcher="claude-go", identity="claude-bot-x", user_set=[]))
         cmd = recipe.read("bot")["command"]
-        self.assertEqual(cmd, "cd %s && AIA_INNER=claude-go claude-bot-x --x --agent devops -n bot --resume %s"
+        self.assertEqual(cmd, "cd %s && AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x --x --agent devops -n bot --resume %s"
                          % (shlex.quote(self.project), SID))
 
     def test_set_identity_and_clear_it(self):
@@ -191,25 +202,24 @@ class Return(RestartWorld):
         data.update(more)
         recipe._write(data)
 
-    def test_an_old_recipe_returns_exactly_as_before(self):
+    def test_an_old_recipe_returns_through_the_same_wrapper_with_the_variables_explicit(self):
         self.rec(launcher="claude-bot-x", user_set=["launcher"])
         rc, _, err = restart_run("run", "probe")
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.lines()[-1].startswith("cd %s && claude-bot-x --dangerously-skip-permissions --agent probe-role"
+        self.assertTrue(self.lines()[-1].startswith("cd %s && AIA_INNER=claude-capped AIA_IDENTITY=claude-bot-x claude-bot-x --dangerously-skip-permissions --agent probe-role"
                                                     % shlex.quote(self.wd)), self.lines()[-1])
-        self.assertNotIn("AIA_INNER", self.lines()[-1])
 
     def test_the_process_alone_says_the_identity_without_a_recipe_launcher(self):
         rc, _, err = restart_run("run", "probe")
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.lines()[-1].startswith("cd %s && claude-bot-x " % shlex.quote(self.wd)), self.lines()[-1])
+        self.assertTrue(self.lines()[-1].startswith("cd %s && AIA_INNER=claude-capped AIA_IDENTITY=claude-bot-x claude-bot-x " % shlex.quote(self.wd)), self.lines()[-1])
 
     def test_a_provider_and_an_identity_compose(self):
         self.rec(launcher="claude-go", identity="claude-bot-x", user_set=["launcher", "identity"])
         rc, _, err = restart_run("run", "probe")
         self.assertEqual(rc, 0, err)
         back = self.lines()[-1]
-        self.assertTrue(back.startswith("cd %s && AIA_INNER=claude-go claude-bot-x " % shlex.quote(self.wd)), back)
+        self.assertTrue(back.startswith("cd %s && AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x " % shlex.quote(self.wd)), back)
         self.assertIn("--resume ", back)
         self.assertEqual(back.count("--settings"), 1)  # the provider's profile once, from the builder
 
@@ -271,34 +281,34 @@ class Starts(TabBase):
         rc, _, err = tab_run(["open", "reviewer", "--new", "--no-verify"])
         self.assertEqual(rc, 0, err)
         cmd = self.tab_command("reviewer")
-        self.assertTrue(cmd.startswith("cd %s && AIA_INNER=claude-go claude-bot-x " % self.project), cmd)
+        self.assertTrue(cmd.startswith("cd %s && AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x " % self.project), cmd)
         self.assertIn("--agent reviewer -n reviewer", cmd)
 
     def test_tab_open_with_an_identity_over_plain_claude(self):
         self.rec("reviewer", identity="claude-bot-x", user_set=["identity"])
         rc, _, err = tab_run(["open", "reviewer", "--new", "--no-verify"])
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && claude-bot-x --agent reviewer" % self.project),
+        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && AIA_INNER=claude-capped AIA_IDENTITY=claude-bot-x claude-bot-x --agent reviewer" % self.project),
                         self.tab_command("reviewer"))
 
     def test_tab_open_of_an_old_recipe_is_as_before(self):
         self.rec("reviewer", launcher="claude-bot-x", user_set=["launcher"])
         rc, _, err = tab_run(["open", "reviewer", "--new", "--no-verify"])
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && claude-bot-x --agent reviewer" % self.project),
+        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && AIA_INNER=claude-capped AIA_IDENTITY=claude-bot-x claude-bot-x --agent reviewer" % self.project),
                         self.tab_command("reviewer"))
 
     def test_a_provider_on_the_call_keeps_the_identity(self):
         self.rec("reviewer", identity="claude-bot-x", user_set=["identity"])
         rc, _, err = tab_run(["open", "reviewer", "--new", "--no-verify", "--provider", "go"])
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && AIA_INNER=claude-go claude-bot-x " % self.project),
+        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x " % self.project),
                         self.tab_command("reviewer"))
 
     def test_the_identity_flag_of_a_new_session_beats_the_role_and_the_recipe(self):
         rc, _, err = tab_run(["open", "reviewer", "--new", "--no-verify", "--identity", "claude-bot-x", "--provider", "go"])
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && AIA_INNER=claude-go claude-bot-x " % self.project),
+        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x " % self.project),
                         self.tab_command("reviewer"))
 
     def test_the_identity_flag_refuses_what_is_not_discovered_and_opens_no_tab(self):
@@ -312,7 +322,7 @@ class Starts(TabBase):
         self.role("devops", "launch: claude-bot-x --agent {role} -n {name}\n")
         rc, _, err = tab_run(["open", "devops", "--new", "--no-verify", "--provider", "go"])
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.tab_command("devops").startswith("cd %s && AIA_INNER=claude-go claude-bot-x " % self.project),
+        self.assertTrue(self.tab_command("devops").startswith("cd %s && AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x " % self.project),
                         self.tab_command("devops"))
 
     def test_the_persons_cleared_identity_beats_the_roles_launch_line(self):
@@ -329,7 +339,7 @@ class Starts(TabBase):
             rc, _, err = tab_run(["bg", "reviewer", "hello", "--no-verify"])
         self.assertEqual(rc, 0, err)
         kw = r.call_args.kwargs
-        self.assertEqual((kw["program"], kw["env_add"]), ("claude-bot-x", {"AIA_INNER": "claude-go"}))
+        self.assertEqual((kw["program"], kw["env_add"]), ("claude-bot-x", {"AIA_INNER": "claude-go", "AIA_IDENTITY": "claude-bot-x"}))
 
     def test_a_background_resume_after_compaction_keeps_the_identity(self):
         self.rec("reviewer", launcher="claude-go", identity="claude-bot-x", user_set=["launcher", "identity"])
@@ -344,7 +354,7 @@ class Starts(TabBase):
         self.assertEqual(new, "new-sid")
         resumed = [c for c in r.call_args_list if "--bg" in c.args[0]][0]
         self.assertEqual((resumed.kwargs["program"], resumed.kwargs["env_add"]),
-                         ("claude-bot-x", {"AIA_INNER": "claude-go"}))
+                         ("claude-bot-x", {"AIA_INNER": "claude-go", "AIA_IDENTITY": "claude-bot-x"}))
 
 
 
@@ -445,7 +455,7 @@ class Editor(Isolated):
         self.assertEqual(r["errors"], {})
         rec = recipe.read("probe")
         self.assertEqual((rec["identity"], rec["launcher"]), ("claude-bot-x", "claude-go"))
-        self.assertEqual(rec["command"].split(" && ")[1].split(" ")[:2], ["AIA_INNER=claude-go", "claude-bot-x"])
+        self.assertEqual(rec["command"].split(" && ")[1].split(" ")[:2], ["AIA_INNER=claude-go", "AIA_IDENTITY=claude-bot-x"])
 
     def test_the_cli_sets_shows_and_clears(self):
         rc, out, err = cli(session_edit.main, "set", "probe", "identity=claude-bot-y")
@@ -481,7 +491,7 @@ class Copy(Isolated):
             self.assertNotIn(f, new)
         self.assertEqual(sorted(new["user_set"]), ["agent", "identity", "launcher"])
         self.assertNotIn("--resume", new["command"])
-        self.assertIn("AIA_INNER=claude-go claude-bot-x", new["command"])
+        self.assertIn("AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x", new["command"])
 
     def test_the_source_is_untouched_and_settings_are_not_shared(self):
         before = self.read(recipe.path("devops"))
@@ -552,3 +562,146 @@ class Copy(Isolated):
         self.assertEqual(seen[0][0], "plain-2")
         self.assertNotIn("--resume", seen[0])
         self.assertIn("--cwd", seen[0])
+
+
+class Review(TabBase):
+    """The blind review's findings: each reproduced first."""
+
+    def setUp(self):
+        super().setUp()
+        self.config(dict(PREFIX, identities=["my-wrapper"]), user=True)
+        self.bin = on_path(self, "claude-bot-x", "claude-bot-y", "claude-go", "my-wrapper")
+        self.config({"providers": {"claude": "claude", "go": "claude-go"}}, user=True)
+
+    def rec(self, name, **more):
+        data = dict(name=name, session_id=SID, cwd=self.project, agent=None, kind="interactive", args=[], user_set=[])
+        data.update(more)
+        recipe._write(data)
+
+    def test_the_identity_survives_a_provider_change_through_the_hook_of_the_new_process(self):
+        from aia import providers
+        self.rec("bot", identity="claude-bot-x")  # recorded by an earlier hook, not the person's word
+        self.assertEqual(providers.apply(config.load(), "bot", "go", False, lambda m: None), 0)
+        words = launch.compose(recipe.read("bot")["identity"], recipe.read("bot")["launcher"], [])
+        env = dict(w.split("=", 1) for w in words if w.startswith("AIA_"))
+        self.assertEqual(env, {"AIA_INNER": "claude-go", "AIA_IDENTITY": "claude-bot-x"})
+        env["AIA_LAUNCHER"] = "claude-go"  # the provider wrapper overwrites it
+        self.proc(900, 1, ["/usr/bin/claude", "-n", "bot"], env)
+        recipe.record(config.load(), SID, self.project, 900, "interactive", env)
+        rec = recipe.read("bot")
+        self.assertEqual((rec["identity"], rec["launcher"]), ("claude-bot-x", "claude-go"))
+
+    def test_env_the_provider_wrapper_leaves_without_aia_identity_would_lose_it(self):
+        self.rec("bot", identity="claude-bot-x")
+        env = {"AIA_LAUNCHER": "claude-go"}
+        self.proc(900, 1, ["/usr/bin/claude", "-n", "bot"], env)
+        recipe.record(config.load(), SID, self.project, 900, "interactive", env)
+        self.assertNotIn("identity", recipe.read("bot"))  # why every start path sets AIA_IDENTITY itself
+
+    def run_bg(self, env):
+        done = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.dict(os.environ, env), mock.patch.object(tab.claude.subprocess, "run", return_value=done) as r, \
+                mock.patch.object(tab.home, "wait_sid_by_name"):
+            rc, _, err = tab_run(["bg", "reviewer", "hello", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        return r.call_args.args[0], r.call_args.kwargs["env"]
+
+    def test_a_background_start_does_not_inherit_the_callers_inner_and_identity(self):
+        self.rec("reviewer", identity="claude-bot-y", user_set=["identity"])
+        argv, env = self.run_bg({"AIA_INNER": "claude-go", "AIA_IDENTITY": "claude-bot-x"})
+        self.assertEqual(os.path.basename(argv[0]), "claude-bot-y")
+        self.assertEqual((env["AIA_INNER"], env["AIA_IDENTITY"]), ("claude-capped", "claude-bot-y"))
+
+    def test_a_background_start_without_an_identity_strips_both(self):
+        self.rec("reviewer")
+        _, env = self.run_bg({"AIA_INNER": "claude-go", "AIA_IDENTITY": "claude-bot-x"})
+        self.assertNotIn("AIA_INNER", env)
+        self.assertNotIn("AIA_IDENTITY", env)
+
+    def test_a_tab_without_an_identity_unsets_what_the_caller_carries(self):
+        self.rec("reviewer")
+        with mock.patch.dict(os.environ, {"AIA_IDENTITY": "claude-bot-x"}):
+            rc, _, err = tab_run(["open", "reviewer", "--new", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.tab_command("reviewer").startswith("cd %s && unset AIA_INNER AIA_IDENTITY && claude " % self.project),
+                        self.tab_command("reviewer"))
+
+    def test_a_tab_with_an_identity_sets_both_explicitly_whatever_the_caller_carries(self):
+        self.rec("reviewer", identity="claude-bot-y", user_set=["identity"])
+        with mock.patch.dict(os.environ, {"AIA_INNER": "claude-go", "AIA_IDENTITY": "claude-bot-x"}):
+            rc, _, err = tab_run(["open", "reviewer", "--new", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(self.tab_command("reviewer").startswith(
+            "cd %s && AIA_INNER=claude-capped AIA_IDENTITY=claude-bot-y claude-bot-y " % self.project), self.tab_command("reviewer"))
+
+    def test_a_copy_without_a_role_file_starts_with_its_role_provider_and_identity(self):
+        from aia import sessions
+        # the source as the hook wrote it: nothing of this is the person's word
+        self.rec("devops", agent="devops", launcher="claude-go", identity="claude-bot-x", env_read=True)
+        session_edit.copy("devops", "devops-2")
+        seen = []
+        real = tab.cmd_open
+        with mock.patch.object(tab, "cmd_open", side_effect=lambda argv: seen.append(argv) or real(argv)), \
+                mock.patch.object(tab, "verify", return_value=None), mock.patch.object(sessions, "check_wrapper", return_value=0):
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = sessions.up(["devops-2"])
+        self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
+        cmd = self.tab_command("devops-2")
+        self.assertIn("AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x", cmd)
+        self.assertIn("--agent devops", cmd)
+        self.assertNotIn("--resume", cmd)
+
+    def test_a_copy_takes_launcher_and_identity_as_the_persons_words(self):
+        self.rec("devops", launcher="claude-go", identity="claude-bot-x")
+        session_edit.copy("devops", "devops-2")
+        self.assertEqual(sorted(recipe.read("devops-2")["user_set"]), ["identity", "launcher"])
+
+    def test_a_copy_that_is_a_background_or_an_unknown_provider_session_is_refused(self):
+        self.rec("bgs", kind="background")
+        self.rec("unk", launcher_unknown=True, provider_vars=["ANTHROPIC_BASE_URL"])
+        for src, word in (("bgs", "background"), ("unk", "launcher is unknown")):
+            with self.assertRaises(session_edit.CopyRefused) as cm:
+                session_edit.copy(src, src + "-2")
+            self.assertIn(word, str(cm.exception))
+            self.assertIsNone(recipe.read(src + "-2"))
+
+    def test_two_copies_to_one_name_cannot_both_succeed(self):
+        self.rec("devops", identity="claude-bot-x")
+        real = session_edit.claude.by_name
+
+        def rival(name):  # the other copy lands between the checks and the write
+            recipe._write(dict(name=name, session_id=SID, cwd=self.project, agent=None, kind="interactive", args=[], user_set=[]))
+            return real(name)
+        with mock.patch.object(session_edit.claude, "by_name", side_effect=rival):
+            with self.assertRaises(session_edit.CopyRefused) as cm:
+                session_edit.copy("devops", "devops-2")
+        self.assertIn("already exists", str(cm.exception))
+        self.assertNotIn("identity", recipe.read("devops-2"))  # the rival's recipe stands
+        self.assertEqual([f for f in os.listdir(os.path.dirname(recipe.path("x"))) if f.endswith(".tmp")], [])
+
+    def test_the_wrapper_that_does_not_run_aia_inner_is_reported(self):
+        from aia import sessions
+        self.rec("probe", launcher="claude-go", identity="claude-bot-x")
+        self.proc(100, 1, ["claude", "-n", "probe"], {"AIA_LAUNCHER": "claude-bot-x", "AIA_INNER": "claude-go"})
+        self.assertIn("does not run AIA_INNER", " ".join(sessions.wrapper_problems("probe", 100)))
+        self.proc(101, 1, ["claude", "-n", "probe"], {"AIA_LAUNCHER": "claude-go", "AIA_IDENTITY": "claude-bot-x"})
+        self.assertEqual(sessions.wrapper_problems("probe", 101), [])
+
+    def test_the_config_list_of_identities_migrates_an_old_launcher_too(self):
+        self.rec("old", launcher="my-wrapper", user_set=["launcher"])
+        rec = recipe.read("old")
+        self.assertEqual((rec["identity"], rec.get("launcher")), ("my-wrapper", None))
+        cli(cli_recipe.main, "set", "old", "launcher", "claude-go")
+        cli(cli_recipe.main, "set", "old", "launcher", "my-wrapper")
+        self.assertEqual((recipe.read("old")["launcher"], recipe.read("old")["identity"]), ("claude-go", "my-wrapper"))
+
+    def test_reading_recipes_does_not_reread_the_config_every_time(self):
+        self.rec("old", launcher="claude-go", user_set=["launcher"])
+        recipe.read("old")
+        with mock.patch.object(config, "load", wraps=config.load) as m:
+            for _ in range(5):
+                recipe.read("old")
+        self.assertEqual(m.call_count, 0)
+        self.config(dict(PREFIX, identities=["claude-go"]), user=True)  # a changed config file is seen at once
+        self.assertEqual(recipe.read("old")["identity"], "claude-go")

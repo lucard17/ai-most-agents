@@ -47,6 +47,13 @@ def wrapper_problems(name: str, pid: int) -> List[str]:
     launcher = _launcher(name) or (recipe.read(name) or {}).get("identity")
     if launcher and not (env.get("AIA_LAUNCHER") or env.get("AIA_IDENTITY")):
         bad.append("no AIA_LAUNCHER (the recipe requires %s) — started around the wrapper" % launcher)
+    rec = recipe.read(name) or {}
+    if rec.get("launcher") and rec.get("identity") and \
+            os.path.basename(env.get("AIA_LAUNCHER") or "") == os.path.basename(rec["identity"]):
+        # the provider wrapper that should have run under the identity leaves its own name in AIA_LAUNCHER; the identity's
+        # name there means the wrapper did not run `AIA_INNER`
+        bad.append("the wrapper does not run AIA_INNER (the recipe wants %s under %s, the process shows only %s)"
+                   % (rec["launcher"], rec["identity"], rec["identity"]))
     return bad
 
 
@@ -133,6 +140,8 @@ def no_role_args(name: str, extra: List[str]) -> Optional[List[str]]:
     elif session_settings.model_of(name) or (rec.get("applied_model") and
                                              launch._flag_value(tail, "--model") == rec["applied_model"]):
         tail = _without_model(tail)  # the session's own model setting replaces the recipe's `--model`; the launch builder adds it
+    if rec.get("agent") and not rec.get("session_id") and "--agent" not in claude_args:
+        tail = ["--agent", rec["agent"]] + tail  # a conversation not started yet has no role in a transcript: the recipe's goes on the line
     tail = tail + claude_args
     return out + (["--"] + tail if tail else [])
 

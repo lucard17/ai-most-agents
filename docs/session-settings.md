@@ -177,19 +177,25 @@ The identity is the account a session works under: a wrapper program (a bot's gi
 credentials) that ends with an `exec` of the program that runs claude. It is independent of the provider, which is the
 model backend (`claude-go`, …). Changing one never changes the other.
 
-- Contract of a wrapper (files outside this repo): it exports `AIA_LAUNCHER=<its own name>` (and may export
-  `AIA_IDENTITY=<its own name>`, so the name survives an inner program that sets `AIA_LAUNCHER` itself), then ends with
+- Contract of a wrapper (files outside this repo): it exports `AIA_LAUNCHER=<its own name>`, then ends with
   `exec "${AIA_INNER:-claude-capped}" …` — one line: the program named by the environment variable `AIA_INNER`,
-  `claude-capped` when it is unset. The builder starts `AIA_INNER=<provider program> <wrapper> <args>`; plain claude and
-  no identity set nothing, so a wrapper without the line keeps working with plain claude.
+  `claude-capped` when it is unset. **Every start path sets both variables itself** (`launch.compose` / `launch.runner`):
+  `AIA_INNER=<provider program>` (plain claude: `claude-capped`) and `AIA_IDENTITY=<the identity>` — so an inner provider
+  wrapper that overwrites `AIA_LAUNCHER` (`claude-go` exports `AIA_LAUNCHER=claude-go`) cannot make the session forget its
+  account: the next SessionStart hook sees `AIA_IDENTITY`. A launch WITHOUT an identity removes both from the environment it
+  hands on (a typed line starts with `unset AIA_INNER AIA_IDENTITY && ` when the starting process carries them; `claude --bg`
+  starts remove them; the fresh-environment script drops them), so nothing leaks from the session that starts it.
+  `Test: tests/test_identity.py::Review`.
 - Discovery: `providers.identities(cfg)` — the sorted names of executables on `PATH` whose name starts with a
   `protected_launcher_prefixes` entry, plus the config list `identities`. Names only; a wrapper is never read.
-- Key `identity` of `aia session show|set`: `when restart`; `choices` = the discovered list; `own` = the recipe value
-  when the person set it; `pending` when the recipe identity differs from the live process's (`AIA_IDENTITY`, else
+- Key `identity` of `aia session show|set`: `when restart`; `choices` = the discovered list; `own` = the recipe's identity (whoever recorded it — the person or the hook; `null` when none), so a recorded one can be cleared; `pending` when the recipe identity differs from the live process's (`AIA_IDENTITY`, else
   `AIA_LAUNCHER` when it names an identity; none = no wrapper). `identity=default` (or `-`, `none`) clears it: no wrapper.
   A name that is not discovered is refused and nothing is written. The `provider` key's `live` is the live
   `AIA_LAUNCHER` unless that names an identity (a wrapper on its own is plain claude underneath).
   `Test: tests/test_identity.py::Editor`.
+- `aia check` / `aia up` report «the wrapper does not run AIA_INNER» when a recipe has a provider and an identity but the
+  live `AIA_LAUNCHER` shows only the identity (the provider wrapper that should have run under it left no mark).
+  `Test: tests/test_identity.py::Review::test_the_wrapper_that_does_not_run_aia_inner_is_reported`.
 - A provider change keeps the identity. A provider alias whose program is itself an identity wrapper is refused
   (choose it as the identity). The old guard (`protected_launcher_prefixes` refusing a provider change) is gone: an old
   recipe whose `launcher` starts with a protected prefix is migrated by reading it (`identity=<it>`, `launcher` unset,
@@ -203,7 +209,11 @@ A new named session from the recipe of `<from>`: its role (`agent`), `identity`,
 and the like), `settings` and the directory a start needs — under a NEW name, with no `session_id` (a fresh conversation)
 and no work home (the default home is created when the session starts). The person's marks (`agent`, `launcher`,
 `identity` in `user_set`) travel; the environment mark, the applied model and the id do not. Exit 1: no recipe for
-`<from>`, `<to>` is not a valid session name, a recipe or a live session of that name exists; 2: usage. The answer
+`<from>`, `<to>` is not a valid session name, a recipe or a live session of that name exists (the recipe file is linked into
+place, so two copies racing for one name cannot both succeed), the source is a background session (a copy is always
+interactive) or its provider is unknown (`launcher_unknown`: set it first); 2: usage. The copy marks `launcher` and `identity`
+as the person's words (`user_set`): a start takes them from the recipe only then, the hook of the new process rewrites the
+rest. A copy of a session without a role file starts with `--agent <role>` (no transcript carries it yet). The answer
 (`{"from", "to", "dry", "copied": [field names]}`, or `{"error"}` with `--json`) names fields only: no flags, no
 settings values, no paths. Start the copy with `aia up <to>`.
 `Test: tests/test_identity.py::Copy`.

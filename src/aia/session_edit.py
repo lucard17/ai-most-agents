@@ -463,17 +463,32 @@ def copy(src: str, dst: str, dry: bool = False) -> dict:
         raise CopyRefused("a session named %r already exists" % dst)
     if claude.by_name(dst):
         raise CopyRefused("a live session is already named %r" % dst)
-    new = {"name": dst, "cwd": rec.get("cwd"), "agent": rec.get("agent"), "kind": rec.get("kind") or "interactive",
+    if rec.get("kind") == "background":
+        raise CopyRefused("%r is a background session: a copy would start as an interactive one with another program "
+                          "and role handling — not copied" % src)
+    if rec.get("launcher_unknown") and "launcher" not in (rec.get("user_set") or []):
+        raise CopyRefused("%r runs on a provider nothing names (its launcher is unknown): set it first — "
+                          "`aia recipe set %s launcher <program>|claude` — then copy" % (src, src))
+    new = {"name": dst, "cwd": rec.get("cwd"), "agent": rec.get("agent"), "kind": "interactive",
            "args": list(rec.get("args") or []),
            "user_set": sorted(f for f in (rec.get("user_set") or []) if f in COPIED_USER_SET)}
+    # what the copy starts with is the person's word for it: a start takes `launcher` and `identity` of a recipe only when
+    # they are in `user_set` (the hook of the new process rewrites the others from its own environment)
     if rec.get("launcher"):
         new["launcher"] = rec["launcher"]
-    if "identity" in rec:
+        new["user_set"] = sorted(set(new["user_set"]) | {"launcher"})
+    if rec.get("identity"):
         new["identity"] = rec["identity"]
+        new["user_set"] = sorted(set(new["user_set"]) | {"identity"})
+    elif "identity" in rec and "identity" in (rec.get("user_set") or []):
+        new["identity"] = None
     if isinstance(rec.get("settings"), dict) and rec["settings"]:
         new["settings"] = json.loads(json.dumps(rec["settings"]))
     if not dry:
-        recipe._write(new)
+        try:
+            recipe._write(new, exclusive=True)  # two copies to one name: one wins, the other is refused
+        except FileExistsError:
+            raise CopyRefused("a session named %r already exists" % dst)
     copied = [f for f in COPIED if (f == "args" and new["args"]) or (f != "args" and new.get(f))]
     return {"from": src, "to": dst, "dry": dry, "copied": copied}
 

@@ -30,8 +30,11 @@ def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None, env: Op
     if env is None:
         from .freshenv import without_markers
         env = without_markers(dict(os.environ), env_drop)
-    if env_add:
-        env.update(env_add)
+    for k, v in (env_add or {}).items():
+        if v is None:
+            env.pop(k, None)  # a variable that must not be inherited
+        else:
+            env[k] = v
     return subprocess.run([program if program and program != "claude" else binary()] + args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
 
 

@@ -97,9 +97,12 @@ session on it without the flag stops at the first permission question.
 ## Identity composition
 
 The builder's arguments are for the provider program; an identity (account wrapper) is put in front of it by the
-caller: `launch.compose(identity, program, args)` gives `[AIA_INNER=<program>,] <identity> <args>` (no identity — `<program> <args>`,
-exactly as before; plain `claude` sets no `AIA_INNER`), `launch.runner(identity, program)` gives `(program to run,
-env to add)` for a launch that is not typed into a shell (`claude --bg`). The window, thresholds and model are computed for
+caller: `launch.compose(identity, program, args)` gives `AIA_INNER=<program> AIA_IDENTITY=<identity> <identity> <args>` (plain `claude`:
+`AIA_INNER=claude-capped`; no identity — `<program> <args>`, exactly as before), `launch.shell_join` writes it as a shell line
+(the value of an assignment is quoted, not the word: a path with a space stays one value), `launch.unset_prefix` adds
+`unset AIA_INNER AIA_IDENTITY && ` to a typed line without an identity when this process carries them, and
+`launch.runner(identity, program)` gives `(program to run, env to set)` for a launch that is not typed into a shell
+(`claude --bg`; `None` removes a variable). The window, thresholds and model are computed for
 the provider program, never for the wrapper. Used by `aia tab open|bg`, `aia up`, `aia restart run` and `/self-restart`,
 the background resume of idle compaction, and the recipe's `command`.
 `Test: tests/test_identity.py::Compose`, `tests/test_identity.py::Starts`.

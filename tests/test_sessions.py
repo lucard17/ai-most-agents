@@ -409,7 +409,7 @@ class RestartProvider(Base):
 
     def test_a_provider_restart_keeps_the_identity_in_the_recipe(self):
         self.recipe("bot", launcher="claude-bot-x")
-        self.live("bot", env={"AIA_LAUNCHER": "claude-bot-x"})
+        self.live("bot", env={"AIA_LAUNCHER": "claude-go", "AIA_IDENTITY": "claude-bot-x"})  # as the provider wrapper leaves it
         with mock.patch.object(restart, "run", return_value=0) as r:
             rc, out = out_of(restart.main, ["run", "bot", "--provider", "go"])
         self.assertEqual(rc, 0, out)

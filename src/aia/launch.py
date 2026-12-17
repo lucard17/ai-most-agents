@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from typing import List, Optional, Sequence
 
 from . import providers, session_settings, tiers
@@ -230,23 +231,48 @@ def _flag_value(args: Sequence[str], flag: str) -> str:
     return ""
 
 
+DEFAULT_INNER = "claude-capped"          # what a wrapper runs when `AIA_INNER` is unset: plain claude under a memory cap
+LEAK = ("AIA_INNER", "AIA_IDENTITY")      # the variables of this launch: never inherited from the process that starts it
+
+
 def compose(identity: Optional[str], program: Optional[str], args: Sequence[str] = ()) -> List[str]:
-    """The program and its arguments as one command: `[AIA_INNER=<provider program>] <identity wrapper> <args>` when the
-    session has an identity (the wrapper ends with an `exec` of the program named by `AIA_INNER`, `claude-capped` when it is
-    unset; plain `claude` sets nothing), else `<program> <args>` exactly as before. Names only; the wrapper is never read."""
+    """The program and its arguments as one command. With an identity: `AIA_INNER=<provider program> AIA_IDENTITY=<identity>
+    <identity wrapper> <args>` — both variables always set explicitly (plain claude runs `claude-capped`), so nothing is
+    inherited from whoever starts it; the wrapper ends with an `exec` of the program named by `AIA_INNER`, and
+    `AIA_IDENTITY` survives an inner provider wrapper that sets `AIA_LAUNCHER` itself. Without: `<program> <args>` exactly
+    as before. Join with `shell_join` (an assignment word must not be quoted as a whole). Names only; a wrapper is never read."""
     prog = program or "claude"
     if not identity:
         return [prog] + list(args)
-    return ([] if prog == "claude" else ["AIA_INNER=%s" % prog]) + [identity] + list(args)
+    inner = DEFAULT_INNER if prog == "claude" else prog
+    return ["AIA_INNER=" + inner, "AIA_IDENTITY=" + identity, identity] + list(args)
+
+
+def shell_join(words: Sequence[str]) -> str:
+    """A shell line from `compose` words: leading `AIA_INNER=`/`AIA_IDENTITY=` assignments keep their name bare and quote
+    only the value (a path with a space stays one value); every other word is quoted whole."""
+    out = []
+    for w in words:
+        k, eq, v = w.partition("=")
+        out.append(k + "=" + shlex.quote(v) if eq and k in LEAK else shlex.quote(w))
+    return " ".join(out)
+
+
+def unset_prefix(identity: Optional[str]) -> str:
+    """`unset AIA_INNER AIA_IDENTITY && ` for a typed launch WITHOUT an identity when this process carries them (it is
+    a session on an identity, or a tmux server started from one: a new tab inherits them); "" otherwise."""
+    if identity or not any(k in os.environ for k in LEAK):
+        return ""
+    return "unset %s && " % " ".join(LEAK)
 
 
 def runner(identity: Optional[str], program: Optional[str]) -> tuple:
-    """(program to run, env to add) of a launch that is not typed into a shell (`claude --bg`): the identity wrapper with
-    `AIA_INNER`, or the program alone."""
+    """(program to run, env to set) of a launch that is not typed into a shell (`claude --bg`). With an identity: the
+    wrapper with `AIA_INNER` and `AIA_IDENTITY` set; without: the program, and both variables removed (value `None`)."""
     prog = program or "claude"
     if not identity:
-        return prog, {}
-    return identity, ({} if prog == "claude" else {"AIA_INNER": prog})
+        return prog, {k: None for k in LEAK}
+    return identity, {"AIA_INNER": DEFAULT_INNER if prog == "claude" else prog, "AIA_IDENTITY": identity}
 
 
 def real_bypass(cfg: dict, rec: Optional[dict]) -> Optional[bool]:

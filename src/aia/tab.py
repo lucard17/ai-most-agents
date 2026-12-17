@@ -336,9 +336,9 @@ def cmd_open(argv: List[str]) -> int:
     args = launch.compose(identity, program, kept + built.args) if program else kept + built.args
     # the tab stays after the session ends: what it ended with is visible
     # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
-    command = "cd %s && %s%s; exec bash" % (shlex.quote(wd),
-                                            ("AIA_HOME_PIN=%s " % shlex.quote(home_dir)) if home_dir else "",
-                                            " ".join(shlex.quote(a) for a in args))
+    command = "cd %s && %s%s%s; exec bash" % (shlex.quote(wd), launch.unset_prefix(identity),
+                                              ("AIA_HOME_PIN=%s " % shlex.quote(home_dir)) if home_dir else "",
+                                              launch.shell_join(args))
     err = adapter.open_tab(target, name, wd, command)
     if err:
         raise Fail(err)

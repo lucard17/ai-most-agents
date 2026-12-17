@@ -37,17 +37,36 @@ def path(name: str) -> str:
     return os.path.join(state.data_dir("recipes"), name + ".json")
 
 
-def protected_prefixes(rec: Optional[dict]) -> list:
-    """`protected_launcher_prefixes` of the session's own project config (its recipe directory), else of the user config."""
+_CFG: dict = {}
+
+
+def _cfg_of(rec: Optional[dict]) -> dict:
+    """The config the recipe's session lives under (its directory's project config over the user config). Cached per
+    directory and checked by the two files' modification times, so reading a recipe does not re-read config each time."""
     from . import config
     cwd = (rec or {}).get("cwd")
-    cfg = config.load(cwd if isinstance(cwd, str) and os.path.isdir(cwd) else config.config_home())
-    return [p for p in (cfg.get("protected_launcher_prefixes") or []) if isinstance(p, str) and p]
+    root = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else config.config_home()
+    files = (os.path.join(config.config_home(), "config.json"), os.path.join(root, ".claude", "ai-most-agents.json"))
+    stamp = []
+    for f in files:
+        try:
+            stamp.append(os.stat(f).st_mtime_ns)
+        except OSError:
+            stamp.append(None)
+    hit = _CFG.get(root)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    cfg = config.load(root)
+    if len(_CFG) > 64:
+        _CFG.clear()
+    _CFG[root] = (stamp, cfg)
+    return cfg
 
 
-def is_protected(program: str, prefixes: list) -> bool:
-    base = os.path.basename(program or "")
-    return bool(program) and any(program.startswith(p) or base.startswith(p) for p in prefixes)
+def is_identity_of(rec: Optional[dict], program: str) -> bool:
+    """`program` names an identity wrapper under the config of the recipe's session (a protected prefix, or the `identities` list)."""
+    from . import providers
+    return bool(program) and providers.is_identity(_cfg_of(rec), program)
 
 
 def _migrate(rec: dict) -> dict:
@@ -57,7 +76,7 @@ def _migrate(rec: dict) -> dict:
     if rec.get("identity") is not None or "identity" in (rec.get("user_set") or []) or not isinstance(launcher, str) \
             or not launcher:
         return rec
-    if not is_protected(launcher, protected_prefixes(rec)):
+    if not is_identity_of(rec, launcher):
         return rec
     rec = dict(rec, identity=launcher)
     rec.pop("launcher")
@@ -89,17 +108,25 @@ def command(rec: dict) -> str:
     argv += ["-n", rec["name"]]
     if rec.get("session_id"):  # a copy of a session (`aia session copy`) has no conversation yet
         argv += ["--resume", rec["session_id"]]
-    return "cd %s && %s" % (shlex.quote(rec["cwd"]), " ".join(shlex.quote(a) for a in argv))
+    return "cd %s && %s" % (shlex.quote(rec["cwd"]), launch.shell_join(argv))
 
 
-def _write(rec: dict) -> str:
+def _write(rec: dict, exclusive: bool = False) -> str:
+    """Write the recipe file. `exclusive`: only when no recipe of that name exists — the file is linked into place, so of two
+    writers racing for one name exactly one succeeds (FileExistsError for the other)."""
     rec = dict(rec, version=VERSION, updated=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     rec["command"] = command(rec)
     p = path(rec["name"])
-    tmp = p + ".tmp"
+    tmp = "%s.%d.tmp" % (p, os.getpid()) if exclusive else p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(rec, f, ensure_ascii=False, indent=1)
         f.write("\n")
+    if exclusive:
+        try:
+            os.link(tmp, p)
+        finally:
+            os.unlink(tmp)
+        return p
     os.replace(tmp, p)
     return p
 
@@ -369,7 +396,7 @@ def set_field(name: str, field: str, value: Optional[str]) -> str:
         value = os.path.abspath(os.path.expanduser(value or ""))
         if not os.path.isdir(value):
             raise FileNotFoundError(value)
-    if field == "launcher" and value and is_protected(value.strip(), protected_prefixes(rec)):
+    if field == "launcher" and value and is_identity_of(rec, value.strip()):
         field = "identity"  # an account wrapper typed as the old `launcher`: it is the identity, the provider stays
     if field == "launcher":
         value = (value or "claude").strip()
