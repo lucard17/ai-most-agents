@@ -185,7 +185,7 @@ model backend (`claude-go`, …). Changing one never changes the other.
   account: the next SessionStart hook sees `AIA_IDENTITY`. A launch WITHOUT an identity removes both from the environment it
   hands on (a typed line starts with `unset AIA_INNER AIA_IDENTITY && ` when the starting process carries them; `claude --bg`
   starts remove them; the fresh-environment script drops them), so nothing leaks from the session that starts it.
-  `Test: tests/test_identity.py::Review`.
+  `Test: tests/test_identity.py::Review`. An old wrapper with a hard `exec claude-capped …` is brought to this by `aia identity fix <name>` (diff first, backup, undo) — see [`recipes-and-restart.md`](recipes-and-restart.md), "Wrapper contract".
 - Discovery: `providers.identities(cfg)` — the sorted names of executables on `PATH` whose name starts with a
   `protected_launcher_prefixes` entry, plus the config list `identities`. Names only; a wrapper is never read.
 - Key `identity` of `aia session show|set`: `when restart`; `choices` = the discovered list; `own` = the recipe's identity (whoever recorded it — the person or the hook; `null` when none), so a recorded one can be cleared; `pending` when the recipe identity differs from the live process's (`AIA_IDENTITY`, else

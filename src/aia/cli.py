@@ -17,6 +17,7 @@
   aia up <name> [--provider P] [--dry] [-- <tab args>]   start a named session in tmux (refuses a live one), check its wrapper
   aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
   aia provider <name>                  launcher of the session's recipe and whether a person set it
+  aia identity ls|check|fix|undo …     bring an identity wrapper to the AIA_INNER contract (fix shows a diff; --yes writes, with a backup)
   aia check                            live sessions started around their wrapper (exit 1 if any)
   aia session show|set <name> …        a session's whole configuration: read it, change it (model, provider, identity, window, ping…)
   aia session copy <from> <to>         a new named session from a recipe (role, identity, provider, flags, settings)
@@ -37,7 +38,7 @@ from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
            "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node",
-           "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
+           "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")
 

@@ -148,6 +148,30 @@ The session asks to be restarted after its current turn:
 A restart of a background session stops it and resumes the conversation in the background; the home pin follows the
 new session id.
 
+## Wrapper contract — `aia identity`
+
+An identity wrapper must END with an `exec` of the program named by `AIA_INNER` (`"${AIA_INNER:-claude-capped}"`);
+a hard `exec claude-capped …` makes a provider change do nothing. `aia identity` brings a wrapper there without hand editing
+([`session-settings.md`](session-settings.md), "Identity", has the contract itself):
+
+- `aia identity ls [--json]` — the discovered identities (`providers.identities`): `name`, `path`, `ok` (the static check), `sessions`
+  (recipes with that identity). Names and paths only, never file contents.
+  `Test: tests/test_identity_tool.py::Listing`.
+- `aia identity check <name> [--json]` — exit 0 when the last `exec` line runs `AIA_INNER` (forms `"$AIA_INNER"`, `${AIA_INNER:-…}`, with or
+  without quotes), 1 with what is missing. An `AIA_INNER` mentioned elsewhere does not count. `Test: tests/test_identity_tool.py::Check`.
+- `aia identity fix <name> [--dry] [--yes]` — the minimal edit: the program of the last line `exec claude-capped|claude …` becomes
+  `"${AIA_INNER:-claude-capped}"`, its arguments stay. It prints a unified diff of that one line (no context lines). Without `--yes` (or with `--dry`) it
+  stops there. With `--yes`: a backup `<file>.aia-bak-<UTC stamp>` beside the real file (mode 0600, so it is never executable and never
+  taken for an identity), an atomic write (temp file in the directory, the file's mode kept, a symlink's target edited), a re-check, and on any failure the
+  original is restored. A file that changed since it was read, or one the person cannot write (or whose directory), is left alone.
+  An already met wrapper: "nothing to do". `Test: tests/test_identity_tool.py::Fix`.
+- Refused with a reason and "not changed" (exit 1) — never a guess: no shell shebang (only sh/bash/zsh/dash/ksh), binary, CRLF or empty file; no `exec claude…`
+  line, several of them, or one that is not the last command; an indented exec; a path (`/usr/bin/claude-capped`), a variable or another program; a continuation
+  line (`\`) before or after; a pipe, list, redirection, backtick or `$(…)` after the program; `AIA_INNER` already used in another way.
+  `Test: tests/test_identity_tool.py::Refusals`.
+- `aia identity undo <name>` — restores the newest backup (and removes it); none — exit 1. `Test: tests/test_identity_tool.py::Undo`.
+- Only a discovered identity found as a real file on `PATH` is ever touched (a path argument or an unknown name is exit 2).
+
 ## `aia up` and `aia close`
 
 - `aia up <name> [--provider P] [--model M] [--dry] [-- <aia tab open args>]` — refuses a live name. `--provider`
