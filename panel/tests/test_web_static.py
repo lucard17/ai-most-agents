@@ -40,6 +40,12 @@ class Static(unittest.TestCase):
         self.assertIn("ⓘ ${card === menu.n", js)
         self.assertIn(".slotcard{overflow:hidden}", read("style.css"))
 
+    def test_closing_the_info_window_returns_the_input_to_the_terminal(self):
+        js = read("views/sessions.js")
+        self.assertIn("wasOpen.current && !infoOpen", js)
+        self.assertIn("new Event('termrefocus')", js)
+        self.assertIn("addEventListener('termrefocus'", js)           # the terminal focuses itself when its slot is active
+
     def test_a_running_action_never_locks_the_page(self):
         cfg = read("views/config.js")
         self.assertNotIn("m.busy ? m", cfg)                     # the modal closes while a restart runs

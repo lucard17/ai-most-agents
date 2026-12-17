@@ -169,6 +169,8 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
   const prefs = useTabPrefs(); const [menu, setMenu] = useState(null);   // меню правой кнопки по вкладке: {x, y, n, k}
   useEffect(() => { if (!menu) return; const f = () => setMenu(null), esc = e => { if (e.key === 'Escape') setMenu(null); }; addEventListener('click', f); addEventListener('keydown', esc); addEventListener('blur', f); addEventListener('resize', f); return () => { removeEventListener('click', f); removeEventListener('keydown', esc); removeEventListener('blur', f); removeEventListener('resize', f); }; }, [menu]);
   const name = cur(S), item = by[name];
+  const infoOpen = card === name, wasOpen = useRef(false);   // the info window closed: the input goes back to this slot's terminal
+  useEffect(() => { if (wasOpen.current && !infoOpen) setTimeout(() => dispatchEvent(new Event('termrefocus')), 0); wasOpen.current = infoOpen; }, [infoOpen]);
   const area = SCHEMES[scheme].a[idx]; const cls = 'panel' + (active ? ' active' : '') + (over ? ' over' : '');
   const dnd = { onDragOver: e => { e.preventDefault(); setOver(true); }, onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) { setOver(false); setTabOver(null); } }, onDrop: e => { e.preventDefault(); setOver(false); setTabOver(null); const n = e.dataTransfer.getData('text/plain'); if (n) onDrop(n); } };
   if (!name) return html`<div class=${cls + ' empty'} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>слот ${idx + 1}: пусто<br /><small>выберите слот и нажмите агента слева — или перетащите его сюда</small></div>`;
@@ -187,7 +189,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
       ${!(S.p || []).includes(menu.n) && html`<div onClick=${() => { onCloseTab(menu.k); setMenu(null); }}>✕ Закрыть вкладку</div>`}
       <hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
-    ${card === name && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
+    ${infoOpen && html`<div class="slotcard" onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
     ${item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
