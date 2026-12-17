@@ -1,0 +1,151 @@
+# Return recipes and restarts — behaviour canon
+
+A named session keeps a return recipe: how to bring the same conversation back — directory, role, session id, launch
+flags, the program it runs through, per-session settings. Starting (`aia up`, `aia tab open|bg`), restarting
+(`aia restart run`, `/self-restart`) and stopping (`aia close`) follow it. This file is the source of rules; `Test:`
+names the tests that keep them.
+
+## The recipe file
+
+`{data}/recipes/<name>.json`, schema version 1:
+
+```json
+{"version": 1, "name": "...", "session_id": "<uuid>", "cwd": "/abs/dir", "agent": "role or null",
+ "kind": "interactive | background", "args": ["other launch flags"], "launcher": "program (only when not plain claude)",
+ "env_read": true, "command": "cd ... && ...", "user_set": ["fields the person set"],
+ "updated": "ISO time", "settings": {"per-session overrides — see session-settings.md"}}
+```
+
+- Written by the `SessionStart` hook for every named session (a `-p`/`--print` run gets none). Name rules:
+  `[A-Za-z0-9][A-Za-z0-9._-]*`. One recipe per session id: after a rename the stale file is removed and what the person
+  set in it (`user_set` fields) and its `settings` move to the new recipe.
+  `Test: tests/test_recipe.py::test_rename_keeps_the_settings`.
+- `user_set` — the fields corrected by hand with `aia recipe set` (`cwd`, `agent`, `launcher`); the hook never
+  overwrites them. Everything else is refreshed at session start (and by `UserPromptSubmit` when the recipe has no
+  `env_read` mark or its launcher decision disagrees with the session's environment).
+- `launcher` — the program the live process came through (`AIA_LAUNCHER`, or the person's choice); never the role's
+  `launch:` line. Recorded only when it is not plain `claude`.
+- `env_read: true` — the launcher decision was made from the session's real environment. Without the mark the recipe
+  is not trusted when the environment is unknown.
+- `launcher_unknown: true` with `provider_vars` (names only, never values) — the session runs on a provider whose
+  program the plugin could not name; no launcher is recorded and `command` is a comment that does nothing.
+- `command` — the same launch as one shell line without environment.
+- `settings` — per-session overrides of thresholds, window, idle ping (`docs/session-settings.md`); not a `recipe set`
+  field, never in `user_set`, kept by every rewrite.
+
+Commands: `aia recipe show [<name>]`, `aia recipe set [<name>] cwd <dir> | agent <role>|- | launcher <program>|claude`,
+`aia recipe off`. Without a name the calling session is meant (`CLAUDE_CODE_SESSION_ID`). A `launcher` must be an
+executable on `PATH` (or an absolute executable path). A role change takes effect only for a new conversation of that
+name (Claude Code stores the agent in the transcript, and `--resume` brings it back).
+
+## Which program comes back
+
+`return_program` decides before anything is stopped (names only are ever printed, never environment values):
+
+1. the person's `launcher` in the recipe (`user_set`; `claude` — plain);
+2. else `AIA_LAUNCHER` of the session's own environment;
+3. else plain `claude` if that environment has no `ANTHROPIC_BASE_URL`;
+4. else refused: the session runs on a provider the plugin cannot name — say `aia recipe set <name> launcher <program>`
+   (or `claude` for plain).
+
+When the environment cannot be read, only a recipe marked `env_read` (and not `launcher_unknown`) answers — its
+recorded launcher, or plain `claude`. A `launcher_unknown` recipe with `provider_vars`, a recipe without the mark, or
+no recipe at all is refused. The program must exist before anything is stopped.
+`Test: tests/test_restart_provider.py::ReturnProgram`.
+
+The role's `launch:` line is for the first start only; a return never takes it.
+
+## The return command
+
+`return_command` builds the command that brings the live process back:
+
+- program from `return_program` + the live process's own arguments, minus `--resume`/`-r` (with its value),
+  `--continue`/`-c`, `--session-id` and the trailing positional prompt; a flag without a value is kept once; flags the
+  shell's `claude` wrapper adds itself (`restart.wrapper_adds`, plain `claude` typed in a shell only) are not repeated.
+- `--settings`: fresh from the launch builder (profile, role tiers, session settings — `launch.py`), the old settings
+  on the live command line are dropped; a `--settings` of the role's launch line is merged, a person's explicit one is
+  kept; a provider return carries the profile once.
+- `--resume <session id>` at the end.
+- The built launch is appended (`launch.build`), with the bypass flag when the session needs it: switching a plain
+  session to a provider launcher adds `--dangerously-skip-permissions` (a plain session never had it, a provider has
+  no permission classifier).
+  `Test: tests/test_restart.py::test_a_provider_return_carries_the_profile_once_and_keeps_the_bypass`,
+  `tests/test_restart.py::test_a_switch_to_a_provider_adds_the_bypass_the_plain_session_never_had`.
+
+A restart refuses if the return would lose a bypass flag the live command had
+(`tests/test_restart_provider.py::ReturnProgram::test_a_restart_that_lost_the_bypass_is_refused_before_anything_is_stopped`).
+
+## `aia restart` commands
+
+- `aia restart ls` — live sessions: name, kind, status, last answer, watched child processes.
+- `aia restart ask <name>` — ask an idle session whether it may be restarted now (the question is delivered to the
+  session — by the ai-most bridge or into its pane; busy or waiting sessions are refused).
+- `aia restart answer yes|no "<why>"` — the asked session answers (its name from `CLAUDE_CODE_SESSION_ID`). Answers are
+  kept per name in the state dir.
+- `aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--dry]`:
+  - waits up to `--wait` seconds for idle (default: must be idle now); refuses busy sessions and `waiting` ones
+    except on the exit dialog of an earlier `/exit`;
+  - a stored answer `no` refuses unless `--force`;
+  - `--provider P` — alias from config `providers` → launcher program: recorded in the recipe first (`launcher` in
+    `user_set`), refused if the current launcher starts with one of `protected_launcher_prefixes` (an identity wrapper
+    carries the bot's account; changing the provider would drop it);
+  - `--dry` prints what would be done, changes nothing;
+  - background session: stopped and resumed (`compact.relaunch_bg`) with `/wake-up` unless `--then <text>`;
+  - interactive: the pane is located, it must hold a shell that stays after `/exit`, the input line must be empty (or be
+    the exit dialog); `/exit` is typed, the old process awaited up to `restart.exit_timeout`; the return command is
+    typed `cd <cwd> && <command>`; the new session is awaited up to `restart.up_timeout` to become idle; the home pin
+    moves to the new session id;
+  - `--then <text>` is typed into the session once it is back; if the exit dialog stopped session tasks, a reminder
+    about them is delivered to the session.
+- The restart log is in the state dir (`aia` log `restart`), the answers in `answers.json`.
+
+Fresh environment (`restart.fresh_env`, default true): the return command is typed from a one-shot private shell
+script that starts from the service manager's environment instead of the old pane shell's, keeping the session's
+working directory and a few markers; plugin bin dirs of the old session are dropped from `PATH`.
+`Test: tests/test_restart.py::FreshEnvironment`.
+
+Exit codes of `restart`: 0 done; 1 refused or not finished; 2 usage.
+
+## `/self-restart` — `aia restart self [--no-wake]`
+
+The session asks to be restarted after its current turn:
+
+1. The command checks immediately, in the session's own turn, that the return program is known (refuses with the
+   message readable now), writes a request `self-<sid>.json` (valid 900 s) and tells the model to end the turn.
+2. The `Stop` hook starts `aia restart run <name> --force --wait 120 [--then /wake-up]` detached from the session
+   process (through `systemd-run` when available, with the session's `PATH` and `PYTHONPATH`), so the restart outlives
+   the process it stops. One request runs once; a stale request is not executed.
+3. Without `--no-wake` the session is woken with `/wake-up` after the restart; with `--no-wake` it is not.
+   `Test: tests/test_restart.py::SelfRestart`.
+
+A restart of a background session stops it and resumes the conversation in the background; the home pin follows the
+new session id.
+
+## `aia up` and `aia close`
+
+- `aia up <name> [--provider P] [--dry] [-- <aia tab open args>]` — refuses a live name. `--provider` records the
+  launcher in the recipe first. A role session is opened by its role (and resumes the recipe's conversation, going to
+  the transcript's directory if the role has no `workdir:`); a session without a role file is opened from its recipe:
+  the recipe's directory, session id and arguments — old builder-generated `--settings` snapshots are dropped and
+  rebuilt from the current recipe settings, a user-supplied `--settings` is kept. No role and no recipe — refused.
+  Default tmux session is `agents`; after start the wrapper is checked (`aia check` for all): the session must not
+  have `CLAUDE_CODE_CHILD_SESSION`, and must have `AIA_LAUNCHER` when its recipe names a launcher.
+  `Test: tests/test_sessions.py::Up::test_no_role_up_rebuilds_settings_from_the_recipe`.
+- `aia close <name> [--yes]` — only an idle session whose process is a real `claude` session of its own (not the
+  background daemon, not an ancestor of the command itself). Stops the process and its wrappers (shells above it that
+  carry `-n <name>` or `close.wrapper_markers`, up to tmux), waits up to `close.exit_timeout`, removes tmux windows
+  named `<name>` (browser views excepted). Without `--yes` it only shows what it would stop.
+- `aia provider <name>` — the recipe's launcher and whether a person set it.
+
+## `aia tab` commands
+
+- `aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--session <s>] [--no-verify] [-- <claude args>]`
+  — opens the session in a tmux tab of the `agents` session. Without `--new`/`--resume` it resumes the most recent
+  transcript named `<name>` in the session's directory. `aia tab open <name> --cwd <dir>` is a session without a role.
+  The launch goes through `launch.build`; the role's launch line and the person's provider choice in the recipe apply.
+- `aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]` — a background session
+  (`claude --bg`); with `--resume` the prompt defaults to `/wake-up`, the home pin moves to the new session id.
+- `aia tab attach <name>` — a background session in a new tab (`claude attach <name>`).
+- `aia tab ls` — tabs of the multiplexer sessions: live state, pid, status.
+
+All of them ask `launch.build` for the launch (see [`launch-builder.md`](launch-builder.md)).

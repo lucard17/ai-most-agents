@@ -67,6 +67,8 @@ All engine commands: `aia --help`.
 
 Per-session settings — context thresholds, context window, idle compaction ping (mode, thresholds, period) — live in the
 session's recipe and are changed with `/session-config`; see [`docs/session-settings.md`](docs/session-settings.md).
+How a launch is assembled from its layers: [`docs/launch-builder.md`](docs/launch-builder.md). Return recipes, restarts,
+`self-restart`, `up/close`, `tab`: [`docs/recipes-and-restart.md`](docs/recipes-and-restart.md).
 
 ## Remote agents (nodes)
 

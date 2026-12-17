@@ -1,0 +1,100 @@
+# Launch builder — behaviour canon
+
+Every place that starts or restarts a `claude` session asks `launch.build` for its arguments instead of assembling
+them itself. This file is the source of rules; `Test:` names the tests that keep them.
+
+## Why one builder
+
+A `claude` command line may carry only one effective `--settings`: a second `--settings` **replaces** the first, it
+does not merge. The launch is assembled from layers — provider profile, role thresholds and window, the session's own
+overrides, explicit flags — and the builder merges them into one `--settings` JSON and one argument list.
+`Test: tests/test_launch.py::test_second_layer_never_replaces_the_first`.
+
+## Layers (later = more specific = wins)
+
+1. **provider profile** — the file a `claude-<provider>` launcher passes itself
+   (`~/.claude/providers/<provider>.json`, or `$AI_DELEGATE_PROVIDERS_DIR`): its `env` (base URL, default models,
+   `CLAUDE_CODE_MAX_CONTEXT_TOKENS`), `model`, `apiKeyHelper`.
+2. **role tiers row** — `context.tiers` in the config: `[[name glob, advice, require, autocompact, (window)], …]`,
+   first matching row by the session name.
+3. **session settings** — the recipe `settings` (`tiers`, `window`; see [`session-settings.md`](session-settings.md)),
+   layer `session`; the legacy per-session window file enters as layer `recipe`.
+4. **explicit flags** — the caller's own `extra_args`: `--model`, `--settings`, `--resume`, prompts.
+
+## Model and ceilings
+
+- Model: `--model` in the caller's flags (or the live command, `have`) → otherwise the profile's `model` /
+  `ANTHROPIC_MODEL`.
+- Model aliases `sonnet`, `opus`, `haiku` resolve through the profile's `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` to the real
+  model name; the ceiling and the layer display use the resolved model. An alias the profile does not map stays as it
+  is and the window is not checked.
+  `Test: tests/test_launch.py::test_a_model_alias_resolves_to_the_profiles_model_and_keeps_its_ceiling`.
+- Ceilings are hand-written per provider model in `<provider>.aia.json` next to the profile:
+  `{"max_context": {"<model>": tokens}}` (the fallback is an `aia` block inside the profile). The `aia` block never
+  reaches `--settings`. `Test: tests/test_launch.py::test_the_aia_block_never_reaches_settings`.
+- Window precedence: session `settings.window` (`session`) → legacy per-session file (`recipe`) → role tiers row
+  5th value (`tiers`) → the model's ceiling (`provider`) → the profile's own `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
+  No window anywhere and no ceiling: the profile's value stands. No tiers row: the ceiling is the default window.
+- A window above the model ceiling is clamped to the ceiling with a warning `window N requested, M applied: ceiling
+  of <model>`. A model without a known ceiling gets the warning that the window is not checked.
+  `Test: tests/test_launch.py::test_above_the_ceiling_is_clamped_with_a_warning`.
+
+## Thresholds
+
+Session `tiers` (layer `session`) win over the role row (layer `tiers`); they are merged into `--settings` env as
+`AIA_CONTEXT_TIERS = "<advice> <require> <autocompact>"` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = "<autocompact>"`.
+`Test: tests/test_launch.py::test_session_tiers_override_the_role_row`.
+
+## One `--settings`
+
+- Every `--settings` found in the inputs (`extra_args`, the live command) is split out and deep-merged (later wins,
+  keys merged, scalars and lists replaced) into ONE `--settings <inline json>` emitted before the caller's other flags.
+  `Test: tests/test_launch.py::test_an_explicit_inline_settings_is_merged_and_wins`.
+- A profile launcher (`claude-go`, …) passes its profile file itself. When nothing beyond the profile has to be added,
+  the builder emits no `--settings` and the launcher's own profile goes through.
+- A `--settings` whose value is the launcher's own profile file path is the provider layer, not an explicit layer: it
+  must not override the window or thresholds the builder computed (the command line of a provider session shows that
+  path). An explicit settings file of another provider or a user JSON is still the explicit layer.
+  `Test: tests/test_launch.py::test_the_launchers_own_profile_as_an_explicit_settings_is_not_a_layer`.
+- An explicit `--settings` may be inline JSON or a file path (relative — from the session's working directory). An
+  unreadable file or invalid JSON is an error; an inline value is never repeated in an error message (it may hold a key).
+  `Test: tests/test_launch.py::test_a_broken_inline_json_error_does_not_print_the_value`.
+
+## Bypass flag
+
+The bypass flag is `--dangerously-skip-permissions`. A non-Anthropic provider has no permission classifier, so a
+session on it without the flag stops at the first permission question.
+
+- The caller passes `bypass=True` (background/replace/restart launches): the builder adds the flag once, unless the
+  flags already have it, or the shell's `claude` wrapper adds it (`restart.wrapper_adds` — only for a plain `claude`
+  command typed in a shell, `via_shell`).
+- Static check: a provider launcher with a profile, when the config wants the bypass (`tab.bg_args`) and the flag is
+  absent, gives a warning; `strict` (restart run) turns it into an error. A restart refuses only when the live command
+  had the bypass and the return lost it.
+  `Test: tests/test_launch.py::test_a_provider_launcher_without_the_flag_is_a_warning_and_strict_makes_it_an_error`,
+  `tests/test_restart.py::test_a_provider_return_carries_the_profile_once_and_keeps_the_bypass`.
+
+## Static checks (no network, no probe call)
+
+- A listed provider launcher without a profile → warning (`nothing of its address and model is merged`).
+- Window clamped, no known ceiling → warnings.
+- Unreadable explicit `--settings` → error.
+- Errors refuse the start in the callers that check (`aia up`, `tab open`, `compact`); `aia launch show` exits 1 on
+  errors.
+
+## Commands
+
+- `aia launch show <name>` — the built launch: program, then each layer as `key value (layer)` (`provider`, `model`,
+  `window`, `thresholds`, `bypass`), warnings and errors. Settings values and keys are never printed.
+  `Test: tests/test_launch.py::test_launch_show_prints_layers_and_warnings_without_secrets`.
+- `aia providers limits <provider>` — reads the provider's `<base>/v1/models` (`limit.context`; the base is
+  `ANTHROPIC_BASE_URL` without its `/anthropic` or `/v1` tail, or `aia.models_url` of the provider block) and prints
+  the difference against the ceilings of `<provider>.aia.json`. Read-only: nothing is written; the profile is edited by
+  hand; the key goes only into the request header and is never printed.
+  `Test: tests/test_launch.py::test_providers_limits_prints_a_diff_and_writes_nothing`.
+
+## Callers
+
+`aia tab open` / `aia tab bg`, `aia restart run` / `/self-restart` (the return command), background resume in idle
+compaction (`compact.py`), `aia up` (through `tab open`), the panel's «Параметры сессии» and «Новый агент» dry runs,
+and the thin `tiers.settings` wrapper all pass through `launch.build`.
