@@ -135,6 +135,11 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   source, not a tree name, not a name that has a recipe; provider, model, `force` and `changes` are refused with it, and so is an
   `mcode` window or a remote agent. The journal detail is `to=<new name>` (names only). `up` also accepts a name that has a
   recipe but no window yet (the copy, before its first start).
+  The «Поднять» of the dialog and every call of it wait for a `{job}` answer with `finish`, like the card's «Управление».
+  Known limits, left as they are: the dialog is temporary and does not put its state in the address; `up` accepts any name
+  that has a recipe (the whitelist is the recipe directory, not only the tree); the builder's empty identity («как у роли»)
+  and the form's «нет» (clears it) are different words on purpose; the identity list is read with the PATH the `aia`
+  subprocesses get.
   `Test: panel/tests/test_identity.py::Actions`, `panel/tests/test_identity.py::Api`, `panel/tests/config.check.py`.
 - The agent card has two tabs, «Обзор» (the card above) and «Конфигурация»; the tab is in the address (`&ct=cfg`;
   empty — overview), so reload and Back keep it, and the card switches back when another card opens. The second tab is a

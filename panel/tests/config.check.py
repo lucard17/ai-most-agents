@@ -192,6 +192,7 @@ try:
     fill("#cp-name", "Bad Name")
     check("a bad name is told at once", wait("!!document.querySelector('#cp-problem')"), True)
     fill("#cp-name", "chk-copy")
+    wait("!document.querySelector('#cp-problem') && !document.querySelector('#cp-show').disabled")
     ev("document.querySelector('#cp-show').click()")
     check("the dry step says what is copied (identity included), nothing yet", wait("(document.querySelector('#cp-shown')||{}).textContent?.includes('identity')"), True)
     check("no recipe is made by the dry step", os.path.exists(os.path.join(home, ".local", "state", "ai-most-agents", "recipes", "chk-copy.json")), False)

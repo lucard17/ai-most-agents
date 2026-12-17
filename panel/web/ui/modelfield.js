@@ -26,11 +26,11 @@ export function ProviderSelect({ id, value, onChange, empty = '', disabled = fal
 }
 
 // Учётка (обёртка с аккаунтом): пусто = «нет»; текущее значение всегда в списке
-export function IdentitySelect({ id, value, onChange, disabled = false, title = '', style = '', choices = null }) {
+export function IdentitySelect({ id, value, onChange, disabled = false, title = '', style = '', choices = null, empty = 'нет' }) {
   useCatalog();
   const list = [...new Set([...(value ? [value] : []), ...(choices || IDENTITIES)])];
   return html`<select id=${id} value=${value || ''} disabled=${disabled} title=${title} style=${style} onChange=${e => onChange(e.target.value)}>
-    <option value="">нет</option>${list.map(p => html`<option value=${p}>${p}</option>`)}</select>`;
+    <option value="">${empty}</option>${list.map(p => html`<option value=${p}>${p}</option>`)}</select>`;
 }
 
 function ModelSelect({ id, value, onInput, provider, extra, disabled, placeholder, title, style }) {

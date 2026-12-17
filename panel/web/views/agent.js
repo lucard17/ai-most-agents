@@ -39,7 +39,7 @@ function CopyDialog({ name, onClose }) {
   const [to, setTo] = useState(''); const [shown, setShown] = useState(null); const [res, setRes] = useState(null); const [up, setUp] = useState(null); const [busy, setBusy] = useState(false);
   const problem = !to ? '' : COPY_NAME.test(to) ? '' : 'имя: строчные латинские буквы, цифры и дефис, не длиннее 60 знаков';
   const edit = v => { setTo(v.trim()); setShown(null); setRes(null); setUp(null); };
-  const call = async (action, who, dry, extra = {}) => { const r = await post('/api/action', { action, name: who, dry, ...extra }); return r.json(); };
+  const call = async (action, who, dry, extra = {}) => finish(await post('/api/action', { action, name: who, dry, ...extra }));   // like Controls.act: a {job} answer is waited for, rc shown as it is
   const show = async () => {
     setBusy(true);
     try { const j = await call('copy', name, true, { to }); setShown(j.error ? { rc: 1, out: j.error } : j); } catch { setShown({ rc: 1, out: 'ошибка запроса к панели' }); }

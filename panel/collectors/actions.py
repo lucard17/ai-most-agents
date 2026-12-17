@@ -29,6 +29,7 @@ def identities():
     """Имена учёток-обёрток — `aia.providers.identities` (исполняемые файлы в PATH с защищённым префиксом + список `identities` конфига);
     только имена, содержимое обёрток не читается."""
     try:
+        _ensure_path()                                 # the same PATH the aia subprocesses see (the service's own is bare)
         if SRC not in sys.path:
             sys.path.insert(0, SRC)
         from aia import config, providers as aia_providers

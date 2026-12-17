@@ -46,7 +46,7 @@ export function Builder({ route }) {
         <div class="dim">Роль сама знает свою папку. Начнётся новый разговор.</div>`
         : html`<label>Папка (существующая, можно с ~)<br /><input id="b-dir" value=${dir} onInput=${e => set('d', e.target.value)} style="width:100%" placeholder="~/p/project" /></label>`}
       <label>Провайдер<br />${ProviderSelect({ id: 'b-provider', value: provider, onChange: v => set('p', v), empty: 'по умолчанию (как у роли)', style: 'width:100%' })}</label>
-      <label>Учётка<br />${IdentitySelect({ id: 'b-identity', value: identity, onChange: v => set('i', v), style: 'width:100%', title: 'аккаунт, под которым работает агент (обёртка запуска); «нет» — как у роли' })}</label>
+      <label>Учётка<br />${IdentitySelect({ id: 'b-identity', value: identity, onChange: v => set('i', v), style: 'width:100%', empty: 'как у роли', title: 'аккаунт, под которым работает агент (обёртка запуска); пусто — как у роли' })}</label>
       <label>Модель<br />${ModelInput({ id: 'b-model', value: model, onInput: v => set('mo', v), provider, placeholder: 'по умолчанию (как у роли/провайдера)', title: 'модель (--model) для запуска; пусто — как у роли/провайдера; можно ввести свою', style: 'width:100%' })}</label>
       <label>Имя агента<br /><input id="b-name" value=${name} onInput=${e => set('n', e.target.value)} style="width:100%" placeholder="например, scratch" /></label>
       ${problem && (name || role || dir) ? html`<div class="dim" id="b-problem" style="color:#e5c07b">${problem}</div>` : null}
