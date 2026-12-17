@@ -71,7 +71,7 @@ aia check                # сессии, поднятые вокруг свое�
 самосжатие: [`docs/idle-compaction.md`](docs/idle-compaction.md). Дом работы и хуки:
 [`docs/hooks-and-work-home.md`](docs/hooks-and-work-home.md). Расход и статистика:
 [`docs/usage-and-spend.md`](docs/usage-and-spend.md). Удалённые узлы и панель:
-[`docs/node-and-panel.md`](docs/node-and-panel.md).
+[`docs/node-and-panel.md`](docs/node-and-panel.md). Все документы-каноны: [`docs/README.md`](docs/README.md).
 
 ## Настройка
 

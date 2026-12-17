@@ -1,0 +1,18 @@
+# Behaviour canon — index
+
+These are the source-of-rules documents: each describes how a part of `aia` is supposed to behave, and a `Test:` line
+names the test that keeps each rule. When code and a document disagree, check the test; when behaviour is meant to
+change, change the rule and its test together.
+
+| Document | What it rules |
+| --- | --- |
+| [`session-settings.md`](session-settings.md) | Per-session overrides kept in the session's recipe: context thresholds, context window, idle-compaction ping; `/session-config`; the panel's «Параметры сессии» |
+| [`launch-builder.md`](launch-builder.md) | One launch builder: layers (provider profile → role tiers → session settings → explicit flags), model aliases and ceilings, one `--settings`, bypass flag, `aia launch show`, `aia providers limits` |
+| [`recipes-and-restart.md`](recipes-and-restart.md) | The return recipe file; which program comes back; the return command; `aia restart`, `/self-restart`; `aia up`, `aia close`, `aia tab` |
+| [`idle-compaction.md`](idle-compaction.md) | Self-compaction requests (`aia compact`), idle compaction (`aia idle`): modes, triggers, delivery, exit codes, state |
+| [`hooks-and-work-home.md`](hooks-and-work-home.md) | The work home (pin, default path, `context.md`, hygiene) and the plugin hooks: `SessionStart`, `UserPromptSubmit`, `Stop`, `PostToolUse` budget, `PreToolUse` guards; skills and project extra steps |
+| [`usage-and-spend.md`](usage-and-spend.md) | The usage database (`aia usage`), what is counted (weights, wake-ups, priced models), the dashboard (`aia dashboard`), `aia stats`, panel spend collectors |
+| [`node-and-panel.md`](node-and-panel.md) | The remote-node contract (`aia node tree --json`), polling and remote cards, optional attach/actions, the local panel (sections, actions, API, serving) |
+
+Related: [`panel/docs/design.md`](../panel/docs/design.md) — the panel's own design notes;
+[`deploy/container/README.md`](../deploy/container/README.md) — running a role in a Docker container.

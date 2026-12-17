@@ -72,7 +72,7 @@ How a launch is assembled from its layers: [`docs/launch-builder.md`](docs/launc
 self-compaction: [`docs/idle-compaction.md`](docs/idle-compaction.md). Work home and hooks:
 [`docs/hooks-and-work-home.md`](docs/hooks-and-work-home.md). Usage and spend:
 [`docs/usage-and-spend.md`](docs/usage-and-spend.md). Remote nodes and the panel:
-[`docs/node-and-panel.md`](docs/node-and-panel.md).
+[`docs/node-and-panel.md`](docs/node-and-panel.md). All behaviour-canon documents: [`docs/README.md`](docs/README.md).
 
 ## Remote agents (nodes)
 
