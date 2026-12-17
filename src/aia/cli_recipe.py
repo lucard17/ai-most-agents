@@ -1,9 +1,11 @@
 """aia recipe show [<name>] | set [<name>] cwd <dir> | set [<name>] agent <role>|- | set [<name>] launcher <program>|claude
-| off — the return recipe of a named session.
+| set [<name>] args '<flags>'|- | off — the return recipe of a named session.
 
 Without <name>: the calling session (CLAUDE_CODE_SESSION_ID → its name). A field set here is kept by the SessionStart
 hook, which otherwise refreshes the recipe at every start. `launcher`: the program a return starts with (a wrapper that
-runs claude on another provider); `claude` — plain claude; a program that is not on PATH is refused."""
+runs claude on another provider); `claude` — plain claude; a program that is not on PATH is refused. `args`: the person's own
+extras of the launch line (`--add-dir x`, a hand-written `--settings`…), one shell-quoted line; `-` clears them. A return is
+built from the recipe alone, so what `show` prints under `args` is exactly what comes back."""
 
 from __future__ import annotations
 

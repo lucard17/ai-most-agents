@@ -131,6 +131,92 @@ def old_provider_settings(value: str, programs, cwd: str = "") -> bool:
     return any(generated_settings(value, p, cwd) for p in programs if p)
 
 
+# What the RECORDER takes from a live command line into the recipe's `args` (the migration: the one place a command line is
+# read; a return is built from the recipe and never looks at the process — docs/session-lifecycle.md). The line records the
+# launch that WAS, so what the builder, the recipe or the role owns is not copied; everything else is the person's own and
+# is carried unchanged — including a flag this plugin has never heard of (unknown flags are KEPT; only the OWNED set is
+# rebuilt).
+#   ALWAYS_REBUILT   — never carried: the conversation id (`--resume` and its kin come from the recipe's session id), and
+#                      the trailing prompt (a positional is the launch prompt of that start, not repeated).
+#   REBUILT_IF_DERIVED — not carried only when the builder generates it: `--settings` that is a provider profile file or a
+#                      snapshot of a configured provider's / plain claude's managed keys; `--model` when the call, the
+#                      session's `model` setting or the editor's applied model decides it. A hand-written `--settings`
+#                      (inline JSON or a file that is not a provider profile) and a `--model` nobody declared stay.
+#   IDENTITY         — `-n`, `--name`, `--agent`: read into the recipe's `agent` and the name, not into `args`; a return
+#                      writes them again from the recipe.
+#   the bypass flag  — is not owned: a provider needs it, a person may have typed it; it is carried once and added when the
+#                      config asks for it (a restart refuses only when it was lost).
+ALWAYS_REBUILT = frozenset({"--session-id", "--resume", "-r", "--continue", "-c"})
+REBUILT_IF_DERIVED = frozenset({"--settings", "--model"})
+IDENTITY = frozenset({"-n", "--name", "--agent"})
+OWNED = ALWAYS_REBUILT | REBUILT_IF_DERIVED | IDENTITY
+# flags of `claude` that take a value: the value is carried with the flag (it is not the trailing prompt)
+TAKES = frozenset({"-n", "--name", "--agent", "--model", "--permission-mode", "--add-dir", "--mcp-config",
+                   "--append-system-prompt", "--system-prompt", "--fallback-model", "--allowedTools", "--disallowedTools",
+                   "--setting-sources", "--plugin-dir", "--permission-prompt-tool", "--max-turns", "--output-format",
+                   "--input-format", "--betas"})
+_DROP_VALUE = frozenset({"--session-id"})          # dropped with its value
+_DROP_OPTIONAL = frozenset({"--resume", "-r"})     # dropped with its value only if one follows (alone it opens the picker)
+
+
+def without_derived(args: Sequence[str], programs, cwd: str = "") -> List[str]:
+    """`args` without the `--settings` the builder generates (a provider profile file, an inline snapshot of one of
+    `programs`); a hand-written one stays."""
+    out, i, args = [], 0, list(args)
+    while i < len(args):
+        a = args[i]
+        if a == "--settings" and i + 1 < len(args) and old_provider_settings(args[i + 1], programs, cwd):
+            i += 2
+        elif a.startswith("--settings=") and old_provider_settings(a[len("--settings="):], programs, cwd):
+            i += 1
+        else:
+            out.append(a)
+            i += 1
+    return out
+
+
+def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = False, wrapper=()) -> List[str]:
+    """The part of a command line (without the program) that is the person's own: everything but the OWNED set above. `programs` — the launchers whose generated `--settings` are old snapshots; `drop_model` — the model is declared
+    elsewhere, so the live `--model` is not carried; `wrapper` — bare flags the shell's wrapper adds again by itself. A flag
+    without a value is carried once."""
+    out, i, args = [], 0, list(args)
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--model" or a.startswith("--model="):
+            if drop_model:
+                i += 0 if "=" in a else 1
+                continue
+        if a == "--settings":
+            val = args[i] if i < len(args) else None
+            i += 1 if val is not None else 0
+            if val is None or not old_provider_settings(val, programs, cwd):
+                out += [a] + ([val] if val is not None else [])
+            continue
+        if a.startswith("--settings=") and old_provider_settings(a[len("--settings="):], programs, cwd):
+            continue
+        if a in _DROP_VALUE:
+            i += 1
+            continue
+        if a in _DROP_OPTIONAL:
+            if i < len(args) and not args[i].startswith("-"):
+                i += 1
+            continue
+        if a in ("--continue", "-c") or any(a.startswith(d + "=") for d in _DROP_VALUE | _DROP_OPTIONAL):
+            continue
+        if a in TAKES:
+            out.append(a)
+            if i < len(args):
+                out.append(args[i])
+                i += 1
+            continue
+        if a.startswith("-"):
+            if a not in out and a not in wrapper:  # a wrapper may add the flag again on every return
+                out.append(a)
+        # a positional is the launch prompt: not repeated
+    return out
+
+
 def split_settings(args: Sequence[str]) -> tuple:
     """(args without any `--settings`, the values of those). Both `--settings V` and `--settings=V`."""
     out, vals, i = [], [], 0

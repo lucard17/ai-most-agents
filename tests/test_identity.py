@@ -203,7 +203,7 @@ class Return(RestartWorld):
         recipe._write(data)
 
     def test_an_old_recipe_returns_through_the_same_wrapper_with_the_variables_explicit(self):
-        self.rec(launcher="claude-bot-x", user_set=["launcher"])
+        self.rec(launcher="claude-bot-x", user_set=["launcher"], args=["--dangerously-skip-permissions"])  # what the hook recorded
         rc, _, err = restart_run("run", "probe")
         self.assertEqual(rc, 0, err)
         self.assertTrue(self.lines()[-1].startswith("cd %s && AIA_INNER=claude-capped AIA_IDENTITY=claude-bot-x claude-bot-x --dangerously-skip-permissions --agent probe-role"

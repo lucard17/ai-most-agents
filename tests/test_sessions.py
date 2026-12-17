@@ -185,6 +185,14 @@ class Up(Base):
         self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "800000")
         self.assertEqual(env["AIA_CONTEXT_TIERS"], "40 60 80")
 
+    def test_no_role_up_carries_the_persons_extras_and_drops_the_old_plain_snapshot(self):
+        snap = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "90", "AIA_CONTEXT_TIERS": "10 20 90"}},
+                          separators=(",", ":"))
+        cmd = self._no_role_up(["--add-dir", "/x", "--brand-new-flag", "--settings", snap], {})
+        self.assertIn("--brand-new-flag", cmd)
+        self.assertIn("--add-dir /x", cmd)
+        self.assertNotIn("10 20 90", cmd)
+
     def test_a_role_with_a_recipe_resumes_its_conversation_wherever_aia_runs(self):
         """The panel runs aia from its own directory: a role without `workdir:` would start NEW in that directory.
         The recipe knows the conversation — resume it (tab open then moves to the transcript's own directory)."""

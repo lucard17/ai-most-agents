@@ -98,6 +98,7 @@ class ReturnProgram(Provider):
         self.provider("go", aia={"max_context": {"m1": 500000, "m2": 100000}}, model="m1")
         self.config({"context": {"tiers": [["probe", 20, 35, 50]]}})
         self.proc(100, 1, ["claude-go", "--model", "m2", "-n", "probe"], dict(TENV))
+        recipe.record(config.load(), OLD, self.wd, 100, "interactive", dict(TENV))  # the hook: the live line becomes the recipe
         got = restart.return_command(config.load(), 100, OLD, "probe", program="claude-go")
         env = json.loads(got[got.index("--settings") + 1])["env"]
         self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "100000")
@@ -106,6 +107,7 @@ class ReturnProgram(Provider):
         self.write(os.path.join(self.project, ".claude", "agents", "probe-role.md"),
                    "---\nname: probe-role\nlaunch: wrapper-x --settings '{\"env\":{\"MINE\":\"1\"}}' --agent {role} -n {name}\n---\nx\n")
         self.proc(100, 1, ["wrapper-x", "--agent", "probe-role", "-n", "probe"], dict(TENV))
+        recipe.record(config.load(), OLD, self.wd, 100, "interactive", dict(TENV))
         got = restart.return_command(config.load(), 100, OLD, "probe", program="wrapper-x")
         self.assertEqual(got.count("--settings"), 1, got)
         s = json.loads(got[got.index("--settings") + 1])
@@ -117,7 +119,7 @@ class ReturnProgram(Provider):
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
         back = self.back()
-        self.assertTrue(back.startswith("cd %s && claude --agent probe-role -n probe --model sonnet " %
+        self.assertTrue(back.startswith("cd %s && claude --model sonnet --agent probe-role -n probe " %
                                         shlex.quote(self.wd)), back)
         self.assertTrue(back.endswith("--resume " + OLD), back)
         self.assertNotIn("wrapper-x", back)
@@ -127,7 +129,7 @@ class ReturnProgram(Provider):
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
         # the role file names another launcher: the flags of the process are kept as they are (no `--wait` of wrapper-x)
-        self.assertTrue(self.back().startswith("cd %s && wrapper-go --agent probe-role -n probe --model sonnet " %
+        self.assertTrue(self.back().startswith("cd %s && wrapper-go --model sonnet --agent probe-role -n probe " %
                                                shlex.quote(self.wd)), self.back())
         self.assertNotIn("--wait", self.back())
 
@@ -161,7 +163,7 @@ class ReturnProgram(Provider):
         recipe.set_field("probe", "launcher", self.exe)
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.back().startswith("cd %s && %s --agent probe-role" % (shlex.quote(self.wd), self.exe)),
+        self.assertTrue(self.back().startswith("cd %s && %s --model sonnet --agent probe-role" % (shlex.quote(self.wd), self.exe)),
                         self.back())
 
     def test_the_persons_plain_claude_unblocks_an_unnamed_provider(self):
@@ -170,7 +172,7 @@ class ReturnProgram(Provider):
         recipe.set_field("probe", "launcher", "claude")
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.back().startswith("cd %s && claude --agent probe-role" % shlex.quote(self.wd)),
+        self.assertTrue(self.back().startswith("cd %s && claude --model sonnet --agent probe-role" % shlex.quote(self.wd)),
                         self.back())
 
     def test_self_restart_refuses_in_the_turn(self):

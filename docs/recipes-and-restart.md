@@ -75,15 +75,18 @@ The role's `launch:` line is for the first start only; a return never takes it.
 
 ## The return command
 
-`return_command` builds the command that brings the live process back:
+`return_command` builds the command that brings the session back **from the recipe, never from the live command line**
+(the rule: [`session-lifecycle.md`](session-lifecycle.md)). A session without a recipe is recorded first by `aia restart run`
+(the recorder reads the live process once); `return_command` itself refuses without one.
 
-- program from `return_program` + the live process's own arguments, minus `--resume`/`-r` (with its value),
-  `--continue`/`-c`, `--session-id` and the trailing positional prompt; a flag without a value is kept once; flags the
-  shell's `claude` wrapper adds itself (`restart.wrapper_adds`, plain `claude` typed in a shell only) are not repeated.
-- `--settings`: fresh from the launch builder (profile, role tiers, session settings — `launch.py`), the old settings
-  on the live command line are dropped; a `--settings` of the role's launch line is merged, a person's explicit one is
-  kept; a provider return carries the profile once.
-- `--model <m>` (when given): any old `--model <v>` / `--model=<v>` pair of the live command line is dropped and one
+- program from `return_program` (the process's environment, or the recipe's `launcher`) + the recipe's `args` (the person's own
+  extras) + `--agent` (recipe) + `-n <name>`; or the role's `launch:` flags first when its program is the one returned on. Flags
+  the shell's `claude` wrapper adds itself (`restart.wrapper_adds`, plain `claude` typed in a shell only) are not repeated; a
+  conversation flag or a builder snapshot found in an old recipe's `args` is not carried (`launch.carried`).
+- `--settings`: fresh from the launch builder (profile, role tiers, session settings — `launch.py`); a `--settings` of the
+  role's launch line and a hand-written one of the recipe's `args` are merged into it as the explicit layer; a provider
+  return carries the profile once.
+- `--model <m>` (when given): any old `--model <v>` / `--model=<v>` pair of the recipe's `args` is dropped and one
   `--model <m>` is put before `--resume <session id>`; the builder gets the new model in its flags (old model pairs
   stripped first), so the ceiling and thresholds are computed for it.
   `Test: tests/test_restart.py::ReturnCommand::test_model_override_drops_the_old_model_and_the_builder_sees_the_new_one`.
@@ -94,7 +97,7 @@ The role's `launch:` line is for the first start only; a return never takes it.
   `Test: tests/test_restart.py::test_a_provider_return_carries_the_profile_once_and_keeps_the_bypass`,
   `tests/test_restart.py::test_a_switch_to_a_provider_adds_the_bypass_the_plain_session_never_had`.
 
-A restart refuses if the return would lose a bypass flag the live command had
+A restart refuses if the return would lose a bypass flag the recipe's `args` had
 (`tests/test_restart_provider.py::ReturnProgram::test_a_restart_that_lost_the_bypass_is_refused_before_anything_is_stopped`).
 
 ## `aia restart` commands
@@ -111,7 +114,7 @@ A restart refuses if the return would lose a bypass flag the live command had
   - `--provider P` — alias from config `providers` → launcher program: recorded in the recipe first (`launcher` in
     `user_set`); the session's identity is kept and composed with it; an alias whose program is itself an identity wrapper
     is refused;
-  - `--model M` — relaunch on this model instead of the role's `model:` / recipe's `--model` / live command's one; the
+  - `--model M` — relaunch on this model instead of the role's `model:` / recipe's `--model`; the
     model name passes the rule of `aia tab bg --model` (latin letters of any case, digits and `. _ / ~ : @ + [ ] -`,
     no spaces, not starting with `-`), a bad or missing value is a usage error (exit 2); the background resume passes
     it to `compact.relaunch_bg`, the interactive one to `return_command` (see above);

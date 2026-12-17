@@ -75,6 +75,15 @@ session on it without the flag stops at the first permission question.
   `Test: tests/test_launch.py::test_a_provider_launcher_without_the_flag_is_a_warning_and_strict_makes_it_an_error`,
   `tests/test_restart.py::test_a_provider_return_carries_the_profile_once_and_keeps_the_bypass`.
 
+## What the recorder takes from a command line
+
+A return is built from the recipe alone. The live command line is read in one place, the recorder (`recipe.record`, the
+SessionStart hook): `launch.carried` puts into the recipe's `args` everything of the line except the OWNED set
+(`launch.OWNED`): the conversation flags and the prompt, a generated `--settings`, a declared `--model`, `--agent`/`-n`. A
+hand-written `--settings` and unknown flags are kept; at a return the hand-written one goes to the builder as the explicit
+layer (one merged `--settings`). Details and decisions — [`session-lifecycle.md`](session-lifecycle.md).
+`Test: tests/test_launch.py::Carried`.
+
 ## Static checks (no network, no probe call)
 
 - A listed provider launcher without a profile → warning (`nothing of its address and model is merged`).

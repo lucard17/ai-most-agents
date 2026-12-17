@@ -34,16 +34,6 @@ from . import launch as lb
 
 C = "restart"
 DIALOG = "Exit and stop tasks"
-# flags of `claude` that take a value: the value is kept with the flag (it is not the trailing prompt)
-TAKES = {"-n", "--name", "--agent", "--model", "--permission-mode", "--add-dir", "--mcp-config",
-         "--append-system-prompt", "--system-prompt", "--fallback-model", "--allowedTools", "--disallowedTools",
-         "--setting-sources", "--plugin-dir", "--permission-prompt-tool", "--max-turns", "--output-format",
-         "--input-format", "--betas"}
-# dropped with their value: a new id is given by --resume below
-DROP_VALUE = {"--session-id"}
-# dropped with their value only if one follows (`--resume` alone opens the picker; the next token may be another flag)
-DROP_OPTIONAL = {"--resume", "-r"}
-DROP_FLAG = {"--continue", "-c"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh"}
 
 
@@ -328,112 +318,76 @@ def _without_model(args: list) -> list:
     return out
 
 
-def _provider_programs(cfg: dict) -> list:
-    """The programs of the configured provider aliases (`claude-go`…): the launches a provider snapshot may come from (plain
-    claude's own thresholds snapshot says nothing about a provider, and the recipe recorder keeps it as it ran)."""
-    return sorted({str(v) for v in (cfg.get("providers") or {}).values() if v and str(v) != "claude"})
+def _provider_programs(cfg: dict, declared: bool = False) -> list:
+    """The programs whose generated `--settings` on a live line are old snapshots: the configured provider launchers
+    (`claude-go`…) and, when the launch is built from the declared state (`declared`), plain claude too — its snapshot of
+    thresholds and window is the builder's, rebuilt from the recipe and the role row. The recipe recorder describes the
+    process as it ran and keeps plain claude's snapshot."""
+    progs = {str(v) for v in (cfg.get("providers") or {}).values() if v and str(v) != "claude"}
+    return sorted(progs | ({"claude"} if declared else set()))
 
 
-def _without_profile(args: list, cfg: Optional[dict] = None) -> list:
-    """The live command line without `--settings <a provider profile file>`: the builder adds the profile of the program
-    the session returns on (a switch of provider must not carry the old one)."""
-    progs = _provider_programs(cfg or {})
-    out, i = [], 0
-    while i < len(args):
-        a = args[i]
-        if a == "--settings" and i + 1 < len(args) and lb.old_provider_settings(args[i + 1], progs):
-            i += 2
-        elif a.startswith("--settings=") and lb.old_provider_settings(a[len("--settings="):], progs):
-            i += 1
-        else:
-            out.append(a)
-            i += 1
-    return out
-
-
-def return_command(cfg: dict, pid: int, sid: str, name: str, rec: Optional[dict] = None,
-                   program: str = "", model: str = "", session_model: bool = True) -> list:
-    """The launch of `pid` again: the program of `return_program` (`program` — already decided by the caller) + its
-    arguments without resume/continue/session-id and the prompt, + `--resume <sid>`. A flag without a value is kept
-    once, and not at all if `restart.wrapper_adds` says the shell's `claude` wrapper adds it. `--settings`: fresh tiers
-    when the plugin has tiers for this name, else the session's own `--settings` as it was (it may carry the
-    project's thresholds). `model` — relaunch on this model (replaces any `--model` of the live command line); without
-    it the session's own `model` setting does the same (`session_model=False`: describe the live process as it is —
-    the recipe's recorder). Raises Refused."""
-    model = model or ((session_settings.model_of(name) or "") if session_model and name else "")
-    program = program or return_program(cfg, pid, rec if rec is not None else recipe.read(name or ""), name)
-    args = procs.cmdline(pid)[1:] if pid else []
-    if not model and session_model and name:
-        # the session's model was cleared in the editor: the live `--model` the editor itself set must not come back
-        applied = ((rec if rec is not None else recipe.read(name)) or {}).get("applied_model")
-        if applied and lb._flag_value(args, "--model") == applied:
-            args = _without_model(args)
-    args = _without_profile(args, cfg)
-    have = args if not model else _without_model(args) + ["--model", model]
-    fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
-                     settings=session_settings.of(name)).args  # an error is the caller's to check (`run`); the hook never refuses
-    # the shell's `claude` wrapper stands for plain `claude` only: another launcher (claude-go…) does not add these flags
-    wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
-    out = [program]
-    i = 0
-    while i < len(args):
-        a = args[i]
-        i += 1
-        if model and (a == "--model" or a.startswith("--model=")):
-            i += 0 if "=" in a else 1
-            continue
-        if fresh and (a == "--settings" or a.startswith("--settings=")):
-            i += 0 if "=" in a else 1
-            continue
-        if a == "--settings":
-            out.append(a)
-            if i < len(args):
-                out.append(args[i])
-                i += 1
-            continue
-        if a in DROP_VALUE:
-            i += 1
-            continue
-        if a in DROP_OPTIONAL:
-            if i < len(args) and not args[i].startswith("-"):
-                i += 1
-            continue
-        if a in DROP_FLAG or any(a.startswith(d + "=") for d in DROP_VALUE | DROP_OPTIONAL):
-            continue
-        if a in TAKES:
-            out.append(a)
-            if i < len(args):
-                out.append(args[i])
-                i += 1
-            continue
-        if a.startswith("-"):
-            # a flag without a value once: the shell's `claude` wrapper may add it again on every return
-            if a not in out and a not in wrapper:
-                out.append(a)
-        # a positional is the launch prompt: not repeated
-    agent = _value(out, "--agent")
+def person_args(cfg: dict, program: str, agent: str, name: str, args: list) -> list:
+    """The person's own extras of `args` without what the role file and the recipe already say: `--agent`/`-n`/`--name`
+    pairs and, when the role's `launch:` line starts with the same program, the flags that line carries itself."""
     from . import tab
-    launch = tab.role_launch(cfg, agent, name or _value(out, "-n") or "") if agent else []
-    # only to learn what THIS launcher adds by itself — never to pick the program (a different program: flags as they are)
+    launch = tab.role_launch(cfg, agent, name or "") if agent else []
+    own = set(launch) if launch and os.path.basename(launch[0]) == os.path.basename(program) else set()
+    rest, i = [], 0
+    while i < len(args):
+        a = args[i]
+        pair = a in lb.TAKES or a in ("--agent", "-n", "--name", "--settings")
+        v = args[i + 1] if pair and i + 1 < len(args) else None
+        i += 2 if pair else 1
+        if a in ("--agent", "-n", "--name") or (a in own and (v is None or v in own)):
+            continue
+        rest += [a] + ([v] if v is not None else [])
+    return rest
+
+
+def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optional[dict] = None,
+                   program: str = "", model: str = "") -> list:
+    """The launch of the session again, built from what is DECLARED and never from the live command line (docs/session-
+    lifecycle.md): the program of `return_program` (`program` — already decided by the caller), `--agent` of the recipe,
+    `-n` the name, the role's `launch:` flags, the person's own extras of the recipe (`args`; a hand-written `--settings`
+    among them joins the builder's ONE `--settings`), the builder's `--settings`, `--model`, `--resume <sid>`. `pid` is
+    read for the program's environment only. A recipe is required: `run` records it first from the live process (the one
+    place that reads it, `recipe.record`); a flag without a value is kept once, and not at all if `restart.wrapper_adds`
+    says the shell's `claude` wrapper adds it. `model` — relaunch on this model (replaces any `--model` of the recipe's
+    args); without it the session's own `model` setting does the same. Raises Refused."""
+    rec = rec if rec is not None else recipe.read(name or "")
+    if not rec:
+        raise Refused("this session has no recipe yet, so there is nothing declared to return from — it is recorded from the "
+                      "live process at the next SessionStart (or `aia restart run` records it first)")
+    name = name or rec.get("name") or ""
+    model = model or ((session_settings.model_of(name) or "") if name else "")
+    program = program or return_program(cfg, pid, rec, name)
+    agent = rec.get("agent") or ""
+    drop = bool(model)
+    if not model and name:
+        # the session's model was cleared in the editor: the `--model` the editor itself set must not come back
+        applied = rec.get("applied_model")
+        drop = bool(applied and lb._flag_value(rec.get("args") or [], "--model") == applied)
+    wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
+    cwd = rec.get("cwd") or ""
+    args = lb.carried([str(a) for a in rec.get("args") or []], _provider_programs(cfg, True), cwd, drop, wrapper)
+    have = args + (["--model", model] if model else [])
+    fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
+                     settings=session_settings.of(name), cwd=cwd).args  # an error is the caller's to check (`run`); the hook never refuses
+    from . import tab
+    launch = tab.role_launch(cfg, agent, name) if agent else []
+    rest = person_args(cfg, program, agent, name, args)
     if launch and os.path.basename(launch[0]) == os.path.basename(program):
-        own = set(launch)
-        rest, i = [], 1
-        while i < len(out):
-            a = out[i]
-            pair = a in TAKES or a in ("--agent", "-n", "--name", "--settings")
-            v = out[i + 1] if pair and i + 1 < len(out) else None
-            i += 2 if pair else 1
-            if a in ("--agent", "-n", "--name") or (a in own and (v is None or v in own)):
-                continue
-            rest += [a] + ([v] if v is not None else [])
-        out = [program] + launch[1:] + rest
+        out = [program] + launch[1:] + rest  # the role's own launch line first, as the role file writes it
+    else:  # the same order as the recipe's own `command`: the person's extras, then the role and the name
+        out = [program] + rest + (["--agent", agent] if agent else []) + (["-n", name] if name else [])
     if model:
         out = [out[0]] + _without_model(out[1:])
-    # a `--settings` of the role's launch line must not stay next to the fresh one (the second replaces the first)
+    # a `--settings` of the person's (or of the role's launch line) joins the fresh one in ONE merge (a second replaces the first)
     core, vals = lb.split_settings(out)
     if vals and (fresh or len(vals) > 1):
         fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
-                         settings=session_settings.of(name),
+                         settings=session_settings.of(name), cwd=cwd,
                          extra_args=[x for v in vals for x in ("--settings", v)]).args
         out = core
     # a provider launcher has no permission classifier: a session that comes back on one without the flag stops at the
@@ -610,6 +564,11 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
         except OSError:
             return _fail("the working directory of %r is unknown" % name)
     rrec = recipe.read(name)
+    if not rrec:  # the live process is read in exactly one place — the recorder; after it the recipe is the declared state
+        recipe.record(cfg, sid, cwd, pid, "interactive", title=name)
+        rrec = recipe.read(name)
+        if not rrec:
+            return _fail("%r has no recipe and none could be recorded from its process — not restarting it" % name)
     try:
         launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec, model=model), cwd)
         identity = return_identity(cfg, pid, rrec, name)
@@ -617,7 +576,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
         _log("run %s: refused: %s" % (name, e))
         return _fail("%r: %s" % (name, e))
     # a refusal only for a flag the restart LOST: a session that never had the bypass flag keeps running as it was
-    lost = launch and lb.BYPASS in (procs.cmdline(pid) or []) and lb.BYPASS not in launch
+    lost = launch and lb.BYPASS in (rrec.get("args") or []) and lb.BYPASS not in launch
     bad = lb.build(cfg, name, launch[0], have=launch[1:], via_shell=True, strict=bool(lost),
                    settings=session_settings.of(name)).errors if launch else []
     if bad:

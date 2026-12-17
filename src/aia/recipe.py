@@ -5,7 +5,8 @@ the hook. `aia restart run` and `/self-restart` follow it; an outside restorer (
 
 File: `{data}/recipes/<name>.json`, schema version 1:
   {"version": 1, "name", "session_id", "cwd", "agent" (or null), "kind" ("interactive" | "background"),
-   "args" (other launch flags), "launcher" (only when not plain claude: the PROVIDER program the live process came through —
+   "args" (the person's own extras of the launch line, recorded once from the live process by `record` and editable —
+   `aia recipe set <name> args '<flags>'`; a return is built from them and never reads the process again), "launcher" (only when not plain claude: the PROVIDER program the live process came through —
    the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "identity" (optional: the account wrapper the
    session runs through — `AIA_INNER=<launcher> <identity> …`; an old recipe whose `launcher` starts with a protected
    prefix is read as identity, see `_migrate`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
@@ -29,7 +30,7 @@ from typing import List, Optional, Tuple
 from . import state
 
 VERSION = 1
-EDITABLE = ("cwd", "agent", "launcher", "identity")
+EDITABLE = ("cwd", "agent", "launcher", "identity", "args")
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -96,26 +97,31 @@ def read(name: str) -> Optional[dict]:
         return None
 
 
-def command(rec: dict) -> str:
+def command(rec: dict, cfg: Optional[dict] = None) -> str:
     if rec.get("launcher_unknown") and "launcher" not in (rec.get("user_set") or []):
         # a shell comment: pasted, it does nothing and says why; never a plain `claude` on a provider it cannot repeat
         return "# launcher unknown (the session runs on a provider nothing names): " \
                "aia recipe set %s launcher <program>|claude" % rec.get("name")
-    from . import launch
-    argv = launch.compose(rec.get("identity"), rec.get("launcher"), list(rec.get("args") or []))
-    if rec.get("agent"):
-        argv += ["--agent", rec["agent"]]
-    argv += ["-n", rec["name"]]
+    from . import launch, tab
+    args = list(rec.get("args") or [])
+    role = tab.role_launch(cfg or _cfg_of(rec), rec["agent"], rec["name"]) if rec.get("agent") else []
+    if role and os.path.basename(role[0]) == os.path.basename(rec.get("launcher") or "claude"):
+        argv = launch.compose(rec.get("identity"), rec.get("launcher"), role[1:] + args)  # the role's own launch flags, as a return builds them
+    else:
+        argv = launch.compose(rec.get("identity"), rec.get("launcher"), args)
+        if rec.get("agent"):
+            argv += ["--agent", rec["agent"]]
+        argv += ["-n", rec["name"]]
     if rec.get("session_id"):  # a copy of a session (`aia session copy`) has no conversation yet
         argv += ["--resume", rec["session_id"]]
     return "cd %s && %s" % (shlex.quote(rec["cwd"]), launch.shell_join(argv))
 
 
-def _write(rec: dict, exclusive: bool = False) -> str:
+def _write(rec: dict, exclusive: bool = False, cfg: Optional[dict] = None) -> str:
     """Write the recipe file. `exclusive`: only when no recipe of that name exists — the file is linked into place, so of two
     writers racing for one name exactly one succeeds (FileExistsError for the other)."""
     rec = dict(rec, version=VERSION, updated=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
-    rec["command"] = command(rec)
+    rec["command"] = command(rec, cfg)
     p = path(rec["name"])
     tmp = "%s.%d.tmp" % (p, os.getpid()) if exclusive else p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -172,14 +178,11 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
             program = old.get("launcher") or "claude"
         else:
             program = restart.return_program(cfg, pid, old, title, env)
-        launch = restart.return_command(cfg, pid, sid, title, old, program=program,
-                                            session_model=False) if pid else [program]
         ident = restart.return_identity(cfg, pid, old, title, env)
     except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
-        launch = restart.return_command(cfg, pid, sid, title, old, program="claude",
-                                            session_model=False) if pid else ["claude"]
+        program = "claude"
         unknown = True
-    agent, name, args = split_launch(launch)
+    agent, name, args = observed(cfg, pid, program, cwd)
     from . import launch as launch_mod, session_settings
     smodel = session_settings.model_of(name or title)
     applied = old.get("applied_model") if isinstance(old.get("applied_model"), str) else ""
@@ -209,15 +212,29 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
         names = restart._provider_names(env if env is not None else (restart.known_env(pid) or {}))
         if names:
             rec["provider_vars"] = names  # names only, so a later refusal can say what the session had
-    elif launch and launch[0] != "claude":  # the program the live process came through, not claude itself
-        rec["launcher"] = launch[0]
+    elif program != "claude":  # the program the live process came through, not claude itself
+        rec["launcher"] = program
     if ident and "identity" not in user_set:  # the account wrapper the process came through (names only)
         rec["identity"] = ident
     for f in user_set:
         rec[f] = old.get(f)
-    out = _write(rec)
+    out = _write(rec, cfg=cfg)
     _dedupe(sid, name)
     return out
+
+
+def observed(cfg: dict, pid: Optional[int], program: str, cwd: str = "") -> Tuple[Optional[str], Optional[str], List[str]]:
+    """(agent, name, the person's own extras) of the LIVE process's command line: the one place a command line is read
+    (the migration into the recipe; after it the recipe is the declared state and a return never looks at the process
+    again). The extras are everything but the OWNED set (`launch.OWNED`): no conversation flags, no prompt, no generated
+    `--settings` (a provider profile file, a snapshot of a provider's or plain claude's thresholds), no `--agent`/`-n`, no
+    flag the role's `launch:` line carries or the shell's wrapper adds. A hand-written `--settings` and unknown flags stay."""
+    from . import launch as lb, procs, restart
+    argv = (procs.cmdline(pid) if pid else [])[1:]
+    wrapper = set((cfg.get("restart") or {}).get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
+    agent, name = _value(argv, "--agent"), _value(argv, "-n") or _value(argv, "--name")
+    args = lb.carried(argv, restart._provider_programs(cfg, True), cwd, wrapper=wrapper)
+    return agent or None, name or None, restart.person_args(cfg, program, agent, name, args)
 
 
 def _value(argv: List[str], flag: str) -> str:
@@ -396,6 +413,10 @@ def set_field(name: str, field: str, value: Optional[str]) -> str:
         value = os.path.abspath(os.path.expanduser(value or ""))
         if not os.path.isdir(value):
             raise FileNotFoundError(value)
+    if field == "args":  # the person's own extras of the launch line: one shell-quoted line, `-` or empty clears
+        rec["args"] = shlex.split(value) if value and value.strip() != "-" else []
+        rec["user_set"] = sorted(set(rec.get("user_set") or []) | {field})
+        return _write(rec)
     if field == "launcher" and value and is_identity_of(rec, value.strip()):
         field = "identity"  # an account wrapper typed as the old `launcher`: it is the identity, the provider stays
     if field == "launcher":

@@ -508,3 +508,39 @@ class SessionModel(Base):
             b = launch.build(self.cfg(), "x", "claude-go", settings=s)
             self.assertNotIn("--model", b.args, s)
             self.assertEqual(self.layer(b), [("m-flash", "provider")])
+
+
+class Carried(Base):
+    """What a live command line hands to the next launch: all but the OWNED set (the constant in `launch`)."""
+
+    def test_the_owned_set_is_named_in_one_place(self):
+        self.assertEqual(launch.OWNED, launch.ALWAYS_REBUILT | launch.REBUILT_IF_DERIVED | launch.IDENTITY)
+        self.assertEqual(launch.ALWAYS_REBUILT, {"--session-id", "--resume", "-r", "--continue", "-c"})
+        self.assertEqual(launch.REBUILT_IF_DERIVED, {"--settings", "--model"})
+        self.assertEqual(launch.IDENTITY, {"-n", "--name", "--agent"})
+
+    def test_the_conversation_flags_and_the_prompt_are_never_carried(self):
+        got = launch.carried(["-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X", "--session-id=Y",
+                              "--verbose", "--add-dir", "/a b", "prompt"])
+        self.assertEqual(got, ["--verbose", "--add-dir", "/a b"])
+
+    def test_a_bare_resume_does_not_eat_the_next_flag(self):
+        self.assertEqual(launch.carried(["--resume", "--verbose"]), ["--verbose"])
+
+    def test_an_unknown_flag_is_kept_and_a_bare_flag_once(self):
+        self.assertEqual(launch.carried(["--brand-new", "--brand-new", "-n", "x"]), ["--brand-new", "-n", "x"])
+
+    def test_the_model_is_carried_unless_it_is_declared_elsewhere(self):
+        self.assertEqual(launch.carried(["--model", "a", "--verbose"]), ["--model", "a", "--verbose"])
+        self.assertEqual(launch.carried(["--model", "a", "--model=b", "--verbose"], drop_model=True), ["--verbose"])
+
+    def test_only_a_derived_settings_is_dropped(self):
+        self.profile("go")
+        prof = os.path.join(self.dir, "go.json")
+        mine = '{"permissions":{"allow":["Bash(ls)"]}}'
+        got = launch.carried(["--settings", prof, "--settings", mine, "--settings=" + prof, "--settings=" + mine])
+        self.assertEqual(got, ["--settings", mine, "--settings=" + mine])
+
+    def test_wrapper_flags_are_left_to_the_wrapper(self):
+        self.assertEqual(launch.carried(["--dangerously-skip-permissions", "--x"], wrapper={"--dangerously-skip-permissions"}),
+                         ["--x"])

@@ -320,6 +320,18 @@ class Restart(RestartWorld):
         # /exit into Claude's input — submit (Ctrl+X Enter); the return command into the shell — a plain Enter
         self.assertEqual(self.load_world()["tmux"]["zs1"]["panes"][0]["keys"], ["submit", "enter"])
 
+    def test_a_session_without_a_recipe_is_recorded_first_and_then_restarted(self):
+        """The one place the live command line is read is the recorder: `run` records the recipe of a session that has none,
+        then builds the return line from it."""
+        from aia import recipe
+        self.assertIsNone(recipe.read("probe"))
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        rec = recipe.read("probe")
+        self.assertEqual((rec["agent"], rec["args"]),
+                         ("probe-role", ["--dangerously-skip-permissions", "--settings", "/old/tiers.json"]))
+        self.assertEqual(self.lines()[-1], self.expected_back())
+
     def test_pin_follows_new_id(self):  # oracle: pin moved, log line
         run("run", "probe")
         self.assertEqual(self.pin(NEW), "work/probe-home")
@@ -588,28 +600,48 @@ class SelfRestart(RestartWorld):
 
 
 class ReturnCommand(Isolated):
-    def cmd(self, argv, tiers=None):
+    """The return line is built from the DECLARED state (the recipe, the role file, the call), never from the live command
+    line. The live line is read once, by the recorder (`recipe.record`); `record` below plays the SessionStart hook."""
+
+    def record(self, argv, launcher=None, **seed):
+        """The SessionStart hook: the recipe of `probe` from the live process `argv` (the migration input)."""
         self.proc(100, 1, argv)
+        if launcher:  # the person's word on the provider, like `aia recipe set probe launcher …`
+            recipe._write(dict({"name": "probe", "session_id": "S-ID", "cwd": self.project, "args": [], "agent": None,
+                                "kind": "interactive", "launcher": launcher, "user_set": ["launcher"]}, **seed))
+        recipe.record(config.load(), "S-ID", self.project, 100, "interactive", title="probe")
+        return recipe.read("probe")
+
+    def cmd(self, argv, tiers=None):
         self.config({"context": {"tiers": tiers or []}})
+        self.record(argv)
         return restart.return_command(config.load(), 100, "S-ID", "probe")
+
+    def declared(self, **fields):
+        """A recipe written by hand (no live process at all): the declared state alone."""
+        rec = {"name": "probe", "session_id": "S-ID", "cwd": self.project, "args": [], "agent": None,
+               "kind": "interactive", "user_set": []}
+        rec.update(fields)
+        recipe._write(rec)
+        return rec
 
     def test_spec_scenario(self):  # spec: return command
         got = self.cmd(["/opt/bin/claude", "-n", "probe", "--model", "x", "--settings", '{"env":{}}', "hello"], TIERS)
         cur = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AIA_CONTEXT_TIERS": "20 35 50"}},
                          separators=(",", ":"))
-        self.assertEqual(got, ["claude", "-n", "probe", "--model", "x", "--settings", cur, "--resume", "S-ID"])
+        self.assertEqual(got, ["claude", "--model", "x", "-n", "probe", "--settings", cur, "--resume", "S-ID"])
 
     def test_drops_resume_continue_session_id(self):
         got = self.cmd(["claude", "-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X", "--verbose",
                         "--add-dir", "/a b", "prompt"])
-        self.assertEqual(got, ["claude", "--verbose", "--add-dir", "/a b", "--resume", "S-ID"])
+        self.assertEqual(got, ["claude", "--verbose", "--add-dir", "/a b", "-n", "probe", "--resume", "S-ID"])
 
     def test_own_settings_kept_without_plugin_tiers(self):
         """Live sessions carry the project's thresholds in --settings; with no tiers in the plugin they must come back
         with them, not without any."""
         own = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50","PROJECT_TIERS":"20 35"}}'
         got = self.cmd(["claude", "--agent", "r", "--settings", own, "-n", "probe"])
-        self.assertEqual(got, ["claude", "--agent", "r", "--settings", own, "-n", "probe", "--resume", "S-ID"])
+        self.assertEqual(got, ["claude", "--settings", own, "--agent", "r", "-n", "probe", "--resume", "S-ID"])
         got = self.cmd(["claude", "--settings=/s.json", "-n", "probe"])
         self.assertEqual(got, ["claude", "--settings=/s.json", "-n", "probe", "--resume", "S-ID"])
 
@@ -622,9 +654,9 @@ class ReturnCommand(Isolated):
         """Live 2026-11-28 (smoke-tester): an alias `claude='claude --dangerously-skip-permissions'` adds the flag on
         every return; it was carried over each time and piled up."""
         D = "--dangerously-skip-permissions"
-        got = self.cmd(["/x/claude", D, D, D, D, "--agent", "smoke-tester", "-n", "smoke-tester", "--resume", "--resume",
+        got = self.cmd(["/x/claude", D, D, D, D, "--agent", "smoke-tester", "-n", "probe", "--resume", "--resume",
                         "8734"])
-        self.assertEqual(got, ["claude", D, "--agent", "smoke-tester", "-n", "smoke-tester", "--resume", "S-ID"])
+        self.assertEqual(got, ["claude", D, "--agent", "smoke-tester", "-n", "probe", "--resume", "S-ID"])
 
     def test_wrapper_flags_left_to_the_wrapper(self):
         self.config({"restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
@@ -634,9 +666,8 @@ class ReturnCommand(Isolated):
     def test_wrapper_flags_are_kept_for_a_program_that_is_not_the_shell_claude(self):
         """Switching an agent from claude-deepseek (adds the flag itself) to claude-go (does not) lost the bypass: the
         flag is left out only for the program the shell wrapper stands for — any other launcher gets it as it was."""
-        self.config({"restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
-        self.proc(100, 1, ["claude", "--dangerously-skip-permissions", "-n", "probe"])
         self.config({"context": {"tiers": []}, "restart": {"wrapper_adds": ["--dangerously-skip-permissions"]}})
+        self.record(["claude-go", "--dangerously-skip-permissions", "-n", "probe"], launcher="claude-go")
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
         self.assertEqual(got, ["claude-go", "--dangerously-skip-permissions", "-n", "probe", "--resume", "S-ID"])
 
@@ -644,8 +675,8 @@ class ReturnCommand(Isolated):
         """The fresh arguments come from the builder: the provider's profile merged in ONE --settings (live one dropped)."""
         self.provider("go")
         D = "--dangerously-skip-permissions"
-        self.proc(100, 1, ["claude-go", D, "--agent", "r", "-n", "probe", "--settings", '{"env":{}}'])
         self.config({"context": {"tiers": TIERS}})
+        self.record(["claude-go", D, "--agent", "r", "-n", "probe", "--settings", '{"env":{}}'], launcher="claude-go")
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
         self.assertEqual(got.count("--settings"), 1)
         self.assertEqual(got.count(D), 1)
@@ -660,8 +691,8 @@ class ReturnCommand(Isolated):
         carry that profile (live 2026-12-17: it came back on the Go model). Back on the provider the profile is added once."""
         self.provider("go")
         prof = os.path.join(os.environ["AI_DELEGATE_PROVIDERS_DIR"], "go.json")
-        self.proc(100, 1, ["claude", "--agent", "r", "-n", "probe", "--settings", prof, "--model", "sonnet"])
         self.config({"context": {"tiers": []}})
+        self.record(["claude", "--agent", "r", "-n", "probe", "--settings", prof, "--model", "sonnet"])
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
         self.assertNotIn(prof, got)
         self.assertNotIn("--settings", got)
@@ -676,22 +707,24 @@ class ReturnCommand(Isolated):
         command line); a session switched to plain claude must not take that snapshot back as its own explicit layer."""
         self.provider("go")
         self.config({"context": {"tiers": TIERS}, "providers": {"go": "claude-go"}})
+        self.record(["claude-go", "--agent", "r", "-n", "probe"], launcher="claude-go")
         snap = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
         snap = snap[snap.index("--settings") + 1]
         self.assertIn("helper go", snap)
-        self.proc(100, 1, ["claude", "--agent", "r", "-n", "probe", "--settings", snap])
         self.config({"context": {"tiers": []}, "providers": {"go": "claude-go"}})      # nothing fresh to replace it: the live one must still go
+        self.record(["claude", "--agent", "r", "-n", "probe", "--settings", snap])
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
         self.assertNotIn("helper go", " ".join(got))
         self.assertNotIn("https://p.example/x", " ".join(got))
+        self.assertEqual(recipe.read("probe")["args"], [])
 
     def test_a_switch_to_a_provider_adds_the_bypass_the_plain_session_never_had(self):
         """claude -> claude-go: the provider has no permission classifier, so the session would stop at the first
         question; the bypass the config asks for background sessions is added once."""
         self.provider("go")
         D = "--dangerously-skip-permissions"
-        self.proc(100, 1, ["claude", "--model", "sonnet", "-n", "probe"])
         self.config({"context": {"tiers": []}, "tab": {"bg_args": [D]}})
+        self.record(["claude", "--model", "sonnet", "-n", "probe"])
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
         self.assertEqual(got.count(D), 1)
         self.assertEqual(got[-2:], ["--resume", "S-ID"])
@@ -699,7 +732,7 @@ class ReturnCommand(Isolated):
     def test_bare_resume_does_not_eat_the_next_flag(self):
         own = '{"env":{}}'
         got = self.cmd(["claude", "-n", "probe", "--resume", "--settings", own])
-        self.assertEqual(got, ["claude", "-n", "probe", "--settings", own, "--resume", "S-ID"])
+        self.assertEqual(got, ["claude", "--settings", own, "-n", "probe", "--resume", "S-ID"])
         got = self.cmd(["claude", "-r", "--verbose", "-n", "probe"])
         self.assertEqual(got, ["claude", "--verbose", "-n", "probe", "--resume", "S-ID"])
 
@@ -708,8 +741,8 @@ class ReturnCommand(Isolated):
         self.assertEqual(got, ["claude", "--plugin-dir", "/p/plugin", "-n", "probe", "--resume", "S-ID"])
 
     def test_value_of_flag_is_not_a_prompt(self):
-        got = self.cmd(["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan"])
-        self.assertEqual(got, ["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan",
+        got = self.cmd(["claude", "-n", "probe", "--append-system-prompt", "be brief", "--permission-mode", "plan"])
+        self.assertEqual(got, ["claude", "--append-system-prompt", "be brief", "--permission-mode", "plan", "-n", "probe",
                                "--resume", "S-ID"])
 
     def test_model_override_drops_the_old_model_and_the_builder_sees_the_new_one(self):
@@ -717,7 +750,8 @@ class ReturnCommand(Isolated):
                       env={"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"})
         for argv in (["claude-go", "--model", "m-old", "-n", "probe"],
                      ["claude-go", "--model=m-old", "--verbose", "-n", "probe"]):
-            self.proc(100, 1, argv)
+            self.record(argv, launcher="claude-go")
+            self.assertIn("m-old", " ".join(recipe.read("probe")["args"]))
             got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go", model="m-new")
             self.assertEqual(got.count("--model"), 1, got)
             self.assertNotIn("--model=m-old", got)
@@ -726,6 +760,105 @@ class ReturnCommand(Isolated):
             self.assertEqual(got[-2:], ["--resume", "S-ID"])
             env = json.loads(got[got.index("--settings") + 1])["env"]
             self.assertEqual(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "400000")
+
+    def test_a_cleared_model_does_not_stay_on_the_line(self):
+        """The editor set `m-old`, then cleared it: the recipe remembers it as applied and the line carries no model."""
+        self.provider("go")
+        self.declared(launcher="claude-go", user_set=["launcher"], args=["--model", "m-old", "--verbose"],
+                      applied_model="m-old")
+        got = restart.return_command(config.load(), None, "S-ID", "probe", program="claude-go")
+        self.assertNotIn("m-old", got)
+        self.assertIn("--verbose", got)
+        self.declared(launcher="claude-go", user_set=["launcher"], args=["--model", "m-mine"], applied_model="m-old")
+        got = restart.return_command(config.load(), None, "S-ID", "probe", program="claude-go")
+        self.assertEqual(got[got.index("--model") + 1], "m-mine")
+
+    def _settings_env(self, got):
+        self.assertEqual(got.count("--settings"), 1, got)
+        return json.loads(got[got.index("--settings") + 1]).get("env") or {}
+
+    def test_the_live_command_line_is_not_read_by_a_return(self):
+        """The recipe says `--add-dir /rec`; the process that runs now has other flags. Only the recipe is the declared
+        state: nothing of the live line comes back."""
+        self.declared(args=["--add-dir", "/rec"])
+        self.proc(100, 1, ["claude", "--add-dir", "/live", "--brand-new-flag", "--model", "m-live", "-n", "probe",
+                           "--settings", '{"env":{"LIVE":"1"}}'])
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
+        self.assertEqual(got, ["claude", "--add-dir", "/rec", "-n", "probe", "--resume", "S-ID"])
+
+    def test_a_session_without_a_recipe_is_refused_by_the_builder(self):
+        self.proc(100, 1, ["claude", "-n", "probe"])
+        with self.assertRaises(restart.Refused):
+            restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
+
+    def test_leftovers_of_three_earlier_launches_do_not_come_back_on_plain_claude(self):
+        """The live line carries the Go profile file, the inline Go snapshot, a snapshot of plain claude's old thresholds and
+        the model of the last launch. The recorder keeps none of them in the recipe, and a recipe an older version wrote with
+        them in `args` does not bring them back either: the session is plain claude now and declares no thresholds and no
+        model."""
+        self.provider("go")
+        prof = os.path.join(os.environ["AI_DELEGATE_PROVIDERS_DIR"], "go.json")
+        self.config({"context": {"tiers": TIERS}, "providers": {"go": "claude-go"}})
+        self.declared(launcher="claude-go", user_set=["launcher"])
+        go = restart.return_command(config.load(), None, "S-ID", "probe", program="claude-go")
+        go = go[go.index("--settings") + 1]
+        old = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "90", "AIA_CONTEXT_TIERS": "10 20 90"}},
+                         separators=(",", ":"))
+        live = ["claude", "--agent", "r", "-n", "probe", "--settings", prof, "--settings", go, "--settings", old,
+                "--model", "m-old"]
+        self.config({"context": {"tiers": []}})
+        self.declared(applied_model="m-old")  # the editor had set it and cleared it since
+        rec = self.record(live)
+        self.assertEqual(rec["args"], [])
+        stale = dict(rec, args=["--settings", prof, "--settings", go, "--settings", old, "--model", "m-old"])
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", stale, program="claude")
+        text = " ".join(got)
+        for gone in (prof, "helper go", "https://p.example/x", "m-old", "10 20 90"):
+            self.assertNotIn(gone, text)
+        self.assertNotIn("--model", got)
+        self.assertNotIn("--settings", got)
+        self.assertEqual(got[:5], ["claude", "--agent", "r", "-n", "probe"])
+
+    def test_the_old_snapshot_of_plain_claude_is_not_an_explicit_layer(self):
+        """The builder wrote this snapshot of the thresholds on an earlier launch. Nothing declares thresholds now (and no
+        provider is configured, so no provider's matcher would drop it by accident): it does not come back as the person's."""
+        old = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "90", "AIA_CONTEXT_TIERS": "10 20 90"}},
+                         separators=(",", ":"))
+        got = self.cmd(["claude", "-n", "probe", "--settings", old])
+        self.assertNotIn("--settings", got)
+        got = self.cmd(["claude", "-n", "probe", "--settings", old], TIERS)
+        self.assertEqual(self._settings_env(got)["AIA_CONTEXT_TIERS"], "20 35 50")
+
+    def test_a_persons_extras_and_hand_written_settings_survive(self):
+        """Through the recipe: the recorder puts the person's extras into `args`, the return takes them from there."""
+        mine = '{"permissions":{"allow":["Bash(ls)"]},"env":{"MINE":"1"}}'
+        got = self.cmd(["claude", "-n", "probe", "--add-dir", "/x", "--settings", mine], TIERS)
+        self.assertEqual(got[got.index("--add-dir") + 1], "/x")
+        merged = json.loads(got[got.index("--settings") + 1])
+        self.assertEqual(merged["permissions"], {"allow": ["Bash(ls)"]})
+        self.assertEqual(merged["env"]["MINE"], "1")
+        self.assertEqual(merged["env"]["AIA_CONTEXT_TIERS"], "20 35 50")
+        own = os.path.join(self.tmp, "mine.json")
+        with open(own, "w") as f:
+            f.write('{"env":{"MINE":"2"}}')
+        got = self.cmd(["claude", "-n", "probe", "--settings", own], TIERS)
+        self.assertEqual(self._settings_env(got)["MINE"], "2")
+
+    def test_an_unknown_flag_the_person_set_survives_through_the_recipe(self):
+        """The recorder carries every flag outside the OWNED set into `args`; the return takes it from the recipe."""
+        got = self.cmd(["claude", "-n", "probe", "--brand-new-flag", "--add-dir", "/x"])
+        self.assertEqual(recipe.read("probe")["args"], ["--brand-new-flag", "--add-dir", "/x"])
+        self.assertEqual(got, ["claude", "--brand-new-flag", "--add-dir", "/x", "-n", "probe", "--resume", "S-ID"])
+
+    def test_the_persons_edit_of_the_args_is_kept_against_the_live_line(self):
+        self.record(["claude", "-n", "probe", "--add-dir", "/live"])
+        recipe.set_field("probe", "args", "--add-dir /edited --verbose")
+        self.record(["claude", "-n", "probe", "--add-dir", "/live"])  # the next SessionStart
+        self.assertEqual(recipe.read("probe")["args"], ["--add-dir", "/edited", "--verbose"])
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude")
+        self.assertEqual(got, ["claude", "--add-dir", "/edited", "--verbose", "-n", "probe", "--resume", "S-ID"])
+        recipe.set_field("probe", "args", "-")
+        self.assertEqual(recipe.read("probe")["args"], [])
 
 
 class ModelRestart(RestartWorld):
@@ -750,9 +883,9 @@ class SessionModelReturn(Isolated):
     def setUp(self):
         super().setUp()
         self.provider("go", model="m-old", aia={"max_context": {"m-old": 900000, "m-new": 400000, "m-call": 300000}})
-        recipe._write({"name": "probe", "session_id": "S-ID", "cwd": self.project, "args": [], "user_set": [],
-                       "settings": {"model": "m-new"}})
         self.proc(100, 1, ["claude-go", "--model", "m-old", "-n", "probe"])
+        recipe._write({"name": "probe", "session_id": "S-ID", "cwd": self.project, "args": ["--model", "m-old"],
+                       "user_set": [], "settings": {"model": "m-new"}})
 
     def test_the_live_model_is_replaced_by_the_session_one_once(self):
         got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go")
@@ -768,8 +901,8 @@ class SessionModelReturn(Isolated):
         self.assertEqual(got[got.index("--model") + 1], "m-call")
 
     def test_the_recorder_describes_the_live_process_not_the_setting(self):
-        got = restart.return_command(config.load(), 100, "S-ID", "probe", program="claude-go", session_model=False)
-        self.assertEqual(got[got.index("--model") + 1], "m-old")
+        recipe.record(config.load(), "S-ID", self.project, 100, "interactive")
+        self.assertEqual(recipe.read("probe")["args"], ["--model", "m-old"])
 
     def test_the_recipe_does_not_keep_a_copy_of_the_session_model(self):
         self.proc(100, 1, ["claude-go", "--model", "m-new", "-n", "probe"])

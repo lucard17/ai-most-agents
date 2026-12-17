@@ -9,8 +9,8 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import Isolated, SID
 
-from aia import cli_recipe, hooks, recipe
-from test_restart import RestartWorld, run as restart_run
+from aia import cli_recipe, config, hooks, recipe
+from test_restart import OLD, RestartWorld, run as restart_run
 
 S = '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50"}}'
 D = "--dangerously-skip-permissions"
@@ -32,13 +32,15 @@ class Record(Isolated):
             hooks.session_start({"session_id": sid, "cwd": self.project, "source": "startup"})
 
     def test_named_session_gets_a_recipe(self):
-        self.launched([D, "--agent", "harness", "-n", "harness", "--settings", S, "--resume", "old", "hi"])
+        mine = '{"permissions":{"allow":["Bash(ls)"]}}'
+        # S is the builder's own snapshot of plain claude's thresholds: derived, so not the person's and not recorded
+        self.launched([D, "--agent", "harness", "-n", "harness", "--settings", S, "--settings", mine, "--resume", "old", "hi"])
         rec = recipe.read("harness")
         self.assertEqual({k: rec[k] for k in ("version", "name", "session_id", "cwd", "agent", "kind", "args")},
                          {"version": 1, "name": "harness", "session_id": SID, "cwd": self.project,
-                          "agent": "harness", "kind": "interactive", "args": [D, "--settings", S]})
+                          "agent": "harness", "kind": "interactive", "args": [D, "--settings", mine]})
         self.assertEqual(rec["command"], "cd %s && claude %s --settings %s --agent harness -n harness --resume %s"
-                         % (shlex.quote(self.project), D, shlex.quote(S), SID))
+                         % (shlex.quote(self.project), D, shlex.quote(mine), SID))
         self.assertEqual(recipe.path("harness"), self.tmp + "/data/recipes/harness.json")
 
     def test_name_from_the_transcript(self):
@@ -100,6 +102,18 @@ class Record(Isolated):
         self.assertEqual((rec["cwd"], rec["agent"], sorted(rec["user_set"])), (other, None, ["agent", "cwd"]))
         self.assertTrue(rec["command"].startswith("cd %s && claude -n probe" % shlex.quote(other)), rec["command"])
 
+    def test_the_args_are_shown_and_edited_by_the_cli_and_survive_the_hook(self):
+        self.launched(["-n", "probe", "--add-dir", "/live"])
+        rc, out, _ = cli("show", "probe")
+        self.assertEqual(json.loads(out)["args"], ["--add-dir", "/live"])
+        self.assertEqual(cli("set", "probe", "args", "--add-dir '/a b' --verbose")[0], 0)
+        self.launched(["-n", "probe", "--add-dir", "/live"])
+        rec = recipe.read("probe")
+        self.assertEqual((rec["args"], "args" in rec["user_set"]), (["--add-dir", "/a b", "--verbose"], True))
+        self.assertIn("--add-dir '/a b' --verbose", rec["command"])
+        self.assertEqual(cli("set", "probe", "args", "-")[0], 0)
+        self.assertEqual(recipe.read("probe")["args"], [])
+
     def test_set_refuses_a_missing_dir_and_unknown_field(self):
         self.launched(["-n", "probe"])
         os.environ["CLAUDE_CODE_SESSION_ID"] = SID
@@ -156,9 +170,9 @@ class RestartFollowsTheRecipe(RestartWorld):
         self.assertIn("10 20 30", back)
         self.assertIn("700000", back)
 
-    def test_uncorrected_recipe_changes_nothing(self):
-        recipe._write({"name": "probe", "session_id": "x", "cwd": "/elsewhere", "agent": "z", "kind": "interactive",
-                       "args": [], "user_set": []})
+    def test_a_recorded_recipe_returns_what_ran(self):
+        """The recipe the hook recorded from the live process is the declared state: a restart gives the same line."""
+        recipe.record(config.load(), OLD, self.wd, 100, "interactive")
         rc, _, err = restart_run("run", "probe")
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.lines()[-1], self.expected_back())

@@ -546,7 +546,8 @@ class ClearModel(Base):
 
     def test_a_flag_nobody_set_through_the_editor_survives(self):
         self.live(argv=["claude-go", "--model", "m-hand", "-n", "probe"], env={"AIA_LAUNCHER": "claude-go"}, pid=101)
-        from aia import restart
+        from aia import recipe, restart
+        recipe.record(config.load(), SID, self.project, 101, "interactive", {"AIA_LAUNCHER": "claude-go"})  # the hook records what ran
         session_edit.apply("probe", {"model": "default"})
         got = restart.return_command(config.load(), 101, SID, "probe", program="claude-go")
         self.assertEqual(got[got.index("--model") + 1], "m-hand")
