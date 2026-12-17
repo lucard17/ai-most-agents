@@ -67,7 +67,8 @@ aia check                # сессии, поднятые вокруг свое�
 Персональные настройки сессии — пороги сжатия, окно контекста, пинг сжатия по простою (режим, пороги, период) —
 хранятся в рецепте сессии и меняются через `/session-config`; см. [`docs/session-settings.md`](docs/session-settings.md).
 Как собирается запуск из слоёв: [`docs/launch-builder.md`](docs/launch-builder.md). Рецепты возврата, перезапуски,
-`self-restart`, `up/close`, `tab`: [`docs/recipes-and-restart.md`](docs/recipes-and-restart.md).
+`self-restart`, `up/close`, `tab`: [`docs/recipes-and-restart.md`](docs/recipes-and-restart.md). Сжатие по простою и
+самосжатие: [`docs/idle-compaction.md`](docs/idle-compaction.md).
 
 ## Настройка
 

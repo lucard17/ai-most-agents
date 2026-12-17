@@ -1,0 +1,125 @@
+# Idle compaction and self-compaction — behaviour canon
+
+Two ways a session's context is compacted without the person typing `/compact`: the session asks for it itself
+(`/self-compact`, `aia compact`), and the idle pass asks or forces it when the context is large or the prompt cache is
+about to expire (`aia idle`). This file is the source of rules; `Test:` names the test that keeps each rule.
+
+## Self-compaction (`aia compact`)
+
+1. `aia compact request [--no-wake] "<focus>"` is run by the session (a Bash call in its own turn). The focus must be
+   non-empty (exit 2 otherwise).
+   - It needs the session id (`CLAUDE_CODE_SESSION_ID`), a session name (`/rename`) and — for an interactive session —
+     a tmux/zellij pane it can find unambiguously by the name and id. Unsatisfied: nothing is written, exit 3, and the
+     command prints the two lines `/compact <focus>` and `/wake-up <focus>` for the person to run.
+   - With a pinned work home the home's `context.md` must exist and be fresh (at most `compact.context_max_age`, 900 s);
+     otherwise exit 4 — rewrite it in place (`/pre-compact`) and request again.
+     `Test: tests/test_compact.py::Home::test_missing_context_md_is_code_4`,
+     `tests/test_compact.py::Home::test_stale_context_md_is_code_4`.
+   - The focus of the last request is kept in `{state}/compact/last-focus.json`: the wake-up brief must not live only in
+     the compaction summary. `Test: tests/test_compact.py::TmuxCompact::test_the_last_focus_is_kept`.
+   - The request is written to `{state}/compact/<sid>.json`; for a background session
+     `{sid, bg: true, cwd, title, focus, wake}` and the return program is checked in the same turn first (refused: exit 1).
+2. The `Stop` hook calls `aia compact fire <sid>` after the turn ends. It never blocks and never fails: a request older
+   than `compact.ttl` (900 s) is moved aside as `.stale` and not executed; a live request is renamed `.fired` (one
+   request — one run) and a detached child runs `aia compact type <sid> --delay <compact.delay>` (3 s).
+   `Test: tests/test_compact.py::TmuxCompact::test_stale_request_not_executed`.
+3. `aia compact type` checks the pane is still the same process on the same start time (a reused pane is not typed
+   into), waits up to `busy_tries × busy_pause` for an empty input line, and types `/compact <focus>` (chunked);
+   with `--no-wake` it stops there. Otherwise after `compact.wake_delay` (2 s) it waits for an empty input again and
+   types `/wake-up <focus>`. A busy input is never typed over; the result is logged (`compact.log`).
+   `Test: tests/test_compact.py::TmuxCompact::test_stop_types_compact_then_wake_up_once`,
+   `tests/test_compact.py::TmuxCompact::test_busy_input_is_not_typed_over`,
+   `tests/test_compact.py::TmuxCompact::test_pane_reused_is_not_typed_into`,
+   `tests/test_compact.py::TmuxCompact::test_no_wake`.
+4. A background session is stopped and resumed instead: `--resume <sid>` with `/compact <focus>` as the prompt, then
+   after a compaction boundary appears in the transcript, stopped and resumed with `/wake-up <focus>`. The new session
+   id moves the home pin; the resume goes through `launch.build` with the recipe's settings and the bypass flag
+   (see [`recipes-and-restart.md`](recipes-and-restart.md)). No boundary within `compact.bg_compact_timeout` (900 s) —
+   `/wake-up` is not sent.
+   `Test: tests/test_compact.py::Background::test_background_is_resumed_with_compact_then_wake_up`,
+   `tests/test_compact.py::Background::test_no_boundary_no_wake_up`,
+   `tests/test_compact.py::Background::test_session_settings_go_into_the_resume`.
+
+`skills/self-compact` drives this: rewrite `context.md`, `/pre-compact`, the pointers-only focus, then the request and
+end the turn at once (the compact and wake-up lines arrive after it).
+
+## Idle compaction (`aia idle`)
+
+Modes:
+
+- `off` — leave the session alone;
+- `remind` — ask the session to `/self-compact` at a step boundary (it moves its state itself and may decline with
+  `not now: <why>`);
+- `force` — type `/compact <focus>` and `/wake-up` into the empty input line; a background session has nothing to
+  type into, so `force` acts as `remind` there.
+  `Test: tests/test_idle.py::Remind::test_background_force_is_remind`.
+
+Mode precedence: the session's recipe `ping.mode` (`session`) → `aia idle set` mark (`mark`) → the role file's
+frontmatter `idle-compact:` (`role <name>`) → `remind` (`default`). Role lookup tries `--agent` of the live process, the
+recipe's agent, the session name, and the name without a `-<N>` copy suffix. `aia idle set <name> <mode>` and
+`aia idle unset <name>` write the recipe's `ping.mode` when a recipe exists (and clear a legacy mark); without a recipe
+they write/remove a mark. `/session-config compact|ping` writes the same setting (see
+[`session-settings.md`](session-settings.md)).
+`Test: tests/test_idle.py::Remind::test_mark_off_and_role_default`,
+`tests/test_idle.py::Remind::test_mark_beats_role`,
+`tests/test_idle.py::SessionSettings::test_idle_set_and_unset_change_the_recipe_ping_mode`.
+
+### When a pass acts
+
+A pass skips a session when its mode is `off`, when it is not idle (interactive: status idle; background: its turn is
+done; busy or waiting sessions are only logged), when this answer was already handled (`done.json` holds the answer
+timestamp), when the session's `period` has not elapsed since its last real action (`last.json`), or when its context
+has not grown `growth` tokens past the smallest context seen since the last ask (`base.json`; a compacted session sits
+at its baseline and there is nothing to gain — `test_a_compacted_session_at_its_baseline_is_left_alone`).
+
+One of two triggers then holds:
+
+- **cache window** — the last answer's cache is the 1-hour kind, has not expired yet, expires within `lead` seconds, and
+  the context is at least `pct` % of the session window; inside the window the `pct` rule alone decides (below it a
+  session is left alone even above the token threshold);
+  `Test: tests/test_idle.py::Threshold::test_in_window_below_pct_untouched_even_over_threshold`.
+- **token threshold** — outside that window (a 5-minute cache, far from expiry or already expired), the last answer's
+  context is at least `tokens`; `0` disables the trigger.
+  `Test: tests/test_idle.py::Threshold::test_far_or_expired_cache_still_acts`,
+  `tests/test_idle.py::Threshold::test_zero_disables_the_threshold`,
+  `tests/test_idle.py::Threshold::test_boundary_is_the_threshold`.
+
+Defaults: `pct` 70, `lead` 600 s, `compact_tokens` 100000, `min_growth` 50000, `period` 0. The session's recipe `ping`
+keys (`pct`, `tokens`, `lead`, `growth`, `period`) override them; `ping.tokens` beats both the config and the CLI
+`--tokens`. The window comes from `claude.session_window` (see [`session-settings.md`](session-settings.md)).
+
+### How a reminder or a force reaches the session
+
+- `remind`: `deliver` tries the ai-most bridge's inbox (`aimost inbox put <name> …`), else for an idle background session
+  stops and resumes it with the reminder text, else types into the pane. None reached: an interactive session is logged
+  and not retried for this answer; a failed background wake is retried at every tick, logged once per answer
+  (`retry.json`), and the answer is not marked done.
+  `Test: tests/test_idle.py::NoBridge::test_remind_typed_into_pane`,
+  `tests/test_idle.py::NoBridge::test_background_remind_via_resume`,
+  `tests/test_idle.py::NoBridge::test_a_refused_background_wake_is_retried_not_lost`.
+- `force`: types `/compact <focus>` then `/wake-up` into the empty input line (`deliver.type_into`); no pane or busy
+  input — falls back to `remind`. `Test: tests/test_idle.py::NoBridge::test_force_types_compact_then_wake_up`,
+  `tests/test_idle.py::NoBridge::test_force_busy_input_falls_back_to_remind`.
+- The reminder text names the cache expiry (`%` and time) or the token size over the threshold, invites `/self-compact`
+  at a step boundary, allows `not now: <why>`, and names `aia idle set <name> off` to opt out.
+
+### Commands and exit codes
+
+- `aia idle ls` — live sessions: mode (source), context %, cache expiry, status; pending refusals.
+- `aia idle once [--dry-run]` — the scheduled pass with the config threshold; always 0.
+- `aia idle check [--tokens <N>] [--dry-run]` — the same pass for an external timer with its own threshold: exit 0 —
+  no session crossed it; 10 — at least one acted (dry-run: would act); 2 — no threshold at all (no CLI `--tokens`,
+  no config `compact_tokens`, no live session's `ping.tokens`).
+  `Test: tests/test_idle.py::Threshold::test_check_cli_threshold_overrides_the_config`,
+  `tests/test_idle.py::Threshold::test_check_usage_errors`,
+  `tests/test_idle.py::SessionSettings::test_check_uses_a_session_tokens_threshold_when_config_has_none`.
+- Dry-run prints what would be done and writes nothing — no `done`, `base`, `last`, no typing, no delivery.
+  `Test: tests/test_idle.py::Threshold::test_check_dry_run_reports_without_touching`,
+  `tests/test_idle.py::SessionSettings::test_dry_run_writes_no_last_json`.
+
+### State
+
+Under `$AIA_STATE_DIR/idle` (else `$XDG_STATE_HOME/ai-most-agents/idle`, default `~/.local/state/ai-most-agents/idle`):
+`marks.json` (legacy per-name modes), `done.json` (answer handled), `base.json` (smallest context per session),
+`last.json` (time of the last real action), `retry.json` (logged failed background wakes). Log — `idle.log` in the
+plugin state dir.
