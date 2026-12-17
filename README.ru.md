@@ -64,6 +64,9 @@ aia check                # сессии, поднятые вокруг свое�
 
 Все команды движка: `aia --help`.
 
+Персональные настройки сессии — пороги сжатия, окно контекста, пинг сжатия по простою (режим, пороги, период) —
+хранятся в рецепте сессии и меняются через `/session-config`; см. [`docs/session-settings.md`](docs/session-settings.md).
+
 ## Настройка
 
 Файл пользователя `~/.config/ai-most-agents/config.json` (или `$AIA_CONFIG_HOME/config.json`); файл проекта

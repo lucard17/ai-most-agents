@@ -65,6 +65,9 @@ Open http://agents.localhost (or http://127.0.0.1:8767 without nginx) and use th
 
 All engine commands: `aia --help`.
 
+Per-session settings — context thresholds, context window, idle compaction ping (mode, thresholds, period) — live in the
+session's recipe and are changed with `/session-config`; see [`docs/session-settings.md`](docs/session-settings.md).
+
 ## Remote agents (nodes)
 
 The panel can list the agents of another machine (a server, a container) next to the local ones. By default it only **reads**: no
