@@ -123,10 +123,18 @@ class Layers(Base):
     def test_an_aia_block_alone_does_not_make_us_emit_settings(self):
         """A wrapper that reads the profile itself keeps its own proxy settings: nothing to add, nothing emitted — and the
         warning says the raw profile (with the aia block) goes through."""
-        self.profile(aia={"note": "x"})
+        self.profile(aia={"note": "x"}, apiKeyHelper="")
         b = launch.build(self.cfg(), "x", "claude-go", bypass=True)
         self.assertEqual(b.settings, "")
         self.assertTrue(any("raw profile with the aia block" in w for w in b.warnings), b.warnings)
+
+    def test_a_provider_key_helper_blanks_the_account_token(self):
+        """The user settings' account token would only warn next to the provider key: the builder blanks it (and the
+        recorder does not take that blank for a personal flag)."""
+        self.profile()
+        b = launch.build(self.cfg(), "x", "claude-go", bypass=True)
+        self.assertEqual(json.loads(b.settings)["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "")
+        self.assertEqual(json.loads(b.settings)["apiKeyHelper"], "helper go")
 
     def test_the_aia_block_is_cut_whenever_we_do_emit(self):
         self.profile(aia={"max_context": {"m-flash": 500000}})
@@ -254,7 +262,7 @@ class ModelFlag(Base):
     def test_an_alias_the_profile_does_not_map_stays_and_is_not_checked(self):
         self.profile()
         b = launch.build(self.cfg(), "x", "claude-go", extra_args=["--model", "sonnet"], bypass=True)
-        self.assertEqual(b.settings, "")
+        self.assertEqual(json.loads(b.settings)["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "")
         self.assertTrue(any("sonnet" in w and "no known ceiling" in w for w in b.warnings), b.warnings)
 
 

@@ -122,3 +122,10 @@ the background resume of idle compaction, and the recipe's `command`.
 `aia tab open` / `aia tab bg`, `aia restart run` / `/self-restart` (the return command), background resume in idle
 compaction (`compact.py`), `aia up` (through `tab open`), the panel's «Параметры сессии» and «Новый агент» dry runs,
 and the thin `tiers.settings` wrapper all pass through `launch.build`.
+
+## Account token under a provider key
+
+A provider profile with an `apiKeyHelper` is launched with `CLAUDE_CODE_OAUTH_TOKEN` set to an empty string in the
+builder's `--settings` env: the account token of the user settings would only make Claude Code warn about two credentials,
+and the provider's key is the one that must be used. The key is builder-managed, so the recorder never takes the blank for
+a personal flag. Test: `tests/test_launch.py` (`test_a_provider_key_helper_blanks_the_account_token`).

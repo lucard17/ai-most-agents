@@ -22,7 +22,8 @@ from . import providers, session_settings, tiers
 
 BYPASS = "--dangerously-skip-permissions"
 WINDOW = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
-MANAGED_ENV = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV, WINDOW)
+OAUTH = "CLAUDE_CODE_OAUTH_TOKEN"
+MANAGED_ENV = (OAUTH, "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV, WINDOW)
 
 
 class Launch:
@@ -513,6 +514,8 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         b.layer("window", window, layer)
         if window != own:
             env_over[WINDOW] = str(window)
+    if profile and profile.get("apiKeyHelper"):  # a provider key must win: the account token of the user settings would only warn
+        env_over[OAUTH] = ""
     parsed = []
     for v in explicit:
         try:
