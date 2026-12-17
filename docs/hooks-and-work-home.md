@@ -31,7 +31,8 @@ keeps the project's own pin format (`home.pin` in the project's `.claude/ai-most
   `tests/test_tiers_budget.py::SessionStart::test_launcher_home_never_overwrites_a_pin`.
 - `context.md` is rewritten by `/pre-compact`, read back by `/wake-up` (check every anchor line against the world) and
   required fresh before a self-compaction request (see [`idle-compaction.md`](idle-compaction.md)).
-- Hygiene: `rm-home` lets a plain `rm` whose every path resolves inside the session's own home (or a scratch path
+- Hygiene: `rm-home` lets a plain `rm` whose every path resolves inside the session's own home (the pin, else the launcher's `AIA_HOME_PIN`, else the default
+  `<main copy>/.work/<session name>/` — so also a session with no pinned home; or a scratch path
   carrying the session id) through without the permission prompt. It never denies, never deletes, and is silent
   everywhere else (outside paths, `..`, command substitution, chaining, non-plain `rm`).
   `Test: tests/test_rm_home.py::RmHome::test_plain_rm_in_home_allows`,
@@ -43,7 +44,7 @@ keeps the project's own pin format (`home.pin` in the project's `.claude/ai-most
 
 Every hook is `bin/aia-hook <name>` with the hook JSON on stdin. Every hook exits 0 and only speaks as hook JSON on
 stdout; an exception is logged (`state.log("hooks", …)`) and never breaks the session.
-`Test: tests/test_tiers_budget.py::Budget::test_never_fails`.
+`Test: tests/test_tiers_budget.py::Budget::test_never_fails` (the `budget` hook; the other hooks share the same wrapper).
 
 ### `SessionStart` — `session-start`
 
@@ -74,7 +75,7 @@ The guard runs first; a blocked stop does not start anything that waits for the 
    a question to the person; `ask_guard.enabled: false` switches it off.
    `Test: tests/test_ask_guard.py::Guard::test_text_question_blocks`,
    `tests/test_ask_guard.py::Guard::test_buttons_in_this_turn_pass`,
-   `tests/test_ask_guard.py::Guard::test_blocked_stop_does_not_fire_the_compaction`.
+   `tests/test_ask_guard.py::Guard::test_a_blocked_stop_does_not_fire_the_compaction`.
 2. `reply_shape`: a wall-of-text answer (after cutting code and quotes: longer than `short` chars and no markup, or a
    paragraph longer than `paragraph_chars` / `paragraph_lines`) is handled by the mode — `off`, `remind` (a mark, no
    block, the next prompt carries the reminder) or `block` (the stop is blocked once per turn). The mode is the

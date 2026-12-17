@@ -22,9 +22,9 @@ stdout:
   and counts as idle, not working. Names with characters outside `[A-Za-z0-9._-]{1,60}`, shells (`bash`, `sh`, …) and
   duplicates are skipped; a window without a live process has no session fields.
 - `ctx` is the context percent of the last answer (window via `claude.session_window`), `idle` seconds since the
-  session's last status update, `unread` the ai-most inbox count, `cwd`, `window` (tmux window id matching `@digits`,
-  else empty), `launcher` (`AIA_LAUNCHER`, truncated). At most `MAX_ITEMS` 200 items and `MAX_BYTES` 256 KB (items are
-  dropped from the end until the output fits — `MAX_BYTES` counts UTF-8 bytes; see `tests/test_node.py`).
+  session's last status update, `unread` the ai-most inbox count, `cwd`, `window` (tmux window id matching `@[0-9]{1,9}`,
+  else empty; the panel accepts `@[0-9]{1,6}` and blanks a longer one), `launcher` (`AIA_LAUNCHER`, truncated). At most `MAX_ITEMS` 200 items and `MAX_BYTES` 256 KB (the item list is
+  halved from the end until the output fits — `MAX_BYTES` counts UTF-8 bytes; see `tests/test_node.py`).
 - Never message text, environment values or keys — only the listed fields (transcript tail is 64 KB).
   `Test: tests/test_node.py::NodeTree::test_item_fields_from_tmux_session_and_transcript`,
   `tests/test_node.py::NodeTree::test_output_never_carries_message_text_or_environment_values`,
@@ -89,7 +89,8 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   is checked on every POST (DNS rebinding, cross-site forms). Data logic lives in `panel/collectors/` (one collector
   per source: `agent`, `attention`, `actions`, `groups`, `nodes`, `mcode`, `params`, `window`, `deepseek`, `models`);
   `panel/store.py` is the panel's SQLite database (`~/.local/state/agents-web/panel.db`: action journal, layouts,
-  order, DeepSeek balance samples; state kept 14 days; `groups.json` holds the categories).
+  order, DeepSeek balance samples; the journal keeps the last 2000 rows, balance samples 14 days; an old `groups.json` is
+  migrated into the database once and renamed `.migrated`).
 - The page is a no-build app (`panel/web/`: `index.html`, `app.js`, `views/*.js`, shared `ui/`, vendored preact, htm,
   uplot); the URL is the page state (`#/раздел?…` — layout, slots, tabs, card `&a=`, etc.).
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
@@ -105,13 +106,16 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   no registry entry, Claude actions hidden. `Test: panel/tests/test_mcode.py`.
 - Serving: user services `agents-web.service` (panel), `ttyd-agents.service` (terminals, `127.0.0.1:7682`),
   `tmux-agents.service` (the tmux session `agents`, clean environment), `aia-dashboard.service`; nginx site
-  `agents.localhost` proxies `/term/` to ttyd and `/api/role` to the dashboard; the dashboard iframe is allowed
+  `agents.localhost` proxies `/term/` to ttyd and everything else to the panel server (which itself proxies `/api/role` to
+  the dashboard); the dashboard iframe is allowed
   only for its page via the nginx header override (`deploy/nginx/usage.conf`). ttyd is writable and has no password —
   keep these ports loopback-only.
 
-### Panel API (read-only for agents)
+### Panel API (agents use only the read-only GETs)
 
-`GET /api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/role?name=<name>&days=N`
-(proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/roles`,
-`/api/deepseek`, `/api/attention`; actions only through `POST /api/action`. Paths, panes and tmux window ids are not
-exposed to clients. `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`.
+GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/role?name=<name>&days=N`
+(proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/roles`, `/api/deepseek`,
+`/api/models`, `/api/attention`, `/api/actions` (journal), `/api/groups`, `/api/layouts`. POST (Host and `Origin`
+checked): `/api/action` (the allow-listed actions), `/api/agent/new` (the «Конструктор» form → `aia tab open`),
+`/api/groups`, `/api/layouts` (the page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and
+`/api/agent` do (`cwd`, `window`, `pid` — the page needs them), so the API is for the person's machine only. `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`.

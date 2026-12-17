@@ -9,8 +9,9 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 `{data}/usage.db` (SQLite, schema version 2). It is read from the transcripts under Claude Code's `projects` directory
 (`<projects>/*/*.jsonl`, sub-agents in `<projects>/*/<session>/subagents/*.jsonl`), incrementally: every file keeps a
 byte offset and a hash of its head, so the next `update` reads only appended bytes. A rewritten or truncated file is
-read again; a file that is no longer there drops what it held; a message seen twice counts once; an unfinished last
-line is left for the next update.
+read again; a file that is no longer there keeps what it held (history outlives the transcripts); a message seen twice
+counts once; an unfinished last line is left for the next update. A transcript not changed within the last `usage.days`
+(30) days is not read for the first time.
 Only metadata is kept — message ids, timestamps, token counts, session name, model, tool names, compactions as numbers,
 what woke a turn; never message text, and no transcript path in any output or error.
 `Test: tests/test_usage.py::Incremental::test_an_append_reads_only_the_new_bytes`,
@@ -71,7 +72,8 @@ A local page with the usage numbers, served on `127.0.0.1` only (`--port`, defau
 - A request is answered only if its `Host` is `127.0.0.1`/`localhost`/`[::1]` with the server's port, or exactly one
   of `--allow-host NAME` / config `usage.hosts` (any port — a local reverse proxy sends the name). No wildcard, no port
   in a configured name; `X-Forwarded-*` is never read. A foreign Host is refused; cross-site requests are refused before
-  any update; a same-site link click is let in but a page request is not. `Origin` is checked on the API too.
+  any update, except a top-level navigation to the page itself (`Sec-Fetch-Mode: navigate`, `Dest: document`, never for
+  `/api/*`), which is let in from any site; every other cross-site request is refused. `Origin` is checked on the API too.
   `Test: tests/test_usage_dashboard.py::Page::test_a_foreign_host_name_is_refused`,
   `tests/test_usage_dashboard.py::Page::test_an_allowed_host_name_is_an_exact_match`,
   `tests/test_usage_dashboard.py::Page::test_a_forwarded_header_changes_nothing`,
@@ -103,10 +105,11 @@ A local page with the usage numbers, served on `127.0.0.1` only (`--port`, defau
 Read-only one-row-per-live-session table (optionally `--all`, `--since YYYY-MM-DD`, `--json`): name, inbox mode (with
 ai-most), the process's own `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` and `AIA_CONTEXT_TIERS` (first from the `--settings`
 argument in `/proc/<pid>/cmdline`, then `environ`), last answer's context tokens and % of window (window via
-`claude.session_window`; recipe tiers of the session before env/config), compactions since midnight (auto/manual),
+`claude.session_window`), compactions since midnight (auto/manual),
 time of the last one, and ⚠ when an answer above the autocompact threshold was followed by another request without a
-compaction. A background session's threshold unconfirmed by its process is shown from the tiers table marked `50~`; a
-session's own recipe tiers come first (`session_settings.tiers_of`).
+compaction. The threshold comes from the process first (an interactive session: only from its process, absent there —
+absent); for a background session whose process and its direct children do not confirm it, from the session's own recipe
+tiers (`session_settings.tiers_of`), then the tiers table, marked `50~`.
 `Test: tests/test_stats.py::Oracle`, `tests/test_stats.py::Thresholds`, `tests/test_stats.py::SlotWindow`.
 
 ## Panel spend collectors

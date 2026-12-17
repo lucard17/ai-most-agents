@@ -9,7 +9,9 @@ about to expire (`aia idle`). This file is the source of rules; `Test:` names th
 1. `aia compact request [--no-wake] "<focus>"` is run by the session (a Bash call in its own turn). The focus must be
    non-empty (exit 2 otherwise).
    - It needs the session id (`CLAUDE_CODE_SESSION_ID`), a session name (`/rename`) and — for an interactive session —
-     a tmux/zellij pane it can find unambiguously by the name and id. Unsatisfied: nothing is written, exit 3, and the
+     a tmux pane it can find unambiguously by the name and id. Checked in this order: the session id, tmux, the freshness of
+     `context.md` (exit 4, below), the name, the pane. Unsatisfied (session id, tmux, name or pane): no request is
+     written, exit 3 (the focus is kept in `last-focus.json` for the next try once the name is known), and the
      command prints the two lines `/compact <focus>` and `/wake-up <focus>` for the person to run.
    - With a pinned work home the home's `context.md` must exist and be fresh (at most `compact.context_max_age`, 900 s);
      otherwise exit 4 — rewrite it in place (`/pre-compact`) and request again.
@@ -56,7 +58,7 @@ Modes:
 
 Mode precedence: the session's recipe `ping.mode` (`session`) → `aia idle set` mark (`mark`) → the role file's
 frontmatter `idle-compact:` (`role <name>`) → `remind` (`default`). Role lookup tries `--agent` of the live process, the
-recipe's agent, the session name, and the name without a `-<N>` copy suffix. `aia idle set <name> <mode>` and
+`agent` field of the live session entry, the session name, and the name without a `-<N>` copy suffix. `aia idle set <name> <mode>` and
 `aia idle unset <name>` write the recipe's `ping.mode` when a recipe exists (and clear a legacy mark); without a recipe
 they write/remove a mark. `/session-config compact|ping` writes the same setting (see
 [`session-settings.md`](session-settings.md)).
