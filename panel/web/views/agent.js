@@ -2,9 +2,10 @@
 import { html, usePoll, navigate, useRoute, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
-import { PROVIDERS, MODELS } from '/ui/actions.js';
+import { PROVIDERS } from '/ui/actions.js';
 import { ModelSpend } from '/ui/models.js';
 import { Config } from '/views/config.js';
+import { ModelInput, modelProblem } from '/ui/modelfield.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 const money = v => '$' + v.toFixed(v < 1 ? 3 : 2);
@@ -45,10 +46,10 @@ function Controls({ name, live, mux }) {
   return html`<div class="card"><b>Управление</b>
     <div class="row"><select value=${provider} onChange=${e => setProvider(e.target.value)} title="провайдер; пусто — как в рецепте">
       <option value="">провайдер: как в рецепте</option>${PROVIDERS.map(p => html`<option value=${p}>${p}</option>`)}</select></div>
-    <div class="row"><select value=${model} onChange=${e => setModel(e.target.value)} title="модель (--model) для запуска; пусто — как в рецепте/роли">
-      <option value="">модель: как в рецепте/роли</option>${Object.keys(MODELS).filter(a => (MODELS[a] || []).length).map(a => html`<optgroup label=${a}>${MODELS[a].map(m => html`<option value=${m}>${m}</option>`)}</optgroup>`)}</select></div>
-    <div class="row">${live ? html`<button disabled=${busy} onClick=${() => act('restart', 'Перезапустить')}>Перезапустить</button>`
-      : html`<button disabled=${busy} onClick=${() => act('up', 'Поднять')}>Поднять</button>`}</div>
+    <div class="row">${ModelInput({ id: 'ctl-model', value: model, onInput: setModel, provider, placeholder: 'модель: как в рецепте/роли', title: 'модель (--model) для запуска; пусто — как в рецепте/роли; можно ввести свою', style: 'flex:1;min-width:0' })}</div>
+    ${modelProblem(model) ? html`<div class="err" style="color:#f14c4c">${modelProblem(model)}</div>` : null}
+    <div class="row">${live ? html`<button disabled=${busy || !!modelProblem(model)} onClick=${() => act('restart', 'Перезапустить')}>Перезапустить</button>`
+      : html`<button disabled=${busy || !!modelProblem(model)} onClick=${() => act('up', 'Поднять')}>Поднять</button>`}</div>
     ${res && html`<pre class=${'res' + (res.rc ? ' bad' : '')}>${res.out}</pre>`}</div>`;
 }
 

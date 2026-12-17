@@ -1,8 +1,9 @@
 // Вкладка «Конфигурация» карточки агента: форма настроек сессии из GET /api/session-config (движок — `aia session show`).
 // «Сохранить» шлёт только изменённые поля через POST /api/action {action:'config'} (обратимо, без окна); перезапуск — в окне подтверждения.
 import { html, post } from '/ui/kit.js';
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { Modal } from '/ui/modal.js';
+import { ModelInput, MODEL_RE, MODEL_RULE } from '/ui/modelfield.js';
 
 const SRC = { session: 'сессия', role: 'роль', provider: 'провайдер', config: 'конфиг', default: 'по умолчанию', recipe: 'рецепт' };
 const OPT = { off: 'выкл', remind: 'напомнить', force: 'принудительно', cli: 'терминал', chat: 'чат', auto: 'авто', block: 'блок', default: 'по умолчанию' };
@@ -16,7 +17,6 @@ const GROUPS = [
 const LABEL = Object.fromEntries(GROUPS.flatMap(g => g[1]).map(([k, l]) => [k, l]));
 const NO_CLEAR = ['provider', 'cwd', 'inbox_mode'];           // у них нет «по умолчанию»: движок отказывает
 const TIER_NAMES = ['совет', 'требование', 'автосжатие'];
-const MODEL_RE = /^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}$/;
 
 const norm = v => Array.isArray(v) ? v.map(String).join(',') : v == null ? '' : String(v);
 // что отправить по полю: undefined — не менялось; null — сбросить; строка — новое значение
@@ -35,7 +35,7 @@ export function problem(k, e, d) {
     return n.some(x => x < 1 || x > 100) ? 'каждое от 1 до 100' : (n[0] > n[1] || n[1] > n[2]) ? 'по возрастанию: совет ≤ требование ≤ автосжатие' : '';
   }
   if (e.range) return whole(d) && +d >= e.range[0] && +d <= e.range[1] ? '' : `целое от ${e.range[0]} до ${e.range[1]}`;
-  if (k === 'model') return MODEL_RE.test(d) ? '' : 'латинские буквы, цифры и . _ / ~ : @ + [ ] -; без пробелов';
+  if (k === 'model') return MODEL_RE.test(d) ? '' : MODEL_RULE;
   if (k === 'cwd' || k === 'home') return String(d).trim() ? '' : 'нужен путь';
   return '';
 }
@@ -45,6 +45,8 @@ export function Config({ name, visible, onDirty }) {
   const [draft, setDraft] = useState({}); const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false); const [note, setNote] = useState(null);
   const [saved, setSaved] = useState([]);                       // launch-time keys saved here and not yet restarted
+  const [written, setWritten] = useState([]);                 // keys already stored when a later write failed
+  const busyRef = useRef(false), runRef = useRef(false);     // a second click or Enter before the re-render does nothing
   const [modal, setModal] = useState(null);                     // {dry, res, busy}
   const load = async () => {
     try {
@@ -66,13 +68,21 @@ export function Config({ name, visible, onDirty }) {
   const toRestart = [...new Set([...pending, ...saved.filter(k => keys[k])])];
   const set = (k, v) => { setDraft(d => ({ ...d, [k]: v })); setErrors(x => ({ ...x, [k]: undefined })); setNote(null); };
   const save = async () => {
-    setBusy(true); setNote(null);
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setNote(null); setWritten([]);
     try {
       const j = await (await post('/api/action', { action: 'config', name, changes, dry: false })).json();
       const res = j.result;
       if (j.error) { setNote({ bad: true, text: j.error }); }
       else if (!res) { setNote({ bad: true, text: (j.out || 'не удалось сохранить').slice(-300) }); }
-      else if (Object.keys(res.errors || {}).length) { setErrors(res.errors); setNote({ bad: true, text: 'не сохранено: ' + Object.keys(res.errors).map(k => LABEL[k] || k).join(', ') }); }
+      else if (Object.keys(res.errors || {}).length) {
+        const w = res.written || [];                          // a later write failed after these were stored: the form must show the stored state
+        setErrors(res.errors); setWritten(w);
+        setDraft(d => { const n = { ...d }; for (const k of w) delete n[k]; return n; });
+        setSaved(sv => [...new Set([...sv, ...w.filter(k => keys[k] && keys[k].when === 'restart')])]);
+        setNote({ bad: true, text: 'не сохранено: ' + Object.keys(res.errors).map(k => LABEL[k] || k).join(', ') });
+        if (w.length) await load();
+      }
       else {
         const done = Object.keys(res.applied || {});
         setDraft(d => { const n = { ...d }; for (const k of done) delete n[k]; return n; });
@@ -81,11 +91,12 @@ export function Config({ name, visible, onDirty }) {
         await load();
       }
     } catch { setNote({ bad: true, text: 'ошибка запроса к панели' }); }
-    setBusy(false);
+    busyRef.current = false; setBusy(false);
   };
   const reset = () => { setDraft({}); setErrors({}); setNote(null); };
   const live = !!(data && data.live);
   const openRestart = async () => {
+    if (modal || runRef.current) return;                     // Enter on the opener must not reopen or reset a running restart
     setModal({ dry: null, res: null, busy: false });
     try {
       const j = await (await post('/api/action', { action: live ? 'restart' : 'up', name, dry: true, ...(live ? { force: true } : {}) })).json();
@@ -93,10 +104,13 @@ export function Config({ name, visible, onDirty }) {
     } catch { setModal(m => m && { ...m, dry: 'ошибка запроса к панели' }); }
   };
   const doRestart = async () => {
+    if (runRef.current) return;
+    runRef.current = true;
     setModal(m => ({ ...m, busy: true, res: { out: 'выполняется…', rc: null } }));
     let res;
     try { res = await (await post('/api/action', { action: live ? 'restart' : 'up', name, dry: false, ...(live ? { force: true } : {}) })).json(); if (res.error) res = { rc: 1, out: res.error }; }
     catch { res = { rc: 1, out: 'ошибка запроса к панели' }; }
+    runRef.current = false;
     setModal(m => m && { ...m, busy: false, res });
     if (res.rc === 0) setSaved([]);
     load();
@@ -112,9 +126,10 @@ export function Config({ name, visible, onDirty }) {
     const v = shown(k, e), id = 'cfg-' + k, dis = draft[k] === null;
     if (k === 'tiers') return html`<span class="tiers">${[0, 1, 2].map(i => html`<label>${TIER_NAMES[i]} <input id=${id + '-' + i} type="number" min="1" max="100" disabled=${dis} value=${v[i]}
       onInput=${ev => { const n = [...(Array.isArray(draft[k]) ? draft[k] : (e.value || ['', '', '']))]; n[i] = ev.target.value; set(k, n); }} /></label>`)}</span>`;
-    if (kind === 'select' || kind === 'model') {
-      let opts = kind === 'model' ? ((data.models || {})[draft.provider != null ? draft.provider : keys.provider.value] || []) : (e.choices || []);
-      opts = [...new Set([...(v ? [v] : []), ...opts])];
+    if (kind === 'model') return ModelInput({ id, value: v, disabled: dis, provider: draft.provider != null ? draft.provider : keys.provider.value, extra: e.value ? [e.value] : [],
+      placeholder: 'не задана', onInput: x => set(k, x) });
+    if (kind === 'select') {
+      const opts = [...new Set([...(v ? [v] : []), ...(e.choices || [])])];
       return html`<select id=${id} disabled=${dis} value=${v} onChange=${ev => set(k, ev.target.value)}>
         ${!v ? html`<option value="">— не задано —</option>` : null}${opts.map(o => html`<option value=${o}>${o}${OPT[o] ? ' · ' + OPT[o] : ''}</option>`)}</select>`;
     }
@@ -141,6 +156,7 @@ export function Config({ name, visible, onDirty }) {
       <button id="cfg-save" disabled=${busy || !dirty || showErr} onClick=${save}>Сохранить</button>
       <button id="cfg-reset" disabled=${busy || !dirty} onClick=${reset}>Сбросить</button>
       ${dirty ? html`<span class="tag warn" id="cfg-dirty">есть несохранённое</span>` : null}
+      ${written.length ? html`<span class="dim" id="cfg-written">записано: ${written.map(k => LABEL[k] || k).join(', ')}</span>` : null}
       ${note ? html`<span class=${note.bad ? 'bad' : 'dim'} id="cfg-note">${note.text}</span>` : null}</div>
     <div class="row"><button id="cfg-restart" disabled=${busy || !toRestart.length} onClick=${openRestart} title=${toRestart.length ? '' : 'нечего применять: нет настроек, ждущих перезапуска'}>${live ? 'Перезапустить с этими настройками' : 'Поднять с этими настройками'}</button></div>
     ${modal ? html`<${Modal} title=${(live ? 'Перезапустить' : 'Поднять') + ' «' + name + '»?'} onClose=${closeModal}

@@ -380,8 +380,9 @@ class H(BaseHTTPRequestHandler):
                         return self._send(200, json.dumps(r, ensure_ascii=False))
                     items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
                     names = {i["name"] for i in items}
-                    if b.get("action") == "config" and any(i["name"] == b.get("name") and i.get("launcher") == "mcode" for i in items):
-                        raise ValueError("mcode не сессия Claude: настроек сессии у неё нет")
+                    if any(i["name"] == b.get("name") and i.get("launcher") == "mcode" for i in items) and \
+                            (b.get("action") == "config" or force or model or changes is not None or b.get("provider")):
+                        raise ValueError("mcode не сессия Claude: настройки, модель, провайдер и force для неё не применяются")
                     r = actions.run(str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()), model=model, changes=changes, force=force)
                     _cache.pop("tree", None)
                     _cache.pop(("cfg", str(b.get("name"))), None)

@@ -121,13 +121,22 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   keys and «ждёт перезапуска» where `pending`; the engine's `detail` text is shown as is. «Сохранить» sends only the
   changed fields as `POST /api/action {action: "config", name, changes: {key: value|null}, dry}` without a dialog (it is
   reversible); engine errors come back per key in `result.errors` and show under the fields; an unsaved draft survives a
-  switch of the tab and is marked «есть несохранённое».
+  switch of the tab and is marked «есть несохранённое». When the engine reports `written` (keys already stored before a
+  later write failed), the form shows «записано: …» above the errors, drops those drafts and reloads from the server; a second
+  click on «Сохранить» before the re-render does nothing.
+  `Test: panel/tests/test_builder_api.py::Api::test_config_answer_carries_written_keys_through`, `panel/tests/config.check.py`.
+- The model field is a text input with a `<datalist>` of the chosen provider's models (`web/ui/modelfield.js`; the lists
+  come from `/api/provider-models`, none are in the page code; the current value is always allowed) with the server's `MODEL_RE`
+  rule on the client — the same in the configuration tab, the card's «Управление» and the Constructor.
+  `Test: panel/tests/test_web_static.py::Static::test_model_fields_are_inputs_with_a_list_not_selects`.
   `Test: panel/tests/test_builder_api.py::Api::test_session_config_answers_the_engines_show`,
   `panel/tests/test_builder_api.py::Api::test_session_config_refusals`,
   `panel/tests/test_builder_api.py::Api::test_session_config_without_recipe_is_404`.
 - Action `config` runs `aia session set <name> <key>=<value>… --json` (plus `--dry`): the keys are the engine's
   `session_edit.KEYS` (one whitelist), a value is a one-line string or number of at most 300 characters (`null` — `default`),
-  at most 20 keys, no shell; `changes` is refused for any other action and for remote agents. The journal detail is
+  only the engine's keys (a dict has each once, so the whitelist is the count limit), no shell; `changes` is refused for any other action and for remote agents. For an `mcode` window the API refuses `config`, `changes`,
+  `force`, `model` and `provider` on every path (400, Russian reason).
+  `Test: panel/tests/test_builder_api.py::Api::test_mcode_refuses_config_force_model_changes_and_provider_on_every_path`. The journal detail is
   `keys=<names>` — never values (they may be paths). `restart` takes an optional `force` (`--force`; refused for other
   actions and for remote agents). Request bodies up to 12000 bytes; Host and `Origin` checks are unchanged.
   `Test: panel/tests/test_actions.py::T::test_config_argv_whitelist_and_dry`,
@@ -141,11 +150,15 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_builder_api.py::Api::test_action_restart_with_force`,
   `panel/tests/test_builder_api.py::Api::test_action_foreign_origin_is_refused`.
 - «Перезапустить с этими настройками» («Поднять…» for a stopped session) is enabled when a launch-time key is pending or was
-  just saved; it opens an in-page modal (`web/ui/modal.js`: overlay, Esc, a click on the overlay and «Отмена» close it) that
+  just saved; it opens an in-page modal (`web/ui/modal.js`: its own classes `.cmodal*` — `.modal` belongs to the «Внимание» window; mounted in a node of
+  `document.body`, outside the card's stacking layer; focus moves into it and returns to the opener on close; Esc, a click on
+  the overlay and «Отмена» close it, none of them while a restart runs; the opener does nothing while the modal is open) that
   names the session, lists the launch-time fields that change (now → new), says a busy session refuses and shows the
   dry command from the server (`restart … --force --dry` or `up … --dry`). Its «Перезапустить» calls `restart` with
   `force: true` (or `up`) and shows the result inside the modal; the form reloads afterwards. The live check
   `panel/tests/config.check.py` (not in the suite) never presses it.
+  `Test: panel/tests/test_web_static.py::Static::test_new_dialog_does_not_restyle_the_attention_window`,
+  `panel/tests/test_web_static.py::Static::test_dialog_uses_its_own_classes_and_mounts_in_the_body`.
 - MiniMax Code (`mcode`) tmux windows are read-only in the panel (`collectors/mcode.py`): status from the journal
   tail, model/context from the lower pane line, window→session id from `~/.local/state/aimost/adapters/mcode-sessions.json`;
   no registry entry, Claude actions hidden. `Test: panel/tests/test_mcode.py`.

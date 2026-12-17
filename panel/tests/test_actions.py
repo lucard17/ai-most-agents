@@ -99,7 +99,7 @@ class T(unittest.TestCase):
 
     def test_config_refusals(self):
         bad = [{}, None, [], {"role": "x"}, {"model": ""}, {"model": "  "}, {"model": "a\nb"}, {"model": "a\0b"}, {"model": "x" * 301},
-               {"model": True}, {"model": ["a"]}, {"model": {"a": 1}}, {"k%d" % i: "1" for i in range(21)}, {"ping.pct": 1.5}]
+               {"model": True}, {"model": ["a"]}, {"model": {"a": 1}}, {"ping.pct": 1.5}]
         for ch in bad:
             with self.assertRaises(ValueError, msg=repr(ch)[:60]):
                 actions.build("config", "a-b", "", True, N, changes=ch)
@@ -112,6 +112,8 @@ class T(unittest.TestCase):
             actions.build("config", "a-b", "", True, N, changes={"model": "m"}, force=True)
         with self.assertRaises(ValueError):
             actions.build("up", "a-b", "", True, N, changes={"model": "m"})                # changes only for config
+        # a dict has each key once and only the engine's keys pass, so the count is bounded by the whitelist (no separate limit)
+        self.assertLessEqual(len(actions.edit_keys()), 20)
         # the limit values pass
         self.assertEqual(len(actions.build("config", "a-b", "", True, N, changes={"home": "x" * 300})), 7)
 
@@ -183,8 +185,9 @@ class T(unittest.TestCase):
                                                       "ANTHROPIC_DEFAULT_HAIKU_MODEL": "m-haiku"}}, f)
             with open(os.path.join(d, "go.aia.json"), "w") as f:
                 json.dump({"max_context": {"m-ctx2": 300000, "m-base": 100000, "m-ctx1": 200000}}, f)
-            self.assertEqual(actions.provider_models(),
-                             {"go": ["m-base", "m-opus", "m-haiku", "m-ctx2", "m-ctx1"]})
+            got = actions.provider_models()
+            self.assertEqual(got["go"], ["m-base", "m-opus", "m-haiku", "m-ctx2", "m-ctx1"])
+            self.assertNotIn("tesla", got)                                   # no profile — no entry (the plain claude alias has the engine's own list)
         finally:
             if old is None:
                 os.environ.pop("AI_DELEGATE_PROVIDERS_DIR", None)
@@ -198,7 +201,7 @@ class T(unittest.TestCase):
         old = os.environ.get("AI_DELEGATE_PROVIDERS_DIR")
         os.environ["AI_DELEGATE_PROVIDERS_DIR"] = d
         try:
-            self.assertEqual(actions.provider_models(), {})
+            self.assertEqual({k: v for k, v in actions.provider_models().items() if k != "claude"}, {})
         finally:
             if old is None:
                 os.environ.pop("AI_DELEGATE_PROVIDERS_DIR", None)

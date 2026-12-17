@@ -1,7 +1,8 @@
 // Раздел «Конструктор»: форма «Новый агент». Адрес = состояние формы: #/builder?t=role|dir&r=<роль>&n=<имя>&d=<папка>&p=<провайдер>&mo=<модель>
 // Два шага, как у действий над агентами: «Показать команду» (dry) → «Создать» (выполнение). Провайдер (p=) записывается в рецепт нового агента до запуска.
 import { html, usePoll, navigate, dec, enc, post } from '/ui/kit.js';
-import { PROVIDERS, MODELS } from '/ui/actions.js';
+import { PROVIDERS } from '/ui/actions.js';
+import { ModelInput, modelProblem } from '/ui/modelfield.js';
 import { useState, useEffect } from 'preact/hooks';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
@@ -24,7 +25,7 @@ export function Builder({ route }) {
     navigate('/builder', { ...p, r: enc(r), n: r ? enc(`${r}-${n}`) : '' });
   };
   const body = dry => ({ kind: t, role, name, dir, provider, model, dry });
-  const problem = !NAME_RE.test(name) ? 'имя: строчные латинские буквы, цифры и дефис' : taken.has(name) ? `имя «${name}» занято` : t === 'role' && !role ? 'выберите роль' : t === 'dir' && !dir ? 'укажите папку' : '';
+  const problem = modelProblem(model) ? 'модель: ' + modelProblem(model) : !NAME_RE.test(name) ? 'имя: строчные латинские буквы, цифры и дефис' : taken.has(name) ? `имя «${name}» занято` : t === 'role' && !role ? 'выберите роль' : t === 'dir' && !dir ? 'укажите папку' : '';
   const call = async dry => {
     setBusy(true);
     try {
@@ -47,8 +48,7 @@ export function Builder({ route }) {
         : html`<label>Папка (существующая, можно с ~)<br /><input id="b-dir" value=${dir} onInput=${e => set('d', e.target.value)} style="width:100%" placeholder="~/p/project" /></label>`}
       <label>Провайдер<br /><select id="b-provider" value=${provider} onChange=${e => set('p', e.target.value)} style="width:100%">
         <option value="">по умолчанию (как у роли)</option>${PROVIDERS.map(x => html`<option value=${x}>${x}</option>`)}</select></label>
-      <label>Модель<br /><select id="b-model" value=${model} onChange=${e => set('mo', e.target.value)} style="width:100%" title="модель (--model) для запуска; пусто — как у роли/провайдера">
-        <option value="">по умолчанию (как у роли/провайдера)</option>${Object.keys(MODELS).filter(a => (MODELS[a] || []).length).map(a => html`<optgroup label=${a}>${MODELS[a].map(m => html`<option value=${m}>${m}</option>`)}</optgroup>`)}</select></label>
+      <label>Модель<br />${ModelInput({ id: 'b-model', value: model, onInput: v => set('mo', v), provider, placeholder: 'по умолчанию (как у роли/провайдера)', title: 'модель (--model) для запуска; пусто — как у роли/провайдера; можно ввести свою', style: 'width:100%' })}</label>
       <label>Имя агента<br /><input id="b-name" value=${name} onInput=${e => set('n', e.target.value)} style="width:100%" placeholder="например, scratch" /></label>
       ${problem && (name || role || dir) ? html`<div class="dim" id="b-problem" style="color:#e5c07b">${problem}</div>` : null}
       <div class="row"><button id="b-show" disabled=${busy || !!problem} onClick=${() => call(true)}>Показать команду</button>

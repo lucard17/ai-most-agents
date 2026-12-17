@@ -57,7 +57,6 @@ MODEL_RE = re.compile(r"^[A-Za-z0-9~][A-Za-z0-9._/~:@+\[\]-]{0,100}\Z")
 ENV_PATH = ":".join([HOME + "/.local/bin", HOME + "/.local/share/mise/shims", "/usr/local/bin", "/usr/bin", "/bin"])
 SENDER = os.environ.get("AIA_PANEL_USER") or "user"      # от чьего имени панель кладёт сообщение в ящик
 ACTIONS = ("up", "restart", "compact", "close", "forget", "config")
-CONFIG_MAX_KEYS = 20
 CONFIG_MAX_VALUE = 300
 COMPACT_TEXT = "панель → {n}: пожалуйста, сожмись (/self-compact) на ближайшей границе шага; если сейчас нельзя — скажи почему."
 
@@ -73,8 +72,6 @@ def _config_args(changes):
     (a whole number is taken as text), None clears (`default`); no empty value, NUL or line break, at most CONFIG_MAX_VALUE characters."""
     if not isinstance(changes, dict) or not changes:
         raise ValueError("нет изменений: нужен непустой набор «ключ: значение»")
-    if len(changes) > CONFIG_MAX_KEYS:
-        raise ValueError("слишком много изменений сразу (не больше %d)" % CONFIG_MAX_KEYS)
     allowed = edit_keys()
     out = []
     for k, v in changes.items():

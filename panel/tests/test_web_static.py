@@ -1,0 +1,43 @@
+"""Static rules of the page's files that a browser-less test can keep: the dialog of the configuration tab has its own class
+names (the «Внимание» window owns `.modal`), the dialog is mounted outside the card, the model fields are text inputs with a list."""
+import os, re, unittest
+
+WEB = os.path.join(os.path.dirname(__file__), "..", "web")
+
+
+def read(rel):
+    with open(os.path.join(WEB, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+class Static(unittest.TestCase):
+    def test_new_dialog_does_not_restyle_the_attention_window(self):
+        css = read("style.css")
+        selectors = re.findall(r"(?:^|\})\s*([^{}@]+)\{", css)
+        for sel in selectors:
+            for part in sel.split(","):
+                part = part.strip()
+                if part.startswith(".modal") and not part.startswith((".modal-bg", ".modal-h", ".modal-b")):
+                    self.assertTrue(part == ".modal", part)       # the one old `.modal` rule only
+        self.assertEqual(len(re.findall(r"(?:^|\})\s*\.modal\s*\{", css)), 1)
+        self.assertNotIn(".modal button", css)
+        self.assertIn(".cmodal-bg", css)
+        self.assertIn('class="modal-bg"', read("views/attention.js"))
+
+    def test_dialog_uses_its_own_classes_and_mounts_in_the_body(self):
+        js = read("ui/modal.js")
+        self.assertNotRegex(js, r'class="modal[ "-]')
+        self.assertIn("cmodal-bg", js)
+        self.assertIn("document.body.appendChild", js)
+        self.assertIn(".focus()", js)
+
+    def test_model_fields_are_inputs_with_a_list_not_selects(self):
+        self.assertIn("<datalist", read("ui/modelfield.js"))
+        for f in ("views/agent.js", "views/builder.js", "views/config.js"):
+            self.assertNotIn("MODELS[", read(f), f)
+            self.assertIn("ModelInput", read(f), f)
+        self.assertNotRegex(read("views/builder.js"), r'<select id="b-model"')
+
+
+if __name__ == "__main__":
+    unittest.main()

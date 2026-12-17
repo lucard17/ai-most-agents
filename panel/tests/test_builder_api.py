@@ -185,6 +185,25 @@ class Api(unittest.TestCase):
         self.assertEqual(st, 200, r)
         self.assertEqual(self.calls[-1][1:], ["restart", "run", "intree", "--force"])
 
+    def test_mcode_refuses_config_force_model_changes_and_provider_on_every_path(self):
+        self.cfg_tree()
+        for extra in ({"action": "config", "changes": {"model": "x"}}, {"action": "restart", "force": True}, {"action": "restart", "model": "m-x"},
+                      {"action": "up", "model": "m-x"}, {"action": "up", "changes": {"model": "x"}}, {"action": "restart", "provider": "claude"}):
+            st, r = self.act(dict({"name": "mc"}, **extra))
+            self.assertEqual(st, 400, extra)
+            self.assertIn("mcode", r["error"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.get("/api/session-config?name=mc")[0], 400)
+
+    def test_config_answer_carries_written_keys_through(self):
+        self.cfg_tree()
+        answer = {"applied": {}, "restart": [], "now": [], "written": ["ping.pct"], "errors": {"cwd": "no directory"}}
+        actions._run = lambda argv, t: self.calls.append(argv) or (1, json.dumps(answer))
+        st, r = self.act({"action": "config", "name": "intree", "changes": {"ping.pct": "60", "cwd": "/nope"}, "dry": False})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(r["result"]["written"], ["ping.pct"])
+        self.assertEqual(r["result"]["errors"], {"cwd": "no directory"})
+
     def test_action_foreign_origin_is_refused(self):
         self.cfg_tree()
         st, r = self.act({"action": "config", "name": "intree", "changes": {"model": "x"}}, {"Origin": "http://evil.example"})
