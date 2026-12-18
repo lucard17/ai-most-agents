@@ -1,30 +1,39 @@
 #!/usr/bin/env bash
-# claude-compat — the engine behind `claude-<provider>` symlinks to it (claude-deepseek, claude-minimax): harness (Claude
-# Code) -> provider -> model. A provider is an Anthropic-compatible endpoint with its key; the model is optional — a
-# default per provider, overridden by --model, the session's model setting, <PRESET>_MODEL or the config.
-#   claude-deepseek  DeepSeek   https://api.deepseek.com/anthropic  (opus -> deepseek-v4-pro, sonnet/haiku -> deepseek-flash)
-#   claude-minimax   MiniMax    https://api.minimax.io/anthropic    (Coding Plan key)
-# The name it is called under picks the provider. A launcher for `aia up --provider <provider>` / `aia restart run <name>
-# --provider <provider>`; the same Claude Code, the same hooks and plugin, only the model behind it changes.
+# claude-compat — the engine behind `claude-<provider>` symlinks to it (claude-deepseek, claude-minimax, claude-minimax-b, ...):
+# harness (Claude Code) -> provider -> model. A provider is an Anthropic-compatible endpoint with its key; the model is
+# optional — a default per provider family, overridden by --model, the session's model setting, <PROVIDER>_MODEL or the config.
 #
-# The key is never stored here: <PRESET>_API_KEY, or the user config (~/.config/ai-most-agents/config.json) — see below.
-# Settings are per agent: the "<preset>" object of the user config is the default, "agents": {"<name>": {"<preset>": {...}}}
-# overrides it for one agent (the name comes from -n/--name). Keys: key_file + key_var_template ("DEEPSEEK_KEY_{AGENT}": one key per agent by its name, looked up in key_file), key_file + key_var (a KEY=value file, read never
-# sourced, and the variable in it), key_env (name of an environment variable holding the key), model (default
-# deepseek-flash / DeepSeek-Flash), subagent_model, base_url, window (window tokens -> CLAUDE_CODE_MAX_CONTEXT_TOKENS).
-# <PRESET>_API_KEY / <PRESET>_MODEL / <PRESET>_SUBAGENT_MODEL / <PRESET>_BASE_URL / <PRESET>_WINDOW in the environment win
-# over the config. `claude-deepseek --aia-show -n <name>` prints what would run (never the key).
+# One provider per subscription: the name after `claude-` is the provider, any name goes
+# (`ln -sf "$REPO/bin/claude-compat" ~/.local/bin/claude-minimax-b` = a second MiniMax Coding Plan). Its settings are the
+# config object of that name in the user config (~/.config/ai-most-agents/config.json); an object with `"preset":
+# "<family>"` inherits the family's object — a second subscription names only its own key:
+#   "minimax":   {"key_file": "~/.config/minimax/key.env", "key_var": "MINIMAX_SUB_KEY",
+#                 "base_url": "https://api.minimax.io/anthropic", "model": "DeepSeek-Flash", "window": 400000}
+#   "minimax-b": {"preset": "minimax", "key_var": "MINIMAX_SUB_KEY_B"}
+# Built-in defaults per family: deepseek (https://api.deepseek.com/anthropic, deepseek-flash; opus -> deepseek-v4-pro,
+# sonnet/haiku -> deepseek-flash) and minimax (https://api.minimax.io/anthropic, DeepSeek-Flash). A provider of no known
+# family gives base_url and model in its own object. A launcher for `aia up --provider <provider>` / `aia restart run
+# <name> --provider <provider>`; the same Claude Code, the same hooks and plugin, only the model behind it changes.
+#
+# The key is never stored here: <PROVIDER>_API_KEY (upper case, `-` -> `_`: MINIMAX_B_API_KEY), or the config object:
+# key_file + key_var_template ("DEEPSEEK_KEY_{AGENT}": one key per agent by its name, looked up in key_file), key_file +
+# key_var (a KEY=value file, read never sourced, and the variable in it), key_env (name of an environment variable
+# holding the key), model, subagent_model, base_url, window (window tokens -> CLAUDE_CODE_MAX_CONTEXT_TOKENS).
+# "agents": {"<name>": {"<provider>": {...}}} overrides the object for one agent (the name comes from -n/--name).
+# <PROVIDER>_API_KEY / <PROVIDER>_MODEL / <PROVIDER>_SUBAGENT_MODEL / <PROVIDER>_BASE_URL / <PROVIDER>_WINDOW in the
+# environment win over the config. `claude-minimax --aia-show -n <name>` prints what would run (never the key).
 # AIA_LAUNCHER is set so a restart returns the session through this launcher.
-# Run: claude-deepseek [claude args]   (install: ln -sf "$REPO/bin/claude-deepseek" ~/.local/bin/claude-deepseek;
-#                                         ln -sf "$REPO/bin/claude-minimax" ~/.local/bin/claude-minimax — symlinks to this file)
+# Run: claude-<provider> [claude args]   (install: ln -sf "$REPO/bin/claude-deepseek" ~/.local/bin/claude-deepseek;
+#                                         ln -sf "$REPO/bin/claude-minimax" ~/.local/bin/claude-minimax;
+#                                         ln -sf "$REPO/bin/claude-compat" ~/.local/bin/claude-minimax-b — symlinks)
 set -euo pipefail
 
 NAME="${0##*/}"
-case "$NAME" in
-  claude-deepseek) PRESET=deepseek; ENVPFX=DEEPSEEK; DEF_MODEL=deepseek-flash; DEF_SUB=deepseek-flash; DEF_BASE=https://api.deepseek.com/anthropic ;;
-  claude-minimax)  PRESET=minimax;  ENVPFX=MINIMAX;  DEF_MODEL=DeepSeek-Flash;  DEF_SUB=DeepSeek-Flash;  DEF_BASE=https://api.minimax.io/anthropic ;;
-  *) echo "$NAME: run it as claude-deepseek or claude-minimax (symlinks to bin/claude-compat)" >&2; exit 2 ;;
-esac
+PROVIDER="${NAME#claude-}"
+if [ "$PROVIDER" = "$NAME" ] || [ -z "$PROVIDER" ]; then
+  echo "$NAME: run it as claude-<provider> — a symlink to bin/claude-compat (claude-minimax, claude-minimax-b, ...)" >&2; exit 2
+fi
+ENVPFX=$(printf '%s' "$PROVIDER" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')
 
 # The agent this session is (for its own settings): -n/--name, else AIMOST_ROLE.
 role="${AIMOST_ROLE:-}"; args=("$@")
@@ -32,22 +41,34 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[i]}" in -n|--name) role="${args[i+1]:-$role}" ;; esac
 done
 
-# Settings: the user config's "<preset>" object, overridden per agent by "agents": {"<name>": {"<preset>": {...}}}.
-# Keys: key_file + key_var (a KEY=value file and the variable in it), key_env (name of an environment variable),
-# model, subagent_model, base_url, window. An environment variable <PRESET>_* still wins over the config.
+# Settings: the config object of the provider, inheriting its family object ("preset"), overridden per agent by
+# "agents": {"<name>": {"<provider>": {...}}}. Keys: key_file + key_var (a KEY=value file and the variable in it),
+# key_env (name of an environment variable), model, subagent_model, base_url, window. <PROVIDER>_* wins over the config.
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/ai-most-agents/config.json"
-kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""; win=""
+preset=""; kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""; win=""
 if [ -r "$cfg" ] && command -v python3 >/dev/null; then
-  IFS=$'\t' read -r kf kv ke model sub base kt win < <(python3 -I - "$cfg" "$role" "$PRESET" <<'PY' 2>/dev/null || true
+  IFS=$'\t' read -r preset kf kv ke model sub base kt win < <(python3 -I - "$cfg" "$role" "$PROVIDER" <<'PY' 2>/dev/null || true
 import json, sys
 c = json.load(open(sys.argv[1]))
-d = dict(c.get(sys.argv[3]) or {})
-d.update(((c.get("agents") or {}).get(sys.argv[2]) or {}).get(sys.argv[3]) or {})
-print("\t".join(str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template", "window")))
+role, name = sys.argv[2], sys.argv[3]
+raw = c.get(name) if isinstance(c.get(name), dict) else {}
+family = raw.get("preset") if isinstance(raw.get("preset"), str) and raw.get("preset") else name
+d = {}
+if family != name and isinstance(c.get(family), dict):
+    d.update(c[family])
+d.update(raw)
+d.update(((c.get("agents") or {}).get(role) or {}).get(name) or {})
+print("\t".join([family] + [str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template", "window")]))
 PY
 )
-  for v in kf kv ke model sub base kt win; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
+  for v in preset kf kv ke model sub base kt win; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
 fi
+[ -n "$preset" ] || preset="$PROVIDER"
+case "$preset" in
+  deepseek) DEF_MODEL=deepseek-flash; DEF_SUB=deepseek-flash; DEF_BASE=https://api.deepseek.com/anthropic ;;
+  minimax)  DEF_MODEL=DeepSeek-Flash;  DEF_SUB=DeepSeek-Flash;  DEF_BASE=https://api.minimax.io/anthropic ;;
+  *) DEF_MODEL=""; DEF_SUB=""; DEF_BASE="" ;;
+esac
 var="${ENVPFX}_API_KEY"; key="${!var:-}"
 if [ -z "$key" ] && [ -n "$ke" ]; then key="${!ke:-}"; fi
 src="env"
@@ -67,13 +88,15 @@ var="${ENVPFX}_SUBAGENT_MODEL"; e_sub="${!var:-}"
 var="${ENVPFX}_BASE_URL"; e_base="${!var:-}"
 var="${ENVPFX}_WINDOW"; e_win="${!var:-}"
 MODEL="${e_model:-${model:-$DEF_MODEL}}"
-SUB="${e_sub:-${sub:-$DEF_SUB}}"
+SUB="${e_sub:-${sub:-${DEF_SUB:-$MODEL}}}"
 BASE="${e_base:-${base:-$DEF_BASE}}"
 WIN="${e_win:-${win:-}}"
 if [ "${1:-}" = "--aia-show" ]; then   # what would run, the key never printed
-  echo "agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
+  echo "provider=$PROVIDER preset=$preset agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
 fi
-[ -n "$key" ] || { echo "$NAME: no key — set ${ENVPFX}_API_KEY, or \"$PRESET\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
+[ -n "$key" ] || { echo "$NAME: no key — set ${ENVPFX}_API_KEY, or \"$PROVIDER\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
+[ -n "$BASE" ] || { echo "$NAME: no base_url — put \"$PROVIDER\": {\"base_url\": ...} (or \"preset\": \"minimax\" / \"deepseek\") in the user config" >&2; exit 2; }
+[ -n "$MODEL" ] || { echo "$NAME: no model — put \"$PROVIDER\": {\"model\": ...} in the user config" >&2; exit 2; }
 
 export ANTHROPIC_BASE_URL="$BASE"
 # a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
@@ -92,7 +115,7 @@ case "$BASE" in
 esac
 export AIA_LAUNCHER="$NAME"
 # the sessions this launcher replaces ran in bypass mode (the guards are hooks): keep that unless told otherwise
-# (<PRESET>_NO_BYPASS=1, or the flag already given)
+# (<PROVIDER>_NO_BYPASS=1, or the flag already given)
 extra=()
 var="${ENVPFX}_NO_BYPASS"
 if [ "${!var:-}" != 1 ]; then

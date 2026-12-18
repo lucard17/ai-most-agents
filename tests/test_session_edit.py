@@ -651,11 +651,14 @@ class ProviderModels(Base):
 
     def test_a_config_driven_launcher_names_its_models_in_its_provider_object(self):
         from aia import providers
-        self.config({"providers": {"claude": "claude", "go": "claude-go", "minimax": "claude-minimax"},
-                     "minimax": {"model": "DeepSeek-Flash", "models": ["MiniMax-M4", "MiniMax-M3.1-Flash", "DeepSeek-Flash"]}},
+        self.config({"providers": {"claude": "claude", "go": "claude-go", "minimax": "claude-minimax",
+                                   "minimax-b": "claude-minimax-b"},
+                     "minimax": {"model": "DeepSeek-Flash", "models": ["MiniMax-M4", "MiniMax-M3.1-Flash", "DeepSeek-Flash"]},
+                     "minimax-b": {"preset": "minimax", "key_var": "MINIMAX_SUB_KEY_B"}},
                     user=True)
-        self.assertEqual(providers.models(config.load())["minimax"],
-                         ["MiniMax-M4", "MiniMax-M3.1-Flash", "DeepSeek-Flash"])
+        got = providers.models(config.load())
+        self.assertEqual(got["minimax"], ["MiniMax-M4", "MiniMax-M3.1-Flash", "DeepSeek-Flash"])
+        self.assertEqual(got["minimax-b"], got["minimax"])   # a second subscription inherits the family's models
 
 
 if __name__ == "__main__":

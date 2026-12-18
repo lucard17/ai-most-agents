@@ -154,17 +154,20 @@ User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.js
 
 - `providers` — aliases for `aia up <name> --provider <alias>` and `aia restart run <name> --provider <alias>` (and the provider
   choice in the panel): alias -> launcher program. Only `claude` -> `claude` is built in; your entries are added to it.
-- Anthropic-compatible providers (DeepSeek, MiniMax): `bin/claude-compat` is the engine, and the provider is the name the launcher
-  is called under — `claude-deepseek` (DeepSeek, https://api.deepseek.com/anthropic) and `claude-minimax` (MiniMax Coding Plan,
-  https://api.minimax.io/anthropic) are symlinks to it; harness (Claude Code) -> provider -> model, the model is optional (a
-  default per provider, overridden by `--model`, the session's model setting, `<PRESET>_MODEL` or the config) (`ln -sf
-  "$REPO/bin/claude-deepseek" ~/.local/bin/claude-deepseek`, `ln -sf "$REPO/bin/claude-minimax" ~/.local/bin/claude-minimax`,
-  then `"providers": {"deepseek": "claude-deepseek", "minimax": "claude-minimax"}`). The key is never in the repo: `DEEPSEEK_API_KEY`
-  (`MINIMAX_API_KEY`), or
+- Anthropic-compatible providers (DeepSeek, MiniMax, any other): `bin/claude-compat` is the engine, and the provider is the name
+  the launcher is called under — `claude-deepseek` (DeepSeek, https://api.deepseek.com/anthropic) and `claude-minimax` (MiniMax
+  Coding Plan, https://api.minimax.io/anthropic) are symlinks to it, and any `claude-<name>` works the same way (`ln -sf
+  "$REPO/bin/claude-compat" ~/.local/bin/claude-minimax-b`, then `"providers": {"minimax-b": "claude-minimax-b"}`): one provider
+  per subscription. Its settings are the config object of that name; `"preset": "<family>"` inherits the family's object, so a
+  second subscription names only its key: `"minimax-b": {"preset": "minimax", "key_var": "MINIMAX_SUB_KEY_B"}` (built-in
+  families: `deepseek`, `minimax`; a provider of no known family gives `base_url` and `model` itself). Harness (Claude Code) ->
+  provider -> model, the model is optional (a default per family, overridden by `--model`, the session's model setting,
+  `<PROVIDER>_MODEL` or the config). The key is never in the repo: `DEEPSEEK_API_KEY` (`MINIMAX_API_KEY`; upper case, `-` -> `_`:
+  `MINIMAX_B_API_KEY`), or
   `"deepseek": {"key_file": "<a KEY=value file>", "key_var_template": "DEEPSEEK_KEY_{AGENT}", "model": "deepseek-flash"}` (one key per agent by its name: `DEEPSEEK_KEY_CHAT_STEWARD` for `chat-steward`; an agent without its own key gets none) or one shared `key_var`. Every agent may have its own:
   `"agents": {"<name>": {"deepseek": {"model": "deepseek-v4-pro", "key_var": "OTHER_KEY"}}}` overrides the default for that agent
   (keys: `key_file`, `key_var`, `key_env`, `model`, `subagent_model`, `base_url`, `window` — the context window exported as
-  `CLAUDE_CODE_MAX_CONTEXT_TOKENS`). `aia key set <agent>` saves an agent's token into the key file (hidden prompt, never printed; `aia key ls` shows who has one, `aia key rm` removes it). `claude-deepseek --aia-show -n <name>` prints
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `models` — the model list the panel offers). `aia key set <agent>` saves an agent's token into the key file (hidden prompt, never printed; `aia key ls` shows who has one, `aia key rm` removes it). `claude-deepseek --aia-show -n <name>` prints
   what would run, never the key.
 - `aia pack <agent> [--out <dir>] [--tar] [--check] [--strict]` builds a clean move kit of one agent (role, pinned work home,
   memory, recipe and config with placeholders, launchers, `INSTALL.md`, `manifest.json` with sha256). A deterministic scan refuses

@@ -87,11 +87,23 @@ def identities(cfg: dict) -> List[str]:
     return sorted(found)
 
 
+def provider_object(cfg: dict, name: str) -> dict:
+    """The config object of a config-driven launcher: `claude-<provider>` reads the object named `<provider>`; an
+    object with `"preset": "<family>"` inherits the family's object first ("minimax-b" ← "minimax"). {} when absent."""
+    raw = cfg.get(name) if isinstance(cfg.get(name), dict) else {}
+    fam = raw.get("preset") if isinstance(raw.get("preset"), str) and raw.get("preset") else name
+    out = {}
+    if fam != name and isinstance(cfg.get(fam), dict):
+        out.update(cfg[fam])
+    out.update(raw)
+    return out
+
+
 def models(cfg: dict) -> dict:
     """{alias: [model, ...]} from the provider profiles: `model`, `ANTHROPIC_DEFAULT_*_MODEL` and the keys of the
-    `aia.max_context` ceiling table; a config-driven launcher without a profile (`claude-minimax`) names its models in
-    the config object of the provider (`"minimax": {"models": [...], "model": ...}`). A missing or unreadable profile —
-    no models for it, no exception; names only, never a secret."""
+    `aia.max_context` ceiling table; a config-driven launcher without a profile (`claude-minimax`, `claude-minimax-b`)
+    names its models in the config object of the provider (`"minimax": {"models": [...], "model": ...}`, inherited via
+    `"preset"`). A missing or unreadable profile — no models for it, no exception; names only, never a secret."""
     from . import launch, tiers
     out = {}
     for alias in table(cfg):
@@ -115,9 +127,9 @@ def models(cfg: dict) -> dict:
                 for k in ceilings:
                     add(k)
             if not found and launcher != "claude":
-                preset = os.path.basename(str(launcher))
-                preset = preset[len("claude-"):] if preset.startswith("claude-") else ""
-                sec = cfg.get(preset) if preset and isinstance(cfg.get(preset), dict) else {}
+                name = os.path.basename(str(launcher))
+                name = name[len("claude-"):] if name.startswith("claude-") else ""
+                sec = provider_object(cfg, name) if name else {}
                 for v in sec.get("models") or []:
                     add(v)
                 add(sec.get("model"))

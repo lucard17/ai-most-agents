@@ -175,5 +175,68 @@ class Minimax(unittest.TestCase):
         self.assertTrue(out.endswith("A: -n alice"))
 
 
+class MoreProviders(unittest.TestCase):
+    """A provider is the symlink name: a second subscription names only its key (`"preset"` inherits the family)."""
+
+    LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin", "claude-compat")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aia-mp-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.keys = os.path.join(self.tmp, "key.env")
+        with open(self.keys, "w") as f:
+            f.write('MINIMAX_SUB_KEY="sk-mm-a"\nMINIMAX_SUB_KEY_B=sk-mm-b\n')
+        os.makedirs(os.path.join(self.tmp, "ai-most-agents"))
+        self.config({"minimax": {"key_file": self.keys, "key_var": "MINIMAX_SUB_KEY", "base_url": "https://api.minimax.io/anthropic",
+                                 "model": "DeepSeek-Flash", "subagent_model": "DeepSeek-Flash", "window": 400000},
+                     "minimax-b": {"preset": "minimax", "key_var": "MINIMAX_SUB_KEY_B"},
+                     "acme": {"key_file": self.keys, "key_var": "ACME_KEY", "base_url": "https://acme.example/anthropic", "model": "acme-1"},
+                     "agents": {"bob": {"minimax-b": {"key_var": "MINIMAX_SUB_KEY"}}}})
+        for n in ("claude-minimax-b", "claude-acme"):
+            os.symlink(self.LAUNCHER, os.path.join(self.tmp, n))
+
+    def config(self, c):
+        with open(os.path.join(self.tmp, "ai-most-agents", "config.json"), "w") as f:
+            json.dump(c, f)
+
+    def env(self, **extra):
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("MINIMAX_", "ACME_", "AIMOST_ROLE"))}
+        e.update(XDG_CONFIG_HOME=self.tmp, HOME=self.tmp, **extra)
+        return e
+
+    def show(self, provider, *args, **extra_env):
+        p = subprocess.run([os.path.join(self.tmp, provider), "--aia-show"] + list(args), capture_output=True, text=True, env=self.env(**extra_env))
+        return p.returncode, p.stdout.strip(), p.stderr
+
+    def test_any_name_is_a_provider_and_the_preset_inherits_the_family_object(self):
+        rc, out, _ = self.show("claude-minimax-b", "-n", "alice")
+        self.assertEqual(rc, 0)
+        self.assertIn("provider=minimax-b preset=minimax agent=alice model=DeepSeek-Flash subagent=DeepSeek-Flash "
+                      "base=https://api.minimax.io/anthropic window=400000", out)
+        self.assertIn("key=found(%s:MINIMAX_SUB_KEY_B)" % self.keys, out)
+        self.assertNotIn("sk-mm", out)
+        _, out, _ = self.show("claude-minimax-b", "-n", "bob")            # per-agent override of this provider
+        self.assertIn("key=found(%s:MINIMAX_SUB_KEY)" % self.keys, out)
+        _, out, _ = self.show("claude-minimax-b", "-n", "alice", MINIMAX_B_MODEL="MiniMax-M4", MINIMAX_B_WINDOW="1000000")
+        self.assertIn("model=MiniMax-M4", out)
+        self.assertIn("window=1000000", out)
+
+    def test_a_provider_of_no_known_family_names_its_address_and_model(self):
+        _, out, _ = self.show("claude-acme", "-n", "alice")
+        self.assertIn("provider=acme preset=acme agent=alice model=acme-1 subagent=acme-1 base=https://acme.example/anthropic", out)
+        self.assertIn("key=missing", out)
+        p = subprocess.run([os.path.join(self.tmp, "claude-acme")], capture_output=True, text=True, env=self.env())
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("no key", p.stderr)
+
+    def test_a_provider_without_base_url_is_refused_with_a_hint(self):
+        self.config({"else": {"key_file": self.keys, "key_var": "MINIMAX_SUB_KEY", "model": "m"}})
+        os.symlink(self.LAUNCHER, os.path.join(self.tmp, "claude-else"))
+        p = subprocess.run([os.path.join(self.tmp, "claude-else")], capture_output=True, text=True, env=self.env())
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("no base_url", p.stderr)
+        self.assertIn('"preset": "minimax"', p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
