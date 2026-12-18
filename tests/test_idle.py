@@ -604,6 +604,18 @@ class SessionSettings(Base):
         _, out, _ = run("ls")
         self.assertRegex(out, r"(?m)^ops +off +\(session\)")
 
+    def test_session_mode_beats_a_mark_even_when_not_off(self):
+        # the recipe's ping.mode wins over a mark and the role whatever the mode is (not only `off`)
+        self.role("ops", "off")
+        self.settings_for("ops", sid(1), {"ping": {"mode": "remind"}})
+        self.write(os.path.join(self.tmp, "state", "idle", "marks.json"), json.dumps({"ops": "off"}))
+        self.tr(sid(1), 150000, 3300)
+        self.agents(self.i("ops", "idle", sid(1)))
+        _, out, _ = run("ls")
+        self.assertRegex(out, r"(?m)^ops +remind +\(session\)")
+        run("once")
+        self.assertEqual(self.acted()[0][:4], ["aimost", "inbox", "put", "ops"])
+
     def test_idle_set_and_unset_change_the_recipe_ping_mode(self):
         from aia import session_settings
         self.settings_for("r", sid(1), {"ping": {"pct": 60}})

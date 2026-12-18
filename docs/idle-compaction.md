@@ -64,6 +64,8 @@ they write/remove a mark. `/session-config compact|ping` writes the same setting
 [`session-settings.md`](session-settings.md)).
 `Test: tests/test_idle.py::Remind::test_mark_off_and_role_default`,
 `tests/test_idle.py::Remind::test_mark_beats_role`,
+`tests/test_idle.py::SessionSettings::test_session_mode_off_beats_mark_and_role`,
+`tests/test_idle.py::SessionSettings::test_session_mode_beats_a_mark_even_when_not_off`,
 `tests/test_idle.py::SessionSettings::test_idle_set_and_unset_change_the_recipe_ping_mode`.
 
 ### When a pass acts
