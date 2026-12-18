@@ -298,6 +298,11 @@ def cmd_open(argv: List[str]) -> int:
                     print("aia tab: %s was a session of %s — opening it there, not in %s" % (rid, there, wd),
                           file=sys.stderr)
                     wd = there
+    if sid:  # a return to an existing conversation: the old process is gone (refuse_live above) — archive a big prefix
+        from . import transcript
+        arch = transcript.trim(sid, known_dead=True)
+        if arch:
+            print("aia tab: archived the prefix of %s before the last compaction: %s" % (sid, arch), file=sys.stderr)
     args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
     rec = recipe.read(name)
     identity = None

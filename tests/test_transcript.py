@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import os
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
@@ -40,6 +41,7 @@ class Base(Isolated):
         self.path = self.transcript(SID, [
             {"type": "custom-title", "customTitle": "first-name"},
             {"type": "user", "cwd": self.project, "message": {"content": "SECRET-PROMPT"}},
+            {"type": "user", "message": {"content": "x" * 2000}},   # a prefix big enough for the small thresholds of the trim tests
             {"type": "assistant", "n": 1},
             boundary("2026-12-18T09:00:00.000Z", 1, self.project),
             {"type": "assistant", "n": 2},
@@ -66,7 +68,7 @@ class Archive(Base):
         files = self.archives()
         self.assertEqual(len(files), 1, files)
         self.assertIn("20261218T1000", files[0])
-        self.assertIn("to-line5", files[0])
+        self.assertIn("to-line6", files[0])
         d = os.path.join(self.tmp, "data", "transcripts", SID)
         self.assertEqual(uncompress(os.path.join(d, files[0])), self.orig[:self.cut])
         self.assertIn("→", out)
@@ -121,3 +123,61 @@ class Archive(Base):
         self.assertEqual(rc, 0, err)
         with open(self.path, "rb") as f:
             self.assertEqual(f.read(), self.orig[self.cut:])
+
+
+class Trim(Base):
+    def setUp(self):
+        super().setUp()
+        self.config({"transcript": {"archive_over_mb": 0.001}}, user=True)   # ~1 KB: the test prefix is bigger
+
+    def test_trim_archives_a_prefix_over_the_threshold(self):
+        arch = transcript.trim(SID, known_dead=True)
+        self.assertTrue(arch and os.path.exists(arch), arch)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig[self.cut:])
+        self.assertEqual(uncompress(arch), self.orig[:self.cut])
+
+    def test_trim_skips_below_the_threshold(self):
+        self.config({"transcript": {"archive_over_mb": 16}}, user=True)
+        self.assertIsNone(transcript.trim(SID, known_dead=True))
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)
+
+    def test_trim_off_with_zero(self):
+        self.config({"transcript": {"archive_over_mb": 0}}, user=True)
+        self.assertIsNone(transcript.trim(SID, known_dead=True))
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)
+
+    def test_trim_does_not_archive_a_live_session(self):
+        self.world["agents"] = [{"sessionId": SID, "status": "idle", "name": "deployer", "kind": "interactive"}]
+        self.save_world()
+        self.assertIsNone(transcript.trim(SID))
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)
+
+    def test_trim_says_the_plan_on_dry(self):
+        plan = transcript.trim(SID, dry=True, known_dead=True)
+        self.assertTrue(plan and plan.startswith("dry:"), plan)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)
+        self.assertEqual(self.archives(), [])
+
+
+class Ls(Base):
+    def test_ls_shows_the_archive_and_its_json(self):
+        rc, out, err = run(["ls"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("no archived", out)
+        rc, out, err = run(["archive", SID])
+        self.assertEqual(rc, 0, err)
+        rc, out, err = run(["ls"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn(SID, out)
+        self.assertIn("deployer", out)
+        self.assertIn("prefix-", out)
+        rc, out, err = run(["ls", "--json"])
+        rows = json.loads(out)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["sid"], rows[0]["title"], len(rows[0]["files"])), (SID, "deployer", 1))
+        self.assertGreater(rows[0]["bytes"], 0)

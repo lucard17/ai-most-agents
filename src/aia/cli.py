@@ -9,7 +9,7 @@
   aia pack <agent> [--out D] [--tar] [--check] [--strict]   a clean move kit of one agent for another machine
   aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)
   aia usage update|rebuild|report      spend and wake-ups per session from the transcripts (local database)
-  aia transcript archive <name|sid> [--dry]   cut the transcript's prefix before its last compact_boundary into an archive
+  aia transcript archive <name|sid> [--dry] | ls [--json]   cut the transcript's prefix before its last compact_boundary into an archive; list the archives
   aia dashboard [--port N] [--tz Z] [--allow-host NAME]   the same as a local page on 127.0.0.1
   aia tiers settings|get|ls [<name>]   context thresholds per session
   aia launch show <name>               how the launch of a session is built: layers, warnings, errors

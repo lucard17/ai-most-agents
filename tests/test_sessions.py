@@ -373,6 +373,32 @@ class Close(Base):
         sessions.tmux_windows(config.load(), "probe")
         self.assertIn(["tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}"], self.calls("tmux"))
 
+    def test_close_archives_a_big_transcript_prefix_after_the_stop(self):
+        self.config({"transcript": {"archive_over_mb": 0.001}}, user=True)
+        self.recipe("probe")
+        self.live("probe")
+        p = self.transcript(SID, [
+            {"type": "custom-title", "customTitle": "probe"},
+            {"type": "user", "cwd": self.project, "message": {"content": "x" * 2000}},
+            {"type": "system", "subtype": "compact_boundary", "timestamp": "2026-12-18T10:00:00.000Z", "uuid": "cb-1",
+             "cwd": self.project},
+            {"type": "assistant", "n": 1},
+        ])
+        with open(p, "rb") as f:
+            orig = f.read()
+        i = orig.rfind(b'"compact_boundary"')
+        cut = orig.rfind(b"\n", 0, i) + 1
+
+        def kill(pid, sig):
+            self.world["agents"] = []
+            self.save_world()
+        with mock.patch("os.kill", side_effect=kill):
+            rc, out = out_of(sessions.close, ["probe", "--yes"])
+        self.assertEqual(rc, 0, out)
+        with open(p, "rb") as f:
+            self.assertEqual(f.read(), orig[cut:])
+        self.assertIn("archived", out)
+
     def test_extra_wrapper_markers_from_config(self):
         self.proc(60, 1, ["slot-runner", "run", "--", "claude"])
         self.proc(70, 60, ["/usr/bin/claude", "-n", "probe"])

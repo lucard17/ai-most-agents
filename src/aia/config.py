@@ -73,6 +73,9 @@ DEFAULTS = {
     "ask_guard": {
         "enabled": True,
     },
+    "transcript": {
+        "archive_over_mb": 16,  # up/restart/close/tab open archive the prefix before the last compact_boundary when it is at least this big; 0 — off
+    },
     "reply_shape": {
         "mode": "remind",
         "short": 600,

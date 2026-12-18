@@ -631,6 +631,10 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
         if time.time() >= end:
             return _fail("%r did not exit in %d s after /exit — the return command is not typed" % (name, timeout))
         time.sleep(cc["poll"])
+    from . import transcript
+    arch = transcript.trim(sid, known_dead=True)
+    if arch:
+        log("archived the prefix of the transcript before its last compaction: %s" % arch)
     typed = back
     if cfg[C].get("fresh_env", True):
         typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back, plain=launch[0] == "claude" and not identity)

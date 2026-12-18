@@ -256,6 +256,10 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         if not _bg_wait(sid, "gone", 60, cc["poll"]):
             log("claude stop did not stop the session")
             return ""
+        from . import transcript
+        arch = transcript.trim(sid, known_dead=True)
+        if arch:
+            log("archived the prefix of the transcript before its last compaction: %s" % arch)
         bg_args = list(cfg["tab"].get("bg_args") or [])
         # the person's own extras of the recipe go with the resume (a hand-written `--settings` among them is merged by the builder)
         extras = restart.recipe_extras(cfg, recipe.read(name), program, name, bool(model))

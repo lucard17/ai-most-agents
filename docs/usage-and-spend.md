@@ -48,9 +48,16 @@ A Claude Code transcript is append-only JSONL and grows without bound (a long-li
 `{data}/transcripts/<sid>/prefix-<UTC stamp>-to-line<N>.jsonl.zst` (gzip when the zstd binary is absent) and leaves the
 transcript as the tail from the boundary record on. The session resumes from it; `cwd` and the title are read from the
 tail (a `compact_boundary` record carries `cwd`); the archived prefix is the raw JSON lines, nothing changed.
-Only a session that is not live is archived (a running session may append at any moment); a transcript that changes
-while being read or cut is left untouched; no boundary or an archive already at line 1 — nothing to cut (exit 0).
-`Test: tests/test_transcript.py::Archive`, `tests/test_usage_role.py::Reader::test_a_transcript_trimmed_at_a_boundary_keeps_its_events`.
+`aia transcript ls [--json]` lists the archives: session id, its name, files, sizes.
+
+The lifecycle paths trim by themselves: `aia up` / `aia tab open` (a resume), `aia restart run`, `aia close` and the
+background relaunch call `transcript.trim(sid)` right after the old process is gone (the live list is not asked again).
+The prefix must be at least `transcript.archive_over_mb` MB big (default 16; 0 turns it off); the archive and the new
+line go to `state.log("transcript")`. The `archive` command refuses a live session; a transcript that changes while
+being read or cut is left untouched; no boundary or a boundary already at line 1 — nothing to cut (exit 0).
+`Test: tests/test_transcript.py::Archive`, `tests/test_transcript.py::Trim`, `tests/test_transcript.py::Ls`,
+`tests/test_sessions.py::Close::test_close_archives_a_big_transcript_prefix_after_the_stop`,
+`tests/test_usage_role.py::Reader::test_a_transcript_trimmed_at_a_boundary_keeps_its_events`.
 
 ### What is counted
 

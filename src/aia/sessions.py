@@ -289,6 +289,12 @@ def close(argv: List[str]) -> int:
         terminal.get("tmux", cfg).run(["kill-window", "-t", wid])
         _say("tmux window %s removed" % wid)
     _say("%s stopped" % name)
+    sid = (recipe.read(name) or {}).get("session_id") or ""
+    if sid:
+        from . import transcript
+        arch = transcript.trim(sid, known_dead=True)
+        if arch:
+            _say("transcript of %s archived before its last compaction: %s" % (name, arch))
     return 0
 
 
