@@ -331,6 +331,8 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
             if path == "/api/provider-models":              # {алиас: [модель, …]} из профилей провайдеров
                 return self._send(200, json.dumps(actions.provider_models()))
+            if path == "/api/provider-defaults":            # {алиас: модель по умолчанию} — профиль / объект конфига / sonnet
+                return self._send(200, json.dumps(actions.provider_defaults()))
             if path == "/api/roles":                        # roles for the «new agent» form: *.md of the aia tab.agent_dirs
                 return self._send(200, json.dumps(actions.list_roles(), ensure_ascii=False))
             if path == "/api/actions":                      # журнал действий панели

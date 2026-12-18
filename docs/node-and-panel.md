@@ -117,6 +117,14 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   (`{alias: [model, …]}`: `model`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` and `aia.max_context` keys of the
   provider profiles of the configured aliases; no secrets, a missing profile is skipped); the chosen model is sent in
   both `POST /api/action` bodies. `Test: panel/tests/test_actions.py::T::test_provider_models_from_profiles`.
+  `GET /api/provider-defaults` answers `{alias: model}` — the provider's default model (`model` / `ANTHROPIC_MODEL` of
+  its profile or config object; plain `claude` — `sonnet`). In the configuration tab the model list is only the provider's
+  models; on a provider switch the model becomes the last one chosen for that provider (remembered in the browser,
+  `localStorage` `modelByProvider`) if it is in the provider's list, else the provider's default
+  (`modelForProvider`) — not an empty field and not the old provider's model; the old provider's model is no longer
+  offered as an option.
+  `Test: panel/tests/test_actions.py::T::test_provider_defaults_from_the_profile_the_config_object_and_plain_claude`,
+  `panel/tests/test_web_static.py::Static::test_switching_the_provider_sets_its_default_or_last_chosen_model`.
 - The Constructor's address keeps the model in `mo=` (`#/builder?t=…&r=…&n=…&d=…&p=…&mo=…`, not `m`: `m` is the
   attention overlay); the form's model select is sent as `model` to `POST /api/agent/new`, and the dry command shows
   `-- --model <m>` (`aia tab open … -- --model <m>`).
@@ -167,10 +175,11 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   later write failed), the form shows «записано: …» above the errors, drops those drafts and reloads from the server; a second
   click on «Сохранить» before the re-render does nothing.
   `Test: panel/tests/test_builder_api.py::Api::test_config_answer_carries_written_keys_through`, `panel/tests/config.check.py`.
-- The model field is a text input with a `<datalist>` of the chosen provider's models (`web/ui/modelfield.js`; the lists
-  come from `/api/provider-models`, none are in the page code; the current value is always allowed) with the server's `MODEL_RE`
-  rule on the client — the same in the configuration tab, the card's «Управление» and the Constructor.
-  `Test: panel/tests/test_web_static.py::Static::test_model_fields_are_inputs_with_a_list_not_selects`.
+- The model field is a select of the chosen provider's models plus «другая модель…» (`web/ui/modelfield.js`; the lists
+  come from `/api/provider-models`, none are in the page code; a current value that is not in the list is shown as its
+  own option) with the server's `MODEL_RE` rule on the client — the same in the configuration tab, the card's
+  «Управление» and the Constructor.
+  `Test: panel/tests/test_web_static.py::Static::test_model_and_provider_fields_are_dropdowns_with_an_own_value_escape`.
   `Test: panel/tests/test_builder_api.py::Api::test_session_config_answers_the_engines_show`,
   `panel/tests/test_builder_api.py::Api::test_session_config_refusals`,
   `panel/tests/test_builder_api.py::Api::test_session_config_without_recipe_is_404`.

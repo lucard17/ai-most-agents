@@ -50,6 +50,32 @@ def provider_models():
         return {}
 
 
+def provider_defaults():
+    """{алиас: модель} — модель провайдера по умолчанию: `model` (или `ANTHROPIC_MODEL`) его профиля, для
+    конфиг-драйвового лаунчера — из объекта в конфиге; у простого claude — `sonnet`. Только имена, без секретов."""
+    try:
+        _ensure_path()
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import config, providers as aia_providers
+        cfg = config.load()
+        out = {}
+        for alias in providers():
+            launcher = aia_providers.resolve(cfg, alias)
+            if not launcher:
+                continue
+            prof = aia_providers.profile_for(launcher, cfg) or {}
+            env = prof.get("env") if isinstance(prof.get("env"), dict) else {}
+            m = prof.get("model") or env.get("ANTHROPIC_MODEL") or ""
+            if not m and os.path.basename(launcher) == "claude":
+                m = "sonnet"
+            if isinstance(m, str) and m:
+                out[alias] = m
+        return out
+    except Exception:
+        return {}
+
+
 def _ensure_path():
     """The panel's service has a bare PATH without `claude` (a mise shim): in process, `claude agents --json` then fails and
     every session looks stopped. The directories `_run` already adds for the commands it starts are added once here too."""

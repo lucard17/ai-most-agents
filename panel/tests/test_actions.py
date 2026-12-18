@@ -220,6 +220,28 @@ class T(unittest.TestCase):
             import shutil
             shutil.rmtree(d)
 
+    def test_provider_defaults_from_the_profile_the_config_object_and_plain_claude(self):
+        import shutil
+        d, c = tempfile.mkdtemp(), tempfile.mkdtemp()
+        old_d, old_c = os.environ.get("AI_DELEGATE_PROVIDERS_DIR"), os.environ.get("AIA_CONFIG_HOME")
+        os.environ["AI_DELEGATE_PROVIDERS_DIR"], os.environ["AIA_CONFIG_HOME"] = d, c
+        try:
+            with open(os.path.join(c, "config.json"), "w") as f:
+                json.dump({"providers": {"claude": "claude", "go": "claude-go", "minimax": "claude-minimax"},
+                           "minimax": {"base_url": "https://api.minimax.io/anthropic", "model": "DeepSeek-Flash",
+                                       "window": 400000}}, f)
+            with open(os.path.join(d, "go.json"), "w") as f:
+                json.dump({"model": "m-base"}, f)
+            self.assertEqual(actions.provider_defaults(), {"claude": "sonnet", "go": "m-base", "minimax": "DeepSeek-Flash"})
+        finally:
+            for k, v in (("AI_DELEGATE_PROVIDERS_DIR", old_d), ("AIA_CONFIG_HOME", old_c)):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            shutil.rmtree(d, ignore_errors=True)
+            shutil.rmtree(c, ignore_errors=True)
+
     def test_the_service_path_gets_the_directories_claude_lives_in(self):
         """Live 2026-12-17: the panel service's bare PATH had no `claude`, so `session_show` saw every session as stopped."""
         d = tempfile.mkdtemp()

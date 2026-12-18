@@ -262,6 +262,10 @@ class Api(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             d = json.loads(resp.read())
         self.assertIsInstance(d, dict)
+        req = urllib.request.Request("http://127.0.0.1:%d/api/provider-defaults" % self.port, headers={"Host": "localhost"})
+        with urllib.request.urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIsInstance(json.loads(resp.read()), dict)
 
 
 if __name__ == "__main__":

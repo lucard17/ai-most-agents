@@ -4,7 +4,7 @@ import { html, post } from '/ui/kit.js';
 import { finish, track } from '/ui/actions.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Modal } from '/ui/modal.js';
-import { ModelInput, MODEL_RE, MODEL_RULE, modelsOf } from '/ui/modelfield.js';
+import { ModelInput, MODEL_RE, MODEL_RULE, modelsOf, modelForProvider } from '/ui/modelfield.js';
 
 const SRC = { session: 'сессия', role: 'роль', provider: 'провайдер', config: 'конфиг', default: 'по умолчанию', recipe: 'рецепт' };
 const OPT = { off: 'выкл', remind: 'напомнить', force: 'принудительно', cli: 'терминал', chat: 'чат', auto: 'авто', block: 'блок', default: 'по умолчанию' };
@@ -174,7 +174,7 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
     const v = shown(k, e), id = 'cfg-' + k, dis = draft[k] === null && k !== 'identity';
     if (k === 'tiers') return html`<span class="tiers">${[0, 1, 2].map(i => html`<label>${TIER_NAMES[i]} <input id=${id + '-' + i} type="number" min="1" max="100" disabled=${dis} value=${v[i]}
       onInput=${ev => { const n = [...(Array.isArray(draft[k]) ? draft[k] : (e.value || ['', '', '']))]; n[i] = ev.target.value; set(k, n); }} /></label>`)}</span>`;
-    if (kind === 'model') return ModelInput({ id, value: v, disabled: dis, provider: draft.provider != null ? draft.provider : keys.provider.value, extra: e.value ? [e.value] : [],
+    if (kind === 'model') return ModelInput({ id, value: v, disabled: dis, provider: draft.provider != null ? draft.provider : keys.provider.value,
       placeholder: 'не задана', onInput: x => set(k, x) });
     if (k === 'identity') {                                    // «нет» = снять учётку: при сохранении уйдёт null (движок: без обёртки)
       const opts = [...new Set([...(v ? [v] : []), ...(e.choices || [])])];
@@ -183,9 +183,10 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
     }
     if (kind === 'select') {
       const opts = [...new Set([...(v ? [v] : []), ...(e.choices || [])])];
-      const pick = val => {                                        // смена провайдера: чужая модель сессии → «не задана» (иначе уедет к новому провайдеру)
+      const pick = val => {                                        // смена провайдера: модель — последняя выбранная у него или его по умолчанию (не чужая)
+        const was = k === 'provider' ? (draft.provider != null ? draft.provider : keys.provider.value) : '';
         set(k, val);
-        if (k === 'provider' && draft.model === undefined && keys.model && keys.model.own != null && foreignModel(val, keys.model.own)) set('model', '');
+        if (k === 'provider' && val !== was) set('model', modelForProvider(val));
       };
       return html`<select id=${id} disabled=${dis} value=${v} onChange=${ev => pick(ev.target.value)}>
         ${!v ? html`<option value="">— не задано —</option>` : null}${opts.map(o => html`<option value=${o}>${o}${OPT[o] ? ' · ' + OPT[o] : ''}</option>`)}</select>`;

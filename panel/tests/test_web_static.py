@@ -134,12 +134,19 @@ class Static(unittest.TestCase):
         self.assertIn("['args', 'Доп. флаги (args)', 'text']", js)
         self.assertNotIn("'args'", re.search(r"const NO_CLEAR = \[[^\]]*\]", js).group(0))   # the person's extras can be cleared
 
-    def test_switching_the_provider_drops_a_foreign_session_model(self):
+    def test_switching_the_provider_sets_its_default_or_last_chosen_model(self):
         cfg = read("views/config.js")
         self.assertIn("export const foreignModel", cfg)
         self.assertIn("modelsOf(provider)", cfg)
-        self.assertIn("foreignModel(val, keys.model.own)", cfg)
-        self.assertIn("set('model', '')", cfg)
+        self.assertIn("set('model', modelForProvider(val))", cfg)         # not an empty field: the provider's default/last
+        self.assertNotIn("set('model', '')", cfg)
+        self.assertNotIn("extra: e.value ? [e.value] : []", cfg)          # the other provider's model is not offered
+        mf = read("ui/modelfield.js")
+        self.assertIn("export const modelForProvider", mf)
+        self.assertIn("DEFAULTS[provider]", mf)                            # default model from /api/provider-defaults
+        self.assertIn("rememberModel(provider, v)", mf)                    # last chosen per provider, in the browser
+        self.assertIn("MODELS[provider] || []).includes(last)", mf)       # only a model of its own list is remembered
+        self.assertIn("/api/provider-defaults", read("ui/actions.js"))
 
     def test_model_and_provider_fields_are_dropdowns_with_an_own_value_escape(self):
         js = read("ui/modelfield.js")
