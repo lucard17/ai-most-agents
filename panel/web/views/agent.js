@@ -1,7 +1,7 @@
 // Карточка агента — панель справа на странице «Сессии» (адрес: &a=имя): управление, контекст, расход, пробуждения, лента ящика.
-import { finish } from '/ui/actions.js';
+import { finish, runAction } from '/ui/actions.js';
 import { html, usePoll, navigate, useRoute, enc, dec, fmtIdle, statusClass, statusLabel, post } from '/ui/kit.js';
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
 import { ModelSpend } from '/ui/models.js';
 import { Config } from '/views/config.js';
@@ -74,28 +74,12 @@ function CopyDialog({ name, onClose }) {
   <//>`;
 }
 
-function Controls({ name, live, mux }) {
-  const [provider, setProvider] = useState(''); const [model, setModel] = useState(''); const [busy, setBusy] = useState(false); const [res, setRes] = useState(null);
-  const [copying, setCopying] = useState(false);
-  const act = async (action, label) => {
-    setBusy(true); setRes(null);
-    try {
-      const show = await (await post('/api/action', { action, name, provider, model, dry: true })).json();
-      if (show.error) { setRes({ out: show.error, rc: 1 }); return; }
-      if (!confirm(`${label} «${name}»?\n\nБудет выполнено:\n${show.out || show.cmd}`)) return;
-      setRes({ out: 'выполняется…', rc: null });
-      setRes(await finish(await post('/api/action', { action, name, provider, model, dry: false })));
-    } catch (e) { setRes({ out: 'ошибка запроса', rc: 1 }); } finally { setBusy(false); }
-  };
-  return html`<div class="card"><b>Управление</b>
+// Разовый запуск из обзора: провайдер и модель для ▶ / ⟳ в шапке (в рецепт не пишутся; постоянные — во вкладке «Конфигурация»)
+function Controls({ provider, model, setProvider, setModel }) {
+  return html`<div class="card"><b>Разовый запуск</b><div class="dim">провайдер и модель для ▶ / ⟳ в шапке; постоянные — во вкладке «Конфигурация»</div>
     <div class="row">${ProviderSelect({ id: 'ctl-provider', value: provider, onChange: setProvider, empty: 'провайдер: как в рецепте', title: 'провайдер; пусто — как в рецепте' })}</div>
     <div class="row">${ModelInput({ id: 'ctl-model', value: model, onInput: setModel, provider, placeholder: 'модель: как в рецепте/роли', title: 'модель (--model) для запуска; пусто — как в рецепте/роли; можно ввести свою', style: 'flex:1;min-width:0' })}</div>
-    ${modelProblem(model) ? html`<div class="err" style="color:#f14c4c">${modelProblem(model)}</div>` : null}
-    <div class="row">${live ? html`<button disabled=${busy || !!modelProblem(model)} onClick=${() => act('restart', 'Перезапустить')}>Перезапустить</button>`
-      : html`<button disabled=${busy || !!modelProblem(model)} onClick=${() => act('up', 'Поднять')}>Поднять</button>`}
-      <button id="ctl-copy" disabled=${busy} title="новая сессия из рецепта этой: роль, учётка, провайдер, флаги, настройки; новый разговор" onClick=${() => setCopying(true)}>Копия…</button></div>
-    ${copying ? html`<${CopyDialog} name=${name} onClose=${() => setCopying(false)} />` : null}
-    ${res && html`<pre class=${'res' + (res.rc ? ' bad' : '')}>${res.out}</pre>`}</div>`;
+    ${modelProblem(model) ? html`<div class="err" style="color:#f14c4c">${modelProblem(model)}</div>` : null}</div>`;
 }
 
 // Параметры сессии: только чтение; данные собирает collectors/params.py (группы строк «название — значение», пустое — «не задано»)
@@ -130,6 +114,21 @@ export function Agent({ name, onClose }) {
   const cfg = canCfg && route.params.ct === 'cfg';
   useEffect(() => { if (cfg) setSeenCfg(true); }, [cfg]);
   const setTab = v => navigate(route.path, { ...route.params, ct: v });
+  const [ctl, setCtl] = useState({ provider: '', model: '' });         // разовый провайдер/модель обзора — для ▶ / ⟳ в шапке
+  const [copying, setCopying] = useState(false);
+  const cfgApi = useRef({}); const [cfgHdr, setCfgHdr] = useState(null);   // Config: что доступно в шапке (сохранить/запустить)
+  const [hdrBusy, setHdrBusy] = useState(''); const [hdrErr, setHdrErr] = useState('');
+  const hdrRun = async action => {                             // обзор: ▶ / ⟳ / закрыть — как в карточке «Разовый запуск», через подтверждение
+    if (hdrBusy) return;
+    setHdrErr(''); setHdrBusy(action);
+    const label = action === 'up' ? 'Запустить' : action === 'restart' ? 'Перезапустить' : 'Закрыть сессию';
+    const extra = action === 'close' ? {} : { provider: ctl.provider, model: ctl.model };
+    let r = null;
+    try { r = await runAction(action, name, { label, ask: true, ...extra }); } catch (e) { r = { rc: 1, out: 'ошибка запроса к панели' }; }
+    setHdrBusy('');
+    if (r && r.rc) setHdrErr((r.out || 'не удалось').trim().slice(-400));
+    return r;
+  };
   const half = days <= 3 ? 1800 : 10800;                      // корзина 1 ч (до 3 дней) или 6 ч; столбик стоит в её середине
   const flowBars = [{ label: 'кэш: чтение', color: '#8a909c', ys: series.map(x => x.cache_read) }, { label: 'кэш: запись', color: '#e0933a', ys: series.map(x => x.cache_write) },
     { label: 'вход', color: '#6a8ad0', ys: series.map(x => x.input) }, { label: 'вывод', color: '#4ec07a', ys: series.map(x => x.output) }];
@@ -147,21 +146,35 @@ export function Agent({ name, onClose }) {
         <div class="card"><b>Сессия</b>${x.idle != null ? html`<div>статус сменился ${ago(x.idle)}</div>` : null}${x.cwd ? html`<div class="dim">${x.cwd}</div>` : null}<div>непрочитано в ящике: ${x.unread || 0}</div></div>
       </div></div>`;
   }
+  const live = !!(a && a.live);
+  const runTitle = cfg ? (live ? 'Перезапустить с этими настройками' : 'Запустить с этими настройками') : (live ? 'Перезапустить' : 'Запустить');
+  const runDisabled = cfg ? (!cfgHdr || cfgHdr.busy || !cfgHdr.canRun) : (!!hdrBusy || !a || !!modelProblem(ctl.model));
+  const runClick = () => { if (cfg) { cfgApi.current.openRestart && cfgApi.current.openRestart(); } else hdrRun(live ? 'restart' : 'up'); };
   return html`<div class="drawer">
     <div class="dhead">
     <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${it && it.mark ? it.mark + ' ' : ''}${name}
       ${a && a.identity ? html`<i class="tag" id="ct-identity" title="учётка: аккаунт, под которым работает агент">${a.identity}</i>` : null}
       ${it && html`<small>${statusLabel(it.status)} · ${it.group} · ${it.mux}</small>`}
       <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
+    <div class="hdrow">
     ${canCfg ? html`<div class="seg ctsw" id="ct-switch"><span id="ct-ov" class=${'chip' + (cfg ? '' : ' on')} onClick=${() => setTab('')}>Обзор</span>
-      <span id="ct-cfg" class=${'chip' + (cfg ? ' on' : '')} onClick=${() => setTab('cfg')}>Конфигурация${dirty ? html`<i class="tag warn">есть несохранённое</i>` : null}</span></div>` : null}</div>
-    ${canCfg && (cfg || seenCfg) ? html`<div style=${cfg ? '' : 'display:none'}><${Config} key=${name} name=${name} visible=${cfg} onDirty=${setDirty} /><${Params} p=${a && a.params} /></div>` : null}
+      <span id="ct-cfg" class=${'chip' + (cfg ? ' on' : '')} onClick=${() => setTab('cfg')}>Конфигурация${dirty ? html`<i class="tag warn">есть несохранённое</i>` : null}</span></div>` : null}
+    ${canCfg ? html`<span class="hacts" id="hdr-actions">
+      ${cfg ? html`<button class="ibtn" id="cfg-save" title="Сохранить настройки" disabled=${!cfgHdr || cfgHdr.busy || !cfgHdr.canSave} onClick=${e => { e.stopPropagation(); cfgApi.current.save && cfgApi.current.save(); }}>💾</button>` : null}
+      <button class="ibtn" id="cfg-restart" title=${runTitle} disabled=${runDisabled} onClick=${e => { e.stopPropagation(); runClick(); }}>${live ? '⟳' : '▶'}</button>
+      <button class="ibtn" id="ctl-copy" title="Копия… (новая сессия из рецепта этой)" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); setCopying(true); }}>⧉</button>
+      ${live ? html`<button class="ibtn" id="hdr-close" title="Закрыть сессию" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); hdrRun('close'); }}>⏻</button>` : null}
+    </span>` : null}
+    </div>
+    ${hdrErr ? html`<div class="bad" id="hdr-err">${hdrErr}</div>` : null}
+    </div>
+    ${canCfg && (cfg || seenCfg) ? html`<div style=${cfg ? '' : 'display:none'}><${Config} key=${name} name=${name} visible=${cfg} onDirty=${setDirty} api=${cfgApi} onHdr=${setCfgHdr} /><${Params} p=${a && a.params} /></div>` : null}
     <div style=${cfg ? 'display:none' : ''}>${!a ? html`<div class="dim">загрузка…</div>` : html`
     <div class="cards">
       <div class="card"><b>Сессия</b>${a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
       <div class="card"><b>Модель и контекст</b><div>${it && it.model || (has && r.models[0] && r.models[0].model) || '—'} ${provOf(it) ? html`<span class="lc" title="провайдер">${provOf(it)}</span>` : null}</div>${it && it.ctx != null ? html`<div>контекст занят на ${it.ctx}%</div>` : null}${has ? html`<div class="dim">сжатий за ${days} д: ${r.compacts_total}</div>` : null}</div>
       <div class="card"><b>Расход за ${days} д</b>${has && cost != null ? html`<div title="по прайсу провайдера (пик и непик по времени ответа); баланс на сайте провайдера обновляется с задержкой">расход за ${days} д: ${money(cost)} по прайсу</div>` : null}${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>
-      ${it && it.launcher === 'mcode' ? html`<div class="card"><b>Управление</b><div class="dim">mcode: управление — позже</div></div>` : html`<${Controls} name=${name} live=${a.live} mux=${it && it.mux} />`}
+      ${it && it.launcher === 'mcode' ? html`<div class="card"><b>Управление</b><div class="dim">mcode: управление — позже</div></div>` : html`<${Controls} provider=${ctl.provider} model=${ctl.model} setProvider=${p => setCtl(c => ({ ...c, provider: p }))} setModel=${m => setCtl(c => ({ ...c, model: m }))} />`}
       <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div></div>
       ${canCfg ? null : html`<${Params} p=${a.params} />`}   // no configuration tab (remote, mcode): the block stays in the overview
     </div>
@@ -180,5 +193,6 @@ export function Agent({ name, onClose }) {
     <h3>Лента ящика <small class="dim">последние ${a.inbox.events.length}</small></h3>
     <div class="feed">${a.inbox.events.map(e => html`<div class=${'ev' + (e.read ? '' : ' unread')}><span class="dim">${when(e.at)}</span> <b>${e.from}</b> <small class="dim">${e.kind}</small><div>${e.text}</div></div>`)}
       ${!a.inbox.events.length && html`<div class="dim">ящик пуст</div>`}</div>`}</div>
+    ${copying ? html`<${CopyDialog} name=${name} onClose=${() => setCopying(false)} />` : null}
   </div>`;
 }

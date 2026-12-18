@@ -19,7 +19,8 @@ function readState(params) {
   const slots = T.map(cur);
   const collapsed = new Set(params.c ? params.c.split(',').filter(Boolean).map(dec) : []);
   const info = new Set((params.i || '').split('').filter(d => /[0-9]/.test(d)).map(Number));   // the slots whose info mode is on (`i=02`): every tab of such a slot shows its info
-  return { scheme, T, slots, collapsed, info, card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and turns that slot's info on
+  const cards = new Set((params.f || '').split(',').filter(Boolean).map(dec));               // agents whose own tab shows its info window (`f=имя,имя`) — not the slot's mode
+  return { scheme, T, slots, collapsed, info, cards, card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info
 }
 // слот = вкладки «a+b+c», активная помечена «*» (имена агентов — только [A-Za-z0-9._-])
 const parseSlot = x => {
@@ -29,9 +30,12 @@ const parseSlot = x => {
 };
 const showSlot = S => S.tabs.map((n, i) => n + ((S.p || []).includes(n) ? '!' : '') + (i === S.a && S.tabs.length > 1 ? '*' : '')).join('+');
 const cur = S => S.tabs[S.a] || '';
-const writeState = (scheme, T, collapsed, info = new Set()) => { const p = parseHash().params; const on = [...info].filter(k => k < T.length).sort(); navigate('/sessions', {
-  s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), i: on.join(''), a: '',
-  ct: on.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any slot's info mode is on
+const writeState = (scheme, T, collapsed, info = new Set(), cards = new Set()) => { const p = parseHash().params; const on = [...info].filter(k => k < T.length).sort();
+  const cd = [...cards].filter(n => T.some(S => S.tabs.includes(n)));
+  navigate('/sessions', {
+  s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), i: on.join(''),
+  f: cd.map(enc).join(','), a: '',
+  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open
 
 // границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
 const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));
@@ -167,7 +171,7 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
 addEventListener('mousemove', () => document.body.classList.remove('dragging'), true);
 for (const ev of ['dragend', 'drop']) addEventListener(ev, () => document.body.classList.remove('dragging'), true);
 
-function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onInfo, infoOpen }) {
+function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onInfoMode, onTabInfo, onCloseInfo, infoOpen, infoMode, cards }) {
   const [over, setOver] = useState(false);
   const [tabOver, setTabOver] = useState(null);           // над какой вкладкой тащат: {n, after} — линия до/после
   // мягкий старт: терминалы слотов подключаются по очереди (idx × 400 мс), а не все сразу при обновлении страницы
@@ -175,7 +179,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
   const prefs = useTabPrefs(); const [menu, setMenu] = useState(null);   // меню правой кнопки по вкладке: {x, y, n, k}
   useEffect(() => { if (!menu) return; const f = () => setMenu(null), esc = e => { if (e.key === 'Escape') setMenu(null); }; addEventListener('click', f); addEventListener('keydown', esc); addEventListener('blur', f); addEventListener('resize', f); return () => { removeEventListener('click', f); removeEventListener('keydown', esc); removeEventListener('blur', f); removeEventListener('resize', f); }; }, [menu]);
   const name = cur(S), item = by[name];
-  const closeInfo = useRef(null); closeInfo.current = () => onInfo(false);
+  const closeInfo = useRef(null); closeInfo.current = () => onCloseInfo();
   useEffect(() => {                                           // Esc Esc (two presses within 0.6 s) turns this slot's info mode off; a modal inside it takes one Esc first
     if (!infoOpen || !active) return;
     let last = 0;
@@ -198,15 +202,15 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
           onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }} onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, n, k }); }}>
           <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
-<button class=${'k info' + (infoOpen ? ' on' : '')} title=${infoOpen ? 'режим информации включён: каждая вкладка слота показывает информацию — выключить (Esc Esc)' : 'включить режим информации: вкладки слота показывают информацию вместо терминала'} onClick=${e => { e.stopPropagation(); onActive(); onInfo(!infoOpen); }}>ⓘ</button>
+<button class=${'k info' + (infoMode ? ' on' : '')} title=${infoMode ? 'режим информации слота включён: каждая вкладка слота показывает информацию — выключить (Esc Esc)' : 'включить режим информации слота: каждая вкладка показывает информацию вместо терминала'} onClick=${e => { e.stopPropagation(); onActive(); onInfoMode(!infoMode); }}>ⓘ</button>
 </div>
     ${menu && html`<div class="menu tabmenu" style=${'position:fixed;left:' + Math.min(menu.x, innerWidth - 230) + 'px;top:' + Math.min(menu.y, innerHeight - 220) + 'px'} onClick=${e => e.stopPropagation()}>
       <div onClick=${() => { onPin(menu.n); setMenu(null); }}>${(S.p || []).includes(menu.n) ? '📌 Открепить' : '📌 Закрепить'}</div>
-      <div onClick=${() => { const k = menu.k; setMenu(null); if (infoOpen && k === S.a) onInfo(false); else onInfo(true, k); }}>ⓘ ${infoOpen && menu.k === S.a ? 'Скрыть информацию' : 'Информация'}</div>
+      <div onClick=${() => { const k = menu.k; setMenu(null); onTabInfo(k); }}>ⓘ ${infoMode || (cards && cards.has(menu.n)) ? 'Скрыть информацию' : 'Информация'}</div>
       ${!(S.p || []).includes(menu.n) && html`<div onClick=${() => { onCloseTab(menu.k); setMenu(null); }}>✕ Закрыть вкладку</div>`}
       <hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
-    ${infoOpen && html`<div class="slotcard" style=${'top:' + phH + 'px'} onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${() => onInfo(false)} /></div>`}
+    ${infoOpen && html`<div class="slotcard" style=${'top:' + phH + 'px'} onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${() => onCloseInfo()} /></div>`}
     ${item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active && !infoOpen} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
@@ -218,7 +222,7 @@ const DROP_DELAY_MS = 200;
 const loadLast = () => { try { const v = JSON.parse(localStorage.getItem(LAST) || 'null'); return v && typeof v.o === 'string' && v.o ? v : null; } catch { return null; } };
 
 export function Sessions({ route, onTitle }) {
-  const { scheme, T, slots, collapsed, info, card } = readState(route.params);
+  const { scheme, T, slots, collapsed, info, cards, card } = readState(route.params);
   const { s: ps, o: po, c: pc } = route.params;
   useEffect(() => {
     if (po) { try { localStorage.setItem(LAST, JSON.stringify({ s: ps || '', o: po, c: pc || '' })); } catch { } return; }
@@ -292,7 +296,7 @@ export function Sessions({ route, onTitle }) {
   const saveLay = d => { setLayouts(d); post('/api/layouts', d); };
   const all = tree.groups.flatMap(g => g.items);
   const by = Object.fromEntries(all.map(i => [i.name, i]));
-  const go = (sc, sl, co = collapsed, inf = info) => writeState(sc, sl.map(parseSlot), co, inf);
+  const go = (sc, sl, co = collapsed, inf = info, cds = cards) => writeState(sc, sl.map(parseSlot), co, inf, cds);
   const placed = name => {                              // the slots with `name` in one of them: its own tab, else an empty slot, else instead of the active slot's current tab
     const j = T.findIndex(S => S.tabs.includes(name));
     if (j >= 0) return { T: T.map((S, k) => k === j ? { ...S, a: S.tabs.indexOf(name) } : S), t: j };
@@ -301,9 +305,16 @@ export function Sessions({ route, onTitle }) {
       : (S.p || []).includes(cur(S)) ? { ...S, tabs: [...S.tabs, name], a: S.tabs.length }
       : { ...S, tabs: S.tabs.map((n, m) => m === S.a ? name : n) }) };
   };
-  const openCard = n => { if (!n) { go(scheme, T, collapsed, new Set()); return; } const r = placed(n); setActive(r.t); go(scheme, r.T, collapsed, new Set([...info, r.t])); };   // the info window lives only in a slot, with its tab
+  const openCard = n => { if (!n) { go(scheme, T, collapsed, new Set(), new Set()); return; } const r = placed(n); setActive(r.t); go(scheme, r.T, collapsed, info, new Set([...cards, n])); };   // the info window lives only in a slot, with its tab; its own card, not the slot's mode
   // an address with &a=<agent> that has no tab (a link, a reload) puts the agent into a slot: the info window exists only there
   useEffect(() => { if (card && by[card]) openCard(card); }, [card, !!by[card]]);
+  const toggleMode = idx => { const i2 = new Set(info); i2.has(idx) ? i2.delete(idx) : i2.add(idx); go(scheme, T, collapsed, i2); };
+  const tabInfo = (idx, k) => {                                // the tab's own info window (the slot's switch is not touched)
+    if (info.has(idx)) { const i2 = new Set(info); i2.delete(idx); go(scheme, T, collapsed, i2); return; }
+    const n = T[idx].tabs[k]; const c2 = new Set(cards); const on = !c2.has(n); on ? c2.add(n) : c2.delete(n);
+    go(scheme, on ? T.map((x, j) => j === idx ? { ...x, a: k } : x) : T, collapsed, info, c2);
+  };
+  const closeInfo = idx => { const n = cur(T[idx]); const i2 = new Set(info); i2.delete(idx); const c2 = new Set(cards); c2.delete(n); go(scheme, T, collapsed, i2, c2); };
   const place = name => {                               // клик по агенту: уже во вкладке — показать; иначе в пустой слот, иначе вместо текущей вкладки активного слота
     const j = T.findIndex(S => S.tabs.includes(name));
     if (j >= 0) { setActive(j); go(scheme, T.map((S, k) => k === j ? { ...S, a: S.tabs.indexOf(name) } : S)); return; }
@@ -395,7 +406,8 @@ export function Sessions({ route, onTitle }) {
     <div id="workarea"><div id="main" ref=${mainRef} style=${`grid-template-areas:${S.t};grid-template-columns:${cf.map(f => `minmax(0,${f}fr)`).join(' ')};grid-template-rows:${rf.map(f => `minmax(0,${f}fr)`).join(' ')}`}>
       ${T.map((S, idx) => html`<${Panel} key=${idx} idx=${idx} S=${S} by=${by} scheme=${scheme} active=${idx === active} onActive=${() => setActive(idx)}
         onTab=${m => go(scheme, T.map((x, k) => k === idx ? { ...x, a: m } : x))} onCloseTab=${m => closeTab(idx, m)} onPin=${n => go(scheme, T.map((x, k) => { if (k !== idx) return x; const p = x.p || []; return { ...x, p: p.includes(n) ? p.filter(q => q !== n) : [...p, n] }; }))}
-        onInfo=${(on, m) => { const i2 = new Set(info); on ? i2.add(idx) : i2.delete(idx); go(scheme, m == null ? T : T.map((x, k) => k === idx ? { ...x, a: m } : x), collapsed, i2); }} infoOpen=${info.has(idx)}
+        onInfoMode=${() => toggleMode(idx)} onTabInfo=${k => tabInfo(idx, k)} onCloseInfo=${() => closeInfo(idx)}
+        infoOpen=${info.has(idx) || cards.has(cur(T[idx]))} infoMode=${info.has(idx)} cards=${cards}
         onDrop=${(n, near, after) => dropTab(idx, n, near, after)} />`)}
       ${bd.cols.map(b => html`<div key=${'c' + b.k + '_' + b.from} class="bgrip c" style=${`left:calc(${pos(cf, b.k)});top:calc(${off(rf, b.from)});height:calc(${span(rf, b.from, b.to)});width:${HW}px`} onPointerDown=${dragBorder('c', b.k)}></div>`)}
       ${bd.rows.map(b => html`<div key=${'r' + b.k + '_' + b.from} class="bgrip r" style=${`top:calc(${pos(rf, b.k)});left:calc(${off(cf, b.from)});width:calc(${span(cf, b.from, b.to)});height:${HW}px`} onPointerDown=${dragBorder('r', b.k)}></div>`)}</div>

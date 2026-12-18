@@ -35,9 +35,10 @@ class Static(unittest.TestCase):
 
     def test_the_info_mode_is_a_per_slot_switch_that_every_tab_follows(self):
         js = read("views/sessions.js")
-        self.assertIn("class=${'k info' + (infoOpen ? ' on' : '')}", js)     # the slot header's toggle
+        self.assertIn("class=${'k info' + (infoMode ? ' on' : '')}", js)     # the slot header's toggle = the slot's mode only
         self.assertIn("Скрыть информацию", js)
-        self.assertIn("ⓘ ${infoOpen && menu.k === S.a", js)
+        self.assertIn("onTabInfo(k)", js)                                       # the tab menu toggles the tab's own card, not the slot's switch
+        self.assertIn("const cards = new Set((params.f || '')", js)            # per-tab info windows live in the address as f=
         self.assertIn("params.i", js)                                           # the slots in info mode live in the address (`i=02`)
         self.assertNotIn("!slots.includes(card)", js)                           # a tab switch must not pull the slot back to the agent of `&a=`
         self.assertIn("active && !infoOpen", js)                                # the terminal under the info window does not take the focus
@@ -47,7 +48,22 @@ class Static(unittest.TestCase):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it
         self.assertNotIn('<details class="card params" open', js)
-        self.assertIn("visible=${cfg} onDirty=${setDirty} /><${Params}", js)   # it sits in the configuration tab
+        self.assertIn("visible=${cfg} onDirty=${setDirty}", js)              # the form and the params sit in the configuration tab
+        self.assertRegex(js, r"onDirty=\$\{setDirty\}[^>]*/><\$\{Params\} p=\$\{a && a\.params\}")
+
+    def test_the_actions_are_icon_buttons_in_the_sticky_head(self):
+        js = read("views/agent.js")
+        head = js[js.index('<div class="dhead">'):js.index("${canCfg && (cfg || seenCfg)")]
+        for i in ('id="cfg-save"', 'id="cfg-restart"', 'id="ctl-copy"', 'id="hdr-close"'):
+            self.assertIn(i, head, i)
+        self.assertIn("💾", head); self.assertIn("⟳", head); self.assertIn("▶", head); self.assertIn("⧉", head); self.assertIn("⏻", head)
+        self.assertNotIn("Сохранить<", head)                                    # no text buttons
+        css = read("style.css")
+        self.assertIn(".drawer .dhead{position:sticky", css)
+        self.assertIn(".ibtn{", css)
+        cfg = read("views/config.js")
+        self.assertIn("!live || toRestart.length > 0", cfg)                     # a stopped session can be started without pending keys
+        self.assertNotIn("Перезапустить с этими настройками</button>", cfg)      # the old text buttons are gone
 
     def test_the_badges_go_provider_model_context_and_the_tab_fields_include_the_provider(self):
         js = read("views/sessions.js")

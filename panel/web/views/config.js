@@ -48,7 +48,7 @@ export function problem(k, e, d) {
   return '';
 }
 
-export function Config({ name, visible, onDirty }) {
+export function Config({ name, visible, onDirty, api, onHdr }) {
   const [data, setData] = useState(null); const [loadErr, setLoadErr] = useState('');
   const [draft, setDraft] = useState({}); const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false); const [note, setNote] = useState(null);
@@ -159,6 +159,12 @@ export function Config({ name, visible, onDirty }) {
   const closeFix = () => setFix(null);
   const closeModal = () => setModal(null);                  // also while it runs: the job goes on and reports in the jobs bar
 
+  // кнопки-иконки живут в липкой шапке карточки (Agent): отсюда — их доступность и действия
+  const canSave = !!data && !busy && dirty && Object.keys(bad).length === 0;
+  const canRun = !!data && !busy && (!live || toRestart.length > 0);      // не запущенная сессия запускается всегда
+  if (api) api.current = { save, openRestart };
+  useEffect(() => { if (onHdr) onHdr({ canSave, canRun, busy, dirty, ready: !!data }); }, [canSave, canRun, busy, dirty, !!data]);
+
   if (loadErr && !data) return html`<div class="card" id="cfg"><b>Конфигурация</b><div class="bad">${loadErr}</div></div>`;
   if (!data) return html`<div class="dim" id="cfg">загрузка…</div>`;
   const shown = (k, e) => draft[k] !== undefined && draft[k] !== null ? draft[k] : k === 'identity' && draft[k] === null ? '' : (k === 'tiers' ? (e.value || ['', '', '']) : e.value == null ? '' : e.value);
@@ -206,12 +212,10 @@ export function Config({ name, visible, onDirty }) {
     ${(data.warnings || []).map(w => html`<div class="dim">⚠ ${w}</div>`)}
     ${GROUPS.map(([title, rows]) => html`<div class="card cfg-g"><b>${title}</b>${rows.map(Field)}</div>`)}
     <div class="row cfg-bar">
-      <button id="cfg-save" disabled=${busy || !dirty || showErr} onClick=${save}>Сохранить</button>
       <button id="cfg-reset" disabled=${busy || !dirty} onClick=${reset}>Сбросить</button>
       ${dirty ? html`<span class="tag warn" id="cfg-dirty">есть несохранённое</span>` : null}
       ${written.length ? html`<span class="dim" id="cfg-written">записано: ${written.map(k => LABEL[k] || k).join(', ')}</span>` : null}
       ${note ? html`<span class=${note.bad ? 'bad' : 'dim'} id="cfg-note">${note.text}</span>` : null}</div>
-    <div class="row"><button id="cfg-restart" disabled=${busy || !toRestart.length} onClick=${openRestart} title=${toRestart.length ? '' : 'нечего применять: нет настроек, ждущих перезапуска'}>${live ? 'Перезапустить с этими настройками' : 'Поднять с этими настройками'}</button></div>
     ${fix ? html`<${Modal} title=${'Починить обёртку «' + fix.name + '»?'} onClose=${closeFix}
       actions=${html`<button id="fx-cancel" onClick=${closeFix}>${fix.res && fix.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
         ${fix.fixed ? html`<button id="fx-undo" disabled=${fix.busy} onClick=${() => runFix('identity-undo')}>Откатить</button>`

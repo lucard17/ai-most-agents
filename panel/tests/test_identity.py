@@ -230,7 +230,7 @@ class Web(unittest.TestCase):
         self.assertIn("call('up', to", js)
         # the answer of a long action may be a {job}: every call of the dialog waits for it with `finish`, like Controls.act
         self.assertRegex(js, r"const call = async \([^)]*\) => finish\(await post\('/api/action'")
-        self.assertIn("import { finish } from '/ui/actions.js'", js)
+        self.assertIn("import { finish, runAction } from '/ui/actions.js'", js)
 
     def test_the_builders_empty_identity_is_named_differently_from_the_forms_clearing(self):
         self.assertIn("empty: 'как у роли'", read("views/builder.js"))
