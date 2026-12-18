@@ -76,6 +76,20 @@ def provider_defaults():
         return {}
 
 
+def recipe_launcher(name: str) -> str:
+    """The launcher recorded in the session's recipe ("" — none). A background session's process is the daemon's spare:
+    its environment has no AIA_LAUNCHER, so the recipe is the one place the provider is known for it."""
+    try:
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import recipe
+        rec = recipe.read(name) or {}
+        launcher = rec.get("launcher")
+        return launcher if isinstance(launcher, str) else ""
+    except Exception:
+        return ""
+
+
 def _ensure_path():
     """The panel's service has a bare PATH without `claude` (a mise shim): in process, `claude agents --json` then fails and
     every session looks stopped. The directories `_run` already adds for the commands it starts are added once here too."""

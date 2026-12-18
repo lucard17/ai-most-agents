@@ -220,6 +220,24 @@ class T(unittest.TestCase):
             import shutil
             shutil.rmtree(d)
 
+    def test_recipe_launcher_reads_the_recorded_launcher(self):
+        import shutil
+        d = tempfile.mkdtemp()
+        old = os.environ.get("AIA_DATA_DIR")
+        os.environ["AIA_DATA_DIR"] = d
+        try:
+            os.makedirs(os.path.join(d, "recipes"), exist_ok=True)
+            with open(os.path.join(d, "recipes", "bg.json"), "w") as f:
+                json.dump({"name": "bg", "launcher": "claude-minimax", "cwd": d, "args": []}, f)
+            self.assertEqual(actions.recipe_launcher("bg"), "claude-minimax")
+            self.assertEqual(actions.recipe_launcher("nobody"), "")
+        finally:
+            if old is None:
+                os.environ.pop("AIA_DATA_DIR", None)
+            else:
+                os.environ["AIA_DATA_DIR"] = old
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_provider_defaults_from_the_profile_the_config_object_and_plain_claude(self):
         import shutil
         d, c = tempfile.mkdtemp(), tempfile.mkdtemp()

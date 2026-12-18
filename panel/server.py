@@ -173,7 +173,10 @@ def unread(name):
 def _enrich(it, si):
     if si:
         pi = proc_info(si["pid"])
-        it.update(model=(log_model(si["sid"]) if si.get("sid") else "") or pi["model"], launcher=pi["launcher"], ctx=ctx_pct(si["sid"], cwindow.context_window(si["pid"])["tokens"]) if si.get("sid") else None,
+        launcher = pi["launcher"]
+        if not launcher and it.get("mux") == "bg":      # a background session's spare has the daemon's environment: no AIA_LAUNCHER
+            launcher = actions.recipe_launcher(it["name"])
+        it.update(model=(log_model(si["sid"]) if si.get("sid") else "") or pi["model"], launcher=launcher, ctx=ctx_pct(si["sid"], cwindow.context_window(si["pid"])["tokens"]) if si.get("sid") else None,
                   idle=int(time.time() - si["updated"] / 1000) if si.get("updated") else None, unread=unread(it["name"]))
     return it
 
