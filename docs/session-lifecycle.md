@@ -121,7 +121,9 @@ One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, t
 - **Decision, unknown flags are KEPT** in `args`: only the OWNED set is rebuilt. Value flags are listed in `launch.TAKES`
   (from `claude --help`; `TAKES_MANY` take several values: `--add-dir /a /b`); `--agent=r`/`--name=x` are understood. A value
   flag whose next token is another flag (or nothing) is NOT recorded — it would eat that flag at a return — and is listed in the
-  recipe's `args_skipped`; `aia recipe show` warns. A flag outside `TAKES` that takes a value loses that value (it looks like
+  recipe's `args_skipped`; `aia recipe show` warns. Flags with an OPTIONAL value (from `claude --help`: `--debug [filter]`,
+  `--worktree [name]`…) are listed in `launch.OPTIONAL`: the next token that is not a flag is their value; alone they are
+  carried bare. A flag outside `TAKES`/`OPTIONAL` that takes a value loses that value (it looks like
   the trailing prompt): add it to `TAKES`, or set `args` by hand.
 - **Decision, the bypass flag is not owned, but a provider's own is not recorded.** A person may have typed it and the shell
   wrapper may add it, so it is recorded; except when the recorded program is a provider launcher and the config wants the bypass

@@ -170,6 +170,11 @@ TAKES_MANY = frozenset(_MANY) | frozenset(_camel(f) for f in _MANY if "-" in f[2
 TAKES = frozenset(_ONE) | frozenset(_camel(f) for f in _ONE if f.startswith("--") and "-" in f[2:]) | TAKES_MANY
 _DROP_VALUE = frozenset({"--session-id"})          # dropped with its value
 _DROP_OPTIONAL = frozenset({"--resume", "-r"})     # dropped with its value only if one follows (alone it opens the picker)
+# flags of `claude` with an OPTIONAL value (`--debug [filter]`): a following token that is not a flag is their value;
+# alone (or before a flag) they are carried without one. `--resume`/`-r` are dropped above, not carried.
+_OPTIONAL = ("-d", "--debug", "--cloud", "--from-pr", "--prompt-suggestions", "--remote-control", "--teleport", "-w",
+             "--worktree")
+OPTIONAL = frozenset(_OPTIONAL) | frozenset(_camel(f) for f in _OPTIONAL if f.startswith("--") and "-" in f[2:])
 
 
 def person_settings(value: str, programs, cwd: str = "", builder_env=None) -> Optional[str]:
@@ -265,6 +270,12 @@ def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = 
                 i += 1
             continue
         if a in ("--continue", "-c") or any(a.startswith(d + "=") for d in _DROP_VALUE | _DROP_OPTIONAL):
+            continue
+        if a in OPTIONAL:
+            val = args[i] if i < len(args) and not args[i].startswith("-") else None
+            if val is not None:
+                i += 1
+            out += [a, val] if val is not None else [a]
             continue
         if a in TAKES:
             vals = []

@@ -570,6 +570,18 @@ class Carried(Base):
         self.assertEqual(launch.carried(["--effort", "--verbose", "--model"], skipped=skipped), ["--verbose"])
         self.assertEqual(skipped, ["--effort", "--model"])
 
+    def test_an_optional_value_flag_keeps_its_value_and_alone_it_is_bare(self):
+        self.assertEqual(launch.carried(["-d", "api", "--debug", "--verbose", "--worktree", "wt-x", "--from-pr", "123", "prompt"]),
+                         ["-d", "api", "--debug", "--verbose", "--worktree", "wt-x", "--from-pr", "123"])
+        self.assertEqual(launch.carried(["--worktree"]), ["--worktree"])
+
+    def test_the_optional_value_flags_of_claude_help_are_known(self):
+        for f in ("-d", "--debug", "--cloud", "--from-pr", "--prompt-suggestions", "--promptSuggestions",
+                  "--remote-control", "--remoteControl", "--teleport", "-w", "--worktree"):
+            self.assertIn(f, launch.OPTIONAL, f)
+        self.assertNotIn("--resume", launch.OPTIONAL)       # rebuilt from the session id, not carried
+        self.assertNotIn("-r", launch.OPTIONAL)
+
     def test_the_persons_part_of_an_inline_settings(self):
         self.profile("go")
         merged = json.dumps({"apiKeyHelper": "helper go", "model": "m-flash", "env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000",
