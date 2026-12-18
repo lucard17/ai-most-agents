@@ -86,6 +86,13 @@ class Static(unittest.TestCase):
         self.assertIn("JobsBar", read("app.js"))
         self.assertIn("export function track", read("ui/actions.js"))
 
+    def test_switching_the_provider_drops_a_foreign_session_model(self):
+        cfg = read("views/config.js")
+        self.assertIn("export const foreignModel", cfg)
+        self.assertIn("modelsOf(provider)", cfg)
+        self.assertIn("foreignModel(val, keys.model.own)", cfg)
+        self.assertIn("set('model', '')", cfg)
+
     def test_model_and_provider_fields_are_dropdowns_with_an_own_value_escape(self):
         js = read("ui/modelfield.js")
         self.assertNotIn("<datalist", js)

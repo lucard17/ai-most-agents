@@ -4,7 +4,7 @@ import { html, post } from '/ui/kit.js';
 import { finish, track } from '/ui/actions.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { Modal } from '/ui/modal.js';
-import { ModelInput, MODEL_RE, MODEL_RULE } from '/ui/modelfield.js';
+import { ModelInput, MODEL_RE, MODEL_RULE, modelsOf } from '/ui/modelfield.js';
 
 const SRC = { session: 'сессия', role: 'роль', provider: 'провайдер', config: 'конфиг', default: 'по умолчанию', recipe: 'рецепт' };
 const OPT = { off: 'выкл', remind: 'напомнить', force: 'принудительно', cli: 'терминал', chat: 'чат', auto: 'авто', block: 'блок', default: 'по умолчанию' };
@@ -20,6 +20,13 @@ const NO_CLEAR = ['provider', 'cwd', 'inbox_mode'];           // у них не�
 const TIER_NAMES = ['совет', 'требование', 'автосжатие'];
 
 const norm = v => Array.isArray(v) ? v.map(String).join(',') : v == null ? '' : String(v);
+// «чужая» модель сессии: её нет ни в списке нового провайдера, ни среди алиасов Claude (opus/sonnet/haiku);
+// список провайдера ещё не загружен (пуст) — не судим
+export const foreignModel = (provider, model) => {
+  if (!model || ['opus', 'sonnet', 'haiku'].includes(model)) return false;
+  const list = modelsOf(provider);
+  return list.length > 0 && !list.includes(model);
+};
 // что отправить по полю: undefined — не менялось; null — сбросить; строка — новое значение
 export function changeOf(e, d) {
   if (d === undefined) return undefined;
@@ -170,7 +177,11 @@ export function Config({ name, visible, onDirty }) {
     }
     if (kind === 'select') {
       const opts = [...new Set([...(v ? [v] : []), ...(e.choices || [])])];
-      return html`<select id=${id} disabled=${dis} value=${v} onChange=${ev => set(k, ev.target.value)}>
+      const pick = val => {                                        // смена провайдера: чужая модель сессии → «не задана» (иначе уедет к новому провайдеру)
+        set(k, val);
+        if (k === 'provider' && draft.model === undefined && keys.model && keys.model.own != null && foreignModel(val, keys.model.own)) set('model', '');
+      };
+      return html`<select id=${id} disabled=${dis} value=${v} onChange=${ev => pick(ev.target.value)}>
         ${!v ? html`<option value="">— не задано —</option>` : null}${opts.map(o => html`<option value=${o}>${o}${OPT[o] ? ' · ' + OPT[o] : ''}</option>`)}</select>`;
     }
     if (kind === 'num') return html`<input id=${id} type="number" disabled=${dis} min=${e.range ? e.range[0] : null} max=${e.range ? e.range[1] : null} value=${v} onInput=${ev => set(k, ev.target.value)} />`;
