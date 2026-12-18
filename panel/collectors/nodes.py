@@ -25,7 +25,7 @@ MAX_BYTES = 512 * 1024
 DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL = 15, 5, 3600
 DEFAULT_TIMEOUT, MAX_TIMEOUT = 10, 30
 STALE_AFTER = 3          # intervals
-WINDOW = re.compile(r"^@[0-9]{1,6}\Z")
+WINDOW = re.compile(r"^@[0-9]{1,9}\Z")
 PLACEHOLDERS = {"{agent}", "{window}"}
 REMOTE_ACTIONS = ("restart", "close")
 

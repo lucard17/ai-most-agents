@@ -353,12 +353,13 @@ class RemoteConfig(unittest.TestCase):
     def test_expand_substitutes_only_inside_arguments_without_a_shell(self):
         self.assertEqual(nodes.expand(["tmux", "-t", "agents:{window}", "--name={agent}"], "builder", "@3"), ["tmux", "-t", "agents:@3", "--name=builder"])
         self.assertEqual(nodes.expand(["echo", "{agent}"], "builder"), ["echo", "builder"])          # no window needed
+        self.assertEqual(nodes.expand(["tmux", "{window}"], "builder", "@123456789"), ["tmux", "@123456789"])  # as broad as the node's WINDOW_RE
 
     def test_expand_refuses_bad_values(self):
         for bad in ("a b", "a;b", "$(x)", "a/b", "", "x" * 61, None):
             with self.assertRaises(ValueError):
                 nodes.expand(["echo", "{agent}"], bad)
-        for bad in ("", "3", "@", "@x", "@1;ls", "@1234567"):
+        for bad in ("", "3", "@", "@x", "@1;ls", "@1234567890"):
             with self.assertRaises(ValueError):
                 nodes.expand(["tmux", "{window}"], "builder", bad)
 

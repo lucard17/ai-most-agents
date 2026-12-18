@@ -87,7 +87,7 @@ Goal: see the agents of another machine (server, container) in the same list, wi
   `/api/agent` returns `remote_card` (the tree fields only); `agent.js` shows a reduced card and does not ask `/api/role`.
 - **Terminal and actions (16.12.2026).** Config `nodes.<name>.attach` (argv) and `nodes.<name>.actions.{restart,close}` (argv); `load_config` drops
   a template that is not a list of plain strings or has a `{...}` other than `{agent}`/`{window}`. `nodes.expand` substitutes inside arguments (never a shell),
-  after matching the agent name against `AGENT` and the window against `^@[0-9]{1,6}$` (`parse` keeps the node's `window` only if it matches). Tree items carry
+  after matching the agent name against `AGENT` and the window against `^@[0-9]{1,9}$` (`parse` keeps the node's `window` only if it matches). Tree items carry
   `term` and `ops`, so the page shows a terminal / buttons only when configured. Terminal: the iframe loads `/term/?arg=node:<node>&arg=<agent>`; ttyd runs
   `tmux-view`, whose `node:` branch execs `panel/remote-attach`, which re-checks node (has `attach`) and agent (present in the panel's own `/api/tree`
   for that node; port from `AIA_PANEL_PORT`, default 8767) and execs the expanded argv — a forged URL cannot name an arbitrary command or agent.
