@@ -335,6 +335,25 @@ def _compact(con: sqlite3.Connection, d: dict, path: str, sid: str) -> None:
                  _num(meta.get("preTokens")), _num(meta.get("postTokens"))))
 
 
+def _starts_at_boundary(path: str) -> bool:
+    """The file begins with a compact_boundary record: a transcript whose prefix was cut into the archive
+    (`aia transcript archive`)."""
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                if raw in (b"\n", b"\r\n"):
+                    continue
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    return False
+                return (isinstance(rec, dict) and rec.get("type") == "system"
+                        and rec.get("subtype") == "compact_boundary")
+    except OSError:
+        return False
+    return False
+
+
 def scan(con: sqlite3.Connection, path: str, side: int, stats: Counter) -> None:
     try:
         st = os.stat(path)
@@ -343,6 +362,7 @@ def scan(con: sqlite3.Connection, path: str, side: int, stats: Counter) -> None:
     row = con.execute("SELECT size,mtime,offset,head_len,head_hash,prev_ts,pending,title,atitle FROM files WHERE path=?",
                       (path,)).fetchone()
     sid = path.split(os.sep)[-3] if side else os.path.basename(path)[:-6]
+    kept_titles = None
     if row:
         size, mtime, off, hl, hh, prev, pending, title, atitle = row
         if st.st_size == size and st.st_mtime == mtime:
@@ -353,14 +373,22 @@ def scan(con: sqlite3.Connection, path: str, side: int, stats: Counter) -> None:
             stats["skipped"] += 1
             return
         rewritten = st.st_size < off or bool(hl and now_hash != hh)
-        if rewritten:   # not an append: what we read from it is no longer true
-            for table in ("events", "toolcalls", "compacts"):
-                con.execute("DELETE FROM %s WHERE file=?" % table, (path,))
-            con.execute("DELETE FROM files WHERE path=?", (path,))
-            stats["rewritten"] += 1
+        if rewritten:
+            if st.st_size < off and _starts_at_boundary(path):
+                # the prefix went to the archive: what was read stays (history outlives the transcript) and the tail
+                # is read again from its start — known message ids deduplicate themselves; the title read before stays
+                kept_titles = (title, atitle)
+                con.execute("DELETE FROM files WHERE path=?", (path,))
+                stats["trimmed"] += 1
+            else:   # not an append: what we read from it is no longer true
+                for table in ("events", "toolcalls", "compacts"):
+                    con.execute("DELETE FROM %s WHERE file=?" % table, (path,))
+                con.execute("DELETE FROM files WHERE path=?", (path,))
+                stats["rewritten"] += 1
             row = None
     if not row:
-        off, prev, pending, title, atitle = 0, None, None, None, None
+        off, prev, pending = 0, None, None
+        title, atitle = kept_titles if kept_titles is not None else (None, None)
     consumed = [0]
     lines = _complete_lines(path, off, consumed)
     try:
@@ -993,8 +1021,8 @@ def main(argv: list) -> int:
         except (sqlite3.Error, OSError) as e:
             print("aia usage: %s" % safe_error(e), file=sys.stderr)
             return 1
-        print("%s: files checked %d, unchanged %d, read %d, rewritten %d, skipped %d, bytes read %d, new events %d" % (
-            cmd, s["checked"], s["unchanged"], s["read"], s["rewritten"], s["skipped"], s["bytes"], s["events"]))
+        print("%s: files checked %d, unchanged %d, read %d, rewritten %d, trimmed %d, skipped %d, bytes read %d, new events %d" % (
+            cmd, s["checked"], s["unchanged"], s["read"], s["rewritten"], s["trimmed"], s["skipped"], s["bytes"], s["events"]))
         return 0
     if cmd == "report":
         cfg = config.load()

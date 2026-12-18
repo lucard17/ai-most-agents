@@ -9,6 +9,7 @@
   aia pack <agent> [--out D] [--tar] [--check] [--strict]   a clean move kit of one agent for another machine
   aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)
   aia usage update|rebuild|report      spend and wake-ups per session from the transcripts (local database)
+  aia transcript archive <name|sid> [--dry]   cut the transcript's prefix before its last compact_boundary into an archive
   aia dashboard [--port N] [--tz Z] [--allow-host NAME]   the same as a local page on 127.0.0.1
   aia tiers settings|get|ls [<name>]   context thresholds per session
   aia launch show <name>               how the launch of a session is built: layers, warnings, errors
@@ -37,7 +38,7 @@ import sys
 from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
-           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node",
+           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node", "transcript": "transcript",
            "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")

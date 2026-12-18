@@ -9,9 +9,10 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 `{data}/usage.db` (SQLite, schema version 2). It is read from the transcripts under Claude Code's `projects` directory
 (`<projects>/*/*.jsonl`, sub-agents in `<projects>/*/<session>/subagents/*.jsonl`), incrementally: every file keeps a
 byte offset and a hash of its head, so the next `update` reads only appended bytes. A rewritten or truncated file is
-read again; a file that is no longer there keeps what it held (history outlives the transcripts); a message seen twice
-counts once; an unfinished last line is left for the next update. A transcript not changed within the last `usage.days`
-(30) days is not read for the first time.
+read again; a transcript trimmed at a compaction boundary (`aia transcript archive`) is read again from its start
+while the events read before stay (`trimmed`); a file that is no longer there keeps what it held (history outlives the
+transcripts); a message seen twice counts once; an unfinished last line is left for the next update. A transcript not
+changed within the last `usage.days` (30) days is not read for the first time.
 Only metadata is kept — message ids, timestamps, token counts, session name, model, tool names, compactions as numbers,
 what woke a turn; never message text, and no transcript path in any output or error.
 `Test: tests/test_usage.py::Incremental::test_an_append_reads_only_the_new_bytes`,
@@ -30,7 +31,7 @@ is reported as an error.
 
 Commands:
 
-- `aia usage update` — read what is new; prints counts (files checked/unchanged/read/rewritten/skipped, bytes, events).
+- `aia usage update` — read what is new; prints counts (files checked/unchanged/read/rewritten/trimmed/skipped, bytes, events).
 - `aia usage rebuild` — drop and read everything again.
 - `aia usage report [--days N] [--tz ZONE] [--top N] [--json]` — the numbers; default 14 days, top 25; the zone is
   `usage.tz` of the config or this machine's; an IANA zone needs Python 3.9+; bad arguments exit 2; no database exits 1
@@ -38,6 +39,18 @@ Commands:
   `Test: tests/test_usage.py::Cli::test_update_report_rebuild`,
   `tests/test_usage.py::Cli::test_report_without_a_database_says_so`,
   `tests/test_usage.py::Cli::test_bad_arguments`.
+
+### Transcript archive (`aia transcript archive`)
+
+A Claude Code transcript is append-only JSONL and grows without bound (a long-lived role: hundreds of megabytes). A
+`compact_boundary` record starts a new context: what precedes the last one is no longer in the model's window.
+`aia transcript archive <name|sid> [--dry]` cuts that prefix into
+`{data}/transcripts/<sid>/prefix-<UTC stamp>-to-line<N>.jsonl.zst` (gzip when the zstd binary is absent) and leaves the
+transcript as the tail from the boundary record on. The session resumes from it; `cwd` and the title are read from the
+tail (a `compact_boundary` record carries `cwd`); the archived prefix is the raw JSON lines, nothing changed.
+Only a session that is not live is archived (a running session may append at any moment); a transcript that changes
+while being read or cut is left untouched; no boundary or an archive already at line 1 — nothing to cut (exit 0).
+`Test: tests/test_transcript.py::Archive`, `tests/test_usage_role.py::Reader::test_a_transcript_trimmed_at_a_boundary_keeps_its_events`.
 
 ### What is counted
 

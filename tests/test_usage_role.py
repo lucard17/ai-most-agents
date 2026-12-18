@@ -122,6 +122,28 @@ class Reader(RoleCase):
         self.assertEqual(self.rows("SELECT name FROM toolcalls"), [("Read",)])
         self.assertEqual(self.rows("SELECT * FROM compacts"), [])
 
+    def test_a_transcript_trimmed_at_a_boundary_keeps_its_events(self):
+        # `aia transcript archive` cuts the prefix before the last compact_boundary: the history read from it stays,
+        # the tail is read again from its start and known message ids deduplicate themselves
+        p = self.put("s", [title("r"), turn(T0, "a", tools=("Bash",)), boundary(T0 + 60),
+                           turn(T0 + 120, "b", tools=("Read",))])
+        self.update()
+        with open(p, "rb") as f:
+            data = f.read()
+        i = data.rfind(b'"compact_boundary"')
+        start = data.rfind(b"\n", 0, i) + 1
+        with open(p, "wb") as f:
+            f.write(data[start:])
+        s = self.update()
+        self.assertEqual((s["trimmed"], s["rewritten"]), (1, 0))
+        self.assertEqual(self.rows("SELECT mid FROM events ORDER BY ts"), [("a",), ("b",)])
+        self.assertEqual(self.rows("SELECT name FROM toolcalls ORDER BY name"), [("Bash",), ("Read",)])
+        self.assertEqual(len(self.rows("SELECT cid FROM compacts")), 1)
+        self.put("s", [turn(T0 + 180, "c", tools=("Edit",))])
+        s = self.update()
+        self.assertEqual((s["trimmed"], s["events"]), (0, 1))
+        self.assertEqual(self.rows("SELECT mid FROM events ORDER BY ts"), [("a",), ("b",), ("c",)])
+
     def test_rebuild_gives_what_the_updates_gave(self):
         self.put("s", [title("r"), turn(T0, "a", tools=("Bash",), out=3)])
         self.update()

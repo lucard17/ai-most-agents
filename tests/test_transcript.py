@@ -1,0 +1,123 @@
+"""aia transcript archive — cut the prefix before the last compact_boundary into a compressed archive, keep the tail."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import os
+import subprocess
+from contextlib import redirect_stderr, redirect_stdout
+
+from helpers import Isolated
+
+from aia import claude, recipe, tab, transcript
+
+SID = "11111111-2222-3333-4444-555555555555"
+
+
+def boundary(ts, i, cwd=""):
+    return {"type": "system", "subtype": "compact_boundary", "timestamp": ts, "uuid": "cb-%d" % i,
+            "content": "Conversation compacted", "cwd": cwd}
+
+
+def run(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = transcript.main(argv)
+    return rc, out.getvalue(), err.getvalue()
+
+
+def uncompress(path):
+    if path.endswith(".zst"):
+        return subprocess.run(["zstd", "-d", "-q", "-c", path], capture_output=True, check=True).stdout
+    with gzip.open(path, "rb") as f:
+        return f.read()
+
+
+class Base(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.path = self.transcript(SID, [
+            {"type": "custom-title", "customTitle": "first-name"},
+            {"type": "user", "cwd": self.project, "message": {"content": "SECRET-PROMPT"}},
+            {"type": "assistant", "n": 1},
+            boundary("2026-12-18T09:00:00.000Z", 1, self.project),
+            {"type": "assistant", "n": 2},
+            boundary("2026-12-18T10:00:00.000Z", 2, self.project),
+            {"type": "custom-title", "customTitle": "deployer"},
+            {"type": "assistant", "n": 3},
+        ])
+        with open(self.path, "rb") as f:
+            self.orig = f.read()
+        i = self.orig.rfind(b'"compact_boundary"')
+        self.cut = self.orig.rfind(b"\n", 0, i) + 1        # the second (last) boundary line starts here
+
+    def archives(self, sid=SID):
+        d = os.path.join(self.tmp, "data", "transcripts", sid)
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+
+class Archive(Base):
+    def test_archive_cuts_the_prefix_into_a_compressed_archive_and_leaves_the_tail(self):
+        rc, out, err = run(["archive", SID])
+        self.assertEqual(rc, 0, err)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig[self.cut:])
+        files = self.archives()
+        self.assertEqual(len(files), 1, files)
+        self.assertIn("20261218T1000", files[0])
+        self.assertIn("to-line5", files[0])
+        d = os.path.join(self.tmp, "data", "transcripts", SID)
+        self.assertEqual(uncompress(os.path.join(d, files[0])), self.orig[:self.cut])
+        self.assertIn("→", out)
+        # the readers take the cwd and the title from the tail
+        self.assertEqual(claude.session_title(SID), "deployer")
+        self.assertEqual(tab.transcript_cwd(SID), self.project)
+
+    def test_the_dry_run_changes_nothing(self):
+        rc, out, err = run(["archive", SID, "--dry"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("(dry)", out)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)
+        self.assertEqual(self.archives(), [])
+
+    def test_a_live_session_is_refused(self):
+        self.world["agents"] = [{"sessionId": SID, "status": "idle", "name": "deployer", "kind": "interactive"}]
+        self.save_world()
+        rc, out, err = run(["archive", SID])
+        self.assertEqual(rc, 1)
+        self.assertIn("live", err)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)
+        self.assertEqual(self.archives(), [])
+
+    def test_no_boundary_is_refused(self):
+        other = self.transcript("22222222-2222-3333-4444-555555555555", [
+            {"type": "custom-title", "customTitle": "short"},
+            {"type": "user", "cwd": self.project},
+        ])
+        rc, out, err = run(["archive", "22222222-2222-3333-4444-555555555555"])
+        self.assertEqual(rc, 1)
+        self.assertIn("compact_boundary", err)
+        with open(other, "rb") as f:
+            self.assertIn(b"short", f.read())
+
+    def test_a_transcript_already_starting_at_a_boundary_is_left_alone(self):
+        sid = "33333333-2222-3333-4444-555555555555"
+        p = self.transcript(sid, [boundary("2026-12-18T10:00:00.000Z", 2, self.project), {"type": "assistant"}])
+        with open(p, "rb") as f:
+            before = f.read()
+        rc, out, err = run(["archive", sid])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("already starts", out)
+        with open(p, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(self.archives(sid), [])
+
+    def test_a_name_is_resolved_through_the_recipe(self):
+        recipe._write({"name": "deployer", "session_id": SID, "cwd": self.project, "args": []})
+        rc, out, err = run(["archive", "deployer"])
+        self.assertEqual(rc, 0, err)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig[self.cut:])
