@@ -229,7 +229,7 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
         ${modal.res && modal.res.rc === 0 ? null : html`<button id="m-go" class="danger" disabled=${modal.busy} onClick=${doRestart}>${live ? 'Перезапустить' : 'Поднять'}</button>`}`}>
       <div>Сессия: <b class="nm">${name}</b></div>
       ${toRestart.length ? html`<div class="dim">Эти настройки вступят в силу при запуске:</div><ul class="m-list">${toRestart.map(k => html`<li><b>${LABEL[k] || k}</b>: ${keys[k].pending && keys[k].live != null ? norm(keys[k].live) + ' → ' : ''}${norm(keys[k].value) || '—'}</li>`)}</ul>` : null}
-      ${live ? html`<div class="dim">Занятая сессия откажется перезапускаться: тогда перезапуска не будет, ответ появится здесь.</div>` : null}
+      ${live ? html`<div class="dim">Если сессия занята (идёт ход или ждёт ответа), перезапуск прервёт ход — подтверждение здесь и есть согласие.</div>` : null}
       <div class="dim">Будет выполнено:</div><pre class="res" id="m-cmd">${modal.dry == null ? '…' : modal.dry}</pre>
       ${modal.res ? html`<pre class=${'res' + (modal.res.rc ? ' bad' : '')} id="m-res">${modal.res.rc === 0 ? 'Готово\n' : modal.res.rc ? 'Не удалось\n' : ''}${(modal.res.out || '').trim().slice(-600)}</pre>` : null}
     <//>` : null}

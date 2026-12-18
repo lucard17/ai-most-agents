@@ -97,6 +97,10 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (`aia dashboard` in an iframe behind nginx `usage.localhost` + the DeepSeek
   block), **Внимание** overlay (`/api/attention`).
+- The list also carries a live background session (`claude --bg`) that has no tmux window: its item comes from the live
+  session files of `~/.claude/sessions` (mark and status as from them, `mux: bg`), its slot is a note instead of a
+  terminal (`aia tab attach <name>`), and the card's actions work as for any live agent. Without it such a session was
+  listed as «не запущен» and ▶ met `aia up: … is already live`.
 - Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`, `config`, `copy`), names must be known agents, providers
   config keys; every action is logged; commands run without a shell; `POST /api/action` takes `model` for `up` and
   `restart` (passed as `--model`; refused for other actions and for remote agents; a bad model string is refused) and
@@ -175,23 +179,32 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   only the engine's keys (a dict has each once, so the whitelist is the count limit), no shell; `changes` is refused for any other action and for remote agents. For an `mcode` window the API refuses `config`, `changes`,
   `force`, `model` and `provider` on every path (400, Russian reason).
   `Test: panel/tests/test_builder_api.py::Api::test_mcode_refuses_config_force_model_changes_and_provider_on_every_path`. The journal detail is
-  `keys=<names>` — never values (they may be paths). `restart` takes an optional `force` (`--force`; refused for other
-  actions and for remote agents). Request bodies up to 12000 bytes; Host and `Origin` checks are unchanged.
+  `keys=<names>` — never values (they may be paths). `restart` and `close` take an optional `force` (`--force`; refused
+  for other actions and for remote agents). A result carries `ask` — a refusal the page turns into a question to the
+  person instead of a dead end: `force` when close/restart of a session that is not idle is refused (the question's
+  yes retries with `force: true`; force means the person's consent to cut the turn), `restart` when `up` finds the
+  session already live (the question's yes runs `restart`). Request bodies up to 12000 bytes; Host and `Origin` checks
+  are unchanged.
   `Test: panel/tests/test_actions.py::T::test_config_argv_whitelist_and_dry`,
   `panel/tests/test_actions.py::T::test_config_refusals`, `panel/tests/test_actions.py::T::test_config_keys_are_the_engines_list`,
   `panel/tests/test_actions.py::T::test_config_journal_has_key_names_only_and_result_is_parsed`,
-  `panel/tests/test_actions.py::T::test_force_only_for_restart`, `panel/tests/test_actions.py::T::test_restart_force_is_journaled_as_a_word`,
+  `panel/tests/test_actions.py::T::test_force_for_restart_and_close`,
+  `panel/tests/test_actions.py::T::test_ask_marks_the_refusals_the_panel_asks_about`,
+  `panel/tests/test_actions.py::T::test_restart_force_is_journaled_as_a_word`,
   `panel/tests/test_actions.py::T::test_remote_refuses_config_and_force`,
   `panel/tests/test_builder_api.py::Api::test_action_config_runs_session_set_and_dry_writes_nothing`,
   `panel/tests/test_builder_api.py::Api::test_action_config_bad_input_is_400_and_runs_nothing`,
   `panel/tests/test_builder_api.py::Api::test_action_config_and_force_are_refused_for_remote`,
   `panel/tests/test_builder_api.py::Api::test_action_restart_with_force`,
-  `panel/tests/test_builder_api.py::Api::test_action_foreign_origin_is_refused`.
+  `panel/tests/test_builder_api.py::Api::test_action_close_with_force_runs_close_force`,
+  `panel/tests/test_builder_api.py::Api::test_action_foreign_origin_is_refused`,
+  `panel/tests/test_web_static.py::Static::test_the_actions_ask_instead_of_refusing_and_force_means_yes`.
 - «Перезапустить с этими настройками» («Поднять…» for a stopped session) is enabled when a launch-time key is pending or was
   just saved; it opens an in-page modal (`web/ui/modal.js`: its own classes `.cmodal*` — `.modal` belongs to the «Внимание» window; mounted in the session's own tab (the slot's `.panel` or the side card's `.drawerwrap`, node `.cmodal-host.scoped`; the rest of the window stays usable; without such a container — a node of `document.body` over the whole window; focus moves into it and returns to the opener on close; Esc, a click on
   the overlay and «Отмена» close it at any moment — also while a restart runs: the job goes on, the page stays usable and reports in the jobs bar (`JobsBar`, bottom right: running / ✓ / ✗ with the output, closable); a second restart of the same session waits for the first) that
-  names the session, lists the launch-time fields that change (now → new), says a busy session refuses and shows the
-  dry command from the server (`restart … --force --dry` or `up … --dry`). Its «Перезапустить» calls `restart` with
+  names the session, lists the launch-time fields that change (now → new), warns that a restart of a busy session cuts
+  its turn (this confirmation is the consent) and shows the dry command from the server (`restart … --force --dry` or
+  `up … --dry`). Its «Перезапустить» calls `restart` with
   `force: true` (or `up`) and shows the result inside the modal and in the jobs bar; the form reloads afterwards. The live check
   `panel/tests/config.check.py` (not in the suite) never presses it.
   `Test: panel/tests/test_web_static.py::Static::test_new_dialog_does_not_restyle_the_attention_window`,

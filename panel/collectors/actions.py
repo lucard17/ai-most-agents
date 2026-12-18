@@ -161,8 +161,8 @@ def build(action, name, provider="", dry=True, names=(), model="", changes=None,
         raise ValueError("модель — только для «поднять» и «перезапустить»")
     if model and not MODEL_RE.match(model):
         raise ValueError("модель: латинские буквы (в любом регистре), цифры и . _ / ~ : @ + [ ] -, начинается с буквы, цифры или ~, не длиннее 101 знака")
-    if force and action != "restart":
-        raise ValueError("force — только для «перезапустить»")
+    if force and action not in ("restart", "close"):
+        raise ValueError("force — только для «перезапустить» и «закрыть»")
     if changes is not None and action != "config":
         raise ValueError("changes — только для настроек сессии")
     if to and action != "copy":
@@ -182,7 +182,7 @@ def build(action, name, provider="", dry=True, names=(), model="", changes=None,
     if action == "forget":
         return None
     if action == "close":
-        return [AIA, "close", name] + ([] if dry else ["--yes"])
+        return [AIA, "close", name] + ([] if dry else ["--yes"]) + (["--force"] if force else [])
     if action == "compact":
         if dry:
             return None
@@ -207,6 +207,19 @@ def _clear_stale(name):
         p = ln.split("\t")
         if len(p) == 3 and not p[0].startswith("view-") and p[2] == name:
             subprocess.run(["tmux", "kill-window", "-t", p[1]], capture_output=True)
+
+
+def _ask(action: str, rc: int, out: str) -> str:
+    """A refusal the panel turns into a question to the person instead of a dead end: `force` — the session is busy
+    (an agreed busy close/restart is allowed with --force); `restart` — the session is already live (an agreed start
+    becomes a restart). `""` — a plain refusal. (The phrases are the CLI's own, kept by its tests.)"""
+    if rc != 1 or not out:
+        return ""
+    if action in ("close", "restart") and "not idle" in out:
+        return "force"
+    if action == "up" and "already live" in out:
+        return "restart"
+    return ""
 
 
 def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="", changes=None, force=False, to=""):
@@ -249,7 +262,7 @@ def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="
         return {"cmd": shown, "rc": rc, "out": out, "result": result if isinstance(result, dict) else None}
     if not dry and db is not None:
         registry.log(db, action, name, f"provider={provider or '-'} model={model or '-'}" + (" force" if force else ""), rc)
-    return {"cmd": shown, "rc": rc, "out": out}
+    return {"cmd": shown, "rc": rc, "out": out, "ask": _ask(action, rc, out)}
 
 
 # New agent (the «Конструктор» form) -----------------------------------------------------------------------------------

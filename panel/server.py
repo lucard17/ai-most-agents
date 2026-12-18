@@ -178,16 +178,21 @@ def _enrich(it, si):
     return it
 
 
+def _mark_of(si):
+    """The mark of a live session from its session journal status."""
+    st = si.get("status")                             # shell — идёт команда оболочки (работает), но не дольше SHELL_STALE: дальше это забытая фоновая оболочка
+    if st == "shell" and si.get("updated") and time.time() - si["updated"] / 1000 > SHELL_STALE:
+        st = "idle"
+    return {"busy": "🔨", "shell": "🔨", "idle": "💤", "waiting": "✋"}.get(st, "")   # waiting — ждёт вас
+
+
 def _mark_name(raw, idx):
     raw = raw.strip()
     mark = raw[:1] if raw[:1] in MARKS else ""
     name = raw[1:].strip() if mark else raw
     si = idx.get(name)
     if not mark and si:                               # метки нет (хук не отработал) — статус из журнала сессии
-        st = si["status"]                             # shell — идёт команда оболочки (работает), но не дольше SHELL_STALE: дальше это забытая фоновая оболочка
-        if st == "shell" and si.get("updated") and time.time() - si["updated"] / 1000 > SHELL_STALE:
-            st = "idle"
-        mark = {"busy": "🔨", "shell": "🔨", "idle": "💤", "waiting": "✋"}.get(st, "")   # waiting — ждёт вас
+        mark = _mark_of(si)
     return name, mark, si
 
 
@@ -219,6 +224,11 @@ def build_tree():
     items = {}
     for it in tmux_items(idx):
         items[it["name"]] = it
+    for nm, si in idx.items():                        # a live background session (claude --bg) has no tmux window
+        if not nm or nm in items:
+            continue
+        it = {"name": nm, "mark": _mark_of(si), "status": MARKS.get(_mark_of(si), "—"), "mux": "bg", "kind": "bg"}
+        items[nm] = _enrich(it, si)
     items = list(items.values())
     live = [i["name"] for i in items if i.get("launcher") != "mcode" and (i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx)]   # настоящие агенты (есть процесс claude); mcode — не агент Claude, в реестр не попадает
     cmcode.forget_except({i.get("window") for i in items if i.get("launcher") == "mcode"})

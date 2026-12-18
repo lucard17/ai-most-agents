@@ -46,15 +46,31 @@ export function JobsBar() {
     ${j.state !== 'run' ? html`<button class="x" title="закрыть" onClick=${() => dismiss(j.id)}>×</button>` : null}</div>`)}</div>`;
 }
 
-export async function runAction(action, name, { label = action, provider = '', ask = true, onStart = () => { } } = {}) {
+// Спорный отказ aia — не тупик, а вопрос человеку (ask из /api/action): сессия уже жива — перезапустить?; не простаивает
+// (идёт ход или ждёт ответа) — сделать всё равно (--force)? Обычный отказ возвращается как есть, без «подтвердить и упасть».
+export async function runAction(action, name, { label = action, provider = '', model = '', ask = true, onStart = () => { } } = {}) {
   try {
+    let act = action, extra = {}, what = label, asked = false;
     if (ask) {
-      const show = await (await post('/api/action', { action, name, provider, dry: true })).json();
+      const dry = a => post('/api/action', { action: a, name, provider, model, dry: true }).then(r => r.json());
+      let show = await dry(act);
       if (show.error) return { rc: 1, out: show.error };
-      if (!confirm(`${label} «${name}»?\n\n${show.out || show.cmd}`)) return null;
+      if (show.ask === 'restart') {                       // already live: an agreed «Запустить» becomes a restart
+        if (!confirm(`Сессия «${name}» уже запущена.\n\nПерезапустить её?`)) return null;
+        act = 'restart'; what = 'Перезапуск'; asked = true;
+        show = await dry(act);
+        if (show.error) return { rc: 1, out: show.error };
+      }
+      if (show.ask === 'force') {                         // not idle: the person's yes is what --force means
+        if (!confirm(`Сессия «${name}» не простаивает — может идти ход или ждать ответа.\n\nВсё равно ${act === 'close' ? 'закрыть' : 'перезапустить'}?`)) return null;
+        extra = { force: true }; asked = true;
+      } else if (show.rc !== 0) {
+        return show;
+      }
+      if (!asked && !confirm(`${what} «${name}»?\n\n${show.out || show.cmd}`)) return null;
     }
     onStart();
-    return await track(`${label} «${name}»`, finish(await post('/api/action', { action, name, provider, dry: false })));
+    return await track(`${what} «${name}»`, finish(await post('/api/action', { action: act, name, provider, model, dry: false, ...extra })));
   } catch (e) { return { rc: 1, out: 'ошибка запроса к панели' }; }
 }
 // алиасы из конфига aia (ключ providers) и модели из профилей провайдеров ({алиас: [модель, …]}); заполняются при загрузке страницы,

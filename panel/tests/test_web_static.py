@@ -65,6 +65,16 @@ class Static(unittest.TestCase):
         self.assertIn("!live || toRestart.length > 0", cfg)                     # a stopped session can be started without pending keys
         self.assertNotIn("Перезапустить с этими настройками</button>", cfg)      # the old text buttons are gone
 
+    def test_the_actions_ask_instead_of_refusing_and_force_means_yes(self):
+        js = read("ui/actions.js")
+        self.assertIn("show.ask === 'restart'", js)                              # already live → «перезапустить?»
+        self.assertIn("show.ask === 'force'", js)                                # not idle → «всё равно?» и --force
+        self.assertIn("force: true", js)
+        self.assertIn("уже запущена", js)
+        self.assertIn("не простаивает", js)
+        self.assertIn("return show;", js)                                        # a plain refusal shows as it is, no confirm
+        self.assertIn("item.mux === 'bg'", read("views/sessions.js"))            # a live background session has no terminal tab
+
     def test_the_badges_go_provider_model_context_and_the_tab_fields_include_the_provider(self):
         js = read("views/sessions.js")
         self.assertIn("<span class=\"tcol\">", js)

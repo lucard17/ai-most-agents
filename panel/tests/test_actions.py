@@ -122,14 +122,24 @@ class T(unittest.TestCase):
         from aia import session_edit
         self.assertEqual(actions.edit_keys(), tuple(session_edit.KEYS))
 
-    def test_force_only_for_restart(self):
+    def test_force_for_restart_and_close(self):
         A = actions.AIA
         self.assertEqual(actions.build("restart", "a-b", "", False, N, force=True), [A, "restart", "run", "a-b", "--force"])
         self.assertEqual(actions.build("restart", "a-b", "", True, N, model="m-x", force=True), [A, "restart", "run", "a-b", "--model", "m-x", "--force", "--dry"])
-        for a in ("up", "close", "compact", "forget"):
+        self.assertEqual(actions.build("close", "a-b", "", False, N, force=True), [A, "close", "a-b", "--yes", "--force"])
+        self.assertEqual(actions.build("close", "a-b", "", True, N, force=True), [A, "close", "a-b", "--force"])
+        for a in ("up", "compact", "forget"):
             with self.assertRaises(ValueError, msg=a):
                 actions.build(a, "a-b", "", True, N, force=True)
         self.assertNotIn("--force", actions.build("restart", "a-b", "", False, N))
+
+    def test_ask_marks_the_refusals_the_panel_asks_about(self):
+        self.assertEqual(actions._ask("close", 1, "aia: a-b is not idle (status busy) — closing it would lose a turn; --force closes it anyway"), "force")
+        self.assertEqual(actions._ask("restart", 1, "aia restart: a-b is not idle (background, state blocked) — --force restarts anyway"), "force")
+        self.assertEqual(actions._ask("up", 1, "aia: a-b is already live (pid 1) — not started twice (restart: aia restart run a-b)"), "restart")
+        self.assertEqual(actions._ask("close", 1, "aia: a-b is not live"), "")
+        self.assertEqual(actions._ask("up", 0, "ok"), "")
+        self.assertEqual(actions._ask("compact", 1, "not idle"), "")
 
     def test_config_journal_has_key_names_only_and_result_is_parsed(self):
         import sqlite3

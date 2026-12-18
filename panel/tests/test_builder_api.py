@@ -166,7 +166,7 @@ class Api(unittest.TestCase):
         for b in [{"action": "config", "name": "intree"}, {"action": "config", "name": "intree", "changes": {"role": "x"}},
                   {"action": "config", "name": "intree", "changes": "model=x"}, {"action": "config", "name": "nobody", "changes": {"model": "x"}},
                   {"action": "config", "name": "mc", "changes": {"model": "x"}}, {"action": "up", "name": "intree", "changes": {"model": "x"}},
-                  {"action": "close", "name": "intree", "force": True}, {"action": "restart", "name": "intree", "force": "yes"}]:
+                  {"action": "up", "name": "intree", "force": True}, {"action": "restart", "name": "intree", "force": "yes"}]:
             st, r = self.act(b)
             self.assertEqual(st, 400, b)
             self.assertIn("error", r)
@@ -185,6 +185,13 @@ class Api(unittest.TestCase):
         self.assertEqual(st, 200, r)
         self.assertEqual(self.job(r)["rc"], 0)
         self.assertEqual(self.calls[-1][1:], ["restart", "run", "intree", "--force"])
+
+    def test_action_close_with_force_runs_close_force(self):
+        self.cfg_tree()
+        st, r = self.act({"action": "close", "name": "intree", "force": True, "dry": False})
+        self.assertEqual(st, 200, r)
+        self.assertEqual(self.job(r)["rc"], 0)
+        self.assertEqual(self.calls[-1][1:], ["close", "intree", "--yes", "--force"])
 
     def job(self, r, wait=10):
         """A long action answers {job}; the result is read from /api/job."""
