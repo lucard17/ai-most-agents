@@ -544,6 +544,41 @@ class Background(Base):
         self.assertEqual(rc, 0, err)
         self.assertIn("--dangerously-skip-permissions", self.bg_calls()[0])
 
+    def test_bg_carries_the_persons_extras_of_the_recipe(self):
+        """A background resume must keep the recipe's own `args` (--add-dir, --mcp-config, a hand-written --settings)."""
+        from aia import recipe
+        recipe._write({"name": "reviewer-11", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": ["--add-dir", "/x", "--mcp-config", "/m.json"],
+                       "args_observed": True, "user_set": ["args"]})
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-11", "/inbox"])
+        self.assertEqual(rc, 0, err)
+        args = self.bg_calls()[0]
+        i = args.index("--add-dir")
+        self.assertEqual(args[i:i + 4], ["--add-dir", "/x", "--mcp-config", "/m.json"])
+
+    def test_bg_model_flag_replaces_the_recipes_model(self):
+        from aia import recipe
+        recipe._write({"name": "reviewer-12", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": ["--add-dir", "/x", "--model", "m-old"],
+                       "args_observed": True, "user_set": ["args"]})
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-12", "--model", "m-new", "/inbox"])
+        self.assertEqual(rc, 0, err)
+        args = self.bg_calls()[0]
+        self.assertEqual([a for a in args if a.startswith("m-")], ["m-new"])
+        self.assertEqual(args.count("--model"), 1)
+        self.assertIn("--add-dir", args)
+
+    def test_bg_merges_a_hand_written_settings_of_the_recipe(self):
+        from aia import recipe
+        recipe._write({"name": "reviewer-13", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": ["--settings", '{"env":{"MINE":"1"}}'],
+                       "args_observed": True, "user_set": ["args"]})
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-13", "/inbox"])
+        self.assertEqual(rc, 0, err)
+        args = self.bg_calls()[0]
+        self.assertEqual(args.count("--settings"), 1, args)
+        self.assertEqual(json.loads(args[args.index("--settings") + 1])["env"]["MINE"], "1")
+
     def test_bg_applies_the_window_of_session_config(self):
         from aia import claude
         self.provider("go", aia={"max_context": {"m-flash": 400000}})

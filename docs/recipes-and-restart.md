@@ -214,6 +214,8 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
   `tests/test_tab.py::Open::test_role_with_a_recipe_resumes_its_conversation_from_another_directory`.
 - `aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]` — a background session
   (`claude --bg`); with `--resume` the prompt defaults to `/wake-up`, the home pin moves to the new session id. The
+  recipe's own `args` (the person's extras) are carried; a `--model` of the recipe is replaced by the call's or the
+  session's model. The
   model name: latin letters of any case, digits and `. _ / ~ : @ + [ ] -`, starting with a letter, digit or `~`, up to
   101 characters, no spaces; `Test: tests/test_tab.py::Background::test_model_and_tiers`.
 - `aia tab attach <name>` — a background session in a new tab (`claude attach <name>`).

@@ -138,9 +138,9 @@ One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, t
   shape). A file path stays a path (never inlined).
 - **Limit**: the panel's session form does not show or edit `args` yet (the CLI does).
 - Two reads of the process stay outside the line itself: `restart.provider_note` (a SessionStart context note) reads `--agent`
-  of the process it was started with, and `restart.run` reads the pane shell's parent line to type the fresh environment. `compact.relaunch_bg` carries the recipe's
-  `args` (a background session keeps its extras); `tab.cmd_bg` does not yet.
-  Neither builds a launch line.
+  of the process it was started with, and `restart.run` reads the pane shell's parent line to type the fresh environment. `compact.relaunch_bg` and `tab.cmd_bg` carry the recipe's
+  `args` (a background session keeps its extras).
+  Neither builds a launch line. `Test: tests/test_tab.py::Background::test_bg_carries_the_persons_extras_of_the_recipe`.
 - `Test: tests/test_launch.py::Carried`,
   `tests/test_restart.py::ReturnCommand::test_the_live_command_line_is_not_read_by_a_return`,
   `tests/test_restart.py::ReturnCommand::test_a_session_without_a_recipe_is_refused_by_the_builder`,

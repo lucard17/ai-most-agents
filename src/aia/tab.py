@@ -463,10 +463,15 @@ def cmd_bg(argv: List[str]) -> int:
     program = brec.get("launcher") or "claude"  # the provider of this session, not plain claude
     run_program, run_env = launch.runner(brec.get("identity") or None, program)  # an account wrapper runs it (AIA_INNER)
     bg_args = list(cfg["tab"].get("bg_args") or [])
+    # the person's own extras of the recipe go with the launch (a hand-written `--settings` among them is merged by the builder)
+    from . import restart
+    extras = restart.recipe_extras(cfg, brec, program, name, bool(model) or bool(session_settings.model_of(name)))
+    rest, vals = launch.split_settings(extras)
     built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
                          requested_window=claude.session_setting(resume) if resume else None,
                          settings=session_settings.of(name), cwd=wd,
-                         extra_args=(["--resume", resume] if resume else []) + (["--model", model] if model else []))
+                         extra_args=[x for v in vals for x in ("--settings", v)] + rest +
+                         (["--resume", resume] if resume else []) + (["--model", model] if model else []))
     _launch_check(built)
     args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + ["--agent", role, "-n", name] + built.args + [prompt]
     try:
