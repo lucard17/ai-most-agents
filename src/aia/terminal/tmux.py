@@ -64,6 +64,9 @@ class Tmux(Adapter):
     def screen(self, session, pane):
         return self.run(["capture-pane", "-p", "-t", pane])
 
+    def screen_styled(self, session, pane):
+        return self.run(["capture-pane", "-e", "-p", "-t", pane])
+
     def write(self, session, pane, text):
         return self.run(["send-keys", "-t", pane, "-l", "--", text]) is not None
 

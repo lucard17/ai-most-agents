@@ -52,6 +52,35 @@ class Titles(unittest.TestCase):
         self.assertEqual(terminal.input_of_screen(SCREEN_BUSY), "please also che")
         self.assertIsNone(terminal.input_of_screen(SCREEN_NOFRAME))
 
+    def test_a_dim_placeholder_in_the_empty_input_is_not_typed_text(self):
+        # what Claude Code shows in the input after a model error: `❯` then the hint in dim (first letter reversed)
+        hint = ("out\n" + "─" * 40 + "\n" +
+                "\x1b[39m❯\xa0\x1b[7mO\x1b[0;2mnce fixed, resend your message\x1b[0m\n" + "─" * 40 + "\n")
+        styled_busy = ("out\n" + "─" * 40 + "\n" +
+                       "\x1b[39m❯ please also che\x1b[0m\n" + "─" * 40 + "\n")
+        colored = ("out\n" + "─" * 40 + "\n" +
+                   "\x1b[38;5;2m❯ /exit\x1b[0m\n" + "─" * 40 + "\n")  # a colour code `5;2` is not the dim attribute
+        self.assertEqual(terminal.input_of_styled_screen(hint), "")
+        self.assertEqual(terminal.input_of_styled_screen(styled_busy), "please also che")
+        self.assertEqual(terminal.input_of_styled_screen(colored), "/exit")
+        self.assertEqual(terminal.input_of_styled_screen(SCREEN_EMPTY), "")
+        self.assertEqual(terminal.input_of_styled_screen(SCREEN_BUSY), "please also che")
+        self.assertIsNone(terminal.input_of_styled_screen(SCREEN_NOFRAME))
+
+        class FakeAdapter:
+            def __init__(self, styled):
+                self.styled = styled
+
+            def screen(self, session, pane):
+                return None  # only the styled capture is available, as in tmux
+
+            def screen_styled(self, session, pane):
+                return self.styled
+
+        addr = {"adapter": "tmux", "session": "s", "pane": "%1"}
+        self.assertTrue(terminal.input_free(FakeAdapter(hint), addr, 1, 0))
+        self.assertFalse(terminal.input_free(FakeAdapter(styled_busy), addr, 1, 0))
+
 
 class TmuxCompact(Isolated):
     def setUp(self):

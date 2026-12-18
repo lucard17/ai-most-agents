@@ -15,6 +15,8 @@ from . import tmux as _tmux
 
 RULE = re.compile(r"^\s*─{10,}")
 PANE_N = re.compile(r"^Pane #\d+$")
+SGR = re.compile(r"\x1b\[([0-9;:]*)m")
+CSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def names_pane(title: str, name: str, sid: str = "", patterns: Optional[List[str]] = None) -> bool:
@@ -61,6 +63,87 @@ def input_of_screen(screen: str) -> Optional[str]:
             t = t[1:]
         out.append(t.strip())
     return "".join(out)
+
+
+def _sgr_colors(params: str, dim: bool, reverse: bool):
+    """New (dim, reverse) after one SGR parameter list; skips the arguments of 38/48/58 colour selectors."""
+    codes = params.split(";") if params else ["0"]
+    i = 0
+    while i < len(codes):
+        c = codes[i].split(":")[0]
+        if c in ("38", "48", "58"):
+            # 38;5;n or 38;2;r;g;b (a lone `2` here is not dim)
+            if i + 1 < len(codes) and codes[i + 1] == "5":
+                i += 3
+            elif i + 1 < len(codes) and codes[i + 1] == "2":
+                i += 5
+            else:
+                i += 1
+            continue
+        if c == "0":
+            dim = reverse = False
+        elif c == "2":
+            dim = True
+        elif c == "22":
+            dim = False
+        elif c == "7":
+            reverse = True
+        elif c == "27":
+            reverse = False
+        i += 1
+    return dim, reverse
+
+
+def input_of_styled_screen(styled: str) -> Optional[str]:
+    """Like input_of_screen, for a screen captured with SGR attributes (`capture-pane -e`): text shown dim or in
+    reverse video only (Claude Code's placeholder in the empty input, e.g. "Once fixed, resend your message") is not
+    typed text. A plain screen without escapes works as input_of_screen."""
+    lines = styled.splitlines()
+    plain = [CSI.sub("", l) for l in lines]
+    rules = [i for i, l in enumerate(plain) if RULE.match(l)]
+    if len(rules) < 2:
+        return None
+    a, b = rules[-2], rules[-1]
+    out = []
+    solid = False
+    for l in lines[a + 1:b]:
+        dim = reverse = False
+        cells = []
+        i = 0
+        while i < len(l):
+            ch = l[i]
+            if ch == "\x1b":
+                m = SGR.match(l, i)
+                if m:
+                    dim, reverse = _sgr_colors(m.group(1), dim, reverse)
+                    i = m.end()
+                    continue
+                m = CSI.match(l, i)
+                i = m.end() if m else i + 1
+                continue
+            cells.append((ch, dim, reverse))
+            i += 1
+        text = "".join(c for c, _, _ in cells).replace(" ", " ").strip()
+        if text.startswith("❯"):
+            seen = ""
+            while cells and (cells[0][0].isspace() or (not seen and cells[0][0] == "❯")):
+                if cells[0][0] == "❯":
+                    seen = "❯"
+                cells.pop(0)
+            while cells and cells[0][0].isspace():
+                cells.pop(0)
+            text = "".join(c for c, _, _ in cells).strip()
+        while cells and cells[-1][0].isspace():
+            cells.pop()
+        if not text:
+            continue
+        out.append(text)
+        if any(not d and not r for c, d, r in cells if not c.isspace()):
+            solid = True
+    total = "".join(out)
+    if not total or not solid:
+        return ""
+    return total
 
 
 ADAPTERS = {"tmux": _tmux.Tmux}
@@ -154,7 +237,11 @@ def still_same(adapter, addr: dict, name: str, pid: str, start: str, sid: str = 
 
 def input_free(adapter, addr: dict, tries: int, pause: float, log=None) -> bool:
     for i in range(1, tries + 1):
-        txt = input_of_screen(adapter.screen(addr["session"], addr["pane"]) or "")
+        styled = adapter.screen_styled(addr["session"], addr["pane"]) if hasattr(adapter, "screen_styled") else None
+        if styled is not None:
+            txt = input_of_styled_screen(styled)
+        else:
+            txt = input_of_screen(adapter.screen(addr["session"], addr["pane"]) or "")
         if txt == "":
             return True
         if log:

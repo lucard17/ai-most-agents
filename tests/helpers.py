@@ -87,7 +87,7 @@ FAKE_TMUX = textwrap.dedent('''\
     if args[:1] == ["capture-pane"]:
         sn, s, p = find_pane(target())
         if not p: sys.exit(1)
-        print(p.get("screen", "")); sys.exit(0)
+        print(p.get("screen_styled" if "-e" in args else "screen", p.get("screen", ""))); sys.exit(0)
     if args[:1] == ["send-keys"]:
         sn, s, p = find_pane(target())
         if not p: sys.exit(1)

@@ -45,6 +45,8 @@ class Adapter:
     def pane_title(self, session: str, pane: str) -> Optional[str]: raise NotImplementedError
     def tab_of(self, session: str, pane: str) -> Optional[str]: raise NotImplementedError
     def screen(self, session: str, pane: str) -> Optional[str]: raise NotImplementedError
+    # the same screen with SGR attributes when the multiplexer can give them; None — the adapter has only text
+    def screen_styled(self, session: str, pane: str) -> Optional[str]: return None
     def write(self, session: str, pane: str, text: str) -> bool: raise NotImplementedError
     def enter(self, session: str, pane: str) -> bool: raise NotImplementedError
     # Submit the input of Claude Code: Ctrl+X Enter (chat:queueSubmit, bound by default) works whatever the person bound
