@@ -86,6 +86,14 @@ class Static(unittest.TestCase):
         self.assertIn("JobsBar", read("app.js"))
         self.assertIn("export function track", read("ui/actions.js"))
 
+    def test_the_provider_is_shown_next_to_the_model_in_the_list_and_the_card(self):
+        for f in ("views/sessions.js", "views/agent.js"):
+            js = read(f)
+            self.assertIn("const provOf =", js, f)
+            self.assertIn("AIA_LAUNCHER", js if f != "views/sessions.js" else js)  # the provider is the live session's launcher
+            self.assertIn('title="провайдер"', js, f)
+        self.assertIn("provOf(i) && html`<span class=\"lc\"", read("views/sessions.js"))
+
     def test_switching_the_provider_drops_a_foreign_session_model(self):
         cfg = read("views/config.js")
         self.assertIn("export const foreignModel", cfg)

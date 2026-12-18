@@ -9,6 +9,8 @@ import { ModelInput, ProviderSelect, modelProblem } from '/ui/modelfield.js';
 import { Modal } from '/ui/modal.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
+// провайдер live-сессии: её AIA_LAUNCHER (`claude-go` → go, `claude-minimax` → minimax); пусто — обычный claude
+const provOf = x => !x || x.launcher === undefined ? '' : x.launcher === 'mcode' ? 'mcode' : x.launcher ? x.launcher.replace('claude-', '') : 'claude';
 const money = v => '$' + v.toFixed(v < 1 ? 3 : 2);
 const ago = s => s == null ? '—' : fmtIdle(s) + ' назад';
 
@@ -141,7 +143,7 @@ export function Agent({ name, onClose }) {
       <div class="cards">
         <div class="card"><b>Удалённый агент</b><div>узел ${x.node}${it && (it.term || (it.ops || []).length) ? '' : ': только чтение'}</div>${x.down ? html`<div class="bad">узел недоступен — показан последний ответ</div>` : null}${x.stale ? html`<div class="bad">данные устарели — узел давно не отвечал</div>` : null}<div class="dim">${it && (it.term || (it.ops || []).length) ? 'терминал и управление — те, что заданы в конфиге узла; ' : 'управление и терминал не настроены в конфиге узла; '}расход и график появятся, когда узел начнёт их отдавать</div></div>
         ${it && (it.ops || []).length ? html`<${RemoteControls} name=${name} ops=${it.ops} />` : null}
-        <div class="card"><b>Модель и контекст</b><div>${x.model || '—'} ${x.launcher ? html`<span class="lc">${x.launcher.replace('claude-', '')}</span>` : null}</div>${x.ctx != null ? html`<div>контекст занят на ${x.ctx}%</div>` : null}</div>
+        <div class="card"><b>Модель и контекст</b><div>${x.model || '—'} ${provOf(x) ? html`<span class="lc" title="провайдер">${provOf(x)}</span>` : null}</div>${x.ctx != null ? html`<div>контекст занят на ${x.ctx}%</div>` : null}</div>
         <div class="card"><b>Сессия</b>${x.idle != null ? html`<div>статус сменился ${ago(x.idle)}</div>` : null}${x.cwd ? html`<div class="dim">${x.cwd}</div>` : null}<div>непрочитано в ящике: ${x.unread || 0}</div></div>
       </div></div>`;
   }
@@ -157,7 +159,7 @@ export function Agent({ name, onClose }) {
     <div style=${cfg ? 'display:none' : ''}>${!a ? html`<div class="dim">загрузка…</div>` : html`
     <div class="cards">
       <div class="card"><b>Сессия</b>${a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
-      <div class="card"><b>Модель и контекст</b><div>${it && it.model || (has && r.models[0] && r.models[0].model) || '—'} ${it && it.launcher ? html`<span class="lc">${it.launcher.replace('claude-', '')}</span>` : null}</div>${it && it.ctx != null ? html`<div>контекст занят на ${it.ctx}%</div>` : null}${has ? html`<div class="dim">сжатий за ${days} д: ${r.compacts_total}</div>` : null}</div>
+      <div class="card"><b>Модель и контекст</b><div>${it && it.model || (has && r.models[0] && r.models[0].model) || '—'} ${provOf(it) ? html`<span class="lc" title="провайдер">${provOf(it)}</span>` : null}</div>${it && it.ctx != null ? html`<div>контекст занят на ${it.ctx}%</div>` : null}${has ? html`<div class="dim">сжатий за ${days} д: ${r.compacts_total}</div>` : null}</div>
       <div class="card"><b>Расход за ${days} д</b>${has && cost != null ? html`<div title="по прайсу провайдера (пик и непик по времени ответа); баланс на сайте провайдера обновляется с задержкой">расход за ${days} д: ${money(cost)} по прайсу</div>` : null}${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>
       ${it && it.launcher === 'mcode' ? html`<div class="card"><b>Управление</b><div class="dim">mcode: управление — позже</div></div>` : html`<${Controls} name=${name} live=${a.live} mux=${it && it.mux} />`}
       <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div></div>

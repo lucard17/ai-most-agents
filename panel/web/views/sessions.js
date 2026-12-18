@@ -53,11 +53,14 @@ let tabPrefs = readPrefs();
 const setTabPref = (k, v) => { tabPrefs = { ...tabPrefs, [k]: v }; try { localStorage.setItem('tabShow', JSON.stringify(tabPrefs)); } catch { } dispatchEvent(new Event('tabprefs')); };
 function useTabPrefs() { const [, tick] = useState(0); useEffect(() => { const f = () => tick(n => n + 1); addEventListener('tabprefs', f); return () => removeEventListener('tabprefs', f); }, []); return tabPrefs; }
 
+// провайдер live-сессии: её AIA_LAUNCHER (`claude-go` → go, `claude-minimax` → minimax); пусто — обычный claude
+const provOf = i => !i || i.launcher === undefined ? '' : i.launcher === 'mcode' ? 'mcode' : i.launcher ? i.launcher.replace('claude-', '') : 'claude';
 // ctx — отдельно: у вкладки он второй строкой под названием, в списке слева — в общем ряду
 const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста">ctx ${i.ctx}%</span>` : null;
 function Meta({ i, show = {}, noctx = false }) {
   if (!i) return null;
   return html`${noctx ? null : Ctx({ i, show })}
+    ${show.model !== false && provOf(i) && html`<span class="lc" title="провайдер">${provOf(i)}</span>`}
     ${show.model !== false && i.model && html`<span class="ml">${i.model}</span>`}
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
