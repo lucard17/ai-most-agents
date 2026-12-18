@@ -153,7 +153,7 @@ export function Agent({ name, onClose }) {
       <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
     ${canCfg ? html`<div class="seg ctsw" id="ct-switch"><span id="ct-ov" class=${'chip' + (cfg ? '' : ' on')} onClick=${() => setTab('')}>Обзор</span>
       <span id="ct-cfg" class=${'chip' + (cfg ? ' on' : '')} onClick=${() => setTab('cfg')}>Конфигурация${dirty ? html`<i class="tag warn">есть несохранённое</i>` : null}</span></div>` : null}</div>
-    ${canCfg && (cfg || seenCfg) ? html`<div style=${cfg ? '' : 'display:none'}><${Config} key=${name} name=${name} visible=${cfg} onDirty=${setDirty} /></div>` : null}
+    ${canCfg && (cfg || seenCfg) ? html`<div style=${cfg ? '' : 'display:none'}><${Config} key=${name} name=${name} visible=${cfg} onDirty=${setDirty} /><${Params} p=${a && a.params} /></div>` : null}
     <div style=${cfg ? 'display:none' : ''}>${!a ? html`<div class="dim">загрузка…</div>` : html`
     <div class="cards">
       <div class="card"><b>Сессия</b>${a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
@@ -161,7 +161,7 @@ export function Agent({ name, onClose }) {
       <div class="card"><b>Расход за ${days} д</b>${has && cost != null ? html`<div title="по прайсу провайдера (пик и непик по времени ответа); баланс на сайте провайдера обновляется с задержкой">расход за ${days} д: ${money(cost)} по прайсу</div>` : null}${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>
       ${it && it.launcher === 'mcode' ? html`<div class="card"><b>Управление</b><div class="dim">mcode: управление — позже</div></div>` : html`<${Controls} name=${name} live=${a.live} mux=${it && it.mux} />`}
       <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div></div>
-      <${Params} p=${a.params} />
+      ${canCfg ? null : html`<${Params} p=${a.params} />`}   // no configuration tab (remote, mcode): the block stays in the overview
     </div>
     <div class="seg">${[1, 3, 7, 14].map(d => html`<span class=${'chip' + (d === days ? ' on' : '')} onClick=${() => setDays(d)}>${d} д</span>`)}</div>
     ${has && ctx.length ? html`<h3>Контекст сессии <small class="dim">токенов в окне; провалы — сжатия; красная линия — предел окна${win ? ' ' + fmtTok(win) : ''}</small></h3><${Lines} xs=${ctx.map(p => p[0])} ymax=${win} lines=${[{ label: 'контекст', color: '#6a8ad0', ys: ctx.map(p => p[1]), fill: '#6a8ad022' }, ...(win ? [{ label: 'предел окна', color: '#f14c4c', dash: [6, 4], width: 1, ys: ctx.map(() => win) }] : [])]} />` : null}

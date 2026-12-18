@@ -47,6 +47,7 @@ class Static(unittest.TestCase):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it
         self.assertNotIn('<details class="card params" open', js)
+        self.assertIn("visible=${cfg} onDirty=${setDirty} /><${Params}", js)   # it sits in the configuration tab
 
     def test_the_context_share_sits_under_the_tab_name(self):
         js = read("views/sessions.js")
