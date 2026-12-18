@@ -47,7 +47,7 @@ const layOf = v => Array.isArray(v) ? { scheme: v.length <= 1 ? '1' : v.length =
 const pad = (a, n) => a.map(x => typeof x === 'object' ? showSlot(x) : x).concat(Array(12).fill('')).slice(0, n).join('\u0001');
 
 // Что показывать на вкладке слота (хранится в браузере; по умолчанию всё). Меняется в меню правой кнопки по вкладке.
-const TAB_FIELDS = [['ctx', 'контекст %'], ['model', 'модель'], ['idle', 'время в статусе'], ['unread', 'непрочитанное']];
+const TAB_FIELDS = [['provider', 'провайдер'], ['model', 'модель'], ['ctx', 'контекст %'], ['idle', 'время в статусе'], ['unread', 'непрочитанное']];
 const readPrefs = () => { try { return JSON.parse(localStorage.getItem('tabShow') || '{}'); } catch { return {}; } };
 let tabPrefs = readPrefs();
 const setTabPref = (k, v) => { tabPrefs = { ...tabPrefs, [k]: v }; try { localStorage.setItem('tabShow', JSON.stringify(tabPrefs)); } catch { } dispatchEvent(new Event('tabprefs')); };
@@ -56,12 +56,12 @@ function useTabPrefs() { const [, tick] = useState(0); useEffect(() => { const f
 // провайдер live-сессии: её AIA_LAUNCHER (`claude-go` → go, `claude-minimax` → minimax); пусто — обычный claude
 const provOf = i => !i || i.launcher === undefined ? '' : i.launcher === 'mcode' ? 'mcode' : i.launcher ? i.launcher.replace('claude-', '') : 'claude';
 // ctx — отдельно: у вкладки он второй строкой под названием, в списке слева — в общем ряду
-const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста">ctx ${i.ctx}%</span>` : null;
-function Meta({ i, show = {}, noctx = false }) {
+const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста, %">${i.ctx}%</span>` : null;
+function Meta({ i, show = {} }) {                                 // порядок бейджей: провайдер -> модель -> контекст -> прочее
   if (!i) return null;
-  return html`${noctx ? null : Ctx({ i, show })}
-    ${show.model !== false && provOf(i) && html`<span class="lc" title="провайдер">${provOf(i)}</span>`}
-    ${show.model !== false && i.model && html`<span class="ml">${i.model}</span>`}
+  return html`${show.provider !== false && provOf(i) && html`<span class="lc" title="провайдер">${provOf(i)}</span>`}
+    ${show.model !== false && i.model && html`<span class="ml" title="модель">${i.model}</span>`}
+    ${Ctx({ i, show })}
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
 
@@ -183,7 +183,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
     addEventListener('keydown', h);
     return () => removeEventListener('keydown', h);
   }, [infoOpen, active]);
-  const phRef = useRef(null), [phH, setPhH] = useState(34);   // the tab strip's real height (ctx second row makes it taller): the info window starts below it
+  const phRef = useRef(null), [phH, setPhH] = useState(34);   // the tab strip's real height: the info window starts below it
   useEffect(() => { const el = phRef.current; if (!el) return; const f = () => setPhH(el.offsetHeight || 34); f(); if (typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect(); }, [name]);
   const wasOpen = useRef(false);   // the info window closed: the input goes back to this slot's terminal
   useEffect(() => { if (wasOpen.current && !infoOpen) setTimeout(() => dispatchEvent(new Event('termrefocus')), 0); wasOpen.current = infoOpen; }, [infoOpen]);
@@ -197,7 +197,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
           onDragOver=${e => { e.preventDefault(); e.stopPropagation(); setOver(true); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2; if (!tabOver || tabOver.n !== n || tabOver.after !== after) setTabOver({ n, after }); }}
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
           onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }} onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, n, k }); }}>
-          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b>${Ctx({ i: it, show: prefs })}</span><span class="mt tm"><${Meta} i=${it} show=${prefs} noctx=${true} /></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
+          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
 <button class=${'k info' + (infoOpen ? ' on' : '')} title=${infoOpen ? 'режим информации включён: каждая вкладка слота показывает информацию — выключить (Esc Esc)' : 'включить режим информации: вкладки слота показывают информацию вместо терминала'} onClick=${e => { e.stopPropagation(); onActive(); onInfo(!infoOpen); }}>ⓘ</button>
 </div>
     ${menu && html`<div class="menu tabmenu" style=${'position:fixed;left:' + Math.min(menu.x, innerWidth - 230) + 'px;top:' + Math.min(menu.y, innerHeight - 220) + 'px'} onClick=${e => e.stopPropagation()}>

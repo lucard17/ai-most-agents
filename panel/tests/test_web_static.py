@@ -49,11 +49,19 @@ class Static(unittest.TestCase):
         self.assertNotIn('<details class="card params" open', js)
         self.assertIn("visible=${cfg} onDirty=${setDirty} /><${Params}", js)   # it sits in the configuration tab
 
-    def test_the_context_share_sits_under_the_tab_name(self):
+    def test_the_badges_go_provider_model_context_and_the_tab_fields_include_the_provider(self):
         js = read("views/sessions.js")
-        self.assertIn('<span class="tcol">', js)
-        self.assertIn("noctx=${true}", js)
+        self.assertIn("<span class=\"tcol\">", js)
+        self.assertNotIn("noctx=${true}", js)
         self.assertIn(".ph .tab .tcol{display:flex;flex-direction:column", read("style.css"))
+        self.assertIn("[['provider', 'провайдер'], ['model', 'модель'], ['ctx', 'контекст %']", js)
+        self.assertIn('title="занято окна контекста, %">${i.ctx}%</span>', js)    # just the percent, no «ctx» word
+        meta = js[js.index("function Meta("):js.index("// Агент, переезжающий")]
+        order = [meta.index('title="провайдер"'), meta.index('title="модель"'), meta.index("Ctx({ i, show })")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("Ctx({ i: it, show: prefs })", js)                        # no separate ctx under the name
+        self.assertIn('<b>${it && it.mark ? it.mark + \' \' : \'\'}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} />', js)
+        self.assertLess(js.index('<span class="tcol"><b>'), js.index('<span class="mt tm"><${Meta} i=${it} show=${prefs} />'))  # all badges: second row under the name
 
     def test_the_info_window_exists_only_in_a_slot(self):
         js = read("views/sessions.js")
