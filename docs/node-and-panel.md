@@ -99,8 +99,9 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   block), **Внимание** overlay (`/api/attention`).
 - The list also carries a live background session (`claude --bg`) that has no tmux window: its item comes from the live
   session files of `~/.claude/sessions` (mark and status as from them, `mux: bg`), its slot is a note instead of a
-  terminal (`aia tab attach <name>`), and the card's actions work as for any live agent. Without it such a session was
-  listed as «не запущен» and ▶ met `aia up: … is already live`.
+  terminal (`aia tab attach <name>`) with a «Во вкладку» button (`id="bg-to-tab"`: `aia up <name>`, which stops the
+  background one and opens a tmux tab resuming its conversation), and the card's actions work as for any live agent.
+  Without it such a session was listed as «не запущен» and ▶ met `aia up: … is already live`.
 - Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`, `config`, `copy`), names must be known agents, providers
   config keys; every action is logged; commands run without a shell; `POST /api/action` takes `model` for `up` and
   `restart` (passed as `--model`; refused for other actions and for remote agents; a bad model string is refused) and

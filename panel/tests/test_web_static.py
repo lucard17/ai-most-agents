@@ -74,6 +74,8 @@ class Static(unittest.TestCase):
         self.assertIn("не простаивает", js)
         self.assertIn("return show;", js)                                        # a plain refusal shows as it is, no confirm
         self.assertIn("item.mux === 'bg'", read("views/sessions.js"))            # a live background session has no terminal tab
+        self.assertIn('id="bg-to-tab"', read("views/sessions.js"))               # ... but it can be moved into one (aia up)
+        self.assertIn("act('up', name, 'Во вкладку')", read("views/sessions.js"))
 
     def test_the_badges_go_provider_model_context_and_the_tab_fields_include_the_provider(self):
         js = read("views/sessions.js")

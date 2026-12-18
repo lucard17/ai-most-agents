@@ -108,6 +108,39 @@ class Up(Base):
         self.assertIn("already live", out)
         m.assert_not_called()
 
+    def _bg(self):
+        self.world["agents"] = [{"id": "bg123456", "sessionId": "bbbbbbbb-2222-3333-4444-555555555555", "name": "bg",
+                                 "kind": "background", "status": "idle", "state": "done", "pid": 200}]
+        self.save_world()
+        self.recipe("bg")
+
+    def test_a_live_background_session_is_moved_into_a_tab(self):
+        self._bg()
+        seen = []
+
+        def opened(argv):
+            seen.append(argv)
+            return 0
+        with mock.patch.object(tab, "cmd_open", side_effect=opened), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["bg"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn(["claude", "stop", "bg123456"], self.calls("claude"))
+        self.assertEqual(seen[0][0], "bg")
+        self.assertIn("--resume", seen[0])
+        self.assertEqual(seen[0][seen[0].index("--resume") + 1], "bbbbbbbb-2222-3333-4444-555555555555")
+        self.assertIn("background bg stopped", out)
+
+    def test_dry_up_of_a_background_session_shows_the_move_and_stops_nothing(self):
+        self._bg()
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["bg", "--dry"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("live in the background", out)
+        self.assertIn("--resume bbbbbbbb-", out)
+        self.assertEqual([c for c in self.calls("claude") if c[1:2] == ["stop"]], [])
+        m.assert_not_called()
+
     def test_no_role_builds_args_from_recipe_and_opens_in_agents(self):
         seen = []
 

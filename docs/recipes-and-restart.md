@@ -184,7 +184,10 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
 
 ## `aia up` and `aia close`
 
-- `aia up <name> [--provider P] [--model M] [--dry] [-- <aia tab open args>]` — refuses a live name. `--provider`
+- `aia up <name> [--provider P] [--model M] [--dry] [-- <aia tab open args>]` — refuses a live interactive name; a
+  live **background** session is moved into a tmux tab: `claude stop <id>`, wait until it is gone, then `aia tab open`
+  with `--resume <the background session's conversation id>` (the live id, not a possibly stale recipe one); `--dry`
+  shows that plan and stops nothing. `--provider`
   records the launcher in the recipe first. `--model M` (same rule as `aia tab bg --model`; a bad name or a missing
   value is a usage error, exit 2) rides to `aia tab open` as a claude argument after `--`
   (`-- --model M`); for a session without a role the recipe's old `--model <old>` / `--model=<old>` pair is dropped so
@@ -197,7 +200,9 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
   `AIA_LAUNCHER` (or `AIA_IDENTITY`) when its recipe names a launcher or an identity.
   `Test: tests/test_sessions.py::Up::test_no_role_up_rebuilds_settings_from_the_recipe`,
   `tests/test_sessions.py::Up::test_model_rides_to_tab_open_for_a_role_session`,
-  `tests/test_sessions.py::Up::test_model_overrides_the_recipes_old_model`.
+  `tests/test_sessions.py::Up::test_model_overrides_the_recipes_old_model`,
+  `tests/test_sessions.py::Up::test_a_live_background_session_is_moved_into_a_tab`,
+  `tests/test_sessions.py::Up::test_dry_up_of_a_background_session_shows_the_move_and_stops_nothing`.
 - `aia close <name> [--yes] [--force]` — an idle session whose process is a real `claude` session of its own (not the
   background daemon, not an ancestor of the command itself). A busy session (interactive status, or a background one
   whose state is not `done` — e.g. `blocked`) refuses with `not idle (…)` unless `--force`, which closes it anyway

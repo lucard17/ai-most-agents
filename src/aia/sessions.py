@@ -1,9 +1,10 @@
 """aia up | close | provider | check — bring a named session up, stop it cleanly, see its provider, find wrong wrappers.
 
   aia up <name> [--provider P] [--model M] [--dry] [-- <extra args for aia tab open>]
-        refuses a live name; records the provider in the recipe; a session without a role file is opened from its
-        recipe (cwd, conversation id, args); --model overrides a recipe's --model; opens it in the tmux session
-        `agents`; then checks the wrapper
+        a live background session is moved into a tmux tab: `claude stop`, then `tab open --resume <its conversation>`;
+        a live interactive name is refused; records the provider in the recipe; a session without a role file is opened
+        from its recipe (cwd, conversation id, args); --model overrides a recipe's --model; opens it in the tmux
+        session `agents`; then checks the wrapper
   aia close <name> [--yes] [--force]   an idle session, or with --force a busy one (the turn is cut): TERM claude and its
                               wrappers (a background one: claude stop), wait, remove its tmux window (no --yes: show)
   aia provider <name>         the launcher of the recipe and whether a person set it
@@ -174,15 +175,21 @@ def up(argv: List[str]) -> int:
              "at most 101 characters, no spaces" % model)
         return 2
     row = _row(name)
+    from_bg = None
     if row:
-        _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)" % (name, row.get("pid") or "?", name))
-        return 1
+        if row.get("kind") != "background":                 # an interactive session is already in a tab
+            _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)" % (name, row.get("pid") or "?", name))
+            return 1
+        from_bg = row                                      # live in the background: move it into a tmux tab below
     if prov is not None:
         rc = providers.apply(cfg, name, prov, dry, _say)
         if rc:
             return rc
     if model is not None:
         extra = extra + (["--model", model] if "--" in extra else ["--", "--model", model])
+    if from_bg and "--new" not in extra and "--resume" not in extra and from_bg.get("sessionId"):
+        k = extra.index("--") if "--" in extra else len(extra)   # resume the conversation that runs in the background now
+        extra = extra[:k] + ["--resume", from_bg["sessionId"]] + extra[k:]
     args = [name] + extra
     rec = recipe.read(name) or {}
     if tab.role_file(cfg, name) and rec.get("session_id") and not {"--new", "--resume", "--cwd"} & set(extra) \
@@ -199,8 +206,25 @@ def up(argv: List[str]) -> int:
         args = [name] + more
         _say("no role %r — starting from its recipe: %s" % (name, " ".join(more)))
     if dry:
+        if from_bg:
+            why = "" if claude.is_idle(from_bg) else " — %s, its turn is cut" % claude.busy_why(from_bg)
+            _say("(dry) %s is live in the background (pid %s%s): stop it, then open a tmux tab resuming %s"
+                 % (name, from_bg.get("pid") or "?", why, from_bg.get("sessionId") or "?"))
         _say("(dry) aia tab open %s [tmux, session agents]" % " ".join(args))
         return 0
+    if from_bg:                                            # background → tab: stop the daemon's session, the tab resumes it
+        try:
+            claude.run(["stop", from_bg.get("id") or (from_bg.get("sessionId") or "")[:8]], timeout=30)
+        except (OSError, subprocess.SubprocessError) as e:
+            _say("claude stop failed: %s" % e)
+            return 1
+        end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
+        while _row(name) and time.time() < end:
+            time.sleep(0.2)
+        if _row(name):
+            _say("%s did not stop in time — no tab opened" % name)
+            return 1
+        _say("background %s stopped (pid %s) — opening it in a tmux tab" % (name, from_bg.get("pid") or "?"))
     if "--session" not in args:  # one tmux session for everybody; groups are panel labels
         args[1:1] = ["--session", "agents"]
     try:
