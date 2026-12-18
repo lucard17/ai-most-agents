@@ -23,7 +23,15 @@ class Served(Usage):
         srv = dashboard.make_server(0, **kw)
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
-        self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), th.join(5), srv.refresh.wait(20)))
+
+        def threads_done():
+            # the refresher and the rebuild thread resolve the state dir when they RUN: a slow one must end before the next
+            # test changes AIA_STATE_DIR (otherwise it writes into that test's database — flaky `db_state` checks)
+            srv.refresh.wait(20)
+            for t in (getattr(srv.refresh, "thread", None), dashboard._rebuild["thread"]):
+                if t is not None and t.is_alive():
+                    t.join()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), th.join(5), threads_done()))
         return srv
 
     def get(self, srv, path="/", host=None, headers=None):
