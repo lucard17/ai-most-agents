@@ -33,11 +33,14 @@ class Static(unittest.TestCase):
         self.assertIn(".cmodal-host.scoped", read("style.css"))
         self.assertIn(".focus()", js)
 
-    def test_the_info_window_is_opened_from_the_tab_menu_not_a_shared_button(self):
+    def test_the_info_mode_is_a_per_slot_switch_that_every_tab_follows(self):
         js = read("views/sessions.js")
-        self.assertNotIn('class="k" title="карточка агента', js)
+        self.assertIn("class=${'k info' + (infoOpen ? ' on' : '')}", js)     # the slot header's toggle
         self.assertIn("Скрыть информацию", js)
-        self.assertIn("ⓘ ${card === menu.n", js)
+        self.assertIn("ⓘ ${infoOpen && menu.k === S.a", js)
+        self.assertIn("params.i", js)                                           # the slots in info mode live in the address (`i=02`)
+        self.assertNotIn("!slots.includes(card)", js)                           # a tab switch must not pull the slot back to the agent of `&a=`
+        self.assertIn("active && !infoOpen", js)                                # the terminal under the info window does not take the focus
         self.assertIn(".slotcard{overflow:hidden}", read("style.css"))
 
     def test_the_context_share_sits_under_the_tab_name(self):

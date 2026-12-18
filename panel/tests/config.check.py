@@ -231,7 +231,7 @@ try:
     check("slot layout: the info window is the slot's own", wait("!!document.querySelector('.panel .slotcard #cfg, .panel .slotcard .drawer')"), True)
     check("the head of the info window is sticky", ev("getComputedStyle(document.querySelector('.slotcard .dhead')).position"), "sticky")
     check("an address with &a= puts the agent into a slot (no side card)", ev("document.querySelectorAll('.drawerwrap').length"), 0)
-    check("slot layout: no shared ⓘ button in the slot header", ev("document.querySelectorAll('.ph .k').length"), 0)
+    check("slot layout: the ⓘ switch is in the slot header and is on", ev("document.querySelectorAll('.ph .k.info.on').length"), 1)
     ev("document.querySelector('.ph .tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:40,clientY:40}))")
     check("the tab menu offers to hide the info window", wait("[...document.querySelectorAll('.tabmenu div')].some(d=>d.textContent.includes('Скрыть информацию'))"), True)
     ev("[...document.querySelectorAll('.tabmenu div')].find(d=>d.textContent.includes('Скрыть информацию')).click()")
@@ -244,6 +244,18 @@ try:
     check("one Esc leaves the info window open", ev("!!document.querySelector('.slotcard')"), True)
     ev("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")      # the pair
     check("Esc Esc closes the info window", wait("!document.querySelector('.slotcard')"), True)
+    c("Page.navigate", url="http://localhost:%d/#/sessions?s=1&o=%s*%%2Bchk-copy&i=0" % (PORT, NAME))     # two tabs, the slot's info mode on
+    ev("location.reload()")
+    check("info mode: the slot shows the info of its current tab", wait("!!document.querySelector('.panel .slotcard')"), True)
+    ev("document.querySelectorAll('.ph .tab')[1].click()")
+    time.sleep(1.2)                                                   # long enough for any effect to pull the slot back to the first tab
+    check("info mode: the other tab is shown, not the first one again", ev("document.querySelector('.ph .tab.on').textContent.includes('chk-copy')"), True)
+    check("info mode: the other tab shows its own info", ev("!!document.querySelector('.panel .slotcard')"), True)
+    check("info mode stays in the address", ev("location.hash.includes('i=0')"), True)
+    ev("document.querySelector('.ph .k.info').click()")
+    check("the switch turns the mode off", wait("!document.querySelector('.slotcard')"), True)
+    ev("document.querySelectorAll('.ph .tab')[0].click()")
+    check("with the mode off a tab shows no info window", ev("!document.querySelector('.slotcard') && document.querySelector('.ph .tab.on').textContent.includes('chk-agent')"), True)
     log = json.load(urllib.request.urlopen("http://localhost:%d/api/actions" % PORT))["actions"]
     check("journal: key names only, nothing about up", sorted((r["kind"], r["detail"]) for r in log), [("config", "keys=cwd"), ("config", "keys=identity"), ("config", "keys=ping.pct"), ("copy", "to=chk-copy"),
                                                                   ("identity-fix", "identity=claude-bot-a"), ("identity-undo", "identity=claude-bot-a")])

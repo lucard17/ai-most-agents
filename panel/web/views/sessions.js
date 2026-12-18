@@ -18,7 +18,8 @@ function readState(params) {
   const T = (params.o ? params.o.split(',').map(x => parseSlot(dec(x))) : []).slice(0, n); while (T.length < n) T.push({ tabs: [], a: 0 });
   const slots = T.map(cur);
   const collapsed = new Set(params.c ? params.c.split(',').filter(Boolean).map(dec) : []);
-  return { scheme, T, slots, collapsed, card: params.a ? dec(params.a) : '' };
+  const info = new Set((params.i || '').split('').filter(d => /[0-9]/.test(d)).map(Number));   // the slots whose info mode is on (`i=02`): every tab of such a slot shows its info
+  return { scheme, T, slots, collapsed, info, card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and turns that slot's info on
 }
 // слот = вкладки «a+b+c», активная помечена «*» (имена агентов — только [A-Za-z0-9._-])
 const parseSlot = x => {
@@ -28,9 +29,9 @@ const parseSlot = x => {
 };
 const showSlot = S => S.tabs.map((n, i) => n + ((S.p || []).includes(n) ? '!' : '') + (i === S.a && S.tabs.length > 1 ? '*' : '')).join('+');
 const cur = S => S.tabs[S.a] || '';
-const writeState = (scheme, T, collapsed, card = '') => { const p = parseHash().params; navigate('/sessions', {
-  s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), a: card ? enc(card) : '',
-  ct: card && p.a && dec(p.a) === card ? p.ct || '' : '' }); };   // вкладка карточки (ct) живёт, пока открыта та же карточка
+const writeState = (scheme, T, collapsed, info = new Set()) => { const p = parseHash().params; const on = [...info].filter(k => k < T.length).sort(); navigate('/sessions', {
+  s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), i: on.join(''), a: '',
+  ct: on.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any slot's info mode is on
 
 // границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
 const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));
@@ -163,7 +164,7 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
 addEventListener('mousemove', () => document.body.classList.remove('dragging'), true);
 for (const ev of ['dragend', 'drop']) addEventListener(ev, () => document.body.classList.remove('dragging'), true);
 
-function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onCard, card, onCardClose }) {
+function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onInfo, infoOpen }) {
   const [over, setOver] = useState(false);
   const [tabOver, setTabOver] = useState(null);           // над какой вкладкой тащат: {n, after} — линия до/после
   // мягкий старт: терминалы слотов подключаются по очереди (idx × 400 мс), а не все сразу при обновлении страницы
@@ -171,18 +172,17 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
   const prefs = useTabPrefs(); const [menu, setMenu] = useState(null);   // меню правой кнопки по вкладке: {x, y, n, k}
   useEffect(() => { if (!menu) return; const f = () => setMenu(null), esc = e => { if (e.key === 'Escape') setMenu(null); }; addEventListener('click', f); addEventListener('keydown', esc); addEventListener('blur', f); addEventListener('resize', f); return () => { removeEventListener('click', f); removeEventListener('keydown', esc); removeEventListener('blur', f); removeEventListener('resize', f); }; }, [menu]);
   const name = cur(S), item = by[name];
-  const closeInfo = useRef(onCardClose); closeInfo.current = onCardClose;
-  const infoOpen0 = card === name;
-  useEffect(() => {                                           // Esc Esc (two presses within 0.6 s) closes the info window; a modal inside it takes one Esc first
-    if (!infoOpen0) return;
+  const closeInfo = useRef(null); closeInfo.current = () => onInfo(false);
+  useEffect(() => {                                           // Esc Esc (two presses within 0.6 s) turns this slot's info mode off; a modal inside it takes one Esc first
+    if (!infoOpen || !active) return;
     let last = 0;
     const h = e => { if (e.key !== 'Escape' || e.repeat) return; const t = Date.now(); if (t - last < 600) { last = 0; closeInfo.current(); } else last = t; };
     addEventListener('keydown', h);
     return () => removeEventListener('keydown', h);
-  }, [infoOpen0]);
+  }, [infoOpen, active]);
   const phRef = useRef(null), [phH, setPhH] = useState(34);   // the tab strip's real height (ctx second row makes it taller): the info window starts below it
   useEffect(() => { const el = phRef.current; if (!el) return; const f = () => setPhH(el.offsetHeight || 34); f(); if (typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect(); }, [name]);
-  const infoOpen = card === name, wasOpen = useRef(false);   // the info window closed: the input goes back to this slot's terminal
+  const wasOpen = useRef(false);   // the info window closed: the input goes back to this slot's terminal
   useEffect(() => { if (wasOpen.current && !infoOpen) setTimeout(() => dispatchEvent(new Event('termrefocus')), 0); wasOpen.current = infoOpen; }, [infoOpen]);
   const area = SCHEMES[scheme].a[idx]; const cls = 'panel' + (active ? ' active' : '') + (over ? ' over' : '');
   const dnd = { onDragOver: e => { e.preventDefault(); setOver(true); }, onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) { setOver(false); setTabOver(null); } }, onDrop: e => { e.preventDefault(); setOver(false); setTabOver(null); const n = e.dataTransfer.getData('text/plain'); if (n) onDrop(n); } };
@@ -195,15 +195,16 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
           onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }} onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, n, k }); }}>
           <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b>${Ctx({ i: it, show: prefs })}</span><span class="mt tm"><${Meta} i=${it} show=${prefs} noctx=${true} /></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
+<button class=${'k info' + (infoOpen ? ' on' : '')} title=${infoOpen ? 'режим информации включён: каждая вкладка слота показывает информацию — выключить (Esc Esc)' : 'включить режим информации: вкладки слота показывают информацию вместо терминала'} onClick=${e => { e.stopPropagation(); onActive(); onInfo(!infoOpen); }}>ⓘ</button>
 </div>
     ${menu && html`<div class="menu tabmenu" style=${'position:fixed;left:' + Math.min(menu.x, innerWidth - 230) + 'px;top:' + Math.min(menu.y, innerHeight - 220) + 'px'} onClick=${e => e.stopPropagation()}>
       <div onClick=${() => { onPin(menu.n); setMenu(null); }}>${(S.p || []).includes(menu.n) ? '📌 Открепить' : '📌 Закрепить'}</div>
-      <div onClick=${() => { const n = menu.n; setMenu(null); if (card === n) onCard(''); else onCard(n, menu.k); }}>ⓘ ${card === menu.n ? 'Скрыть информацию' : 'Информация'}</div>
+      <div onClick=${() => { const k = menu.k; setMenu(null); if (infoOpen && k === S.a) onInfo(false); else onInfo(true, k); }}>ⓘ ${infoOpen && menu.k === S.a ? 'Скрыть информацию' : 'Информация'}</div>
       ${!(S.p || []).includes(menu.n) && html`<div onClick=${() => { onCloseTab(menu.k); setMenu(null); }}>✕ Закрыть вкладку</div>`}
       <hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
-    ${infoOpen && html`<div class="slotcard" style=${'top:' + phH + 'px'} onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${onCardClose} /></div>`}
-    ${item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    ${infoOpen && html`<div class="slotcard" style=${'top:' + phH + 'px'} onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${() => onInfo(false)} /></div>`}
+    ${item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active && !infoOpen} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
 }
@@ -214,7 +215,7 @@ const DROP_DELAY_MS = 200;
 const loadLast = () => { try { const v = JSON.parse(localStorage.getItem(LAST) || 'null'); return v && typeof v.o === 'string' && v.o ? v : null; } catch { return null; } };
 
 export function Sessions({ route, onTitle }) {
-  const { scheme, T, slots, collapsed, card } = readState(route.params);
+  const { scheme, T, slots, collapsed, info, card } = readState(route.params);
   const { s: ps, o: po, c: pc } = route.params;
   useEffect(() => {
     if (po) { try { localStorage.setItem(LAST, JSON.stringify({ s: ps || '', o: po, c: pc || '' })); } catch { } return; }
@@ -288,7 +289,7 @@ export function Sessions({ route, onTitle }) {
   const saveLay = d => { setLayouts(d); post('/api/layouts', d); };
   const all = tree.groups.flatMap(g => g.items);
   const by = Object.fromEntries(all.map(i => [i.name, i]));
-  const go = (sc, sl, co = collapsed, cd = card) => writeState(sc, sl.map(parseSlot), co, cd);
+  const go = (sc, sl, co = collapsed, inf = info) => writeState(sc, sl.map(parseSlot), co, inf);
   const placed = name => {                              // the slots with `name` in one of them: its own tab, else an empty slot, else instead of the active slot's current tab
     const j = T.findIndex(S => S.tabs.includes(name));
     if (j >= 0) return { T: T.map((S, k) => k === j ? { ...S, a: S.tabs.indexOf(name) } : S), t: j };
@@ -297,9 +298,9 @@ export function Sessions({ route, onTitle }) {
       : (S.p || []).includes(cur(S)) ? { ...S, tabs: [...S.tabs, name], a: S.tabs.length }
       : { ...S, tabs: S.tabs.map((n, m) => m === S.a ? name : n) }) };
   };
-  const openCard = n => { if (!n) { go(scheme, T, collapsed, ''); return; } const r = placed(n); setActive(r.t); go(scheme, r.T, collapsed, n); };   // the info window lives only in a slot, with its tab
+  const openCard = n => { if (!n) { go(scheme, T, collapsed, new Set()); return; } const r = placed(n); setActive(r.t); go(scheme, r.T, collapsed, new Set([...info, r.t])); };   // the info window lives only in a slot, with its tab
   // an address with &a=<agent> that has no tab (a link, a reload) puts the agent into a slot: the info window exists only there
-  useEffect(() => { if (card && !slots.includes(card) && by[card]) openCard(card); }, [card, slots.join(','), !!by[card]]);
+  useEffect(() => { if (card && by[card]) openCard(card); }, [card, !!by[card]]);
   const place = name => {                               // клик по агенту: уже во вкладке — показать; иначе в пустой слот, иначе вместо текущей вкладки активного слота
     const j = T.findIndex(S => S.tabs.includes(name));
     if (j >= 0) { setActive(j); go(scheme, T.map((S, k) => k === j ? { ...S, a: S.tabs.indexOf(name) } : S)); return; }
@@ -391,7 +392,7 @@ export function Sessions({ route, onTitle }) {
     <div id="workarea"><div id="main" ref=${mainRef} style=${`grid-template-areas:${S.t};grid-template-columns:${cf.map(f => `minmax(0,${f}fr)`).join(' ')};grid-template-rows:${rf.map(f => `minmax(0,${f}fr)`).join(' ')}`}>
       ${T.map((S, idx) => html`<${Panel} key=${idx} idx=${idx} S=${S} by=${by} scheme=${scheme} active=${idx === active} onActive=${() => setActive(idx)}
         onTab=${m => go(scheme, T.map((x, k) => k === idx ? { ...x, a: m } : x))} onCloseTab=${m => closeTab(idx, m)} onPin=${n => go(scheme, T.map((x, k) => { if (k !== idx) return x; const p = x.p || []; return { ...x, p: p.includes(n) ? p.filter(q => q !== n) : [...p, n] }; }))}
-        onCard=${(n, m) => go(scheme, m == null ? T : T.map((x, k) => k === idx ? { ...x, a: m } : x), collapsed, n)} card=${card} onCardClose=${() => openCard('')}
+        onInfo=${(on, m) => { const i2 = new Set(info); on ? i2.add(idx) : i2.delete(idx); go(scheme, m == null ? T : T.map((x, k) => k === idx ? { ...x, a: m } : x), collapsed, i2); }} infoOpen=${info.has(idx)}
         onDrop=${(n, near, after) => dropTab(idx, n, near, after)} />`)}
       ${bd.cols.map(b => html`<div key=${'c' + b.k + '_' + b.from} class="bgrip c" style=${`left:calc(${pos(cf, b.k)});top:calc(${off(rf, b.from)});height:calc(${span(rf, b.from, b.to)});width:${HW}px`} onPointerDown=${dragBorder('c', b.k)}></div>`)}
       ${bd.rows.map(b => html`<div key=${'r' + b.k + '_' + b.from} class="bgrip r" style=${`top:calc(${pos(rf, b.k)});left:calc(${off(cf, b.from)});width:calc(${span(cf, b.from, b.to)});height:${HW}px`} onPointerDown=${dragBorder('r', b.k)}></div>`)}</div>
