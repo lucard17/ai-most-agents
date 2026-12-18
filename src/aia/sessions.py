@@ -4,9 +4,13 @@
         a live background session is moved into a tmux tab: `claude stop`, then `tab open --resume <its conversation>`;
         a live interactive name is refused; records the provider in the recipe; a session without a role file is opened
         from its recipe (cwd, conversation id, args); --model overrides a recipe's --model; opens it in the tmux
-        session `agents`; then checks the wrapper
+        session `agents`; then checks the wrapper. An `mcode` role (the ai-most wake list entry for the name with
+        `adapter = "mcode"`) opens a tmux window named after it running `mcode` in the entry's `--cwd`, resuming the
+        session mapped for the role (`--model` overrides the entry's; `--provider` is for Claude only; busy check: the
+        role's mcode window in the tmux session `agents`)
   aia close <name> [--yes] [--force]   an idle session, or with --force a busy one (the turn is cut): TERM claude and its
-                              wrappers (a background one: claude stop), wait, remove its tmux window (no --yes: show)
+                              wrappers (a background one: claude stop), wait, remove its tmux window (no --yes: show).
+                              An `mcode` role: stop its `minimax-code` window (not idle by its journal — --force anyway)
   aia provider <name>         the launcher of the recipe and whether a person set it
   aia check                   live sessions started around their wrapper (exit 1 if any)
 """
@@ -15,12 +19,13 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, launch, procs, providers, recipe, session_settings, tab, terminal
+from . import claude, config, launch, mcode, procs, providers, recipe, session_settings, tab, terminal
 
 NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
 
@@ -157,6 +162,87 @@ def _without_model(args: List[str]) -> List[str]:
     return out
 
 
+# mcode roles (the ai-most wake list entries with adapter = "mcode") ---------------------------------------------------
+
+
+def mcode_open(cfg: dict, name: str, entry: Optional[dict] = None, prov: Optional[str] = None, model: Optional[str] = None,
+               dry: bool = False, extra: Optional[List[str]] = None) -> int:
+    """`aia up` of an mcode role: a tmux window named `name` running the TUI, resuming the role's mapped session."""
+    entry = entry if entry is not None else (mcode.role(cfg, name) or {})
+    if prov is not None:
+        _say("--provider is for Claude sessions: an mcode role takes its model from the wake list (--model overrides)")
+        return 2
+    wins = mcode.windows(cfg, name)
+    if wins:
+        _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)"
+             % (name, wins[0].get("pid") or "?", name))
+        return 1
+    wd = os.path.expanduser(entry.get("cwd") or "")
+    if not wd or not os.path.isdir(wd):
+        _say("mcode role %r has no --cwd directory in the wake list — nothing to start it in" % name)
+        return 1
+    argv = mcode.launch_argv(cfg, name, entry, model or "", extra or [])
+    sid = mcode.session_id(name)
+    if dry:
+        _say("(dry) mcode %s [tmux, %s, cwd %s]" % (" ".join(shlex.quote(a) for a in argv[1:]),
+                                                    "--session " + sid if sid else "new conversation", wd))
+        return 0
+    try:
+        err, target = mcode.open_tab(cfg, name, argv, wd)
+    except tab.Fail as e:
+        print("aia: %s" % e, file=sys.stderr)
+        return e.code
+    if err:
+        _say(err)
+        return 1
+    print("tab %s (tmux:%s), %s" % (name, target, "--session " + sid if sid else "new conversation"))
+    terr = mcode.wait_live(cfg, name, float(cfg["tab"].get("verify_timeout") or 40))
+    if terr:
+        _say(terr)
+        return 1
+    w = mcode.windows(cfg, name)
+    _say("%s is up, pid %s (mcode)" % (name, w[0]["pid"] if w else "?"))
+    return 0
+
+
+def mcode_close(cfg: dict, name: str, yes: bool = True, force: bool = False) -> int:
+    """`aia close` of an mcode role: TERM its mcode window's process, wait, take the window down."""
+    wins = mcode.windows(cfg, name)
+    if not wins:
+        _say("%s is not live" % name)
+        return 1
+    st, why = mcode.status(name)
+    if st != "idle" and not force:
+        _say("%s is not idle (%s) — closing it would cut its turn; --force closes it anyway" % (name, why))
+        return 1
+    pids = ", ".join(str(w.get("pid") or "?") for w in wins)
+    _say("close %s%s (mcode, %s): stop pid %s, remove the window%s; bring it back: aia up %s"
+         % (name, " (busy, " + why + ")" if st != "idle" else "", "doing it" if yes else "show only", pids,
+            "s" if len(wins) > 1 else "", name))
+    if not yes:
+        return 0
+    for w in wins:
+        try:
+            pid = int(w.get("pid") or 0)
+            if pid > 1 and pid != os.getpid():
+                os.kill(pid, 15)
+        except (OSError, ValueError):
+            pass
+    end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
+    while mcode.windows(cfg, name) and time.time() < end:
+        time.sleep(0.2)
+    for w in mcode.windows(cfg, name):                 # TERM did not stop it (or a busy turn holds it): tmux takes the window down
+        terminal.get("tmux", cfg).run(["kill-window", "-t", w["wid"]])
+    end = time.time() + 5
+    while mcode.windows(cfg, name) and time.time() < end:
+        time.sleep(0.2)
+    if mcode.windows(cfg, name):
+        _say("%s did not stop — the window is left alone" % name)
+        return 1
+    _say("%s stopped" % name)
+    return 0
+
+
 def up(argv: List[str]) -> int:
     pos, prov, dry, extra, model = _take(argv)
     cfg = config.load()
@@ -175,6 +261,10 @@ def up(argv: List[str]) -> int:
              "at most 101 characters, no spaces" % model)
         return 2
     row = _row(name)
+    if not row:
+        mrec = mcode.role(cfg, name)
+        if mrec is not None:
+            return mcode_open(cfg, name, mrec, prov, model, dry, extra)
     from_bg = None
     if row:
         if row.get("kind") != "background":                 # an interactive session is already in a tab
@@ -292,6 +382,8 @@ def close(argv: List[str]) -> int:
     cfg = config.load()
     row = _row(name)
     if not row:
+        if mcode.role(cfg, name) is not None or mcode.windows(cfg, name):
+            return mcode_close(cfg, name, yes, force)
         _say("%s is not live" % name)
         return 1
     if not claude.is_idle(row) and not force:

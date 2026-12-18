@@ -248,6 +248,10 @@ def build_tree():
     for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶
         if n not in present:
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "seen": a["seen"]})
+    for n, r in sorted(actions.mcode_roles().items()):    # mcode-роли моста (wake.list): незапущенная — с ▶, как известный Claude-агент
+        if n not in present and not any(x["name"] == n for x in remote):
+            items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "launcher": "mcode",
+                          "model": r.get("model") or ""})
     items += remote
     d = {"order": d["order"], "assign": d["assign"], "rank": d.get("rank", [])}
     return {"groups": groups.arrange(items, d), "nodes": node_state, "ts": time.time()}
@@ -358,7 +362,7 @@ class H(BaseHTTPRequestHandler):
                 mc = None
                 if it.get("launcher") == "mcode":
                     sid = cmcode.session_id(name)
-                    mc = {"sid": sid, "journal": cmcode.find_journal_cached(it.get("window"), sid) if sid else None}
+                    mc = {"sid": sid, "journal": cmcode.find_journal_cached(it.get("window") or ("name:" + name), sid) if sid else None}
                 return self._send(200, json.dumps(agent_card.card(name, it, mc), ensure_ascii=False))
             if path == "/api/job":                          # result of a long action started by POST /api/action ({"job": id})
                 with _lock:
@@ -437,10 +441,17 @@ class H(BaseHTTPRequestHandler):
                     items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
                     names = {i["name"] for i in items}
                     to = str(b.get("to") or "")
-                    if any(i["name"] == b.get("name") and i.get("launcher") == "mcode" for i in items) and \
-                            (b.get("action") in ("config", "copy") or force or model or changes is not None or b.get("provider")):
-                        raise ValueError("mcode не сессия Claude: настройки, копия, модель, провайдер и force для неё не применяются")
-                    args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, set(sess_index()))
+                    mcode_item = next((i for i in items if i["name"] == b.get("name") and i.get("launcher") == "mcode"), None)
+                    if mcode_item:                               # mcode-роль: поднять, перезапустить, закрыть; без настроек/копии/модели/провайдера
+                        act = str(b.get("action"))
+                        if act not in ("up", "restart", "close"):
+                            raise ValueError("mcode: доступны только поднять, перезапустить и закрыть")
+                        if b.get("provider") or model or changes is not None:
+                            raise ValueError("mcode не сессия Claude: провайдер, модель и настройки для неё не применяются")
+                        if force and act not in ("restart", "close"):
+                            raise ValueError("mcode: force — только для «перезапустить» и «закрыть»")
+                    live_names = set(sess_index()) | {i["name"] for i in items if i.get("launcher") == "mcode" and i.get("live") is not False}
+                    args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, live_names)
                     if not args[3] and args[0] in LONG_ACTIONS:
                         actions.build(args[0], args[1], args[2], False, args[4], model, changes, force, to)      # a bad request is a 400 now, not a failed job
                         jid = start_job(lambda: actions.run(*args, model=model, changes=changes, force=force, to=to))

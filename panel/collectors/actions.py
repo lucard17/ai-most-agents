@@ -90,6 +90,18 @@ def recipe_launcher(name: str) -> str:
         return ""
 
 
+def mcode_roles():
+    """mcode-роли, известные мосту (записи wake.list с `adapter = "mcode"`): {имя: {cwd, model, args, tui}} — `aia.mcode.roles`
+    (по env `AIA_MCODE_WAKE_LIST` или конфигу). Пусто при любой ошибке — без ролей."""
+    try:
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import mcode
+        return mcode.roles()
+    except Exception:
+        return {}
+
+
 def _ensure_path():
     """The panel's service has a bare PATH without `claude` (a mise shim): in process, `claude agents --json` then fails and
     every session looks stopped. The directories `_run` already adds for the commands it starts are added once here too."""

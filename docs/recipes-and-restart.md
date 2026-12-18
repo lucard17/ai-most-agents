@@ -123,6 +123,7 @@ A restart refuses if the return would lose a bypass flag the recipe's `args` had
     is refused;
   - `--model M` — relaunch on this model instead of the role's `model:` / recipe's `--model`; the
     model name passes the rule of `aia tab bg --model` (latin letters of any case, digits and `. _ / ~ : @ + [ ] -`,
+    an `mcode` role takes it as its `--model` override;
     no spaces, not starting with `-`), a bad or missing value is a usage error (exit 2); the background resume passes
     it to `compact.relaunch_bg`, the interactive one to `return_command` (see above);
     `Test: tests/test_restart.py::ModelRestart::test_background_run_passes_model_to_relaunch_bg`.
@@ -183,6 +184,27 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
 - Only a discovered identity found as a real file on `PATH` is ever touched (a path argument or an unknown name is exit 2).
 
 ## `aia up` and `aia close`
+
+- An `mcode` role (an ai-most wake list entry for the name with `adapter = "mcode"`; `aia.mcode`, config
+  `mcode.wake_list`, default `~/.config/aimost/wake.list`, env `AIA_MCODE_WAKE_LIST`) is not a Claude session: no role
+  file, no transcript, no `claude agents --json` row. Its `--cwd` and `--model` come from the entry's `args` (the flags
+  only `mcode exec` knows — `--permission`, `--max-steps`, `--timeout`, `--output-format`, … — are dropped for the TUI,
+  `--no-ptc` and other TUI flags stay), its session id from the bridge's map `~/.local/state/aimost/adapters/mcode-sessions.json`
+  (env `AIA_MCODE_SESSIONS`). It is live while a tmux window named after it runs `minimax-code`; its journal tail
+  (`~/.minimax/v2/sessions/…/messages.jsonl`, env `AIA_MCODE_ROOT`) says whether a turn is running: an assistant record
+  with a `stopReason` other than `toolUse` is idle, a user/assistant/`toolResult` record last is busy, no journal is
+  unknown.
+- `aia up <mcode role>` — refuses `already live (pid N)` when its window exists (the panel turns that into «перезапустить?»),
+  refuses `--provider` (exit 2; the model comes from the wake list, `--model M` overrides it), needs the entry's `--cwd`
+  directory, opens a tmux window named after the role in the role's tmux session (`agents`) running
+  `cd <cwd> && exec mcode [--session <id>] [--model <m>] <TUI flags> <extra>` and waits for the `minimax-code` window;
+  `--dry` prints the plan. `Test: tests/test_mcode.py::Up`.
+- `aia close <mcode role>` — TERM the `minimax-code` pane process, wait up to `close.exit_timeout`, take the window
+  down (`kill-window`); busy or unknown by the journal refuses `not idle (mcode: …)` unless `--force`; without `--yes`
+  it only shows the plan. `Test: tests/test_mcode.py::Close`.
+- `aia restart run <mcode role>` — the window is taken down and opened again on the same mapped session (`--model M`
+  override; `--dry` prints the plan or the busy refusal with the `--force` hint; `--provider` and `--then` are refused,
+  exit 2). `Test: tests/test_mcode.py::Restart`.
 
 - `aia up <name> [--provider P] [--model M] [--dry] [-- <aia tab open args>]` — refuses a live interactive name; a
   live **background** session is moved into a tmux tab: `claude stop <id>`, wait until it is gone, then `aia tab open`

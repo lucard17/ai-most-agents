@@ -153,7 +153,12 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
   const go = (a, label, provider = '', ask = true) => e => { e.stopPropagation(); setOpen(false); onAct(a, item.name, label, provider, ask); };
   return html`<span class="rm" ref=${btn} onClick=${e => { e.stopPropagation(); setOpen(!open); }}>⋯${open && html`<div class="menu" ref=${menu} style=${pos ? `left:${pos.left}px;top:${pos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
     ${remote ? html`<div class="lbl">узел ${item.node}${item.term || (item.ops || []).length ? '' : ': только чтение'}</div>${(item.ops || []).includes('restart') ? html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>` : null}${(item.ops || []).includes('close') ? html`<div onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>` : null}${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
-      : item.launcher === 'mcode' ? html`<div class="lbl">mcode: управление — позже</div>${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
+      : item.launcher === 'mcode' ? (live
+        ? html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>
+        <div onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>
+        ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
+        : html`<div onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
+        ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`)
       : !live ? html`<div onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
         ${PROVIDERS.map(p => html`<div class="sub" onClick=${go('up', 'Поднять на ' + p, p)}>▶ на ${p}</div>`)}
         ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${go('forget', 'Убрать из списка')}>Убрать из списка</div>`
@@ -375,7 +380,7 @@ export function Sessions({ route, onTitle }) {
             <span class="lay-a" title="удалить" onClick=${e => { e.stopPropagation(); if (confirm(`Удалить раскладку «${n}»?`)) { const d = { ...layouts }; delete d[n]; saveLay(d); } }}>✕</span></div>`; })}
           ${!Object.keys(layouts).length && html`<div class="dim lay-e">пока нет сохранённых</div>`}
           <div class="lay-i add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = (prompt('Название раскладки') || '').trim(); if (!n) return; if (layouts[n] && !confirm(`Раскладка «${n}» есть — заменить?`)) return; saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить текущую</div></div>`}</div>
-      ${(() => { const missing = all.filter(i => i.live === false); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
+      ${(() => { const missing = all.filter(i => i.live === false && i.launcher !== 'mcode'); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
       ${(() => { const live = all.filter(i => i.live !== false && !i.remote && i.launcher !== 'mcode' && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}
       <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />

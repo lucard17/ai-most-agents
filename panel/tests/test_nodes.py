@@ -188,6 +188,8 @@ class Tree(unittest.TestCase):
         self.server = server
         self.real_tmux_items = server.tmux_items
         self.real_run = server.actions.run
+        os.environ["AIA_MCODE_WAKE_LIST"] = os.path.join(tempfile.mkdtemp(), "nonewake.list")
+        self.addCleanup(os.environ.pop, "AIA_MCODE_WAKE_LIST", None)
         self.old = (server.DB, server.POLL, server.tmux_items, server.sess_index)
         server._cache.clear()
         server.DB = sqlite3.connect(":memory:", check_same_thread=False)

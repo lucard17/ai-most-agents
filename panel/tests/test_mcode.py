@@ -165,6 +165,8 @@ class Registry(unittest.TestCase):
         import server
         from collectors import registry
         self.server, self.registry = server, registry
+        os.environ["AIA_MCODE_WAKE_LIST"] = os.path.join(tempfile.mkdtemp(), "nonewake.list")
+        self.addCleanup(os.environ.pop, "AIA_MCODE_WAKE_LIST", None)
         self.old = (server.DB, server.POLL, server.tmux_items, server.sess_index)
         server._cache.clear()
         server.DB = sqlite3.connect(":memory:", check_same_thread=False)
@@ -197,6 +199,28 @@ class Registry(unittest.TestCase):
         self.registry.touch(self.server.DB, ["x"])                  # known Claude role, not running
         self.server.tmux_items = lambda idx: [{"name": "x", "mark": "", "status": "—", "mux": "tmux", "launcher": "mcode", "window": "@9", "model": "M"}]
         self.assertEqual(self.names().count("x"), 1)
+
+    def wake(self, body):
+        d = tempfile.mkdtemp()
+        f = os.path.join(d, "wake.list")
+        with open(f, "w") as fh:
+            fh.write(body)
+        os.environ["AIA_MCODE_WAKE_LIST"] = f
+
+    def test_stopped_mcode_role_from_the_wake_list_is_shown_with_play(self):
+        self.wake('[[entry]]\nname = "mc-role"\nadapter = "mcode"\nargs = ["--cwd", "/tmp/x", "--model", "minimax/DeepSeek-Flash", "--no-ptc"]\n')
+        self.server.tmux_items = lambda idx: []
+        items = [i for g in self.server.build_tree()["groups"] for i in g["items"] if i["name"] == "mc-role"]
+        self.assertEqual(len(items), 1)
+        it = items[0]
+        self.assertEqual((it["launcher"], it["live"], it["status"], it["model"]), ("mcode", False, "не запущен", "minimax/DeepSeek-Flash"))
+        self.assertNotIn("mc-role", self.registry.agents(self.server.DB))      # not a Claude agent: never in the registry
+
+    def test_a_live_mcode_window_is_not_doubled_by_the_wake_list_role(self):
+        self.wake('[[entry]]\nname = "mc-role"\nadapter = "mcode"\nargs = ["--cwd", "/tmp/x", "--model", "m", "--no-ptc"]\n')
+        self.server.tmux_items = lambda idx: [{"name": "mc-role", "mark": "🔨", "status": "работает", "mux": "tmux", "launcher": "mcode",
+                                               "window": "@9", "model": "m", "ctx": 3}]
+        self.assertEqual(self.names().count("mc-role"), 1)
 
     def test_tmux_items_skips_mcode_for_a_claude_session(self):
         import subprocess

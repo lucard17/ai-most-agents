@@ -186,9 +186,9 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_builder_api.py::Api::test_session_config_without_recipe_is_404`.
 - Action `config` runs `aia session set <name> <key>=<value>… --json` (plus `--dry`): the keys are the engine's
   `session_edit.KEYS` (one whitelist), a value is a one-line string or number of at most 300 characters (`null` — `default`),
-  only the engine's keys (a dict has each once, so the whitelist is the count limit), no shell; `changes` is refused for any other action and for remote agents. For an `mcode` window the API refuses `config`, `changes`,
-  `force`, `model` and `provider` on every path (400, Russian reason).
-  `Test: panel/tests/test_builder_api.py::Api::test_mcode_refuses_config_force_model_changes_and_provider_on_every_path`. The journal detail is
+  only the engine's keys (a dict has each once, so the whitelist is the count limit), no shell; `changes` is refused for any other action and for remote agents. For an `mcode` role the API allows only `up`, `restart` and `close` (`force` only for restart and close, where `aia` asks); `config`, `copy`, `compact`, `forget`, `provider`, `model` and `changes` are refused (400, Russian reason).
+  `Test: panel/tests/test_builder_api.py::Api::test_mcode_refuses_config_copy_model_changes_and_provider_on_every_path`,
+  `panel/tests/test_builder_api.py::Api::test_mcode_up_restart_and_close_are_allowed`. The journal detail is
   `keys=<names>` — never values (they may be paths). `restart` and `close` take an optional `force` (`--force`; refused
   for other actions and for remote agents). A result carries `ask` — a refusal the page turns into a question to the
   person instead of a dead end: `force` when close/restart of a session that is not idle is refused (the question's
@@ -219,9 +219,15 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/config.check.py` (not in the suite) never presses it.
   `Test: panel/tests/test_web_static.py::Static::test_new_dialog_does_not_restyle_the_attention_window`,
   `panel/tests/test_web_static.py::Static::test_dialog_uses_its_own_classes_and_mounts_in_the_body`.
-- MiniMax Code (`mcode`) tmux windows are read-only in the panel (`collectors/mcode.py`): status from the journal
-  tail, model/context from the lower pane line, window→session id from `~/.local/state/aimost/adapters/mcode-sessions.json`;
-  no registry entry, Claude actions hidden. `Test: panel/tests/test_mcode.py`.
+- MiniMax Code (`mcode`) roles: the ai-most wake list entries with `adapter = "mcode"` (`aia.mcode`; config
+  `mcode.wake_list`, default `~/.config/aimost/wake.list`). A live role is a tmux window named after it running
+  `minimax-code` (`collectors/mcode.py`: status from the journal tail, model/context from the lower pane line; session id
+  from `~/.local/state/aimost/adapters/mcode-sessions.json`). The panel manages them through `aia`: `▶` = `aia up`
+  (tmux window in the role's `--cwd` running `mcode --session <id> --model <m> …`), `↻` = `aia restart run` (the window
+  is taken down and opened again on the same mapped session), `✕` = `aia close` (TERM, then the window; busy by the
+  journal — `--force`); a stopped role of the wake list stays in the tree as «не запущен» with `▶` and its wake-list
+  model (not in the registry; out of «Поднять всех» and «Сжать»; no configuration tab, copy, provider, model or
+  changes). `Test: panel/tests/test_mcode.py`, `panel/tests/test_builder_api.py`, `tests/test_mcode.py`.
 - Serving: user services `agents-web.service` (panel), `ttyd-agents.service` (terminals, `127.0.0.1:7682`),
   `tmux-agents.service` (the tmux session `agents`, clean environment), `aia-dashboard.service`; nginx site
   `agents.localhost` proxies `/term/` to ttyd and everything else to the panel server (which itself proxies `/api/role` to

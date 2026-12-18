@@ -231,15 +231,27 @@ class Api(unittest.TestCase):
         st, r = self.act({"action": "restart", "name": "intree", "dry": False})
         self.assertEqual(self.job(r)["rc"], 124)
 
-    def test_mcode_refuses_config_force_model_changes_and_provider_on_every_path(self):
+    def test_mcode_refuses_config_copy_model_changes_and_provider_on_every_path(self):
         self.cfg_tree()
-        for extra in ({"action": "config", "changes": {"model": "x"}}, {"action": "restart", "force": True}, {"action": "restart", "model": "m-x"},
+        for extra in ({"action": "config", "changes": {"model": "x"}}, {"action": "copy", "to": "x"}, {"action": "compact"}, {"action": "forget"},
+                      {"action": "up", "force": True}, {"action": "restart", "model": "m-x"},
                       {"action": "up", "model": "m-x"}, {"action": "up", "changes": {"model": "x"}}, {"action": "restart", "provider": "claude"}):
             st, r = self.act(dict({"name": "mc"}, **extra))
             self.assertEqual(st, 400, extra)
             self.assertIn("mcode", r["error"])
         self.assertEqual(self.calls, [])
         self.assertEqual(self.get("/api/session-config?name=mc")[0], 400)
+
+    def test_mcode_up_restart_and_close_are_allowed(self):
+        self.cfg_tree()
+        for body in ({"action": "up", "name": "mc", "dry": False}, {"action": "restart", "name": "mc", "force": True, "dry": False},
+                     {"action": "close", "name": "mc", "force": True, "dry": False}):
+            st, r = self.act(body)
+            self.assertEqual(st, 200, (body, r))
+            self.assertEqual(self.job(r)["rc"], 0)
+        self.assertEqual(self.calls, [[actions.AIA, "up", "mc"],
+                                      [actions.AIA, "restart", "run", "mc", "--force"],
+                                      [actions.AIA, "close", "mc", "--yes", "--force"]])
 
     def test_config_answer_carries_written_keys_through(self):
         self.cfg_tree()

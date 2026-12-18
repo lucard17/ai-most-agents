@@ -64,6 +64,9 @@ DEFAULTS = {
     "deepseek": {},   # key source for the balance check, as for bin/claude-deepseek: key_file + key_var, or key_env; per agent under "agents"
     "agents": {},     # {"<name>": {"deepseek": {...}}} overrides of the above for one agent (also "<preset>": minimax for claude-minimax)
     "providers": {"claude": "claude"},  # `--provider <alias>` -> launcher program; add your own wrappers in the user config
+    "mcode": {
+        "wake_list": "~/.config/aimost/wake.list",  # roles on MiniMax Code: the bridge's wake-list entries with adapter = "mcode" (their --cwd, --model, args)
+    },
     "protected_launcher_prefixes": [],  # executables on PATH with such a name prefix are identities (account wrappers); an old recipe launcher with one is read as `identity`
     "identities": [],  # more identity wrapper names (besides the PATH scan by the prefixes above)
     "close": {

@@ -10,7 +10,10 @@ idle, and only after it was asked.
                                      role's / recipe's / live command's one; --dry: only say what would be done
                                      restart: idle checked again (--wait: up to <s> seconds for idle); a stored "no"
                                      refuses unless --force; a busy session (interactive, or background not done)
-                                     refuses unless --force (the turn is cut); --then: typed into the session once back
+                                     refuses unless --force (the turn is cut); --then: typed into the session once back.
+                                     An `mcode` role (the ai-most wake list entry with adapter = "mcode"): the tmux
+                                     window is taken down and opened again on the same mapped session; busy = its
+                                     journal says a turn is running (--force cuts it); --provider and --then are refused
   aia restart self [--no-wake]       the calling session: restart me after this turn (/self-restart), then /wake-up
     background  — stopped and resumed with /wake-up; the pin follows the new id;
     interactive — /exit typed into the empty input of its pane, the process exit awaited (restart.exit_timeout), then
@@ -528,6 +531,9 @@ def _until_idle(name: str, seconds: float, poll: float):
 
 def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
     cfg = config.load()
+    from . import mcode as _mc
+    if not claude.by_name(name) and _mc.role(cfg, name) is not None:
+        return _mcode_restart(cfg, name, force, wait, then, None, False, model)
     row, err = _until_idle(name, wait, cfg["compact"]["poll"]) if wait else _row(name)
     if not row:
         return _fail(err)
@@ -761,12 +767,43 @@ def _fresh_launch(cfg: dict, pid_env: dict, parent_argv: list, parent_env: dict,
     return "exec sh %s" % shlex.quote(path)
 
 
+def _mcode_restart(cfg: dict, name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
+                   model: str) -> int:
+    """`aia restart run` of an mcode role: the window is taken down and opened again on the same mapped session."""
+    from . import mcode, sessions
+    if prov is not None:
+        return _fail("--provider is for Claude sessions: an mcode role takes its model from the wake list (--model overrides)", 2)
+    if then:
+        return _fail("--then is not supported for an mcode role — type into its tab", 2)
+    if wait and not force:
+        end = time.time() + wait
+        while mcode.windows(cfg, name) and mcode.status(name)[0] != "idle" and time.time() < end:
+            time.sleep(float(cfg["compact"].get("poll") or 1))
+    if not mcode.windows(cfg, name):
+        return _fail("no live session %r — start it: aia up %s" % (name, name))
+    st, why = mcode.status(name)
+    if st != "idle" and not force:
+        return _fail("%r is not idle (%s) — a restart would cut its turn; --force restarts anyway" % (name, why))
+    if dry:
+        print("aia restart: (dry) would restart %s (mcode)%s" % (name, (" --model " + model) if model else ""))
+        return 0
+    if sessions.mcode_close(cfg, name, True, force):
+        return _fail("%r was not stopped — not restarted" % name)
+    if sessions.mcode_open(cfg, name, mcode.role(cfg, name), None, model or None, False, []):
+        return _fail("%r did not come back — see the log or `aia up %s`" % (name, name))
+    _log("run %s: mcode, stop → open%s" % (name, ", --model " + model if model else ""))
+    print("aia restart: %r restarted (mcode)" % name)
+    return 0
+
+
 def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
                        model: str = "") -> int:
+    from . import mcode, providers, sessions
+    cfg = config.load()
+    if not claude.by_name(name) and mcode.role(cfg, name) is not None:
+        return _mcode_restart(cfg, name, force, wait, then, prov, dry, model)
     if prov is None and not dry:
         return run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
-    from . import providers, sessions
-    cfg = config.load()
     if prov is not None and providers.resolve(cfg, prov) is None:
         return _fail(providers.unknown(cfg, prov), 2)
     row, err = _row(name)
