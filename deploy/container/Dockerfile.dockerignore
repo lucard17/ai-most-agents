@@ -5,6 +5,7 @@
 !hooks/hooks.json
 !skills
 !.claude-plugin/plugin.json
+!bin/claude-compat
 !bin/claude-deepseek
 !deploy/container/*.sh
 !deploy/container/*.json

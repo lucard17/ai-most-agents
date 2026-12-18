@@ -154,10 +154,11 @@ User file `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.js
 
 - `providers` — aliases for `aia up <name> --provider <alias>` and `aia restart run <name> --provider <alias>` (and the provider
   choice in the panel): alias -> launcher program. Only `claude` -> `claude` is built in; your entries are added to it.
-- DeepSeek, MiniMax: `bin/claude-deepseek` runs Claude Code against an Anthropic-compatible endpoint of a preset provider —
-  `claude-deepseek` (DeepSeek, https://api.deepseek.com/anthropic) and `claude-minimax` (a symlink to the same file; MiniMax Coding
-  Plan, https://api.minimax.io/anthropic, model `DeepSeek-Flash`, window 400000) — the name it is called under picks the preset
-  (`ln -sf "$REPO/bin/claude-deepseek" ~/.local/bin/claude-deepseek`, `ln -sf "$REPO/bin/claude-minimax" ~/.local/bin/claude-minimax`,
+- Anthropic-compatible providers (DeepSeek, MiniMax): `bin/claude-compat` is the engine, and the provider is the name the launcher
+  is called under — `claude-deepseek` (DeepSeek, https://api.deepseek.com/anthropic) and `claude-minimax` (MiniMax Coding Plan,
+  https://api.minimax.io/anthropic) are symlinks to it; harness (Claude Code) -> provider -> model, the model is optional (a
+  default per provider, overridden by `--model`, the session's model setting, `<PRESET>_MODEL` or the config) (`ln -sf
+  "$REPO/bin/claude-deepseek" ~/.local/bin/claude-deepseek`, `ln -sf "$REPO/bin/claude-minimax" ~/.local/bin/claude-minimax`,
   then `"providers": {"deepseek": "claude-deepseek", "minimax": "claude-minimax"}`). The key is never in the repo: `DEEPSEEK_API_KEY`
   (`MINIMAX_API_KEY`), or
   `"deepseek": {"key_file": "<a KEY=value file>", "key_var_template": "DEEPSEEK_KEY_{AGENT}", "model": "deepseek-flash"}` (one key per agent by its name: `DEEPSEEK_KEY_CHAT_STEWARD` for `chat-steward`; an agent without its own key gets none) or one shared `key_var`. Every agent may have its own:
