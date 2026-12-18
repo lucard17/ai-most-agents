@@ -132,6 +132,47 @@ def session_id(name: str, path: Optional[str] = None) -> Optional[str]:
     return session_map(path).get(name) or None
 
 
+def role_of_session(sid: str, path: Optional[str] = None) -> str:
+    """The mcode role mapped to session id `sid` ("" — none)."""
+    if not sid:
+        return ""
+    for r, s in session_map(path).items():
+        if s == sid:
+            return r
+    return ""
+
+
+def calling_role(cfg: Optional[dict] = None) -> str:
+    """The role of the shell this command runs in, only inside an mcode shell (a `__MAVIS_MCODE_TOOLS_*` variable is in
+    the environment): the wake-list mcode entry whose `--cwd` is the cwd or the nearest directory above it ("" —
+    not an mcode shell, or no role owns the directory)."""
+    if not any(k.startswith("__MAVIS_MCODE_TOOLS_") for k in os.environ):
+        return ""
+    try:
+        cwd = os.path.realpath(os.getcwd())
+    except OSError:
+        return ""
+    best, found = "", ""
+    for name, e in roles(cfg).items():
+        d = e.get("cwd") or ""
+        if not d:
+            continue
+        d = os.path.realpath(os.path.expanduser(d))
+        if (cwd == d or cwd.startswith(d.rstrip(os.sep) + os.sep)) and len(d) > len(best):
+            best, found = d, name
+    return found
+
+
+def calling_session_id(cfg: Optional[dict] = None) -> str:
+    """The session id of the calling session for aia commands: `CLAUDE_CODE_SESSION_ID`, or in an mcode shell the
+    session mapped to the role of the cwd ("" — neither)."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if sid:
+        return sid
+    r = calling_role(cfg)
+    return (session_id(r) or "") if r else ""
+
+
 def launch_argv(cfg: Optional[dict], name: str, entry: Optional[dict] = None, model: str = "",
                 extra=()) -> List[str]:
     """`mcode [--session <id>] [--model <m>] <TUI flags> <extra>`: the TUI resuming the role's session when there is one."""

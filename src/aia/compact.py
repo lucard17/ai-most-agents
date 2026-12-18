@@ -65,9 +65,16 @@ def request(argv: list) -> int:
         print("aia compact: empty focus", file=sys.stderr)
         return 2
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    cfg = None
     if not sid:
+        from . import mcode
+        cfg = config.load()
+        mrole = mcode.calling_role(cfg)
+        if mrole and mcode.session_id(mrole):
+            return _manual("mcode: no Stop hook in this harness — type /compact yourself after this turn (then /wake-up)",
+                           focus, wake)
         return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake)
-    cfg = config.load()
+    cfg = cfg or config.load()
     cc = cfg["compact"]
     bg = os.environ.get("AIA_FORCE_BG") == "1" or procs.in_background()
     cpid = procs.claude_ancestor()

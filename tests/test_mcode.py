@@ -127,6 +127,69 @@ class Launch(Base):
         self.assertEqual(mcode.launch_argv(self.cfg, "mc-bare", extra=["--mode", "lightweight"]), ["mcode", "--mode", "lightweight"])
 
 
+class Calling(Base):
+    def setUp(self):
+        super().setUp()
+        self._cwd = os.getcwd()
+        self.addCleanup(os.chdir, self._cwd)
+        self.addCleanup(os.environ.pop, "__MAVIS_MCODE_TOOLS_PROBE", None)
+
+    def mcode_shell(self, cwd):
+        os.environ["__MAVIS_MCODE_TOOLS_PROBE"] = "1"
+        os.chdir(cwd)
+
+    def test_role_of_session(self):
+        self.assertEqual(mcode.role_of_session(SID), "mc-role")
+        self.assertEqual(mcode.role_of_session("mvs_none"), "")
+        self.assertEqual(mcode.role_of_session(""), "")
+
+    def test_calling_role_needs_the_mcode_shell_marker_and_the_directory(self):
+        os.chdir(self.project)
+        self.assertEqual(mcode.calling_role(self.cfg), "")           # no mcode marker: not an mcode shell
+        self.mcode_shell(self.project)
+        self.assertEqual(mcode.calling_role(self.cfg), "mc-role")
+        sub = os.path.join(self.project, "sub")
+        os.makedirs(sub)
+        os.chdir(sub)
+        self.assertEqual(mcode.calling_role(self.cfg), "mc-role")    # a directory under the role's --cwd
+        os.chdir(self.tmp)
+        self.assertEqual(mcode.calling_role(self.cfg), "")
+
+    def test_calling_session_id_prefers_claude_env(self):
+        self.mcode_shell(self.project)
+        self.assertEqual(mcode.calling_session_id(self.cfg), SID)
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "claude-sid"
+        self.assertEqual(mcode.calling_session_id(self.cfg), "claude-sid")
+
+    def test_aia_home_works_from_an_mcode_shell(self):
+        from aia import cli_home, home as aia_home
+        self.mcode_shell(self.project)
+        rc, out = out_of(cli_home.main, ["set", os.path.join(self.project, "notes")])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(aia_home.home_of(self.cfg, SID), os.path.join(self.project, "notes"))
+        rc, out = out_of(cli_home.main, ["show"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("notes", out)
+
+    def test_default_home_is_named_after_the_mcode_role(self):
+        import subprocess
+        from aia import home as aia_home
+        repo = os.path.join(self.tmp, "repo")
+        os.makedirs(repo)
+        subprocess.run(["git", "-C", repo, "init", "-q"], check=True)
+        home_dir, why = aia_home.default_home(SID, repo)
+        self.assertEqual((home_dir, why), (os.path.join(repo, ".work", "mc-role"), ""))
+
+    def test_compact_request_from_mcode_is_manual(self):
+        from aia import compact
+        self.mcode_shell(self.project)
+        rc, out = out_of(compact.request, ["follow", "the", "plan"])
+        self.assertEqual(rc, 3)
+        self.assertIn("Stop hook", out)
+        self.assertIn("/compact follow the plan", out)
+        self.assertIn("/wake-up follow the plan", out)
+
+
 class Windows(Base):
     ROW = "agents\t@9\tmc-role\t4242\tminimax-code\nagents\t@10\tmc-role\t4243\tbash\nview-1\t@11\tmc-role\t4244\tminimax-code\nagents\t@12\tother\t4245\tminimax-code\n"
 

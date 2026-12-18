@@ -1,0 +1,58 @@
+#!/bin/sh
+# Install the ai-most-agents skills for MiniMax Code (mcode) roles into ~/.minimax/skills (or AIA_MCODE_SKILLS_DIR):
+#   aia-mcode-skills [install [--force] | remove | status]
+# install: symlinks <repo>/mcode/skills/<name> -> <dst>/<name> (mcode reads <dst>/<name>/SKILL.md).
+# It never touches a name that exists there and is not our link (ai-most's own skills share the directory).
+self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+root=$(cd "$(dirname "$self")/.." && pwd)
+exec "${AIA_PYTHON:-python3}" - "$root" "$@" <<'PY'
+import os, sys, time
+root, args = sys.argv[1], sys.argv[2:]
+cmd = args[0] if args else "install"
+force = "--force" in args
+bad = [a for a in args[1:] if a != "--force"]
+src = os.path.join(root, "mcode", "skills")
+dst = os.path.expanduser(os.environ.get("AIA_MCODE_SKILLS_DIR") or "~/.minimax/skills")
+if cmd not in ("install", "remove", "status") or bad:
+    print("usage: aia-mcode-skills [install [--force] | remove | status]", file=sys.stderr)
+    sys.exit(2)
+names = sorted(n for n in os.listdir(src) if os.path.isfile(os.path.join(src, n, "SKILL.md")))
+
+
+def ours(p, name):
+    return os.path.islink(p) and os.path.realpath(p) == os.path.realpath(os.path.join(src, name))
+
+
+if cmd == "status":
+    for n in names:
+        p = os.path.join(dst, n)
+        state = "linked" if ours(p, n) else ("stale link" if os.path.islink(p) else ("present (not ours)" if os.path.exists(p) else "missing"))
+        print("%-14s %s" % (n, state))
+    sys.exit(0)
+if cmd == "remove":
+    for n in names:
+        p = os.path.join(dst, n)
+        if ours(p, n):
+            os.unlink(p)
+            print("removed %s" % n)
+        elif os.path.lexists(p):
+            print("kept %s (not ours)" % n, file=sys.stderr)
+    sys.exit(0)
+os.makedirs(dst, exist_ok=True)
+rc = 0
+for n in names:
+    p = os.path.join(dst, n)
+    if ours(p, n):
+        continue
+    if os.path.lexists(p):
+        if not force:
+            print("skip %s: %s exists and is not our link (use --force)" % (n, p), file=sys.stderr)
+            rc = 1
+            continue
+        bak = "%s.bak-%s" % (p, time.strftime("%Y%m%d%H%M%S"))
+        os.rename(p, bak)
+        print("moved %s -> %s" % (p, bak))
+    os.symlink(os.path.join(src, n), p)
+    print("linked %s -> %s" % (p, os.path.join(src, n)))
+sys.exit(rc)
+PY

@@ -7,19 +7,20 @@ from __future__ import annotations
 import os
 import sys
 
-from . import config, home
+from . import config, home, mcode
 
 
 def main(argv: list) -> int:
-    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     cmd = argv[0] if argv else "show"
     if cmd not in ("set", "show"):
         print(__doc__, file=sys.stderr)
         return 2
-    if not sid:
-        print("aia home: no CLAUDE_CODE_SESSION_ID — call it from a Claude Code session", file=sys.stderr)
-        return 2
     cfg = config.load()
+    sid = mcode.calling_session_id(cfg)
+    if not sid:
+        print("aia home: no CLAUDE_CODE_SESSION_ID and no mcode role session for this directory — call it from a "
+              "Claude Code session or an mcode role shell", file=sys.stderr)
+        return 2
     if cmd == "set":
         if len(argv) > 2:
             print("usage: aia home set [<dir>]", file=sys.stderr)
