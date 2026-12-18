@@ -230,9 +230,9 @@ def _bg_wait(sid: str, want: str, seconds: float, poll: float) -> bool:
         time.sleep(poll)
 
 
-def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, model: str = "") -> str:
+def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, model: str = "", force: bool = False) -> str:
     """Stop an idle background session after its turn and resume it with `prompt`. Returns the NEW session id ("" on
-    failure); the home pin follows it."""
+    failure); the home pin follows it. `force`: do not wait for idle — stop it even mid-turn (blocked, working)."""
     cc = cfg["compact"]
     orig = sid
     from . import recipe, restart
@@ -245,7 +245,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         restart.tell_person(cfg, name, sid, str(e))
         return ""
     for attempt in (1, 2):
-        if not _bg_wait(sid, "idle", cc["bg_idle_timeout"], cc["poll"]):
+        if not force and not _bg_wait(sid, "idle", cc["bg_idle_timeout"], cc["poll"]):
             log("background session did not become idle — not touching it")
             return ""
         row, _ = _bg_state(sid)

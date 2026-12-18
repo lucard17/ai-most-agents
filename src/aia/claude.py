@@ -70,6 +70,13 @@ def is_idle(row: dict) -> bool:
     return row.get("status") == "idle"
 
 
+def busy_why(row: dict) -> str:
+    """Why a live row is not idle: the background state (blocked, working) or the interactive status."""
+    if row.get("kind") == "background":
+        return "background, state %s" % (row.get("state") or "unknown")
+    return "status %s" % (row.get("status") or "?")
+
+
 def projects_dir() -> str:
     return os.environ.get("AIA_PROJECTS") or os.path.expanduser("~/.claude/projects")
 

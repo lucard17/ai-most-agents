@@ -109,8 +109,15 @@ A restart refuses if the return would lose a bypass flag the recipe's `args` had
   kept per name in the state dir.
 - `aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--dry]`:
   - waits up to `--wait` seconds for idle (default: must be idle now); refuses busy sessions and `waiting` ones
-    except on the exit dialog of an earlier `/exit`;
-  - a stored answer `no` refuses unless `--force`;
+    except on the exit dialog of an earlier `/exit`; the refusal names the state (`not idle (status busy)`,
+    `not idle (background, state blocked)`);
+  - a stored answer `no` refuses unless `--force`; `--force` also overrides a busy session — an interactive one or a
+    background one whose state is not `done` — cutting its turn; `--dry` reports that refusal the same way
+    (`not idle (…)`, with the `--force` hint), which the panel turns into a question to the person and retries with
+    `--force`;
+    `Test: tests/test_restart.py::Restart::test_force_restarts_a_busy_interactive_session`,
+    `tests/test_restart.py::Restart::test_force_stops_a_busy_background_session`,
+    `tests/test_restart.py::Restart::test_dry_refuses_a_busy_session_without_force`;
   - `--provider P` — alias from config `providers` → launcher program: recorded in the recipe first (`launcher` in
     `user_set`); the session's identity is kept and composed with it; an alias whose program is itself an identity wrapper
     is refused;
@@ -191,10 +198,16 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
   `Test: tests/test_sessions.py::Up::test_no_role_up_rebuilds_settings_from_the_recipe`,
   `tests/test_sessions.py::Up::test_model_rides_to_tab_open_for_a_role_session`,
   `tests/test_sessions.py::Up::test_model_overrides_the_recipes_old_model`.
-- `aia close <name> [--yes]` — only an idle session whose process is a real `claude` session of its own (not the
-  background daemon, not an ancestor of the command itself). Stops the process and its wrappers (shells above it that
-  carry `-n <name>` or `close.wrapper_markers`, up to tmux), waits up to `close.exit_timeout`, removes tmux windows
-  named `<name>` (browser views excepted). Without `--yes` it only shows what it would stop.
+- `aia close <name> [--yes] [--force]` — an idle session whose process is a real `claude` session of its own (not the
+  background daemon, not an ancestor of the command itself). A busy session (interactive status, or a background one
+  whose state is not `done` — e.g. `blocked`) refuses with `not idle (…)` unless `--force`, which closes it anyway
+  (the turn is cut; interactive: TERM, then KILL after `close.exit_timeout`). A background session is stopped through
+  `claude stop <id>` (the daemon's pid is not killed); an interactive one: the process and its wrappers (shells above
+  it that carry `-n <name>` or `close.wrapper_markers`, up to tmux), waits up to `close.exit_timeout`, removes tmux
+  windows named `<name>` (browser views excepted). Without `--yes` it only shows what it would stop.
+  `Test: tests/test_sessions.py::Close::test_busy_is_closed_with_force`,
+  `tests/test_sessions.py::Close::test_background_close_stops_by_claude_stop_after_force_when_blocked`,
+  `tests/test_sessions.py::Close::test_background_idle_is_closed_without_force`.
 - `aia provider <name>` — the recipe's launcher (and identity) and whether a person set it.
 - `aia session copy <from> <to>` — a new named session from a recipe (`session-settings.md`).
 

@@ -267,6 +267,28 @@ class Restart(RestartWorld):
         self.assertIn("would cut its turn", err)
         self.assertFalse([c for c in self.calls("claude") if c[1] == "stop"])
 
+    def test_force_restarts_a_busy_interactive_session(self):
+        self.status("probe", "busy")
+        rc, _, err = run("run", "probe", "--force")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines()[0], "/exit")
+
+    def test_force_stops_a_busy_background_session(self):
+        self.edit(lambda w: w["agents"][1].update(state="working"))
+        rc, _, err = run("run", "worker-1", "--force")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([c for c in self.calls("claude") if c[1] != "agents"][0], ["claude", "stop", "cccccccc"])
+
+    def test_dry_refuses_a_busy_session_without_force(self):
+        self.status("probe", "busy")
+        rc, _, err = run("run", "probe", "--dry")
+        self.assertEqual(rc, 1)
+        self.assertIn("not idle", err)
+        self.assertIn("--force", err)
+        rc, out, err = run("run", "probe", "--dry", "--force")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("would restart", out)
+
     def test_waiting_without_dialog_refused(self):
         self.status("probe", "waiting")
         rc, _, err = run("run", "probe")

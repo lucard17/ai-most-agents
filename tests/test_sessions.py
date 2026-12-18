@@ -336,6 +336,41 @@ class Close(Base):
         rc, out = out_of(sessions.close, ["probe", "--yes"])
         self.assertEqual(rc, 1)
         self.assertIn("not idle", out)
+        self.assertIn("--force", out)
+
+    def test_busy_is_closed_with_force(self):
+        self.live("probe", status="busy")
+        killed = []
+
+        def kill(pid, sig):
+            killed.append((pid, sig))
+            self.world["agents"] = []
+            self.save_world()
+        with mock.patch("os.kill", side_effect=kill):
+            rc, out = out_of(sessions.close, ["probe", "--yes", "--force"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(killed, [(100, signal.SIGTERM)])
+
+    def test_background_close_stops_by_claude_stop_after_force_when_blocked(self):
+        self.world["agents"] = [{"id": "abc12345", "sessionId": SID, "name": "bg", "kind": "background", "status": "idle",
+                                 "state": "blocked", "pid": 200}]
+        self.save_world()
+        rc, out = out_of(sessions.close, ["bg", "--yes"])
+        self.assertEqual(rc, 1)
+        self.assertIn("not idle", out)
+        self.assertIn("state blocked", out)
+        self.assertEqual([c for c in self.calls("claude") if c[1] == "stop"], [])
+        rc, out = out_of(sessions.close, ["bg", "--yes", "--force"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn(["claude", "stop", "abc12345"], self.calls("claude"))
+
+    def test_background_idle_is_closed_without_force(self):
+        self.world["agents"] = [{"id": "abc12345", "sessionId": SID, "name": "bg", "kind": "background", "status": "idle",
+                                 "state": "done", "pid": 200}]
+        self.save_world()
+        rc, out = out_of(sessions.close, ["bg", "--yes"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn(["claude", "stop", "abc12345"], self.calls("claude"))
 
     def test_not_live(self):
         self.assertEqual(out_of(sessions.close, ["probe"])[0], 1)

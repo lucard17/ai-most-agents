@@ -4,7 +4,8 @@
         refuses a live name; records the provider in the recipe; a session without a role file is opened from its
         recipe (cwd, conversation id, args); --model overrides a recipe's --model; opens it in the tmux session
         `agents`; then checks the wrapper
-  aia close <name> [--yes]    only an idle session: TERM claude and its wrappers, wait, remove its tmux window (no --yes: show)
+  aia close <name> [--yes] [--force]   an idle session, or with --force a busy one (the turn is cut): TERM claude and its
+                              wrappers (a background one: claude stop), wait, remove its tmux window (no --yes: show)
   aia provider <name>         the launcher of the recipe and whether a person set it
   aia check                   live sessions started around their wrapper (exit 1 if any)
 """
@@ -246,11 +247,22 @@ def tmux_windows(cfg: dict, name: str) -> List[str]:
     return ids
 
 
+def _trim(name: str, sid: str) -> None:
+    """Archive a big transcript prefix after the session's process is gone (transcript.trim; silent when small)."""
+    if not sid:
+        return
+    from . import transcript
+    arch = transcript.trim(sid, known_dead=True)
+    if arch:
+        _say("transcript of %s archived before its last compaction: %s" % (name, arch))
+
+
 def close(argv: List[str]) -> int:
     yes = "--yes" in argv
-    pos = [a for a in argv if a != "--yes"]
+    force = "--force" in argv
+    pos = [a for a in argv if a not in ("--yes", "--force")]
     if len(pos) != 1 or pos[0].startswith("-"):
-        print("usage: aia close <name> [--yes]", file=sys.stderr)
+        print("usage: aia close <name> [--yes] [--force]", file=sys.stderr)
         return 2
     name = pos[0]
     cfg = config.load()
@@ -258,9 +270,30 @@ def close(argv: List[str]) -> int:
     if not row:
         _say("%s is not live" % name)
         return 1
-    if not claude.is_idle(row):
-        _say("%s is not idle (status %s) — closing it would lose a turn or a question; only idle ones" % (name, row.get("status")))
+    if not claude.is_idle(row) and not force:
+        _say("%s is not idle (%s) — closing it would lose a turn or a question; --force closes it anyway"
+             % (name, claude.busy_why(row)))
         return 1
+    sid = row.get("sessionId") or (recipe.read(name) or {}).get("session_id") or ""
+    if row.get("kind") == "background":                     # a background session is stopped by the daemon, not by pid
+        _say("close %s (background%s): stop it%s" % (name, ", " + claude.busy_why(row) if not claude.is_idle(row) else "",
+                                                    "" if yes else " (show only)"))
+        if not yes:
+            return 0
+        try:
+            claude.run(["stop", row.get("id") or sid[:8]], timeout=30)
+        except (OSError, subprocess.SubprocessError) as e:
+            _say("claude stop failed: %s" % e)
+            return 1
+        end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
+        while _row(name):
+            if time.time() >= end:
+                _say("%s did not stop in time — left alone" % name)
+                return 1
+            time.sleep(0.2)
+        _say("%s stopped" % name)
+        _trim(name, sid)
+        return 0
     pid = row.get("pid")
     if not pid or not procs.is_claude(int(pid)) or procs.is_bg_daemon(int(pid)):
         _say("the process of %s (pid %s) is not a claude session of its own — not touching it" % (name, pid))
@@ -270,8 +303,9 @@ def close(argv: List[str]) -> int:
         _say("%s is the session that runs this command — not closing it" % name)
         return 1
     targets = [pid] + wrappers(pid, name, [str(m) for m in cfg["close"].get("wrapper_markers") or []])
-    _say("close %s (%s): stop pid %s + wrappers %s, remove the window; bring it back: aia up %s"
-         % (name, "doing it" if yes else "show only", pid, targets[1:] or "none", name))
+    _say("close %s%s (%s): stop pid %s + wrappers %s, remove the window; bring it back: aia up %s"
+         % (name, " (busy, " + claude.busy_why(row) + ")" if not claude.is_idle(row) else "",
+            "doing it" if yes else "show only", pid, targets[1:] or "none", name))
     if not yes:
         return 0
     for t in targets:
@@ -280,21 +314,25 @@ def close(argv: List[str]) -> int:
         except ProcessLookupError:
             pass
     end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
-    while _row(name):
-        if time.time() >= end:
-            _say("%s did not finish in time — the window is left alone" % name)
-            return 1
+    while _row(name) and time.time() < end:
         time.sleep(0.2)
+    if _row(name) and force:                                # a forced close of a busy turn: TERM was not enough — KILL it
+        for t in targets:
+            try:
+                os.kill(t, 9)
+            except ProcessLookupError:
+                pass
+        end = time.time() + 5
+        while _row(name) and time.time() < end:
+            time.sleep(0.2)
+    if _row(name):
+        _say("%s did not finish in time — the window is left alone" % name)
+        return 1
     for wid in tmux_windows(cfg, name):
         terminal.get("tmux", cfg).run(["kill-window", "-t", wid])
         _say("tmux window %s removed" % wid)
     _say("%s stopped" % name)
-    sid = (recipe.read(name) or {}).get("session_id") or ""
-    if sid:
-        from . import transcript
-        arch = transcript.trim(sid, known_dead=True)
-        if arch:
-            _say("transcript of %s archived before its last compaction: %s" % (name, arch))
+    _trim(name, sid)
     return 0
 
 

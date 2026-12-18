@@ -9,7 +9,8 @@ idle, and only after it was asked.
                                      restart and check the wrapper; --model: relaunch on this model instead of the
                                      role's / recipe's / live command's one; --dry: only say what would be done
                                      restart: idle checked again (--wait: up to <s> seconds for idle); a stored "no"
-                                     refuses unless --force; --then: typed into the session once it is back
+                                     refuses unless --force; a busy session (interactive, or background not done)
+                                     refuses unless --force (the turn is cut); --then: typed into the session once back
   aia restart self [--no-wake]       the calling session: restart me after this turn (/self-restart), then /wake-up
     background  — stopped and resumed with /wake-up; the pin follows the new id;
     interactive — /exit typed into the empty input of its pane, the process exit awaited (restart.exit_timeout), then
@@ -534,7 +535,10 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
     kind = row.get("kind")
     # "waiting" only on the exit dialog of an earlier /exit (checked on screen below)
     if not claude.is_idle(row) and not (kind != "background" and st == "waiting"):
-        return _fail("%r is %s now — a restart would cut its turn; later" % (name, st))
+        if not force:
+            return _fail("%r is not idle (%s) — a restart would cut its turn; --force restarts anyway"
+                         % (name, claude.busy_why(row)))
+        _log("run %s: forcing a restart of a busy session (%s)" % (name, claude.busy_why(row)))
     rec = _answers().get(name) or {}
     if rec.get("answer") == "no" and not force:
         return _fail("%r declined: %s — run with --force to restart anyway" % (name, rec.get("why") or "no reason"))
@@ -549,7 +553,8 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
         except Refused as e:
             log("refused: %s" % e)
             return _fail("%r: %s" % (name, e))
-        new = compact.relaunch_bg(cfg, sid, row.get("cwd") or cfg["_root"], name, then or "/wake-up", log, model=model)
+        new = compact.relaunch_bg(cfg, sid, row.get("cwd") or cfg["_root"], name, then or "/wake-up", log, model=model,
+                                  force=force)
         if not new:
             return _fail("background %r was not resumed — see the log" % name)
         log("background, stop → resume %s" % sid)
@@ -772,6 +777,10 @@ def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Opt
         if rc:
             return rc
     if dry:
+        if not claude.is_idle(row) and not force and not (row.get("kind") != "background" and row.get("status") == "waiting"):
+            print("aia restart: %s is not idle (%s) — a restart would cut its turn; --force restarts anyway"
+                  % (name, claude.busy_why(row)), file=sys.stderr)
+            return 1
         print("aia restart: (dry) would restart %s%s" % (name, (" --model " + model) if model else ""))
         return 0
     rc = run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
