@@ -208,8 +208,8 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_builder_api.py::Api::test_action_close_with_force_runs_close_force`,
   `panel/tests/test_builder_api.py::Api::test_action_foreign_origin_is_refused`,
   `panel/tests/test_web_static.py::Static::test_the_actions_ask_instead_of_refusing_and_force_means_yes`.
-- «Перезапустить с этими настройками» («Поднять…» for a stopped session) is enabled when a launch-time key is pending or was
-  just saved; it opens an in-page modal (`web/ui/modal.js`: its own classes `.cmodal*` — `.modal` belongs to the «Внимание» window; mounted in the session's own tab (the slot's `.panel` or the side card's `.drawerwrap`, node `.cmodal-host.scoped`; the rest of the window stays usable; without such a container — a node of `document.body` over the whole window; focus moves into it and returns to the opener on close; Esc, a click on
+- «Перезапустить с этими настройками» («Поднять…» for a stopped session) is always available for a loaded session (also when
+  no launch-time key is pending); it opens an in-page modal (`web/ui/modal.js`: its own classes `.cmodal*` — `.modal` belongs to the «Внимание» window; mounted in the session's own tab (the slot's `.panel` or the side card's `.drawerwrap`, node `.cmodal-host.scoped`; the rest of the window stays usable; without such a container — a node of `document.body` over the whole window; focus moves into it and returns to the opener on close; Esc, a click on
   the overlay and «Отмена» close it at any moment — also while a restart runs: the job goes on, the page stays usable and reports in the jobs bar (`JobsBar`, bottom right: running / ✓ / ✗ with the output, closable); a second restart of the same session waits for the first) that
   names the session, lists the launch-time fields that change (now → new), warns that a restart of a busy session cuts
   its turn (this confirmation is the consent) and shows the dry command from the server (`restart … --force --dry` or

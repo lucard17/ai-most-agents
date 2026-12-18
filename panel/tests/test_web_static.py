@@ -62,7 +62,7 @@ class Static(unittest.TestCase):
         self.assertIn(".drawer .dhead{position:sticky", css)
         self.assertIn(".ibtn{", css)
         cfg = read("views/config.js")
-        self.assertIn("!live || toRestart.length > 0", cfg)                     # a stopped session can be started without pending keys
+        self.assertIn("const canRun = !!data && !busy;", cfg)                   # ▶ / ⟳ is always available for a loaded session
         self.assertNotIn("Перезапустить с этими настройками</button>", cfg)      # the old text buttons are gone
 
     def test_the_actions_ask_instead_of_refusing_and_force_means_yes(self):

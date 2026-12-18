@@ -161,7 +161,7 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
 
   // кнопки-иконки живут в липкой шапке карточки (Agent): отсюда — их доступность и действия
   const canSave = !!data && !busy && dirty && Object.keys(bad).length === 0;
-  const canRun = !!data && !busy && (!live || toRestart.length > 0);      // не запущенная сессия запускается всегда
+  const canRun = !!data && !busy;                                          // ▶ / ⟳ всегда доступна (и без ожидающих ключей)
   if (api) api.current = { save, openRestart };
   useEffect(() => { if (onHdr) onHdr({ canSave, canRun, busy, dirty, ready: !!data }); }, [canSave, canRun, busy, dirty, !!data]);
 
