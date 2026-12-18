@@ -89,8 +89,9 @@ def identities(cfg: dict) -> List[str]:
 
 def models(cfg: dict) -> dict:
     """{alias: [model, ...]} from the provider profiles: `model`, `ANTHROPIC_DEFAULT_*_MODEL` and the keys of the
-    `aia.max_context` ceiling table. A missing or unreadable profile — no models for it, no exception; names only,
-    never a secret."""
+    `aia.max_context` ceiling table; a config-driven launcher without a profile (`claude-minimax`) names its models in
+    the config object of the provider (`"minimax": {"models": [...], "model": ...}`). A missing or unreadable profile —
+    no models for it, no exception; names only, never a secret."""
     from . import launch, tiers
     out = {}
     for alias in table(cfg):
@@ -113,6 +114,13 @@ def models(cfg: dict) -> dict:
             if isinstance(ceilings, dict):
                 for k in ceilings:
                     add(k)
+            if not found and launcher != "claude":
+                preset = os.path.basename(str(launcher))
+                preset = preset[len("claude-"):] if preset.startswith("claude-") else ""
+                sec = cfg.get(preset) if preset and isinstance(cfg.get(preset), dict) else {}
+                for v in sec.get("models") or []:
+                    add(v)
+                add(sec.get("model"))
             if launcher == "claude":  # plain Claude Code: its model aliases, then whatever a profile names
                 found = [m for m in PLAIN_MODELS if m not in found] + found
             if found:

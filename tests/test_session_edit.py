@@ -649,6 +649,14 @@ class ProviderModels(Base):
         self.config({"providers": {"ghost": "claude-ghost"}}, user=True)
         self.assertNotIn("ghost", providers.models(config.load()))
 
+    def test_a_config_driven_launcher_names_its_models_in_its_provider_object(self):
+        from aia import providers
+        self.config({"providers": {"claude": "claude", "go": "claude-go", "minimax": "claude-minimax"},
+                     "minimax": {"model": "DeepSeek-Flash", "models": ["MiniMax-M4", "MiniMax-M3.1-Flash", "DeepSeek-Flash"]}},
+                    user=True)
+        self.assertEqual(providers.models(config.load())["minimax"],
+                         ["MiniMax-M4", "MiniMax-M3.1-Flash", "DeepSeek-Flash"])
+
 
 if __name__ == "__main__":
     unittest.main()
