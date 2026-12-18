@@ -315,6 +315,58 @@ class StaticChecks(Base):
         self.assertIn(BYPASS, launch.build(cfg, "x", "claude-go", bypass=True, via_shell=True).args)  # claude-go does not
 
 
+class CompatProvider(Base):
+    """A config-driven provider launcher (claude-minimax → bin/claude-compat) has no profile file: the builder makes
+    its profile from the config object — the gateway env, the model, the window ceiling and an apiKeyHelper."""
+
+    def setUp(self):
+        super().setUp()
+        binp = os.path.join(self.dir, "bin")
+        os.makedirs(binp, exist_ok=True)
+        p = os.path.join(binp, "claude-minimax")
+        with open(p, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(p, 0o755)
+        self._path = os.environ.get("PATH", "")
+        os.environ["PATH"] = binp + os.pathsep + self._path
+
+    def tearDown(self):
+        os.environ["PATH"] = self._path
+        super().tearDown()
+
+    def mini(self):
+        return self.cfg(providers={"claude": "claude", "minimax": "claude-minimax"},
+                        minimax={"key_file": "/x/key.env", "key_var": "MINIMAX_SUB_KEY",
+                                 "base_url": "https://api.minimax.io/anthropic", "model": "DeepSeek-Flash",
+                                 "window": 400000, "models": ["DeepSeek-Flash", "MiniMax-M4"]})
+
+    def test_a_config_driven_provider_gets_a_profile_layer_no_warning_and_its_ceiling(self):
+        b = launch.build(self.mini(), "x", "claude-minimax", bypass=True)
+        self.assertEqual((b.errors, b.warnings), ([], []))
+        s = json.loads(b.settings)
+        self.assertEqual(s["model"], "DeepSeek-Flash")
+        self.assertTrue(s["apiKeyHelper"].endswith("claude-minimax --aia-key"), s["apiKeyHelper"])
+        self.assertEqual(s["env"]["ANTHROPIC_BASE_URL"], "https://api.minimax.io/anthropic")
+        self.assertEqual(s["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "DeepSeek-Flash")
+        self.assertEqual(s["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1")
+        self.assertEqual(s["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "")      # the provider's key wins over an account token
+        self.assertEqual(s["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "400000")
+        self.assertNotIn("aia", s)                                       # ceilings never reach the settings
+
+    def test_a_bigger_requested_window_is_clamped_to_the_objects_ceiling(self):
+        b = launch.build(self.mini(), "big", "claude-minimax", requested_window=1000000, bypass=True)
+        self.assertTrue(any("ceiling of DeepSeek-Flash" in w for w in b.warnings), b.warnings)
+        self.assertEqual(json.loads(b.settings)["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "400000")
+
+    def test_the_synthesized_snapshot_is_not_taken_as_the_persons_settings(self):
+        cfg = self.mini()
+        snap = launch.build(cfg, "x", "claude-minimax", bypass=True).settings
+        got = launch.person_settings(snap, ["claude-minimax", "claude"], "", {"AIA_CONTEXT_TIERS": "1 2 3"}, cfg=cfg)
+        self.assertNotIn("ANTHROPIC_BASE_URL", got or "")
+        self.assertNotIn("apiKeyHelper", got or "")
+        self.assertNotIn("DeepSeek-Flash", got or "")
+
+
 class SessionSettings(Base):
     def test_session_tiers_override_the_role_row(self):
         self.profile()

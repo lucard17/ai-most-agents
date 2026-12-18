@@ -14,6 +14,8 @@ from __future__ import annotations
 import io
 from contextlib import redirect_stdout
 import os
+import shlex
+import shutil
 from typing import Callable, List, Optional
 
 from . import cli_recipe
@@ -97,6 +99,63 @@ def provider_object(cfg: dict, name: str) -> dict:
         out.update(cfg[fam])
     out.update(raw)
     return out
+
+
+def compat_profile(cfg: dict, provider: str) -> dict:
+    """The settings of a config-driven launcher (`claude-<provider>` → bin/claude-compat) made from its config object:
+    the gateway env (address, default models, window), the default model, the ceilings (`aia.max_context` from `window`,
+    per the object's `models`), and an `apiKeyHelper` that prints the key (`<launcher> --aia-key`) — the key itself is
+    never in the settings. With it the builder merges a provider layer into the one `--settings`, so a background
+    session (`claude --bg`: its spare process inherits the daemon's environment, not the wrapper's) gets the gateway and
+    the model too. {} — no such object."""
+    sec = provider_object(cfg, provider)
+    if not sec:
+        return {}
+    model = sec.get("model") if isinstance(sec.get("model"), str) else ""
+    sub = sec.get("subagent_model") if isinstance(sec.get("subagent_model"), str) and sec.get("subagent_model") else model
+    env = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    if isinstance(sec.get("base_url"), str) and sec["base_url"]:
+        env["ANTHROPIC_BASE_URL"] = sec["base_url"]
+    if model:
+        env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
+        env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
+        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = sub
+    win = sec.get("window")
+    try:
+        win = int(win) if win and int(win) > 0 else 0
+    except (TypeError, ValueError):
+        win = 0
+    if win:
+        env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(win)
+    launcher = "claude-" + provider
+    local = os.path.join(os.path.expanduser("~/.local/bin"), launcher)
+    which = shutil.which(launcher) or (local if os.access(local, os.X_OK) else launcher)
+    prof = {"apiKeyHelper": "%s --aia-key" % shlex.quote(which), "env": env}
+    if model:
+        prof["model"] = model
+    if win:
+        models = [m for m in (sec.get("models") or []) if isinstance(m, str) and m]
+        if model and model not in models:
+            models.insert(0, model)
+        if models:
+            prof["aia"] = {"max_context": {m: win for m in models}}
+    return prof
+
+
+def profile_for(program: str, cfg: Optional[dict] = None) -> dict:
+    """The provider settings of a `claude-<provider>` launcher: its profile file (`~/.claude/providers/<p>.json`,
+    as `tiers.provider_settings`), else the profile made from its config object (`compat_profile`); {} — neither."""
+    from . import tiers
+    prof = tiers.provider_settings(program)
+    if prof:
+        return prof
+    base = os.path.basename(program or "")
+    if not base.startswith("claude-") or base == "claude-":
+        return {}
+    if cfg is None:
+        from . import config
+        cfg = config.load()
+    return compat_profile(cfg, base[len("claude-"):])
 
 
 def models(cfg: dict) -> dict:

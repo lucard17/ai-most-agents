@@ -146,6 +146,11 @@ class Minimax(unittest.TestCase):
         self.assertIn("key=found(%s:MINIMAX_SUB_KEY)" % self.keys, out)
         self.assertNotIn("secret", out)
 
+    def test_aia_key_prints_the_key_for_the_builders_api_key_helper(self):
+        self.config({"minimax": {"key_file": self.keys, "key_var": "MINIMAX_SUB_KEY", "window": 400000}})
+        p = subprocess.run([self.LAUNCHER, "--aia-key"], capture_output=True, text=True, env=self.env())
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "sk-mm-secret\n", ""))
+
     def test_an_agent_overrides_and_the_environment_wins(self):
         self.config({"minimax": {"key_file": self.keys, "key_var": "MINIMAX_SUB_KEY", "window": 400000},
                      "agents": {"bob": {"minimax": {"model": "MiniMax-M3.1-Flash", "subagent_model": "MiniMax-M3.1-Flash",

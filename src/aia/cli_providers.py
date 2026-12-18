@@ -50,7 +50,7 @@ def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int
     cfg = cfg or config.load()
     alias = argv[1]
     program = providers.resolve(cfg, alias) or ("claude-" + alias)
-    profile = tiers.provider_settings(program)
+    profile = providers.profile_for(program, cfg)
     if not profile or program == "claude":
         print("aia providers: no profile for %r (%s)" % (alias, program), file=sys.stderr)
         return 2

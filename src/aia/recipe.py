@@ -272,7 +272,7 @@ def observed_args(cfg: dict, pid: Optional[int], program: str, cwd: str = "", na
     managed key stays; a file path stays a path), no `--agent`/`-n`, no flag the
     role's `launch:` line carries or the shell's wrapper adds, no bypass flag that a provider launcher adds itself (`tab.bg_args`).
     A value flag whose next token is another flag is refused (it would eat that flag at a return) and reported."""
-    from . import claude, launch as lb, procs, restart, session_settings, tiers
+    from . import claude, launch as lb, procs, providers, restart, session_settings, tiers
     argv = (procs.cmdline(pid) if pid else [])[1:]
     wrapper = set((cfg.get("restart") or {}).get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     agent, name = _flag(argv, "--agent"), _flag(argv, "-n") or _flag(argv, "--name")
@@ -286,9 +286,9 @@ def observed_args(cfg: dict, pid: Optional[int], program: str, cwd: str = "", na
             benv.append(json.loads(built.settings).get("env") or {} if built.settings else {})
         except ValueError:
             pass
-    args = lb.carried(argv, restart._provider_programs(cfg, True), cwd, wrapper=wrapper, subtract=benv, skipped=skipped)
+    args = lb.carried(argv, restart._provider_programs(cfg, True), cwd, wrapper=wrapper, subtract=benv, skipped=skipped, cfg=cfg)
     args = restart.person_args(cfg, program, agent, name, args)
-    if lb.BYPASS in ((cfg.get("tab") or {}).get("bg_args") or []) and tiers.provider_settings(program):
+    if lb.BYPASS in ((cfg.get("tab") or {}).get("bg_args") or []) and providers.profile_for(program, cfg):
         args = [a for a in args if a != lb.BYPASS]  # the return adds it for a provider; plain claude never had it
     return args, skipped
 

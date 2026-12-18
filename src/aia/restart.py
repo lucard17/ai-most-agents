@@ -353,7 +353,7 @@ def recipe_extras(cfg: dict, rec: Optional[dict], program: str, name: str, drop_
     rec = rec or {}
     wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     args = lb.carried(recipe.args_of(rec.get("args")), [] if rec.get("args_observed") else _provider_programs(cfg, True),
-                      rec.get("cwd") or "", drop_model, wrapper)
+                      rec.get("cwd") or "", drop_model, wrapper, cfg=cfg)
     return person_args(cfg, program, rec.get("agent") or "", name, args)
 
 
@@ -385,7 +385,7 @@ def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Opti
     # a recipe whose `args` were recorded or set (the mark) is curated: only a provider profile FILE is still taken out; an older
     # one may hold the builder's snapshots, which are cleaned by shape
     progs = [] if rec.get("args_observed") else _provider_programs(cfg, True)
-    args = lb.carried(recipe.args_of(rec.get("args")), progs, cwd, drop, wrapper)
+    args = lb.carried(recipe.args_of(rec.get("args")), progs, cwd, drop, wrapper, cfg=cfg)
     from . import tab
     launch = tab.role_launch(cfg, agent, name) if agent else []
     rest = person_args(cfg, program, agent, name, args)
@@ -409,7 +409,7 @@ def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Opti
     # a provider launcher has no permission classifier: a session that comes back on one without the flag stops at the
     # first question (a plain-claude session never had it) — the flag the config asks for background sessions is added
     want = [f for f in (cfg.get("tab", {}).get("bg_args") or []) if f == lb.BYPASS]
-    if want and tiers.provider_settings(program) and lb.BYPASS not in out and lb.BYPASS not in fresh:
+    if want and providers.profile_for(program, cfg) and lb.BYPASS not in out and lb.BYPASS not in fresh:
         out = out + want
     return out + fresh + (["--model", model] if model else []) + ["--resume", sid]
 
@@ -602,7 +602,7 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
         return _fail("%r: %s" % (name, e))
     # a refusal only for a flag the restart LOST: a session that never had the bypass flag keeps running as it was
     needs = lb.BYPASS in recipe.args_of(rrec.get("args")) or (
-        lb.BYPASS in (cfg.get("tab", {}).get("bg_args") or []) and bool(launch) and bool(tiers.provider_settings(launch[0])))
+        lb.BYPASS in (cfg.get("tab", {}).get("bg_args") or []) and bool(launch) and bool(providers.profile_for(launch[0], cfg)))
     lost = launch and needs and lb.BYPASS not in launch
     bad = lb.build(cfg, name, launch[0], have=launch[1:], via_shell=True, strict=bool(lost),
                    settings=session_settings.of(name)).errors if launch else []

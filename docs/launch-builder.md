@@ -91,6 +91,16 @@ hand-written one goes to the builder as the explicit layer (one merged `--settin
   also what a router launcher gets (a wrapper that picks the real provider at start, e.g. between two provider
   wrappers): the builder cannot know which profile will apply, so it merges none and adds no `--settings` of its own
   profile; run the session on a concrete provider when the window, the thresholds or the model must be built.
+- **Exception — a config-driven launcher** (`claude-minimax` → `bin/claude-compat`, any `claude-<provider>` with no
+  profile file): its profile is made from the config object of the provider (`providers.profile_for` /
+  `compat_profile`): `model`, `env` (`ANTHROPIC_BASE_URL`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`,
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, the object's `window` → `CLAUDE_CODE_MAX_CONTEXT_TOKENS`), the ceilings
+  (`aia.max_context` from `window` for the object's `models`) and `apiKeyHelper` = `<launcher> --aia-key` (the launcher
+  prints the key; the key itself is never in the settings or argv). So there is no warning and no gap: the provider
+  layer is merged into the one `--settings`, the window is clamped to the object's window, and — for a background
+  session (`claude --bg`) — the gateway rides in the arguments: its spare process inherits the daemon's environment,
+  not the wrapper's (without this: `No LLM gateway: session stopped`).
+  `Test: tests/test_launch.py::CompatProvider`, `tests/test_claude_deepseek.py::Minimax::test_aia_key_prints_the_key_for_the_builders_api_key_helper`.
 - Window clamped, no known ceiling → warnings.
 - Unreadable explicit `--settings` → error.
 - Errors refuse the start in the callers that check (`aia up`, `tab open`, `compact`); `aia launch show` exits 1 on

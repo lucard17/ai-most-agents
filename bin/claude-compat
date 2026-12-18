@@ -95,6 +95,9 @@ if [ "${1:-}" = "--aia-show" ]; then   # what would run, the key never printed
   echo "provider=$PROVIDER preset=$preset agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
 fi
 [ -n "$key" ] || { echo "$NAME: no key — set ${ENVPFX}_API_KEY, or \"$PROVIDER\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
+if [ "${1:-}" = "--aia-key" ]; then   # apiKeyHelper of the builder's synthesized profile: the key, never in settings/argv
+  printf '%s\n' "$key"; exit 0
+fi
 [ -n "$BASE" ] || { echo "$NAME: no base_url — put \"$PROVIDER\": {\"base_url\": ...} (or \"preset\": \"minimax\" / \"deepseek\") in the user config" >&2; exit 2; }
 [ -n "$MODEL" ] || { echo "$NAME: no model — put \"$PROVIDER\": {\"model\": ...} in the user config" >&2; exit 2; }
 

@@ -177,7 +177,7 @@ _OPTIONAL = ("-d", "--debug", "--cloud", "--from-pr", "--prompt-suggestions", "-
 OPTIONAL = frozenset(_OPTIONAL) | frozenset(_camel(f) for f in _OPTIONAL if f.startswith("--") and "-" in f[2:])
 
 
-def person_settings(value: str, programs, cwd: str = "", builder_env=None) -> Optional[str]:
+def person_settings(value: str, programs, cwd: str = "", builder_env=None, cfg=None) -> Optional[str]:
     """What of an INLINE `--settings` value is the person's (or the project's), not the builder's: a key is taken out only
     when its value EQUALS what the builder gives for it — the value in a configured provider's profile (top-level keys and
     env keys: `apiKeyHelper`, `model`, `ANTHROPIC_BASE_URL`…), or, for a managed env key (thresholds, autocompact, window),
@@ -191,7 +191,7 @@ def person_settings(value: str, programs, cwd: str = "", builder_env=None) -> Op
         data = _load(value, cwd)
     except ValueError:
         return value
-    profiles = [strip(tiers.provider_settings(p)) for p in programs if p]
+    profiles = [strip(providers.profile_for(p, cfg)) for p in programs if p]
     envs = [builder_env] if isinstance(builder_env, dict) else list(builder_env or [])
 
     def same(a, b) -> bool:
@@ -231,7 +231,7 @@ def without_derived(args: Sequence[str], programs, cwd: str = "") -> List[str]:
 
 
 def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = False, wrapper=(),
-            subtract: Optional[dict] = None, skipped: Optional[list] = None) -> List[str]:
+            subtract: Optional[dict] = None, skipped: Optional[list] = None, cfg=None) -> List[str]:
     """The part of a command line (without the program) that is the person's own: everything but the OWNED set above.
     `programs` — the launchers whose generated `--settings` are old snapshots; `drop_model` — the model is declared
     elsewhere, so the `--model` is not carried; `wrapper` — bare flags the shell's wrapper adds again by itself;
@@ -257,7 +257,7 @@ def carried(args: Sequence[str], programs=(), cwd: str = "", drop_model: bool = 
             if any_profile(val, cwd) if subtract is not None else old_provider_settings(val, programs, cwd):
                 continue
             if subtract is not None:
-                val = person_settings(val, programs, cwd, subtract)
+                val = person_settings(val, programs, cwd, subtract, cfg)
                 if val is None:
                     continue
             out += ["--settings=" + val] if joined else [a, val]
@@ -469,7 +469,7 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
     there, is a warning; `strict` (restart run) makes it an error."""
     b = Launch()
     base = os.path.basename(program or "") or "claude"
-    profile = tiers.provider_settings(program)
+    profile = providers.profile_for(program, cfg)
     provider = _provider_program(cfg, program)
     listed = base in set(providers.table(cfg).values())
     if provider and listed and not profile:
