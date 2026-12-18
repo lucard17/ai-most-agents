@@ -116,11 +116,7 @@ def transcript_cwd(sid: str) -> str:
 
 
 def _title(path: str) -> str:
-    title = ""
-    for rec in claude._lines(path):
-        if rec.get("type") == "custom-title" and rec.get("customTitle"):
-            title = rec["customTitle"]
-    return title
+    return claude._title_of(path)
 
 
 def last_session(name: str, wd: str) -> str:

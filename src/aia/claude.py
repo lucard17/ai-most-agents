@@ -80,31 +80,62 @@ def transcript(sid: str) -> Optional[str]:
 
 
 def _lines(path: str, tail: int = 0):
+    """JSON records of a transcript, one line at a time: a transcript may be hundreds of megabytes, never read it whole."""
     try:
         size = os.path.getsize(path)
         with open(path, "rb") as f:
             if tail and size > tail:
                 f.seek(size - tail)
                 f.readline()
-            data = f.read().decode("utf-8", "replace")
+            for raw in f:
+                try:
+                    yield json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
     except OSError:
         return
-    for line in data.splitlines():
+
+
+def _tail_lines(path: str, chunk: int = 1 << 20):
+    """Raw lines of a file from the last to the first, read backwards in chunks (the last record without a whole read)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            pos = f.tell()
+            rest = b""
+            while pos > 0:
+                step = min(chunk, pos)
+                pos -= step
+                f.seek(pos)
+                parts = (f.read(step) + rest).split(b"\n")
+                rest = b"" if pos == 0 else parts[0]
+                for raw in reversed(parts[1:] if pos else parts):
+                    if raw.strip():
+                        yield raw
+            if rest.strip():
+                yield rest
+    except OSError:
+        return
+
+
+def _title_of(path: str) -> str:
+    """The last custom-title record of a transcript file ("" — none), read from its tail."""
+    for raw in _tail_lines(path):
+        if b"custom-title" not in raw:
+            continue
         try:
-            yield json.loads(line)
+            rec = json.loads(raw.decode("utf-8", "replace"))
         except ValueError:
             continue
+        if isinstance(rec, dict) and rec.get("type") == "custom-title" and rec.get("customTitle"):
+            return str(rec["customTitle"])
+    return ""
 
 
 def session_title(sid: str) -> str:
     """Name of the session (/rename, -n): the last custom-title record of its transcript."""
     path = transcript(sid)
-    title = ""
-    if path:
-        for rec in _lines(path):
-            if rec.get("type") == "custom-title" and rec.get("customTitle"):
-                title = rec["customTitle"]
-    return title
+    return _title_of(path) if path else ""
 
 
 def boundaries(sid: str) -> int:
