@@ -100,8 +100,8 @@ function Controls({ name, live, mux }) {
 function Params({ p }) {
   if (!p || !(p.groups || []).length) return html`<div class="card params"><b>Параметры сессии</b><div class="dim">${p && p.error ? 'не удалось прочитать' : 'нет данных (ни процесса, ни рецепта)'}</div></div>`;
   const val = v => v == null || v === '' || (Array.isArray(v) && !v.length) ? html`<span class="unset">не задано</span>` : Array.isArray(v) ? v.join(', ') : String(v);
-  return html`<div class="card params"><b>Параметры сессии${p.by_recipe ? html` <span class="by">· по рецепту (процесса нет)</span>` : null}</b>
-    ${p.groups.map(g => html`<h4>${g.title}</h4><table><tbody>${g.rows.map(r => html`<tr><td>${r.label}</td><td>${val(r.value)}</td></tr>`)}</tbody></table>`)}</div>`;
+  return html`<details class="card params"><summary><b>Параметры сессии${p.by_recipe ? html` <span class="by">· по рецепту (процесса нет)</span>` : null}</b></summary>
+    ${p.groups.map(g => html`<h4>${g.title}</h4><table><tbody>${g.rows.map(r => html`<tr><td>${r.label}</td><td>${val(r.value)}</td></tr>`)}</tbody></table>`)}</details>`;   // folded by default: the blocks about the session's work come first
 }
 
 const CAUSE = { mailbox: 'ящик', background: 'фон', 'tool-wait': 'после инструмента', user: 'вы', unknown: '?' };

@@ -43,6 +43,11 @@ class Static(unittest.TestCase):
         self.assertIn("active && !infoOpen", js)                                # the terminal under the info window does not take the focus
         self.assertIn(".slotcard{overflow:hidden}", read("style.css"))
 
+    def test_the_session_parameters_are_a_folded_block(self):
+        js = read("views/agent.js")
+        self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it
+        self.assertNotIn('<details class="card params" open', js)
+
     def test_the_context_share_sits_under_the_tab_name(self):
         js = read("views/sessions.js")
         self.assertIn('<span class="tcol">', js)

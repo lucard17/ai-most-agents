@@ -231,6 +231,7 @@ try:
     check("slot layout: the info window is the slot's own", wait("!!document.querySelector('.panel .slotcard #cfg, .panel .slotcard .drawer')"), True)
     check("the head of the info window is sticky", ev("getComputedStyle(document.querySelector('.slotcard .dhead')).position"), "sticky")
     check("an address with &a= puts the agent into a slot (no side card)", ev("document.querySelectorAll('.drawerwrap').length"), 0)
+    check("the session parameters are folded by default", wait("(()=>{const d=document.querySelector('.slotcard details.params');return !!d&&!d.open})()"), True)
     check("slot layout: the ⓘ switch is in the slot header and is on", ev("document.querySelectorAll('.ph .k.info.on').length"), 1)
     ev("document.querySelector('.ph .tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:40,clientY:40}))")
     check("the tab menu offers to hide the info window", wait("[...document.querySelectorAll('.tabmenu div')].some(d=>d.textContent.includes('Скрыть информацию'))"), True)
