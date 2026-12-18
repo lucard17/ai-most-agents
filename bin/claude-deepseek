@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
-# claude-deepseek — run Claude Code against DeepSeek's Anthropic-compatible endpoint (https://api.deepseek.com/anthropic).
-# A launcher for `aia up --provider deepseek` / `aia restart run <name> --provider deepseek`; the same Claude Code, the same
-# hooks and plugin, only the model behind it changes. Claude model names are remapped by DeepSeek: opus -> deepseek-v4-pro,
-# sonnet / haiku / anything else starting with "claude" -> deepseek-flash.
+# claude-deepseek / claude-minimax — run Claude Code against the Anthropic-compatible endpoint of a preset provider:
+#   claude-deepseek  DeepSeek   https://api.deepseek.com/anthropic  (opus -> deepseek-v4-pro, sonnet/haiku -> deepseek-flash)
+#   claude-minimax   MiniMax    https://api.minimax.io/anthropic    (Coding Plan key; `claude-minimax` is a symlink to this file)
+# The name it is called under picks the preset. A launcher for `aia up --provider <preset>` / `aia restart run <name>
+# --provider <preset>`; the same Claude Code, the same hooks and plugin, only the model behind it changes.
 #
-# The key is never stored here: DEEPSEEK_API_KEY, or the user config (~/.config/ai-most-agents/config.json) — see below.
-# Settings are per agent: the "deepseek" object of the user config is the default, "agents": {"<name>": {"deepseek": {...}}}
+# The key is never stored here: <PRESET>_API_KEY, or the user config (~/.config/ai-most-agents/config.json) — see below.
+# Settings are per agent: the "<preset>" object of the user config is the default, "agents": {"<name>": {"<preset>": {...}}}
 # overrides it for one agent (the name comes from -n/--name). Keys: key_file + key_var_template ("DEEPSEEK_KEY_{AGENT}": one key per agent by its name, looked up in key_file), key_file + key_var (a KEY=value file, read never
 # sourced, and the variable in it), key_env (name of an environment variable holding the key), model (default
-# deepseek-flash), subagent_model, base_url. DEEPSEEK_API_KEY / DEEPSEEK_MODEL / DEEPSEEK_SUBAGENT_MODEL / DEEPSEEK_BASE_URL
-# in the environment win. `claude-deepseek --aia-show -n <name>` prints what would run (never the key).
+# deepseek-flash / DeepSeek-Flash), subagent_model, base_url, window (window tokens -> CLAUDE_CODE_MAX_CONTEXT_TOKENS).
+# <PRESET>_API_KEY / <PRESET>_MODEL / <PRESET>_SUBAGENT_MODEL / <PRESET>_BASE_URL / <PRESET>_WINDOW in the environment win
+# over the config. `claude-deepseek --aia-show -n <name>` prints what would run (never the key).
 # AIA_LAUNCHER is set so a restart returns the session through this launcher.
-# Run: claude-deepseek [claude args]   (install: ln -sf "$REPO/bin/claude-deepseek" ~/.local/bin/claude-deepseek)
+# Run: claude-deepseek [claude args]   (install: ln -sf "$REPO/bin/claude-deepseek" ~/.local/bin/claude-deepseek;
+#                                         ln -sf "$REPO/bin/claude-minimax" ~/.local/bin/claude-minimax)
 set -euo pipefail
+
+NAME="${0##*/}"
+case "$NAME" in
+  claude-deepseek) PRESET=deepseek; ENVPFX=DEEPSEEK; DEF_MODEL=deepseek-flash; DEF_SUB=deepseek-flash; DEF_BASE=https://api.deepseek.com/anthropic ;;
+  claude-minimax)  PRESET=minimax;  ENVPFX=MINIMAX;  DEF_MODEL=DeepSeek-Flash;  DEF_SUB=DeepSeek-Flash;  DEF_BASE=https://api.minimax.io/anthropic ;;
+  *) echo "$NAME: run it as claude-deepseek or claude-minimax (a symlink to bin/claude-deepseek)" >&2; exit 2 ;;
+esac
 
 # The agent this session is (for its own settings): -n/--name, else AIMOST_ROLE.
 role="${AIMOST_ROLE:-}"; args=("$@")
@@ -20,23 +30,23 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[i]}" in -n|--name) role="${args[i+1]:-$role}" ;; esac
 done
 
-# Settings: the user config's "deepseek" object, overridden per agent by "agents": {"<name>": {"deepseek": {...}}}.
+# Settings: the user config's "<preset>" object, overridden per agent by "agents": {"<name>": {"<preset>": {...}}}.
 # Keys: key_file + key_var (a KEY=value file and the variable in it), key_env (name of an environment variable),
-# model, subagent_model, base_url. An environment variable DEEPSEEK_* still wins over the config.
+# model, subagent_model, base_url, window. An environment variable <PRESET>_* still wins over the config.
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/ai-most-agents/config.json"
-kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""
+kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""; win=""
 if [ -r "$cfg" ] && command -v python3 >/dev/null; then
-  IFS=$'\t' read -r kf kv ke model sub base kt < <(python3 -I - "$cfg" "$role" <<'PY' 2>/dev/null || true
+  IFS=$'\t' read -r kf kv ke model sub base kt win < <(python3 -I - "$cfg" "$role" "$PRESET" <<'PY' 2>/dev/null || true
 import json, sys
 c = json.load(open(sys.argv[1]))
-d = dict(c.get("deepseek") or {})
-d.update(((c.get("agents") or {}).get(sys.argv[2]) or {}).get("deepseek") or {})
-print("\t".join(str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template")))
+d = dict(c.get(sys.argv[3]) or {})
+d.update(((c.get("agents") or {}).get(sys.argv[2]) or {}).get(sys.argv[3]) or {})
+print("\t".join(str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template", "window")))
 PY
 )
-  for v in kf kv ke model sub base kt; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
+  for v in kf kv ke model sub base kt win; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
 fi
-key="${DEEPSEEK_API_KEY:-}"
+var="${ENVPFX}_API_KEY"; key="${!var:-}"
 if [ -z "$key" ] && [ -n "$ke" ]; then key="${!ke:-}"; fi
 src="env"
 if [ -z "$key" ] && [ -n "$kf" ] && [ -n "$kt" ] && [ -n "$role" ] && [ -r "$kf" ]; then
@@ -50,13 +60,18 @@ if [ -z "$key" ] && [ -n "$kf" ] && [ -n "$kv" ] && [ -r "$kf" ]; then
   key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${kv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
   src="$kf:$kv"
 fi
-MODEL="${DEEPSEEK_MODEL:-${model:-deepseek-flash}}"
-SUB="${DEEPSEEK_SUBAGENT_MODEL:-${sub:-deepseek-flash}}"
-BASE="${DEEPSEEK_BASE_URL:-${base:-https://api.deepseek.com/anthropic}}"
+var="${ENVPFX}_MODEL"; e_model="${!var:-}"
+var="${ENVPFX}_SUBAGENT_MODEL"; e_sub="${!var:-}"
+var="${ENVPFX}_BASE_URL"; e_base="${!var:-}"
+var="${ENVPFX}_WINDOW"; e_win="${!var:-}"
+MODEL="${e_model:-${model:-$DEF_MODEL}}"
+SUB="${e_sub:-${sub:-$DEF_SUB}}"
+BASE="${e_base:-${base:-$DEF_BASE}}"
+WIN="${e_win:-${win:-}}"
 if [ "${1:-}" = "--aia-show" ]; then   # what would run, the key never printed
-  echo "agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
+  echo "agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
 fi
-[ -n "$key" ] || { echo "claude-deepseek: no key — set DEEPSEEK_API_KEY, or \"deepseek\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
+[ -n "$key" ] || { echo "$NAME: no key — set ${ENVPFX}_API_KEY, or \"$PRESET\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
 
 export ANTHROPIC_BASE_URL="$BASE"
 # a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
@@ -67,16 +82,18 @@ export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_OPUS_
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="$SUB"
 export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+if [ -n "$WIN" ]; then export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$WIN"; fi
 # An OpenCode Go endpoint refuses a request without a session header (400 MissingSessionID): one id per launch.
 case "$BASE" in
   https://opencode.ai/inference/go/*)
     [ -n "${ANTHROPIC_CUSTOM_HEADERS:-}" ] || export ANTHROPIC_CUSTOM_HEADERS="x-opencode-session: ${role:-agent}-$(cat /proc/sys/kernel/random/uuid)" ;;
 esac
-export AIA_LAUNCHER=claude-deepseek
+export AIA_LAUNCHER="$NAME"
 # the sessions this launcher replaces ran in bypass mode (the guards are hooks): keep that unless told otherwise
-# (DEEPSEEK_NO_BYPASS=1, or the flag already given)
+# (<PRESET>_NO_BYPASS=1, or the flag already given)
 extra=()
-if [ "${DEEPSEEK_NO_BYPASS:-}" != 1 ]; then
+var="${ENVPFX}_NO_BYPASS"
+if [ "${!var:-}" != 1 ]; then
   case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) extra=(--dangerously-skip-permissions) ;; esac
 fi
 exec claude-capped "${extra[@]}" "$@"
