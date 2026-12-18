@@ -3,12 +3,12 @@ The CLI `aia session show|set` and the panel call these functions; nothing else 
 
 Editable keys (`KEYS`) and when each acts (`WHEN`):
   now      ping.mode ping.pct ping.tokens ping.lead ping.growth ping.period  inbox_mode  home  reply_shape
-  restart  provider  identity  model  window  tiers  cwd      (read at the start of the process: `pending` says a live one runs on
+  restart  provider  identity  model  window  tiers  cwd  args      (read at the start of the process: `pending` says a live one runs on
                                                       something else)
 Not editable: the role (`--agent`, kept by Claude Code in the transcript), the bypass flag (the launcher / `tab.bg_args`).
 
-Values live where they always did: the recipe's `settings` (`session_settings`), the recipe's `launcher`, `identity` and
-`cwd` (`providers.apply`, `recipe.set_field`), the work-home pin (`home`), the inbox mode (the ai-most bridge) and the reply
+Values live where they always did: the recipe's `settings` (`session_settings`), the recipe's `launcher`, `identity`,
+`cwd` and `args` (`providers.apply`, `recipe.set_field`), the work-home pin (`home`), the inbox mode (the ai-most bridge) and the reply
 shape (`reply_shape`). `apply` is all-or-nothing: one bad value and nothing is written. No secrets pass through here:
 names, numbers and paths of the session only.
 """
@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from typing import Dict, List, Optional
 
@@ -25,8 +26,8 @@ from . import claude, config, deliver, home, idle, launch, procs, providers, rec
     session_settings, tiers
 
 KEYS = ("provider", "identity", "model", "window", "tiers", "ping.mode", "ping.pct", "ping.tokens", "ping.lead", "ping.growth",
-        "ping.period", "inbox_mode", "home", "reply_shape", "cwd")
-RESTART_KEYS = ("provider", "identity", "model", "window", "tiers", "cwd")
+        "ping.period", "inbox_mode", "home", "reply_shape", "cwd", "args")
+RESTART_KEYS = ("provider", "identity", "model", "window", "tiers", "cwd", "args")
 WHEN = {k: ("restart" if k in RESTART_KEYS else "now") for k in KEYS}
 # the config key behind each numeric ping default (`idle` section)
 PING_CONFIG = {"pct": ("pct", 70), "tokens": ("compact_tokens", 100000), "lead": ("lead", 600),
@@ -139,6 +140,24 @@ def show(name: str) -> dict:
     keys["cwd"] = _entry(rec.get("cwd"), rec.get("cwd") if "cwd" in (rec.get("user_set") or []) else None, "recipe",
                          "cwd", bool(live_cwd and rec.get("cwd") and
                                      os.path.realpath(live_cwd) != os.path.realpath(rec["cwd"])), live=live_cwd or None)
+
+    # the person's own extras of the launch line (`args`): the recipe's declared extras vs the live process's own
+    from . import restart
+    model_drop = bool(session_settings.model_in(settings))
+    want_args = restart.recipe_extras(cfg, rec, program, name, model_drop)
+    live_args = None
+    if pid:
+        try:
+            seen, _ = recipe.observed_args(cfg, pid, program, rec.get("cwd") or "", name, rec.get("session_id") or "")
+            live_args = restart.recipe_extras(cfg, {"args": seen, "args_observed": True, "agent": rec.get("agent"),
+                                                     "cwd": rec.get("cwd")}, program, name, model_drop)
+        except Exception:
+            live_args = None
+    raw_args = recipe.args_of(rec.get("args"))
+    args_text = shlex.join(raw_args) if raw_args else None
+    keys["args"] = _entry(args_text, args_text, "recipe" if args_text else "default", "args",
+                          bool(live_args is not None and want_args != live_args),
+                          live=(shlex.join(live_args) or None) if live_args is not None else None)
 
     # model
     own_model = session_settings.model_in(settings)
@@ -309,6 +328,19 @@ def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, change
                     if not recipe.program_ok(raw.strip()):
                         raise ValueError("identity %s is not an executable file and not on PATH" % raw.strip())
                     plan[key] = ("identity", raw.strip())
+            elif key == "args":
+                if clear or (isinstance(raw, str) and not raw.strip()):
+                    plan[key] = ("args", None)
+                elif not isinstance(raw, str):
+                    raise ValueError("args is one shell-quoted line of flags (or default to clear)")
+                elif "\0" in raw:
+                    raise ValueError("args contains a NUL byte")
+                else:
+                    try:
+                        shlex.split(raw)
+                    except ValueError as e:
+                        raise ValueError("args: %s" % e)
+                    plan[key] = ("args", raw.strip())
             elif key == "cwd":
                 if clear or not isinstance(raw, str) or not raw.strip():
                     raise ValueError("the directory cannot be cleared; give an existing directory")
@@ -413,6 +445,10 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
             recipe.set_field(name, "identity", plan["identity"][1])
             return ""
 
+        def extras():
+            recipe.set_field(name, "args", plan["args"][1])
+            return ""
+
         # the bridge first: it is the one write that can fail on the far side; then the recipe, then the rest
         ok = True
         if "inbox_mode" in plan:
@@ -425,6 +461,8 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
             ok = step(["identity"], "identity", identity)
         if ok and "cwd" in plan:
             ok = step(["cwd"], "cwd", cwd)
+        if ok and "args" in plan:
+            ok = step(["args"], "args", extras)
         if ok and "home" in plan:
             ok = step(["home"], "home", pin_home)
         if ok and "reply_shape" in plan:

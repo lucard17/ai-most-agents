@@ -138,7 +138,9 @@ One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, t
   keeps working). A snapshot of OLDER thresholds that differ from today's cannot be told from a person's value and stays too;
   at a return only a provider profile FILE is dropped from marked `args` (an older recipe without the mark is still cleaned by
   shape). A file path stays a path (never inlined).
-- **Limit**: the panel's session form does not show or edit `args` yet (the CLI does).
+- **The editor's `args` key**: the configuration tab's field «Доп. флаги (args)» and `aia session set <name> args='…'`
+  show and edit the recipe's `args` as one shell-quoted line (an empty line or `default` clears); the engine is
+  `session_edit` (`tests/test_session_edit.py::Show`, `Pending`, `Apply`).
 - Two reads of the process stay outside the line itself: `restart.provider_note` (a SessionStart context note) reads `--agent`
   of the process it was started with, and `restart.run` reads the pane shell's parent line to type the fresh environment. `compact.relaunch_bg` and `tab.cmd_bg` carry the recipe's
   `args` (a background session keeps its extras).

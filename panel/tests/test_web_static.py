@@ -119,6 +119,11 @@ class Static(unittest.TestCase):
             self.assertIn('title="провайдер"', js, f)
         self.assertIn("provOf(i) && html`<span class=\"lc\"", read("views/sessions.js"))
 
+    def test_the_configuration_form_has_the_args_field(self):
+        js = read("views/config.js")
+        self.assertIn("['args', 'Доп. флаги (args)', 'text']", js)
+        self.assertNotIn("'args'", re.search(r"const NO_CLEAR = \[[^\]]*\]", js).group(0))   # the person's extras can be cleared
+
     def test_switching_the_provider_drops_a_foreign_session_model(self):
         cfg = read("views/config.js")
         self.assertIn("export const foreignModel", cfg)

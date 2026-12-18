@@ -124,6 +124,7 @@ Editable keys and when each acts:
 | `identity` | next start | recipe `identity` (`recipe.set_field`) |
 | `model`, `window`, `tiers` | next start | recipe `settings` |
 | `cwd` | next start | recipe `cwd` (an existing directory; marks `user_set`) |
+| `args` | next start | recipe `args` (the person's own extras, ONE shell-quoted line; split by `shlex`, an empty line or `default` clears; marks `args_observed` and `user_set`) |
 | `ping.mode`, `ping.pct`, `ping.tokens`, `ping.lead`, `ping.growth`, `ping.period` | at once | recipe `settings` |
 | `inbox_mode` (`cli`, `chat`, `auto`) | at once | the ai-most bridge (`aimost inbox mode`) |
 | `home` (a directory, created; `off` unpins) | at once | the work-home pin of the session id |
@@ -137,10 +138,12 @@ the recipe's `session_id`.
 - `aia session show <name> [--json]` — per key: the effective `value`, the recipe's `own` value (null when unset), its
   `source` (`session`, `role`, `provider`, `config`, `default`, `recipe`), `choices`, `range`, `when` (`now` or
   `restart`), `live` (what the live process runs on for that key — launcher name, `--model` value, window, tiers list,
-  cwd — or null when not live or unknown; other keys are always null), `detail` (a short display note or null) and
+  cwd, for `args` the live line's own extras as one shell-quoted line — or null when not live or unknown; other keys are
+  always null), `detail` (a short display note or null) and
   `pending`: a launch-time key whose recipe value differs from what the live process runs on
   (`CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `AIA_CONTEXT_TIERS` of its command line or environment, its `--model`,
-  `AIA_LAUNCHER` or `AIA_IDENTITY`, its cwd). A session that is not live, and a background session whose process is the daemon's, have no
+  `AIA_LAUNCHER` or `AIA_IDENTITY`, its cwd; for `args` the person's extras a return would put on the line, from the
+  recipe and from the live line). A session that is not live, and a background session whose process is the daemon's, have no
   pending key. Also `name`, `live`, `kind`, `providers`, `models` (per provider alias, from the profiles) and
   `warnings`. No secrets and no environment values are ever in it.
   `inbox_mode` `value`/`own` is exactly `cli`, `chat` or `auto`; the bridge's status text is never copied: `detail` is
@@ -153,7 +156,7 @@ the recipe's `session_id`.
   (and `tab.MODEL` for the model), then write; one bad value and nothing is written (all-or-nothing); `--dry` only
   validates. Everything that can fail is checked before the first write, including that a `home` folder can be created.
   The inbox mode is written first (the bridge is the one write that can fail on the far side), then the settings, the
-  provider, the cwd, the home pin and the reply shape. A write that still fails stops the rest and never raises: the
+  provider, the cwd, the args, the home pin and the reply shape. A write that still fails stops the rest and never raises: the
   answer is `{"applied": {...}, "restart": [...], "now": [...], "errors": {key: short message}, "written": [...]}`;
   `written` lists the keys that WERE written (empty on a validation failure and on `--dry`), and after a failed write
   `applied`, `restart` and `now` are empty. Error messages never carry the bridge's own text. The CLI prints

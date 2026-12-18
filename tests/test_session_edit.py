@@ -82,7 +82,7 @@ class Show(Base):
         self.assertEqual((d["name"], d["live"], d["kind"]), ("probe", False, "interactive"))
         for k, e in d["keys"].items():
             self.assertEqual(set(e), {"value", "own", "source", "choices", "range", "when", "pending", "live", "detail"}, k)
-            self.assertEqual(e["when"], "restart" if k in ("provider", "identity", "model", "window", "tiers", "cwd") else "now", k)
+            self.assertEqual(e["when"], "restart" if k in ("provider", "identity", "model", "window", "tiers", "cwd", "args") else "now", k)
             self.assertFalse(e["pending"], k)  # not live: nothing pending
         self.assertEqual(d["providers"], ["claude", "go"])
         self.assertEqual(d["models"], {"claude": ["opus", "sonnet", "haiku"], "go": ["m-flash", "m-small"]})
@@ -92,6 +92,18 @@ class Show(Base):
         self.assertEqual(d["keys"]["ping.mode"]["choices"], ["off", "remind", "force"])
         self.assertEqual(d["keys"]["inbox_mode"]["choices"], ["cli", "chat", "auto"])
         self.assertEqual(d["keys"]["reply_shape"]["choices"], ["off", "remind", "block"])
+
+    def test_args_are_shown_as_one_shell_line(self):
+        self.rec("probe", args=["--add-dir", "/a b", "--mcp-config", "/m.json"], args_observed=True, user_set=["args"])
+        e = session_edit.show("probe")["keys"]["args"]
+        self.assertEqual((e["value"], e["own"], e["source"], e["when"]),
+                         ("--add-dir '/a b' --mcp-config /m.json", "--add-dir '/a b' --mcp-config /m.json", "recipe", "restart"))
+        self.assertIsNone(e["live"])
+        self.assertFalse(e["pending"])
+        self.assertEqual(session_edit.show("probe")["keys"]["args"]["value"], "--add-dir '/a b' --mcp-config /m.json")
+        self.rec("probe")
+        self.assertEqual((session_edit.show("probe")["keys"]["args"]["value"], session_edit.show("probe")["keys"]["args"]["source"]),
+                         (None, "default"))
 
     def test_no_secret_and_no_env_in_the_answer(self):
         text = json.dumps(session_edit.show("probe"))
@@ -203,7 +215,7 @@ class Pending(Base):
         d = session_edit.show("probe")
         self.assertTrue(d["live"])
         pend = {k for k, e in d["keys"].items() if e["pending"]}
-        self.assertEqual(pend, {"provider", "model", "window", "tiers", "cwd"})
+        self.assertEqual(pend, {"provider", "model", "window", "tiers", "cwd", "args"})   # the live --settings / --model are not the recipe's extras
 
     def test_live_exposes_what_the_process_runs_on(self):
         self.rec("probe", launcher="claude-go", user_set=["launcher"], settings={"model": "m-new"})
@@ -223,6 +235,20 @@ class Pending(Base):
                   env={"AIA_LAUNCHER": "claude-go"})
         d = session_edit.show("probe")
         self.assertEqual({k for k, e in d["keys"].items() if e["pending"]}, set())
+
+    def test_args_pending_when_the_live_line_has_other_extras(self):
+        self.rec("probe", args=["--add-dir", "/new"], args_observed=True, user_set=["args"])
+        self.live(argv=["claude", "--add-dir", "/old", "-n", "probe"])
+        e = session_edit.show("probe")["keys"]["args"]
+        self.assertTrue(e["pending"])
+        self.assertEqual(e["live"], "--add-dir /old")
+
+    def test_args_are_not_pending_when_the_live_line_carries_the_recipe_extras(self):
+        self.rec("probe", args=["--add-dir", "/new"], args_observed=True, user_set=["args"])
+        self.live(argv=["claude", "--add-dir", "/new", "-n", "probe"])
+        e = session_edit.show("probe")["keys"]["args"]
+        self.assertFalse(e["pending"])
+        self.assertEqual(e["live"], "--add-dir /new")
 
     def test_a_live_model_the_setting_does_not_cover_is_a_warning(self):
         self.live(argv=["claude", "--model", "m-old", "-n", "probe"])
@@ -332,6 +358,28 @@ class Apply(Base):
         self.assertIn("cwd", session_edit.apply("probe", {"cwd": os.path.join(self.tmp, "missing")})["errors"])
         self.assertIn("cwd", session_edit.apply("probe", {"cwd": None})["errors"])
         self.assertEqual(self.own()["cwd"], d)
+
+    def test_args_are_shell_split_and_cleared_by_default(self):
+        r = session_edit.apply("probe", {"args": "--add-dir '/a b' --mcp-config /m.json"})
+        self.assertEqual((r["errors"], r["restart"], r["applied"]["args"]),
+                         ({}, ["args"], "--add-dir '/a b' --mcp-config /m.json"))
+        rec = self.own()
+        self.assertEqual(rec["args"], ["--add-dir", "/a b", "--mcp-config", "/m.json"])
+        self.assertTrue(rec["args_observed"])
+        self.assertIn("args", rec["user_set"])
+        self.assertEqual(session_edit.show("probe")["keys"]["args"]["own"], "--add-dir '/a b' --mcp-config /m.json")
+        r = session_edit.apply("probe", {"args": "default"})
+        self.assertEqual((r["errors"], r["applied"]["args"], r["restart"]), ({}, None, ["args"]))
+        self.assertEqual(self.own()["args"], [])
+        session_edit.apply("probe", {"args": "--add-dir /x"})
+        r = session_edit.apply("probe", {"args": "   "})           # an empty line is a clear too
+        self.assertEqual((r["errors"], self.own()["args"]), ({}, []))
+
+    def test_args_refuses_an_unbalanced_quote_and_writes_nothing(self):
+        r = session_edit.apply("probe", {"args": "--add-dir 'oops", "model": "m-small"})
+        self.assertEqual(list(r["errors"]), ["args"])
+        self.assertEqual(self.own()["args"], [])
+        self.assertIsNone(self.own().get("settings"))
 
     def test_home_is_pinned_created_and_unpinned(self):
         d = os.path.join(self.tmp, "work", "home-x")
