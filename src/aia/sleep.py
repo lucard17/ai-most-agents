@@ -234,9 +234,15 @@ def _pass(cfg: dict, dry: bool) -> int:
                     _save("seen.json", {n: v for n, v in seen.items() if v.startswith(night + "|")})
             continue
         if not ok:
+            key = night + "|fail|" + what
+            if not dry and seen.get(name) == key:
+                continue
             _log("fail %s: %s" % (name, what))
             if dry:
                 print("%s: fail — %s" % (name, what))
+            else:
+                seen[name] = key
+                _save("seen.json", {n: v for n, v in seen.items() if v.startswith(night + "|")})
             continue
         if dry:
             print("%s: would %s (%s)" % (name, what, r["home"]))
