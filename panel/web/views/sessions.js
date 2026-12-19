@@ -20,7 +20,7 @@ function readState(params) {
   const collapsed = new Set(params.c ? params.c.split(',').filter(Boolean).map(dec) : []);
   const info = new Set((params.i || '').split('').filter(d => /[0-9]/.test(d)).map(Number));   // the slots whose info mode is on (`i=02`): every tab of such a slot shows its info
   const cards = new Set((params.f || '').split(',').filter(Boolean).map(dec));               // agents whose own tab shows its info window (`f=имя,имя`) — not the slot's mode
-  return { scheme, T, slots, collapsed, info, cards, card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info
+  return { scheme, T, slots, collapsed, info, cards, limOpen: params.l === '1', card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info; `l=1` — the limits block is open
 }
 // слот = вкладки «a+b+c», активная помечена «*» (имена агентов — только [A-Za-z0-9._-])
 const parseSlot = x => {
@@ -34,8 +34,8 @@ const writeState = (scheme, T, collapsed, info = new Set(), cards = new Set()) =
   const cd = [...cards].filter(n => T.some(S => S.tabs.includes(n)));
   navigate('/sessions', {
   s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), i: on.join(''),
-  f: cd.map(enc).join(','), a: '',
-  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open
+  f: cd.map(enc).join(','), a: '', l: p.l || '',
+  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open; `l=1` (limits open) survives every state write
 
 // границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
 const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));
@@ -67,6 +67,28 @@ function Meta({ i, show = {} }) {                                 // поряд�
     ${show.model !== false && i.model && html`<span class="ml" title="модель">${i.model}</span>`}
     ${Ctx({ i, show })}
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
+}
+
+// Лимиты подписок (aia limits): строка на подписку — окна (%, ближайший сброс), баланс, расход журнала, слоты;
+// окно >= 80% — жёлтым, >= 95% — красным; ошибка источника — красной заметкой, не рушит остальные строки.
+const fmtPct = v => Number.isInteger(v) ? v + '%' : (Math.round(v * 10) / 10) + '%';
+const fmtReset = t => { if (!t) return ''; const d = new Date(t * 1000); const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  return t * 1000 - Date.now() > 86400000 ? d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + hm : hm; };
+const fmtMoney = v => { const a = Math.abs(v || 0); return a >= 1 ? (v || 0).toFixed(2) : a >= 0.0001 ? (v || 0).toFixed(4) : (v || 0).toFixed(6); };
+const curSign = c => c === 'USD' ? '$' : c === 'RUB' ? '₽' : c === 'EUR' ? '€' : (c || '') + ' ';
+function LimitRow({ r }) {
+  const ws = r.windows || [], bal = r.balances || [], sp = r.spend || null, cap = r.capacity || null;
+  const tip = [r.family && r.family !== r.alias ? 'семейство ' + r.family : '', ...(r.notes || [])].filter(Boolean).join(' · ');
+  return html`<div class=${'lim-i' + (r.status === 'error' ? ' bad' : '')} title=${tip}>
+    <div class="lim-h"><b>${r.alias}</b>${r.family && r.family !== r.alias ? html` <span class="dim">${r.family}</span>` : null}
+      ${r.stale ? html`<span class="lp w" title="источник давно не обновлялся">устарело</span>` : null}
+      ${r.status === 'error' ? html`<span class="lp c">ошибка</span>` : null}
+      ${r.status === 'unknown' ? html`<span class="lp">нет данных</span>` : null}</div>
+    ${ws.length ? html`<div class="lim-w">${ws.map(w => html`<span class=${'lp' + (w.used_percent >= 80 ? (w.used_percent >= 95 ? ' c' : ' w') : '')} title=${w.key + ': ' + fmtPct(w.used_percent) + (w.resets_at ? ', сброс ' + new Date(w.resets_at * 1000).toLocaleString('ru-RU') : '')}>${w.key} ${fmtPct(w.used_percent)}${w.resets_at ? html`<small> ↺ ${fmtReset(w.resets_at)}</small>` : null}</span>`)}</div>` : null}
+    ${bal.length ? html`<div class="lim-b">${bal.map(b => html`<span>${curSign(b.currency)}${fmtMoney(b.amount)}</span>`)}</div>` : null}
+    ${sp ? html`<div class="lim-b" title=${'за месяц: ' + sp.month.requests + ' запр., ' + sp.month_errors + ' ошибок'}>сегодня ${sp.today.requests} запр. · ${curSign(sp.currency)}${fmtMoney(sp.today.amount)} · месяц ${curSign(sp.currency)}${fmtMoney(sp.month.amount)}</div>` : null}
+    ${cap ? html`<div class="lim-b">слоты ${cap.used}/${cap.total}${cap.free ? ' · свободно ' + cap.free : ''}</div>` : null}
+    ${r.status === 'error' && r.error ? html`<div class="lim-b bad">${r.error}</div>` : null}</div>`;
 }
 
 // Агент, переезжающий из слота в слот: пока старый терминал закрывает соединение, новый не открывается (иначе два клиента
@@ -227,7 +249,7 @@ const DROP_DELAY_MS = 200;
 const loadLast = () => { try { const v = JSON.parse(localStorage.getItem(LAST) || 'null'); return v && typeof v.o === 'string' && v.o ? v : null; } catch { return null; } };
 
 export function Sessions({ route, onTitle }) {
-  const { scheme, T, slots, collapsed, info, cards, card } = readState(route.params);
+  const { scheme, T, slots, collapsed, info, cards, limOpen, card } = readState(route.params);
   const { s: ps, o: po, c: pc } = route.params;
   useEffect(() => {
     if (po) { try { localStorage.setItem(LAST, JSON.stringify({ s: ps || '', o: po, c: pc || '' })); } catch { } return; }
@@ -238,6 +260,14 @@ export function Sessions({ route, onTitle }) {
   const [layouts, setLayouts] = useState({}); const [active, setActive] = useState(0); const [q, setQ] = useState('');
   const [gd, setGd] = useState(null);                       // категории: {order, assign} — свободные метки, не сессии мультиплексора
   const [dropOn, setDropOn] = useState('');
+  const [limData, setLimData] = useState(null);              // лимиты подписок: опрашиваются, пока блок открыт (l=1)
+  const toggleLimits = () => { const p = { ...route.params }; if (limOpen) delete p.l; else p.l = '1'; navigate('/sessions', p); };
+  useEffect(() => {
+    if (!limOpen) return;
+    let dead = false;
+    const go = async () => { if (document.hidden) return; try { const r = await fetch('/api/limits'); if (!dead && r.ok) setLimData(await r.json()); } catch { } };
+    go(); const t = setInterval(go, 60000); return () => { dead = true; clearInterval(t); };
+  }, [limOpen]);
   const [rowOver, setRowOver] = useState(null);              // над какой строкой агента тащат: {name, after} — линия до/после
   const [toast, setToast] = useState(null);                  // результат последнего действия
   const act = async (action, name, label, provider = '', ask = true) => {
@@ -380,6 +410,10 @@ export function Sessions({ route, onTitle }) {
             <span class="lay-a" title="удалить" onClick=${e => { e.stopPropagation(); if (confirm(`Удалить раскладку «${n}»?`)) { const d = { ...layouts }; delete d[n]; saveLay(d); } }}>✕</span></div>`; })}
           ${!Object.keys(layouts).length && html`<div class="dim lay-e">пока нет сохранённых</div>`}
           <div class="lay-i add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = (prompt('Название раскладки') || '').trim(); if (!n) return; if (layouts[n] && !confirm(`Раскладка «${n}» есть — заменить?`)) return; saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить текущую</div></div>`}</div>
+      <div id="lim">
+        <div class="lay-h" id="lim-h" onClick=${toggleLimits} title="лимиты подписок (окна, сброс, баланс) — слой aia limits">${limOpen ? '▾' : '▸'} Лимиты <small class="dim">${((limData && limData.subscriptions) || []).length || ''}</small></div>
+        ${limOpen && html`<div class="lay-l lim-l">${!limData ? html`<div class="dim lay-e">загрузка…</div>` : limData.error ? html`<div class="dim lay-e">ошибка: ${limData.error}</div>` : !(limData.subscriptions || []).length ? html`<div class="dim lay-e">подписок нет</div>` : limData.subscriptions.map(r => html`<${LimitRow} key=${r.alias} r=${r} />`)}</div>`}
+      </div>
       ${(() => { const missing = all.filter(i => i.live === false && i.launcher !== 'mcode'); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
       ${(() => { const live = all.filter(i => i.live !== false && !i.remote && i.launcher !== 'mcode' && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}

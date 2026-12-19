@@ -163,6 +163,22 @@ class Static(unittest.TestCase):
             self.assertIn("ProviderSelect", read(f), f)
             self.assertNotIn("PROVIDERS.map", read(f), f)
 
+    def test_the_limits_block_sits_under_the_layouts_and_its_open_state_is_in_the_address(self):
+        js = read("views/sessions.js")
+        self.assertLess(js.index('<div id="lay">'), js.index('<div id="lim">'))          # under «Раскладки» in the left column
+        self.assertIn('id="lim-h"', js)                                                  # the collapsible header
+        self.assertIn("toggleLimits", js)
+        self.assertIn("params.l === '1'", js)                                            # l=1 in the address opens it
+        self.assertIn("l: p.l || ''", js)                                                # and survives every state write
+        self.assertIn("fetch('/api/limits')", js)
+        self.assertIn("used_percent >= 80", js)                                          # highlight from 80%
+        self.assertIn("LimitRow", js)
+        for what in ("w.resets_at", "r.balances", "r.spend", "r.capacity", "r.status === 'error'"):
+            self.assertIn(what, js, what)
+        css = read("style.css")
+        for sel in ("#lim{", ".lim-l{", ".lim-i{", ".lp.w{", ".lp.c{"):
+            self.assertIn(sel, css, sel)
+
 
 if __name__ == "__main__":
     unittest.main()

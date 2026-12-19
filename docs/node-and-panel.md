@@ -246,11 +246,26 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   only for its page via the nginx header override (`deploy/nginx/usage.conf`). ttyd is writable and has no password —
   keep these ports loopback-only.
 
+- **«Лимиты»** in «Сессии» (left column, under «Раскладки»; `web/views/sessions.js`): a collapsible block of the
+  subscriptions' limits from `aia limits` — a row per subscription (alias, family, status) with its windows
+  (`5h` | `week` | `month`: used %, nearest reset), balances, the journal spend (today / month requests and money)
+  and slots capacity; a window at 80 % or more is highlighted (amber, red at 95 %); a failed or unknown source is a
+  note on its row and never hides the other rows. The open state is in the address (`l=1`, kept by every state
+  write); the block asks `GET /api/limits` while open (at most once a minute). The collector (`collectors/limits.py`)
+  calls `aia.limits.collect` with the config, so it shares `{data}/limits-cache.json` (`limits.max_age`) with the
+  CLI and does not poll the sources twice; the server keeps the answer 30 s; an unexpected failure of the layer is
+  `{"at", "error": "<type>", "subscriptions": []}`, never a 500 and never a key.
+  `Test: panel/tests/test_limits.py::Collector::test_rows_pass_through_with_the_time`,
+  `panel/tests/test_limits.py::Collector::test_a_failing_layer_is_an_error_name_and_an_empty_list`,
+  `panel/tests/test_limits.py::Route::test_limits_route_answers_the_layer_rows`,
+  `panel/tests/test_limits.py::Route::test_a_failing_collector_is_still_a_json_answer`,
+  `panel/tests/test_web_static.py::Static::test_the_limits_block_sits_under_the_layouts_and_its_open_state_is_in_the_address`.
+
 ### Panel API (agents use only the read-only GETs)
 
 GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
-(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/attention`,
+(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/attention`,
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
 allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/groups`, `/api/layouts` (the
 page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
