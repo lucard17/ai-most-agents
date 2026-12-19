@@ -15,7 +15,7 @@
   aia tiers settings|get|ls [<name>]   context thresholds per session
   aia launch show <name>               how the launch of a session is built: layers, warnings, errors
   aia providers limits <provider>      a provider's reported context limits against the profile's ceilings (read-only)
-  aia steps pre-compact|wake-up       the project's extra steps for a skill, if any
+  aia steps pre-compact|wake-up|sleep the project's extra steps for a skill, if any
   aia up <name> [--provider P] [--dry] [-- <tab args>]   start a named session in tmux (refuses a live one), check its wrapper
   aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
   aia provider <name>                  launcher of the session's recipe and whether a person set it

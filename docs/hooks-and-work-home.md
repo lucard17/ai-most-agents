@@ -118,22 +118,26 @@ Tells the session its real context size at its thresholds.
 ## Skills and project extra steps
 
 The plugin's skills: `home` (pin/show the work home), `pre-compact` (move state into files before compaction),
-`wake-up` (read the home and check it against the world), `self-compact`, `self-restart`, `session-config`.
-`aia steps pre-compact|wake-up` prints the project's extra steps for a skill — config `extra_steps.<skill>` (default
-`.claude/sessions/<skill>.md`, relative to the project root) — the skill follows them when present.
+`wake-up` (read the home and check it against the world), `self-compact`, `self-restart`, `session-config`, `sleep`
+(nightly self-care of the role's own home and memory without a person: obvious junk cleaned, `context.md` rewritten in
+place, memory checked against the world, a `## Sleep <date>` block as the summary; never edits repository instructions —
+only proposals — or anything outside the role's own home and memory; no chat posts, no commits;
+`Test: tests/test_sleep_skill.py`).
+`aia steps pre-compact|wake-up|sleep` prints the project's extra steps for a skill — config `extra_steps.<skill>`
+(default `.claude/sessions/<skill>.md`, relative to the project root) — the skill follows them when present.
 
 ### MiniMax Code (`mcode`) roles — `mcode/skills/` and `bin/aia-mcode-skills`
 
 mcode does not read Claude Code plugins: its skills live in `~/.minimax/skills/<name>/SKILL.md` (project ones under
 `<dir>/.minimax/skills`, `<dir>/.claude/skills`, `<dir>/.agents/skills`) and it reads `CLAUDE.md` instructions from the
 project root down to the cwd (AGENTS.md when a directory has no CLAUDE.md; its global instructions are
-`~/.minimax/AGENTS.md`). The six skills for mcode roles are kept in `mcode/skills/<name>/SKILL.md` of this repo;
+`~/.minimax/AGENTS.md`). The seven skills for mcode roles are kept in `mcode/skills/<name>/SKILL.md` of this repo;
 `bin/aia-mcode-skills [install [--force] | remove | status]` symlinks them into `~/.minimax/skills/<name>` (env
 `AIA_MCODE_SKILLS_DIR`); names that exist there and are not our links (ai-most's own skills share the directory) are
-never touched. `wake-up`, `pre-compact` and `home` are the same texts as the Claude plugin ones; `self-compact`,
-`self-restart` and `session-config` say what an mcode role has instead — there is no Stop hook (the person types
-`/compact` then `/wake-up`, and the restart is `aia restart run <role>` from outside), no Claude session recipe and no
-`/session-config` settings.
+never touched. `wake-up`, `pre-compact`, `home` and `sleep` are the same texts as the Claude plugin ones (`sleep` names
+`~/.local/bin/aia` on mcode); `self-compact`, `self-restart` and `session-config` say what an mcode role has instead —
+there is no Stop hook (the person types `/compact` then `/wake-up`, and the restart is `aia restart run <role>` from
+outside), no Claude session recipe and no `/session-config` settings.
 
 An mcode shell has no `CLAUDE_CODE_SESSION_ID`; in one (a `__MAVIS_MCODE_TOOLS_*` variable is set) `aia` resolves the
 calling session by the cwd — the wake-list mcode role whose `--cwd` is the cwd or the nearest directory above it, then
