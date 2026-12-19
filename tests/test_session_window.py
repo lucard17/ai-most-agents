@@ -78,6 +78,13 @@ class EachSource(Base):
         pid = self.claude_proc(["claude", "--settings", json.dumps({"env": {SLOT: "172000"}})])
         self.assertEqual(self.sw(pid), (172000, "process"))
 
+    def test_process_settings_last_wins(self):
+        # sl-clients: the provider profile (200000) then the session's inline settings (1000000) — a later one wins
+        f = os.path.join(self.tmp, "go.json")
+        self.write(f, json.dumps({"env": {SLOT: "200000"}}))
+        pid = self.claude_proc(["claude", "--settings", f, "--settings", json.dumps({"env": {SLOT: "1000000"}})])
+        self.assertEqual(self.sw(pid), (1000000, "process"))
+
     def test_process_settings_file(self):
         f = os.path.join(self.tmp, "s.json")
         self.write(f, json.dumps({"env": {SLOT: "181000"}}))

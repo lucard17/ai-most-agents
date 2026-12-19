@@ -148,7 +148,8 @@ def alive(pid: int) -> bool:
 
 def proc_env(pid: int, keys: Iterable[str]) -> Dict[str, str]:
     """The named variables of a process: `--settings` in its cmdline first (that is how tiers and a slot's window are
-    passed — they never reach /proc/<pid>/environ), then its environ."""
+    passed — they never reach /proc/<pid>/environ), then its environ. Several `--settings` flags are merged in order —
+    a later one wins, as in Claude Code."""
     keys = tuple(keys)
     found: Dict[str, str] = {}
     argv = cmdline(pid)
@@ -167,7 +168,7 @@ def proc_env(pid: int, keys: Iterable[str]) -> Dict[str, str]:
         if not isinstance(env, dict):
             continue
         for k in keys:
-            if k in env and k not in found:
+            if k in env:
                 found[k] = str(env[k])
     for k, v in environ(pid).items():
         if k in keys and k not in found:

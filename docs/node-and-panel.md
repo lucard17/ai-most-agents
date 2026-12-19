@@ -227,7 +227,18 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   is taken down and opened again on the same mapped session), `✕` = `aia close` (TERM, then the window; busy by the
   journal — `--force`); a stopped role of the wake list stays in the tree as «не запущен» with `▶` and its wake-list
   model (not in the registry; out of «Поднять всех» and «Сжать»; no configuration tab, copy, provider, model or
-  changes). `Test: panel/tests/test_mcode.py`, `panel/tests/test_builder_api.py`, `tests/test_mcode.py`.
+  changes). A stopped role that also has a registry row (a group save with `rank` puts a shown-only name into `agents`)
+  is still shown once — as the mcode role, never doubled (a duplicate name would fail the rank check of every
+  categories save). `Test: panel/tests/test_mcode.py`,
+  `panel/tests/test_mcode.py::Registry::test_a_stopped_mcode_role_in_the_registry_is_shown_once_as_mcode`,
+  `panel/tests/test_builder_api.py`, `tests/test_mcode.py`.
+- Context percent (`ctx` in the tree and the card, the red limit line of the chart): the window is taken as Claude
+  Code itself takes it — the env of the process's `--settings` flags (several are merged in order, a later one wins),
+  else `CLAUDE_CODE_MAX_CONTEXT_TOKENS` of its environment, else a `[1m]` model, else `AIA_CONTEXT_WINDOW`, else
+  1 000 000 (`collectors/window.py`); `aia`'s `procs.proc_env` merges several `--settings` flags the same way.
+  `Test: panel/tests/test_window.py::T::test_settings_env_wins_over_process_environ`,
+  `panel/tests/test_window.py::T::test_later_settings_win_over_earlier`,
+  `tests/test_session_window.py::EachSource::test_process_settings_last_wins`.
 - Serving: user services `agents-web.service` (panel), `ttyd-agents.service` (terminals, `127.0.0.1:7682`),
   `tmux-agents.service` (the tmux session `agents`, clean environment), `aia-dashboard.service`; nginx site
   `agents.localhost` proxies `/term/` to ttyd and everything else to the panel server (which itself proxies `/api/role` to
