@@ -193,7 +193,6 @@ alias whose config object has `"preset": "<family>"` or `"family": "<family>"` (
 | `tesla` | `tesla-slot status` | `capacity` (`total`/`used`/`free` slots) and the server line as a note |
 | `local` | `GET <limits.local.url>` | note `running`; `unknown` when no URL is configured |
 | `jev` | journal events (`limits.jev.journal`, `limits.jev.price_usd_per_1m`); not a launcher — a row only when its journal is configured | `spend`: today / month requests, input tokens, USD, month errors |
-| `flash` | derived from `go` and `tesla` | status `unknown`, note only |
 
 A row: `alias`, `family`, `launcher`, `source`, `status` (`ok` | `error` | `unknown`), `error`, `at` (when the source
 observed, unix), `fetched_at`, `windows` (`key` — `5h` | `week` | `month` — `used_percent`, `resets_at`), `balances`
@@ -208,7 +207,7 @@ into a row, an error text or a log; an adapter's failure is its row's error and 
 `tests/test_limits.py::Tesla::test_slots_are_capacity`,
 `tests/test_limits.py::LocalAndFlash::test_local_health`,
 `tests/test_limits.py::Jev::test_spend_comes_from_the_journal`,
-`tests/test_limits.py::LocalAndFlash::test_flash_is_derived_and_an_unknown_family_is_an_error`,
+`tests/test_limits.py::LocalAndFlash::test_an_unknown_family_is_an_error`,
 `tests/test_limits.py::Go::test_a_failing_helper_never_shows_its_key`,
 `tests/test_limits.py::Subscriptions::test_families_come_from_launchers_preset_and_family`.
 

@@ -14,7 +14,6 @@ adapter:
   tesla     `tesla-slot status`: slots busy/free and the server line (no quota)
   local     GET <limits.local.url>: running or not (no quota)
   jev       events of the journal (limits.jev.journal, limits.jev.price_usd_per_1m): spend today / month; no quota API
-  flash     derived from go and tesla: no limits of its own
 
 A row: alias, family, launcher, source, status (ok | error | unknown), error, at (when the source observed, unix),
 fetched_at, windows [{key: "5h" | "week" | "month", used_percent, resets_at}], balances [{currency, amount}], notes;
@@ -491,13 +490,8 @@ def _jev(cfg: dict, sub: dict, now: float) -> dict:
     return _ok("journal", spend=spend, notes=["no quota API: spend from the journal"])
 
 
-def _flash(cfg: dict, sub: dict, now: float) -> dict:
-    return {"source": "derived", "status": "unknown", "error": "", "windows": [], "balances": [],
-            "notes": ["derived from go and tesla: no limits of its own"]}
-
-
 ADAPTERS = {"claude": _claude, "minimax": _minimax, "deepseek": _deepseek, "go": _go, "kodik": _kodik,
-            "tesla": _tesla, "local": _local, "jev": _jev, "flash": _flash}
+            "tesla": _tesla, "local": _local, "jev": _jev}
 
 
 # ── collect, cache, history ──────────────────────────────────────────────────

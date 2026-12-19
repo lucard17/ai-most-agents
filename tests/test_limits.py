@@ -359,11 +359,10 @@ class LocalAndFlash(Case):
         self.assertEqual(r["status"], "unknown")
         self.assertIn("limits.local.url", " ".join(r["notes"]))
 
-    def test_flash_is_derived_and_an_unknown_family_is_an_error(self):
-        cfg = {"providers": {"flash": "claude-flash", "weird": "claude-weird"}}
+    def test_an_unknown_family_is_an_error(self):
+        cfg = {"providers": {"weird": "claude-weird"}}
         rows = limits.collect(cfg, refresh=True, now=NOW)
-        f, w = self.row(rows, "flash"), self.row(rows, "weird")
-        self.assertEqual((f["status"], f["source"]), ("unknown", "derived"))
+        w = self.row(rows, "weird")
         self.assertEqual(w["status"], "error")
         self.assertIn("unknown family", w["error"])
 
@@ -432,10 +431,10 @@ class CacheAndHistory(Case):
     def test_a_changed_subscription_list_bypasses_the_cache(self):
         cfg = self.cfg()
         limits.collect(cfg, refresh=True, now=NOW)
-        cfg["providers"]["flash"] = "claude-flash"
+        cfg["providers"]["weird"] = "claude-weird"
         rows = limits.collect(cfg, now=NOW + 5)
         self.assertEqual(len(Fake.seen), 2)
-        self.assertEqual([r["alias"] for r in rows], ["deepseek", "flash"])
+        self.assertEqual([r["alias"] for r in rows], ["deepseek", "weird"])
 
     def test_every_poll_appends_history_and_old_lines_are_trimmed(self):
         cfg = self.cfg()
