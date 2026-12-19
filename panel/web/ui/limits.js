@@ -4,7 +4,9 @@ import { html } from '/ui/kit.js';
 
 export const fmtPct = v => Number.isInteger(v) ? v + '%' : (Math.round(v * 10) / 10) + '%';
 export const fmtReset = t => { if (!t) return ''; const d = new Date(t * 1000); const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  return t * 1000 - Date.now() > 86400000 ? d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + hm : hm; };
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  const day = d.toLocaleDateString('ru-RU', sameYear ? { day: '2-digit', month: '2-digit' } : { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return t * 1000 - Date.now() > 86400000 ? day + ' ' + hm : hm; };
 export const fmtMoney = v => { const a = Math.abs(v || 0); return a >= 1 ? (v || 0).toFixed(2) : a >= 0.0001 ? (v || 0).toFixed(4) : (v || 0).toFixed(6); };
 export const curSign = c => c === 'USD' ? '$' : c === 'RUB' ? '₽' : c === 'EUR' ? '€' : (c || '') + ' ';
 
