@@ -98,6 +98,11 @@ DEFAULTS = {
     "usage": {
         "days": 30,  # how far back transcripts are read (the page offers 7, 14 and 30)
         "tz": "",    # zone of the hour/weekday map: "" = this machine's, "UTC", "+03:00" or an IANA name (Python 3.9+)
+        # mcode roles spend outside Claude transcripts: the bridge writes a JSONL journal (at, role, model, session,
+        # message, fresh, cached, cache_write, out). "" — not read. `mcode_provider` — the subscription alias their
+        # spend belongs to (its family comes from the provider config, as for any subscription).
+        "mcode_journal": "",
+        "mcode_provider": "minimax",
         # ESTIMATED weights of a token against the limit — not a bill. Defaults: public ratios, cache read 0.05 as measured
         # for the current model; change them when the provider changes its prices.
         "hosts": [],  # extra exact Host names the dashboard answers to behind a local reverse proxy (see `aia dashboard`)

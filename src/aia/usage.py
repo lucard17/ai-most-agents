@@ -5,9 +5,10 @@ SQLite file in the plugin's data dir, incrementally: every file keeps a byte off
 `update` reads only appended bytes. Only metadata is kept — ids, timestamps, token counts, the session's name and what
 woke it; never message text, never a transcript path in any output.
 
-  aia usage update                 read what is new
+  aia usage update                 read what is new (transcripts and, when configured, the mcode usage journal)
   aia usage rebuild                drop the database and read everything again
   aia usage report [--days N] [--tz ZONE] [--top N] [--json]
+  aia usage providers [--days N] [--json]   spend by provider (subscription alias) and by family
 """
 
 from __future__ import annotations
@@ -26,8 +27,8 @@ from collections import Counter, defaultdict
 
 from . import claude, config, state
 
-SCHEMA_VERSION = 2   # 2: model per answer, tool calls and compactions (the agent page)
-PREV_VERSION = 1     # migrated in place: history outlives the transcripts it was read from; any other version is rebuilt
+SCHEMA_VERSION = 3   # 3: provider (subscription alias) and family per event; 2: model per answer, tool calls and compactions
+OLD_VERSIONS = (1, 2)  # migrated in place: history outlives the transcripts it was read from; any other version is rebuilt
 # what a token costs against the limit, relative to a plain input token
 # ESTIMATES, not a bill: public ratios, with the cache-read weight the owner measured for the current model. Every one
 # can be set in the config as usage.weights (keys below).
@@ -47,7 +48,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, sid TEXT, side INTEGER, size INTEGER, mtime REAL,
   offset INTEGER, head_len INTEGER, head_hash TEXT, prev_ts REAL, pending TEXT, title TEXT, atitle TEXT);
 CREATE TABLE IF NOT EXISTS events(mid TEXT PRIMARY KEY, file TEXT, sid TEXT, side INTEGER, ts REAL, gap REAL,
-  waker TEXT, inp INTEGER, out INTEGER, cw1h INTEGER, cw5m INTEGER, cr INTEGER, model TEXT);
+  waker TEXT, inp INTEGER, out INTEGER, cw1h INTEGER, cw5m INTEGER, cr INTEGER, model TEXT,
+  provider TEXT, family TEXT);
 CREATE INDEX IF NOT EXISTS ev_file ON events(file);
 CREATE INDEX IF NOT EXISTS ev_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS ev_sid ON events(sid, ts);
@@ -196,7 +198,7 @@ def connect(fresh: bool = False) -> sqlite3.Connection:
     con = sqlite3.connect(path, timeout=BUSY_TIMEOUT)
     # write-ahead log: a reader (the dashboard page) never waits for a long update, nor the update for a reader
     con.execute("PRAGMA journal_mode=WAL")
-    if con.execute("PRAGMA user_version").fetchone()[0] == PREV_VERSION:
+    if con.execute("PRAGMA user_version").fetchone()[0] in OLD_VERSIONS:
         _migrate(con)
     con.executescript(SCHEMA)
     con.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
@@ -204,11 +206,14 @@ def connect(fresh: bool = False) -> sqlite3.Connection:
 
 
 def _migrate(con: sqlite3.Connection) -> None:
-    """Version 1 -> 2 on the spot: the old events stay (their new fields unknown, NULL); the new tables are created by SCHEMA
-    and filled from what is read from now on. Safe to run again after a crash half way."""
-    if "model" not in {r[1] for r in con.execute("PRAGMA table_info(events)")}:
-        con.execute("ALTER TABLE events ADD COLUMN model TEXT")
-        con.commit()
+    """An older version (1 or 2) -> 3 on the spot: the old events stay (their fields unknown so far, NULL; provider and
+    family are filled when the session's recipe is known); the new tables are created by SCHEMA and filled from what is
+    read from now on. Safe to run again after a crash half way."""
+    have = {r[1] for r in con.execute("PRAGMA table_info(events)")}
+    for col in ("model", "provider", "family"):
+        if col not in have:
+            con.execute("ALTER TABLE events ADD COLUMN %s TEXT" % col)
+            con.commit()
 
 
 def _stale_schema(path: str) -> bool:
@@ -217,7 +222,7 @@ def _stale_schema(path: str) -> bool:
     try:
         con = sqlite3.connect(path, timeout=BUSY_TIMEOUT)
         try:
-            return con.execute("PRAGMA user_version").fetchone()[0] not in (SCHEMA_VERSION, PREV_VERSION)
+            return con.execute("PRAGMA user_version").fetchone()[0] not in (SCHEMA_VERSION,) + OLD_VERSIONS
         finally:
             con.close()
     except sqlite3.OperationalError as e:
@@ -446,7 +451,8 @@ def scan(con: sqlite3.Connection, path: str, side: int, stats: Counter) -> None:
             gap = None if side or prev is None else tt - prev
             model = _msg(d).get("model")
             model = model[:80] if isinstance(model, str) and model else None
-            cur = con.execute("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            cur = con.execute("INSERT OR IGNORE INTO events(mid,file,sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model) "
+                              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                               (mid, path, sid, side, tt, gap, pending or "unknown", *u, model))
             stats["events"] += cur.rowcount
             if not side:
@@ -467,6 +473,185 @@ def scan(con: sqlite3.Connection, path: str, side: int, stats: Counter) -> None:
     stats["read"] += 1
 
 
+# ---- provider (subscription alias) and family of a session -------------------------------------------------------
+
+UNKNOWN_PROVIDER = "(unknown)"   # events of a session with no recipe, or whose launcher no provider names
+MCODE_PREFIX = "mcode:"
+DEFAULT_MCODE_PROVIDER = "minimax"
+
+
+def _int(v) -> int:
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 and v == v and v != float("inf") else 0
+
+
+def _recipes():
+    """({session_id: recipe}, {name: recipe}) of `{data}/recipes/*.json`; a missing folder is empty."""
+    from . import recipe
+    by_sid, by_name = {}, {}
+    try:
+        names = sorted(os.listdir(state.data_dir("recipes")))
+    except OSError:
+        return by_sid, by_name
+    for fn in names:
+        if not fn.endswith(".json"):
+            continue
+        rec = recipe.read(fn[:-5])
+        if not rec:
+            continue
+        sid, name = rec.get("session_id"), rec.get("name")
+        if isinstance(sid, str) and sid:
+            by_sid[sid] = rec
+        if isinstance(name, str) and name:
+            by_name[name] = rec
+    return by_sid, by_name
+
+
+def _subscription_map(cfg: dict) -> dict:
+    """{basename(launcher): (alias, family)} of the config's subscriptions (limits.subscriptions); plain `claude` is
+    always there."""
+    from . import limits
+    m = {}
+    try:
+        subs = limits.subscriptions(cfg)
+    except Exception:
+        subs = []
+    for s in subs:
+        base = os.path.basename(s.get("launcher") or "")
+        if base and base not in m:
+            m[base] = (s["alias"], s["family"])
+    m.setdefault("claude", ("claude", "claude"))
+    return m
+
+
+def _launcher_sub(cfg: dict, program: str, smap: dict | None = None):
+    """(alias, family) of a launcher program. `program is None` — a launcher nothing names (like `launcher_unknown`)."""
+    from . import providers
+    if program is None:
+        return None
+    smap = smap if smap is not None else _subscription_map(cfg)
+    base = os.path.basename(program or "claude") or "claude"
+    if base in smap:
+        return smap[base]
+    prov = base[len("claude-"):] if base.startswith("claude-") and base != "claude-" else base
+    obj = providers.provider_object(cfg, prov) if prov else {}
+    fam = obj.get("family") if isinstance(obj.get("family"), str) and obj.get("family") else ""
+    if not fam:
+        fam = obj.get("preset") if isinstance(obj.get("preset"), str) and obj.get("preset") else prov
+    return prov, fam
+
+
+def _provider_of(cfg: dict, sid: str, title, atitle, by_sid: dict, by_name: dict, smap: dict):
+    """(alias, family) of a transcript session from its recipe: by session id, else by the role name it carries."""
+    rec = by_sid.get(sid)
+    if not rec:
+        for name in (atitle, title):
+            if isinstance(name, str) and name:
+                rec = by_name.get(name)
+                if rec:
+                    break
+    if not rec or rec.get("launcher_unknown"):
+        return None
+    program = rec.get("launcher")
+    return _launcher_sub(cfg, program if isinstance(program, str) and program else "claude", smap)
+
+
+def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
+    """Attribute the events that have no provider yet to the subscription of their session's recipe (`provider` = alias,
+    `family` = family). A session with no recipe, or one whose launcher nothing names, stays unknown (NULL). Events
+    already attributed keep their provider."""
+    by_sid, by_name = _recipes()
+    smap = _subscription_map(cfg)
+    meta = {}
+    for sid, title, atitle in con.execute("SELECT sid,title,atitle FROM files WHERE side=0"):
+        if sid not in meta or (not meta[sid][1] and atitle) or (not meta[sid][0] and title):
+            meta[sid] = (title, atitle)
+    done = {}
+    for path, sid in con.execute("SELECT path,sid FROM files").fetchall():
+        if isinstance(path, str) and path.startswith(MCODE_PREFIX):
+            continue
+        if sid not in done:
+            title, atitle = meta.get(sid, (None, None))
+            done[sid] = _provider_of(cfg, sid, title, atitle, by_sid, by_name, smap)
+        sub = done[sid]
+        if sub:
+            con.execute("UPDATE events SET provider=?,family=? WHERE file=? AND provider IS NULL", (sub[0], sub[1], path))
+
+
+def _mcode_sub(cfg: dict) -> tuple:
+    """(alias, family) of `usage.mcode_provider` (default `minimax`): the configured subscription's alias and family,
+    else the object's family/preset, else the alias itself as the family."""
+    from . import limits, providers
+    u = cfg.get("usage") if isinstance(cfg.get("usage"), dict) else {}
+    alias = u.get("mcode_provider") if isinstance(u.get("mcode_provider"), str) and u.get("mcode_provider") else DEFAULT_MCODE_PROVIDER
+    try:
+        for s in limits.subscriptions(cfg):
+            if s["alias"] == alias:
+                return alias, s["family"]
+    except Exception:
+        pass
+    obj = providers.provider_object(cfg, alias)
+    fam = obj.get("family") if isinstance(obj.get("family"), str) and obj.get("family") else ""
+    if not fam:
+        fam = obj.get("preset") if isinstance(obj.get("preset"), str) and obj.get("preset") else alias
+    return alias, fam
+
+
+def _read_mcode(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
+    """Read the mcode usage journal (`usage.mcode_journal`, JSONL written by the bridge's Stop hook; a line holds at,
+    role, model, session, message, fresh, cached, cache_write, out) into the same tables: one event per message id
+    (`mcode:<message>`) under the file `mcode:<session>`, the role as the file's title (so the role pages see it), the
+    provider of `usage.mcode_provider`. The whole journal is read each time; known ids are skipped, so an append adds
+    only the new events; the gap of the first event of a session is NULL."""
+    u = cfg.get("usage") if isinstance(cfg.get("usage"), dict) else {}
+    path = u.get("mcode_journal") if isinstance(u.get("mcode_journal"), str) else ""
+    if not path:
+        return
+    try:
+        with open(os.path.expanduser(path), "rb") as f:
+            raw = f.read()
+    except OSError:
+        return
+    alias, fam = _mcode_sub(cfg)
+    recs = []
+    for ln in raw.splitlines():
+        if not ln.strip():
+            continue
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        mid, sess, at = d.get("message"), d.get("session"), d.get("at")
+        if not isinstance(mid, str) or not mid or not isinstance(sess, str) or not sess or not _pos(at):
+            continue
+        recs.append((float(at), mid, sess, d))
+    recs.sort(key=lambda r: (r[0], r[1]))
+    roles = {}
+    for at, mid, sess, d in recs:
+        role = d.get("role") if isinstance(d.get("role"), str) and d.get("role") else "mcode"
+        roles[sess] = role
+    for sess, role in roles.items():
+        con.execute("INSERT OR REPLACE INTO files(path,sid,side,size,mtime,offset,head_len,head_hash,prev_ts,pending,"
+                    "title,atitle) VALUES(?,?,0,0,0,0,0,'',NULL,NULL,?,NULL)", (MCODE_PREFIX + sess, sess, role))
+    last = {}
+    for at, mid, sess, d in recs:
+        if sess not in last:
+            row = con.execute("SELECT MAX(ts) FROM events WHERE sid=? AND file=?", (sess, MCODE_PREFIX + sess)).fetchone()
+            last[sess] = row[0] if row and row[0] is not None else None
+        prev = last[sess]
+        gap = None if prev is None else at - prev
+        model = d.get("model") if isinstance(d.get("model"), str) and d.get("model") else None
+        cur = con.execute(
+            "INSERT OR IGNORE INTO events(mid,file,sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family) "
+            "VALUES(?,?,?,0,?,?,?,?,?,0,?,?,?,?,?)",
+            (MCODE_PREFIX + mid, MCODE_PREFIX + sess, sess, at, gap, "mcode", _int(d.get("fresh")), _int(d.get("out")),
+             _int(d.get("cache_write")), _int(d.get("cached")), model[:80] if model else None, alias, fam))
+        stats["events"] += cur.rowcount
+        if cur.rowcount:
+            last[sess] = at
+
+
 def update(rebuild: bool = False, days: int | None = None, wait: bool = True, only_if_stale: bool = False,
            progress=None) -> Counter:
     """Read what is new, the whole run under the database lock. Another update running: wait for it, or with
@@ -480,7 +665,8 @@ def update(rebuild: bool = False, days: int | None = None, wait: bool = True, on
 
 
 def _update(rebuild: bool, days: int | None, progress=None) -> Counter:
-    days = days or window_days()
+    cfg = config.load()
+    days = days or window_days(cfg)
     con = connect(fresh=rebuild)
     stats: Counter = Counter()
     since = state.now() - days * DAY
@@ -510,6 +696,8 @@ def _update(rebuild: bool, days: int | None, progress=None) -> Counter:
                 con.commit()             # readers see the numbers grow during a long first build
             if progress:
                 progress(n, len(cand))
+        _resolve_providers(con, cfg)
+        _read_mcode(con, cfg, stats)
         con.commit()
     finally:
         con.close()
@@ -662,7 +850,7 @@ def db_state(path: str | None = None) -> str:
         con = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT)
         try:
             v = con.execute("PRAGMA user_version").fetchone()[0]
-            return "ok" if v == SCHEMA_VERSION else "old" if v == PREV_VERSION else "stale"
+            return "ok" if v == SCHEMA_VERSION else "old" if v in OLD_VERSIONS else "stale"
         finally:
             con.close()
     except sqlite3.OperationalError as e:
@@ -805,6 +993,98 @@ def models_view(con: sqlite3.Connection, days: int, now: float | None = None, w:
     out = {"days": days, "generated": int(now)}
     out.update(model_breakdown(con, "ts>=?", [now - days * DAY], days, pr, w or weights()))
     return out
+
+
+def providers_view(con: sqlite3.Connection, days: int, now: float | None = None, w: dict | None = None,
+                   pr: Pricing | None = None) -> dict:
+    """Spend by provider (the subscription alias of the session's recipe) and by family over the last `days` days.
+    Events of a session with no recipe, or of a launcher no provider names, are `(unknown)`. As in the role summary,
+    `tokens` are the parent answers', sub-agent answers count in `eq_subagents` and in `share_pct`; `cost_usd` appears
+    only where a priced model took part; `models` lists the parent answers' models."""
+    now = state.now() if now is None else now
+    w = w or weights()
+    pr = pr or Pricing()
+    con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
+    since = now - days * DAY
+
+    def entry(table: dict, key):
+        return table.setdefault(key, {"family": UNKNOWN_PROVIDER, "sids": set(), "tokens": [0] * 5, "requests": 0,
+                                      "subagent_requests": 0, "eq": 0.0, "eq_subagents": 0.0, "cost": None,
+                                      "models": {}})
+    provs: dict = {}
+    for p, f, side, model, fk, n, *raw in con.execute(
+            "SELECT COALESCE(NULLIF(provider,''),?),COALESCE(NULLIF(family,''),?),side,model,fam(model),COUNT(*),%s "
+            "FROM events WHERE ts>=? GROUP BY 1,2,3,4" % SUMS, (UNKNOWN_PROVIDER, UNKNOWN_PROVIDER, since)):
+        v = entry(provs, p)
+        if f != UNKNOWN_PROVIDER and v["family"] == UNKNOWN_PROVIDER:
+            v["family"] = f
+        s = [x or 0 for x in raw]
+        eq = _eq(s, pr.weights(fk, w))
+        if side:
+            v["subagent_requests"] += n
+            v["eq_subagents"] += eq
+        else:
+            v["requests"] += n
+            v["eq"] += eq
+            v["tokens"] = [a + b for a, b in zip(v["tokens"], s)]
+            name = model or "(unknown)"
+            v["models"][name] = v["models"].get(name, 0) + n
+    for p, sid in con.execute("SELECT DISTINCT COALESCE(NULLIF(provider,''),?),sid FROM events WHERE ts>=? AND side=0",
+                              (UNKNOWN_PROVIDER, since)):
+        entry(provs, p)["sids"].add(sid)
+    if pr.prices:
+        for p, b, f, inp, o, cw1h, cw5m, cr in con.execute(
+                "SELECT COALESCE(NULLIF(provider,''),?),CAST(ts/%d AS INTEGER),fam(model),%s FROM events "
+                "WHERE ts>=? AND fam(model)<>'' GROUP BY 1,2,3" % (BUCKET, SUMS), (UNKNOWN_PROVIDER, since)):
+            v = entry(provs, p)
+            v["cost"] = (v["cost"] or 0.0) + pr.cost(f, inp or 0, o or 0, cr or 0, (cw1h or 0) + (cw5m or 0), b * BUCKET)
+    grand = sum(v["eq"] + v["eq_subagents"] for v in provs.values())
+
+    def share(eq, eq_side):
+        return 100 * (eq + eq_side) / grand if grand else 0.0
+
+    rows = []
+    for p in sorted(provs):
+        v = provs[p]
+        r = {"provider": p, "family": v["family"], "requests": v["requests"], "subagent_requests": v["subagent_requests"],
+             "sessions": len(v["sids"]), "tokens": _toks(*v["tokens"]), "eq": v["eq"], "eq_subagents": v["eq_subagents"],
+             "share_pct": share(v["eq"], v["eq_subagents"]),
+             "models": [{"model": m, "requests": n} for m, n in sorted(v["models"].items(), key=lambda kv: (-kv[1], kv[0]))]}
+        if v["cost"] is not None:
+            r["cost_usd"] = v["cost"]
+        rows.append(r)
+    rows.sort(key=lambda r: (-r["share_pct"], r["provider"]))
+    fams: dict = {}
+    for p, v in provs.items():
+        f = fams.setdefault(v["family"], {"providers": [], "sids": set(), "tokens": [0] * 5, "requests": 0,
+                                          "subagent_requests": 0, "eq": 0.0, "eq_subagents": 0.0, "cost": None})
+        f["providers"].append(p)
+        f["sids"] |= v["sids"]
+        f["tokens"] = [a + b for a, b in zip(f["tokens"], v["tokens"])]
+        f["requests"] += v["requests"]
+        f["subagent_requests"] += v["subagent_requests"]
+        f["eq"] += v["eq"]
+        f["eq_subagents"] += v["eq_subagents"]
+        if v["cost"] is not None:
+            f["cost"] = (f["cost"] or 0.0) + v["cost"]
+    f_rows = []
+    for name in sorted(fams):
+        f = fams[name]
+        r = {"family": name, "providers": sorted(f["providers"]), "requests": f["requests"],
+             "subagent_requests": f["subagent_requests"], "sessions": len(f["sids"]), "tokens": _toks(*f["tokens"]),
+             "eq": f["eq"], "eq_subagents": f["eq_subagents"], "share_pct": share(f["eq"], f["eq_subagents"])}
+        if f["cost"] is not None:
+            r["cost_usd"] = f["cost"]
+        f_rows.append(r)
+    f_rows.sort(key=lambda r: (-r["share_pct"], r["family"]))
+    total = {"requests": sum(r["requests"] for r in rows), "subagent_requests": sum(r["subagent_requests"] for r in rows),
+             "sessions": len(set().union(*(v["sids"] for v in provs.values()))) if provs else 0,
+             "tokens": _toks(*[sum(v["tokens"][i] for v in provs.values()) for i in range(5)]),
+             "eq": sum(r["eq"] for r in rows), "eq_subagents": sum(r["eq_subagents"] for r in rows),
+             "share_pct": 100.0 if grand else 0.0}
+    if any("cost_usd" in r for r in rows):
+        total["cost_usd"] = sum(r.get("cost_usd", 0.0) for r in rows)
+    return {"days": days, "generated": int(now), "providers": rows, "families": f_rows, "total": total}
 
 
 def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, cause: str | None = None,
@@ -1012,6 +1292,23 @@ def _text(rep: dict, top: int) -> str:
     return "\n".join(lines)
 
 
+def _providers_text(rep: dict) -> str:
+    lines = ["usage by provider, last %d days. share = ESTIMATED weighted tokens of all sessions (weights: usage.weights);"
+             " subagents count in the provider's share and in a separate column" % rep["days"], "",
+             "%-20s %-14s %7s %8s %9s %8s %9s" % ("provider", "family", "share%", "requests", "subagents", "sessions", "cost_usd")]
+    for r in rep["providers"]:
+        lines.append("%-20s %-14s %7.1f %8d %9d %8d %9s" % (
+            r["provider"][:20], r["family"][:14], r["share_pct"], r["requests"], r["subagent_requests"], r["sessions"],
+            ("%.4f" % r["cost_usd"]) if "cost_usd" in r else "-"))
+    t = rep["total"]
+    lines += ["", "total: %d requests, %d subagents, %d sessions%s" % (
+        t["requests"], t["subagent_requests"], t["sessions"],
+        (", USD %.4f" % t["cost_usd"]) if "cost_usd" in t else "")]
+    if rep["families"]:
+        lines.append("families: " + ", ".join("%s %.1f%%" % (f["family"], f["share_pct"]) for f in rep["families"]))
+    return "\n".join(lines)
+
+
 def main(argv: list) -> int:
     cmd = argv[0] if argv else ""
     rest = argv[1:]
@@ -1023,6 +1320,31 @@ def main(argv: list) -> int:
             return 1
         print("%s: files checked %d, unchanged %d, read %d, rewritten %d, trimmed %d, skipped %d, bytes read %d, new events %d" % (
             cmd, s["checked"], s["unchanged"], s["read"], s["rewritten"], s["trimmed"], s["skipped"], s["bytes"], s["events"]))
+        return 0
+    if cmd == "providers":
+        days, as_json, i = 14, False, 0
+        try:
+            while i < len(rest):
+                if rest[i] == "--json":
+                    as_json = True
+                elif rest[i] == "--days" and i + 1 < len(rest):
+                    days = int(rest[i + 1])
+                    i += 1
+                else:
+                    raise ValueError(rest[i])
+                i += 1
+        except ValueError as e:
+            print("aia usage providers: bad argument %s" % e, file=sys.stderr)
+            return 2
+        if not os.path.exists(db_path()):
+            print("aia usage: no database yet — run `aia usage update` first", file=sys.stderr)
+            return 1
+        con = sqlite3.connect(db_path(), timeout=BUSY_TIMEOUT)
+        try:
+            rep = providers_view(con, days)
+        finally:
+            con.close()
+        print(json.dumps(rep, indent=1) if as_json else _providers_text(rep))
         return 0
     if cmd == "report":
         cfg = config.load()

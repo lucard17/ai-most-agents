@@ -6,7 +6,7 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 
 ## The usage database (`aia usage`)
 
-`{data}/usage.db` (SQLite, schema version 2). It is read from the transcripts under Claude Code's `projects` directory
+`{data}/usage.db` (SQLite, schema version 3). It is read from the transcripts under Claude Code's `projects` directory
 (`<projects>/*/*.jsonl`, sub-agents in `<projects>/*/<session>/subagents/*.jsonl`), incrementally: every file keeps a
 byte offset and a hash of its head, so the next `update` reads only appended bytes. A rewritten or truncated file is
 read again; a transcript trimmed at a compaction boundary (`aia transcript archive`) is read again from its start
@@ -21,10 +21,43 @@ what woke a turn; never message text, and no transcript path in any output or er
 `tests/test_usage.py::Safety::test_errors_show_no_transcript_path`,
 `tests/test_usage.py::Numbers::test_the_report_holds_no_text_and_no_path`.
 
-Schema: version 1 is migrated in place (history outlives the transcripts it was read from); any other version is started
-over; `rebuild` drops the database and reads everything again, giving the same numbers as `update`.
+Schema: versions 1 and 2 are migrated in place (history outlives the transcripts it was read from); any other version is
+started over; `rebuild` drops the database and reads everything again, giving the same numbers as `update`.
 `Test: tests/test_usage.py::Incremental::test_rebuild_gives_the_same_numbers_as_updates`,
-`tests/test_usage_role.py::Reader::test_the_previous_schema_is_migrated_in_place_and_the_history_stays`.
+`tests/test_usage_role.py::Reader::test_the_previous_schema_is_migrated_in_place_and_the_history_stays`,
+`tests/test_usage_provider.py::Migration::test_version_2_is_migrated_in_place_and_the_history_stays`.
+
+### Provider and family of a session
+
+An event carries `provider` (the subscription alias) and `family` — from the session's return recipe
+(`{data}/recipes/<name>.json`, matched by `session_id`, else by the role name the transcript carries): the recipe's
+`launcher` (plain `claude` when absent) basename is looked up among the subscriptions of `aia limits` (alias → launcher
+→ family; a `claude-<provider>` whose config object has `preset`/`family` gives that family). Sub-agents follow their
+parent session. A session with no recipe, a recipe marked `launcher_unknown`, or a launcher no provider names stays
+`(unknown)` (NULL). The recipe's launch flags do not change the attribution: the provider is decided by the launcher
+alone. An event already attributed keeps its provider; events read before the recipe existed are filled on the next
+update, never rewritten.
+`Test: tests/test_usage_provider.py::Attribution::test_the_recipe_launcher_names_the_provider_and_family`,
+`tests/test_usage_provider.py::Attribution::test_a_preset_subscription_is_its_own_provider_of_the_family`,
+`tests/test_usage_provider.py::Attribution::test_no_recipe_and_an_unknown_launcher_stay_unknown`,
+`tests/test_usage_provider.py::Attribution::test_subagents_follow_the_parent_session`,
+`tests/test_usage_provider.py::Attribution::test_a_recipe_appearing_later_fills_earlier_events_but_never_rewrites_them`.
+
+### The mcode usage journal
+
+mcode roles are not Claude sessions; the bridge writes their spend to a JSONL journal (`at`, `role`, `model`, `session`,
+`message`, `fresh`, `cached`, `cache_write`, `out`), named by `usage.mcode_journal` (empty — not read). Each `update`
+reads the whole file into the same tables: one event per message id (`mcode:<message>`) under the file
+`mcode:<session>`, the role as the file's title (so the role page and the report see it), waker `mcode`,
+`inp=fresh`, `out=out`, `cache_write` as the 5-minute cache write, `cr=cached`; the idle gap is from the previous
+event of the session (the first is NULL); known ids are skipped, so an append adds only the new events; a bad line is
+skipped. The provider is `usage.mcode_provider` (default `minimax`; its family comes from the subscription config as
+for any alias).
+`Test: tests/test_usage_provider.py::Mcodes::test_the_journal_becomes_events_of_the_role_with_a_gap_between_them`,
+`tests/test_usage_provider.py::Mcodes::test_the_role_is_seen_by_the_report_and_the_role_page`,
+`tests/test_usage_provider.py::Mcodes::test_a_second_update_skips_known_messages_and_an_append_gets_its_gap`,
+`tests/test_usage_provider.py::Mcodes::test_without_a_journal_nothing_is_read_and_a_missing_file_is_silent`,
+`tests/test_usage_provider.py::Mcodes::test_the_configured_subscription_gives_the_provider_and_family`.
 A second update waits for the first (`BUSY_TIMEOUT` 30 s) and never wipes the database; without waiting a busy database
 is reported as an error.
 `Test: tests/test_usage.py::Safety::test_a_second_update_waits_and_does_not_wipe_the_database`.
@@ -39,6 +72,17 @@ Commands:
   `Test: tests/test_usage.py::Cli::test_update_report_rebuild`,
   `tests/test_usage.py::Cli::test_report_without_a_database_says_so`,
   `tests/test_usage.py::Cli::test_bad_arguments`.
+- `aia usage providers [--days N] [--json]` — spend by provider (subscription alias) and by family from the same
+  database: `providers` (provider, family, requests, subagent_requests, sessions, tokens of the parent answers, `eq`,
+  `eq_subagents`, `share_pct`, `cost_usd` where a priced model took part, models of the parent answers), `families`
+  (their sums and the providers of each) and `total`. Sub-agent answers count in the provider's share and in
+  `eq_subagents`; events of unattributed sessions are `(unknown)`; default 14 days; bad arguments exit 2; no database
+  exits 1.
+  `Test: tests/test_usage_provider.py::ProvidersView::test_providers_carry_requests_tokens_models_and_share`,
+  `tests/test_usage_provider.py::ProvidersView::test_families_group_the_subscriptions_and_total_sums_them`,
+  `tests/test_usage_provider.py::ProvidersView::test_money_only_where_a_priced_model_took_part`,
+  `tests/test_usage_provider.py::Cli::test_providers_json_text_days`,
+  `tests/test_usage_provider.py::Cli::test_bad_arguments_exit_2`.
 
 ### Transcript archive (`aia transcript archive`)
 

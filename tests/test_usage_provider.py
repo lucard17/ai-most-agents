@@ -1,0 +1,366 @@
+"""usage spec — provider (subscription alias) and family of events, the mcode usage journal, `aia usage providers`.
+Synthetic transcripts, recipes and journals only; no real data."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import sqlite3
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from test_usage import NOW, T0, Usage, ans, line
+from test_usage_role import V1, make_database, title, turn
+
+from aia import cli, usage
+
+HOUR, DAY = 3600, 86400
+T1 = T0 + 400
+
+V2 = """
+CREATE TABLE files(path TEXT PRIMARY KEY, sid TEXT, side INTEGER, size INTEGER, mtime REAL,
+  offset INTEGER, head_len INTEGER, head_hash TEXT, prev_ts REAL, pending TEXT, title TEXT, atitle TEXT);
+CREATE TABLE events(mid TEXT PRIMARY KEY, file TEXT, sid TEXT, side INTEGER, ts REAL, gap REAL,
+  waker TEXT, inp INTEGER, out INTEGER, cw1h INTEGER, cw5m INTEGER, cr INTEGER, model TEXT);
+CREATE INDEX ev_file ON events(file);
+CREATE INDEX ev_ts ON events(ts);
+CREATE TABLE toolcalls(tid TEXT PRIMARY KEY, file TEXT, sid TEXT, side INTEGER, ts REAL, name TEXT);
+CREATE TABLE compacts(cid TEXT PRIMARY KEY, file TEXT, sid TEXT, ts REAL, how TEXT, pre INTEGER, post INTEGER);
+"""
+
+
+class ProviderCase(Usage):
+    def providers_cfg(self, config: dict | None = None):
+        data = {"providers": {"claude": "claude", "minimax": "claude-minimax", "minimax-b": "claude-minimax-b",
+                              "deepseek": "claude-deepseek"},
+                "minimax": {"window": 400000}, "minimax-b": {"preset": "minimax"}, "deepseek": {"window": 400000}}
+        data.update(config or {})
+        self.config(data, user=True)
+
+    def recipe(self, name, sid, launcher=None, **kw):
+        d = os.path.join(os.environ["AIA_DATA_DIR"], "recipes")
+        os.makedirs(d, exist_ok=True)
+        rec = {"version": 1, "name": name, "session_id": sid, **kw}
+        if launcher:
+            rec["launcher"] = launcher
+        with open(os.path.join(d, name + ".json"), "w") as f:
+            json.dump(rec, f)
+
+    def providers(self, days=14, **kw):
+        con = sqlite3.connect(usage.db_path())
+        try:
+            return usage.providers_view(con, days, **kw)
+        finally:
+            con.close()
+
+    def rows(self, sql):
+        con = sqlite3.connect(usage.db_path())
+        try:
+            return con.execute(sql).fetchall()
+        finally:
+            con.close()
+
+
+class Attribution(ProviderCase):
+    def test_the_recipe_launcher_names_the_provider_and_family(self):
+        self.providers_cfg()
+        self.recipe("alpha", "s1", "claude-minimax")
+        self.put("s1", [title("alpha"), ans(T0, "m1", inp=10, out=2)])
+        self.update()
+        self.assertEqual(self.rows("SELECT mid,provider,family FROM events"), [("m1", "minimax", "minimax")])
+
+    def test_a_preset_subscription_is_its_own_provider_of_the_family(self):
+        self.providers_cfg()
+        self.recipe("beta", "s2", "claude-minimax-b")
+        self.put("s2", [title("beta"), ans(T0, "m1")])
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("minimax-b", "minimax")])
+
+    def test_a_plain_claude_recipe_is_claude(self):
+        self.providers_cfg()
+        self.recipe("plain", "s1")
+        self.put("s1", [title("plain"), ans(T0, "m1")])
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("claude", "claude")])
+
+    def test_no_recipe_and_an_unknown_launcher_stay_unknown(self):
+        self.providers_cfg()
+        self.put("s1", [title("no-recipe"), ans(T0, "m1")])
+        self.recipe("mystery", "s2", launcher_unknown=True, provider_vars=["FOO_API_KEY"])
+        self.put("s2", [title("mystery"), ans(T0, "m2")])
+        self.update()
+        self.assertEqual(self.rows("SELECT mid,provider,family FROM events ORDER BY mid"),
+                         [("m1", None, None), ("m2", None, None)])
+        rep = self.providers()
+        self.assertEqual([(p["provider"], p["family"]) for p in rep["providers"]], [("(unknown)", "(unknown)")])
+
+    def test_the_recipe_is_matched_by_the_session_name_when_the_id_differs(self):
+        self.providers_cfg()
+        self.recipe("gamma", "another-session", "claude-minimax")
+        self.put("s1", [title("gamma"), ans(T0, "m1")])
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("minimax", "minimax")])
+
+    def test_subagents_follow_the_parent_session(self):
+        self.providers_cfg()
+        self.recipe("alpha", "s1", "claude-minimax")
+        self.put("s1", [title("alpha"), ans(T0, "m1")])
+        self.put("s1", [ans(T0 + 5, "x1", out=99)], sub="ag")
+        self.update()
+        self.assertEqual(self.rows("SELECT mid,side,provider,family FROM events ORDER BY mid"),
+                         [("m1", 0, "minimax", "minimax"), ("x1", 1, "minimax", "minimax")])
+
+    def test_a_recipe_appearing_later_fills_earlier_events_but_never_rewrites_them(self):
+        self.providers_cfg()
+        self.put("s1", [title("alpha"), ans(T0, "m1")])
+        self.update()
+        self.assertEqual(self.rows("SELECT provider FROM events"), [(None,)])
+        self.recipe("alpha", "s1", "claude-minimax")
+        self.update()                                     # the transcript is unchanged: the missing field is filled
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("minimax", "minimax")])
+        self.recipe("alpha", "s1", "claude-deepseek")     # a later change of the recipe does not rewrite history
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("minimax", "minimax")])
+
+    def test_a_launcher_no_provider_names_derives_its_family_like_limits(self):
+        self.providers_cfg({"providers": {"claude": "claude"}, "custom": {"preset": "minimax"}})
+        self.recipe("alpha", "s1", "claude-custom")
+        self.put("s1", [title("alpha"), ans(T0, "m1")])
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("custom", "minimax")])
+
+
+class Migration(ProviderCase):
+    def make_v2(self, events=()):
+        os.makedirs(os.path.dirname(usage.db_path()), exist_ok=True)
+        con = sqlite3.connect(usage.db_path())
+        con.executescript(V2)
+        for mid, sid, ts, out in events:
+            con.execute("INSERT INTO files(path,sid,side,size,mtime,offset,head_len,head_hash,title) VALUES(?,?,0,1,1,1,0,'',?)",
+                        ("/gone/%s.jsonl" % sid, sid, "old-role"))
+            con.execute("INSERT INTO events VALUES(?,?,?,0,?,NULL,'user',0,?,0,0,0,NULL)", (mid, "/gone/%s.jsonl" % sid, sid, ts, out))
+        con.execute("PRAGMA user_version = 2")
+        con.commit()
+        con.close()
+
+    def test_version_2_is_migrated_in_place_and_the_history_stays(self):
+        self.providers_cfg()
+        self.make_v2(events=[("gone-1", "deleted-session", T0, 7)])
+        self.assertEqual(usage.db_state(), "old")
+        self.recipe("alpha", "s1", "claude-minimax")
+        self.put("s1", [title("alpha"), turn(T0 + 50, "new-1", model="opus-x")])
+        self.update()
+        self.assertEqual(usage.db_state(), "ok")
+        self.assertEqual(self.rows("SELECT mid,out,provider,family FROM events ORDER BY ts"),
+                         [("gone-1", 7, None, None), ("new-1", 0, "minimax", "minimax")])
+        self.update()                                     # again: nothing breaks, nothing is lost
+        self.assertEqual(len(self.rows("SELECT mid FROM events")), 2)
+
+    def test_a_version_1_database_gets_the_provider_columns_too(self):
+        self.providers_cfg()
+        make_database(1, V1, events=[("gone-1", "d", T0, 7)])
+        self.assertEqual(usage.db_state(), "old")
+        self.update()
+        cols = [r[1] for r in self.rows("PRAGMA table_info(events)")]
+        self.assertIn("provider", cols)
+        self.assertIn("family", cols)
+        self.assertEqual(self.rows("SELECT mid,provider FROM events"), [("gone-1", None)])
+
+    def test_a_migration_that_stopped_half_way_can_be_run_again(self):
+        self.make_v2(events=[("gone-1", "d", T0, 7)])
+        con = sqlite3.connect(usage.db_path())
+        con.execute("ALTER TABLE events ADD COLUMN provider TEXT")        # one column is there, the version is not
+        con.commit()
+        con.close()
+        self.update()
+        self.assertEqual((usage.db_state(), len(self.rows("SELECT mid FROM events"))), ("ok", 1))
+
+
+class Mcodes(ProviderCase):
+    def journal(self, recs, raw=None):
+        p = os.path.join(self.tmp, "mcode-usage.jsonl")
+        with open(p, "w") as f:
+            f.write(raw if raw is not None else "".join(line(r) for r in recs))
+        return p
+
+    def mrec(self, at, mid, role="r1", sess="mvs_1", fresh=100, cached=10, cw=5, out=20, model="DeepSeek-Flash"):
+        return {"at": at, "role": role, "model": model, "session": sess, "turn": "t", "message": mid,
+                "fresh": fresh, "cached": cached, "cache_write": cw, "out": out}
+
+    def test_the_journal_becomes_events_of_the_role_with_a_gap_between_them(self):
+        self.providers_cfg()
+        self.config({"usage": {"mcode_journal": self.journal([self.mrec(T0, "m1"), self.mrec(T1, "m2", out=30)])}},
+                    user=True)
+        s = self.update()
+        self.assertEqual(s["events"], 2)
+        self.assertEqual(self.rows("SELECT mid,file,sid,side,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family "
+                                   "FROM events ORDER BY ts"),
+                         [("mcode:m1", "mcode:mvs_1", "mvs_1", 0, None, "mcode", 100, 20, 0, 5, 10, "DeepSeek-Flash",
+                           "minimax", "minimax"),
+                          ("mcode:m2", "mcode:mvs_1", "mvs_1", 0, 400.0, "mcode", 100, 30, 0, 5, 10, "DeepSeek-Flash",
+                           "minimax", "minimax")])
+
+    def test_the_role_is_seen_by_the_report_and_the_role_page(self):
+        self.providers_cfg()
+        self.config({"usage": {"mcode_journal": self.journal([self.mrec(T0, "m1"), self.mrec(T1, "m2")])}}, user=True)
+        self.update()
+        rep = self.report(days=14, tz="UTC")
+        self.assertEqual([(r["role"], r["requests"]) for r in rep["roles"]], [("r1", 2)])
+        con = sqlite3.connect(usage.db_path())
+        try:
+            view = usage.role_view(con, "r1", 14, tz=usage.parse_tz("UTC"), tz_spec="UTC")
+            pv = usage.providers_view(con, 14)
+        finally:
+            con.close()
+        self.assertEqual(view["summary"]["requests"], 2)
+        self.assertEqual(len(view["feed"]["rows"]), 2)
+        self.assertEqual([(p["provider"], p["requests"]) for p in pv["providers"]], [("minimax", 2)])
+        self.assertEqual(pv["providers"][0]["models"], [{"model": "DeepSeek-Flash", "requests": 2}])
+
+    def test_a_second_update_skips_known_messages_and_an_append_gets_its_gap(self):
+        self.providers_cfg()
+        self.config({"usage": {"mcode_journal": self.journal([self.mrec(T0, "m1"), self.mrec(T1, "m2")])}}, user=True)
+        self.update()
+        self.assertEqual(self.update()["events"], 0)
+        self.config({"usage": {"mcode_journal": self.journal([self.mrec(T0, "m1"), self.mrec(T1, "m2"),
+                                                             self.mrec(T1 + 500, "m3")])}}, user=True)
+        self.assertEqual(self.update()["events"], 1)
+        self.assertEqual(self.rows("SELECT mid,gap FROM events ORDER BY ts"), [("mcode:m1", None), ("mcode:m2", 400.0),
+                                                                               ("mcode:m3", 500.0)])
+
+    def test_without_a_journal_nothing_is_read_and_a_missing_file_is_silent(self):
+        self.providers_cfg()
+        self.put("s1", [ans(T0, "m1")])
+        self.assertEqual(self.update()["events"], 1)
+        self.config({"usage": {"mcode_journal": os.path.join(self.tmp, "missing.jsonl")}}, user=True)
+        self.assertEqual(self.update()["events"], 0)
+
+    def test_bad_lines_are_skipped(self):
+        self.providers_cfg()
+        raw = "not json\n" + line({"message": "m"}) + line(42) + line(self.mrec(T0, "m1")) + "{broken"
+        self.config({"usage": {"mcode_journal": self.journal([], raw=raw)}}, user=True)
+        self.update()
+        self.assertEqual(self.rows("SELECT mid FROM events"), [("mcode:m1",)])
+
+    def test_the_configured_subscription_gives_the_provider_and_family(self):
+        self.providers_cfg()
+        self.config({"usage": {"mcode_journal": self.journal([self.mrec(T0, "m1")]), "mcode_provider": "minimax-b"}},
+                    user=True)
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("minimax-b", "minimax")])
+
+
+class ProvidersView(ProviderCase):
+    def setUp(self):
+        super().setUp()
+        self.providers_cfg()
+        self.recipe("a", "s1", "claude-minimax")
+        self.put("s1", [title("a"), turn(T0, "m1", model="claude-x", inp=1000, out=100, cr=2000)])
+        self.put("s1", [turn(T0 + 5, "x1", model="claude-x", out=500)], sub="ag")
+        self.recipe("b", "s2", "claude-deepseek")
+        self.put("s2", [title("b"), turn(T0 + 10, "m2", model="deepseek-flash", inp=100000, out=10000, cr=50000)])
+        self.put("s3", [title("c"), turn(T0 + 20, "m3", model="claude-x", out=10)])
+        self.recipe("d", "s4", "claude-minimax-b")
+        self.put("s4", [title("d"), turn(T0 + 30, "m4", model="claude-x", out=5)])
+        self.update()
+
+    def test_providers_carry_requests_tokens_models_and_share(self):
+        rep = self.providers()
+        by = {p["provider"]: p for p in rep["providers"]}
+        self.assertEqual(set(by), {"minimax", "minimax-b", "deepseek", "(unknown)"})
+        self.assertEqual((by["minimax"]["family"], by["minimax"]["requests"], by["minimax"]["subagent_requests"],
+                          by["minimax"]["sessions"]), ("minimax", 1, 1, 1))
+        self.assertEqual(by["minimax"]["tokens"], {"input": 1000, "output": 100, "cache_write_1h": 0,
+                                                   "cache_write_5m": 0, "cache_read": 2000})
+        self.assertEqual(by["minimax"]["models"], [{"model": "claude-x", "requests": 1}])
+        self.assertEqual((by["minimax-b"]["family"], by["minimax-b"]["requests"]), ("minimax", 1))
+        self.assertEqual((by["deepseek"]["family"], by["deepseek"]["requests"]), ("deepseek", 1))
+        self.assertEqual(by["(unknown)"]["family"], "(unknown)")
+        self.assertAlmostEqual(sum(p["share_pct"] for p in rep["providers"]), 100.0)
+        self.assertAlmostEqual(by["minimax"]["eq_subagents"], usage.weighted(out=500, w=usage.WEIGHTS))
+        self.assertEqual([p["provider"] for p in rep["providers"]],
+                         sorted(by, key=lambda k: (-by[k]["share_pct"], k)))
+
+    def test_families_group_the_subscriptions_and_total_sums_them(self):
+        rep = self.providers(days=14)
+        fam = {f["family"]: f for f in rep["families"]}
+        self.assertEqual(fam["minimax"]["providers"], ["minimax", "minimax-b"])
+        self.assertEqual(fam["minimax"]["requests"], 2)
+        self.assertEqual(fam["minimax"]["sessions"], 2)
+        self.assertAlmostEqual(fam["minimax"]["share_pct"],
+                               sum(p["share_pct"] for p in rep["providers"] if p["family"] == "minimax"))
+        t = rep["total"]
+        self.assertEqual(t["requests"], 4)
+        self.assertEqual(t["subagent_requests"], 1)
+        self.assertEqual(t["sessions"], 4)
+        self.assertAlmostEqual(t["share_pct"], 100.0)
+        self.assertEqual(t["tokens"]["input"], sum(p["tokens"]["input"] for p in rep["providers"]))
+
+    def test_money_only_where_a_priced_model_took_part(self):
+        rep = self.providers()
+        by = {p["provider"]: p for p in rep["providers"]}
+        self.assertIn("cost_usd", by["deepseek"])
+        self.assertNotIn("cost_usd", by["minimax"])
+        con = sqlite3.connect(usage.db_path())
+        try:
+            pr = usage.Pricing()
+            self.assertAlmostEqual(rep["total"]["cost_usd"], usage.cost_between(con, NOW - 14 * DAY, NOW, pr))
+        finally:
+            con.close()
+        unpriced = self.providers(pr=usage.Pricing({"usage": {"prices": {}}}))
+        self.assertFalse(any("cost_usd" in p for p in unpriced["providers"]))
+        self.assertFalse(any("cost_usd" in f for f in unpriced["families"]))
+        self.assertNotIn("cost_usd", unpriced["total"])
+
+    def test_only_the_period_is_counted(self):
+        rep = self.providers(days=1)
+        self.assertEqual(rep["total"]["requests"], 0)
+        self.assertEqual(rep["providers"], [])
+        self.assertEqual(rep["families"], [])
+
+    def test_no_database_or_empty_events_is_an_empty_report(self):
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.remove(usage.db_path() + suffix)
+            except OSError:
+                pass
+        shutil.rmtree(os.environ["AIA_PROJECTS"], ignore_errors=True)
+        self.update()
+        rep = self.providers()
+        self.assertEqual((rep["providers"], rep["families"], rep["total"]["requests"]), ([], [], 0))
+
+
+class Cli(ProviderCase):
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_providers_json_text_days(self):
+        self.assertEqual(self.run_cli("usage", "providers")[0], 1)
+        self.providers_cfg()
+        self.recipe("a", "s1", "claude-minimax")
+        self.put("s1", [title("a"), ans(T0, "m1", inp=10, out=2)])
+        self.assertEqual(self.run_cli("usage", "update")[0], 0)
+        code, out, _ = self.run_cli("usage", "providers", "--json", "--days", "7")
+        self.assertEqual(code, 0)
+        rep = json.loads(out)
+        self.assertEqual(rep["days"], 7)
+        self.assertEqual(rep["providers"][0]["provider"], "minimax")
+        code, out, _ = self.run_cli("usage", "providers")
+        self.assertEqual(code, 0)
+        self.assertIn("provider", out)
+        self.assertIn("minimax", out)
+        self.assertIn("families:", out)
+
+    def test_bad_arguments_exit_2(self):
+        self.update()
+        self.assertEqual(self.run_cli("usage", "providers", "--days", "x")[0], 2)
+        self.assertEqual(self.run_cli("usage", "providers", "--nope")[0], 2)
+        self.assertEqual(self.run_cli("usage", "providers", "--days")[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
