@@ -23,7 +23,8 @@ optional spend, capacity, stale. A key goes only into a request header: never in
 `aia limits` serves a result younger than limits.max_age seconds from {data}/limits-cache.json (--refresh polls again)
 and appends one compact line per subscription to {data}/limits-history.jsonl (lines older than limits.history_days are
 dropped when the file grows past HISTORY_MAX_BYTES). Sources are configurable: limits.<family>.url (go, kodik, minimax,
-deepseek, local), limits.claude.dir, limits.tesla.cmd, limits.jev.journal / price_usd_per_1m.
+deepseek, local), limits.claude.dir, limits.tesla.cmd, limits.jev.journal / price_usd_per_1m. `limits.disabled` is a
+list of aliases and families left out of every report.
 """
 
 from __future__ import annotations
@@ -129,12 +130,46 @@ def _fail(source: str, error: str, **kw) -> dict:
 
 # ── subscriptions (alias -> launcher -> family) ──────────────────────────────
 
+def _so(cfg: dict, sub: dict, family: str) -> dict:
+    """Adapter options: legacy `limits.<family>` (or `limits.jev`) overridden by the entry's own options."""
+    base = dict(_opts(cfg, family))
+    extra = sub.get("options")
+    if isinstance(extra, dict):
+        base.update(extra)
+    return base
+
+
 def subscriptions(cfg: dict) -> list:
-    """One entry per subscription: the aliases of `providers`, and the jev source when `limits.jev.journal` is set
-    (jev is not a session launcher: an external orchestrator calls it). A config object with `preset`/`family` gives
-    the family of a launcher whose name is not the family (minimax-b -> minimax)."""
+    """One entry per subscription.
+
+    With `limits.providers` (a map alias -> {"source": <adapter>, ...options}, or an alias -> source string) the map is
+    the whole list: the person says which providers are shown and by which source their limits are read; each entry
+    also carries the source's own options (url, cmd, dir, journal, price_usd_per_1m, launcher) and may name the
+    provider config object (`provider`, when several subscriptions share one source, e.g. minimax and minimax-b each
+    with its own key). Without it the list is the aliases of `providers` with the family taken from the
+    launcher/preset/family, plus the jev source when `limits.jev.journal` is set (jev is not a session launcher: an
+    external orchestrator calls it)."""
     table = providers.table(cfg)
     out = []
+    explicit = _limits_cfg(cfg).get("providers")
+    if isinstance(explicit, dict) and explicit:
+        for alias, ent in explicit.items():
+            if not isinstance(alias, str) or not alias.strip():
+                continue
+            if isinstance(ent, str):
+                ent = {"source": ent}
+            if not isinstance(ent, dict):
+                continue
+            source = str(ent.get("source") or ent.get("family") or alias)
+            fam = str(ent.get("family") or source)
+            launcher = str(table.get(alias) or ent.get("launcher") or "")
+            prov = ent.get("provider")
+            if not isinstance(prov, str) or not prov:
+                prov = alias if alias != source and providers.provider_object(cfg, alias) else source
+            out.append({"alias": alias, "family": fam, "provider": prov, "launcher": launcher,
+                        "options": {k: v for k, v in ent.items() if k not in ("family", "launcher", "source", "provider")}})
+        out.sort(key=lambda s: s["alias"])
+        return out
     for alias in table:
         launcher = str(table[alias] or "")
         base = os.path.basename(launcher)
@@ -230,7 +265,7 @@ def _profile_key(cfg: dict, sub: dict):
 # ── adapters: family -> normalized partial row ───────────────────────────────
 
 def _claude(cfg: dict, sub: dict, now: float) -> dict:
-    opts = _opts(cfg, "claude")
+    opts = _so(cfg, sub, "claude")
     d = opts.get("dir") or os.environ.get("XDG_RUNTIME_DIR") or ""
     if not d:
         return _fail("statusline", "no snapshot directory (XDG_RUNTIME_DIR or limits.claude.dir)")
@@ -277,7 +312,7 @@ def _minimax(cfg: dict, sub: dict, now: float) -> dict:
         if obj.get("key_file"):
             where += " in " + str(obj["key_file"])
         return _fail("quota", "no key: " + where)
-    url = _opts(cfg, "minimax").get("url") or obj.get("limits_url") or MINIMAX_URL
+    url = _so(cfg, sub, "minimax").get("url") or obj.get("limits_url") or MINIMAX_URL
     data, err = _get_json(str(url), key)
     if err:
         return _fail("quota", err)
@@ -307,7 +342,7 @@ def _deepseek(cfg: dict, sub: dict, now: float) -> dict:
         key = deepseek.any_key(cfg)
     if not key:
         return _fail("balance", "no key (deepseek key_file / key_var_template)")
-    url = _opts(cfg, "deepseek").get("url") or DEEPSEEK_URL
+    url = _so(cfg, sub, "deepseek").get("url") or DEEPSEEK_URL
     data, err = _get_json(str(url), key)
     if err:
         return _fail("balance", err)
@@ -325,7 +360,7 @@ def _go(cfg: dict, sub: dict, now: float) -> dict:
     key, err = _profile_key(cfg, sub)
     if err:
         return _fail("usage", err)
-    url = _opts(cfg, "go").get("url") or GO_URL
+    url = _so(cfg, sub, "go").get("url") or GO_URL
     data, err = _get_json(str(url), key)
     if err:
         return _fail("usage", err)
@@ -352,7 +387,7 @@ def _kodik(cfg: dict, sub: dict, now: float) -> dict:
     key, err = _profile_key(cfg, sub)
     if err:
         return _fail("balance", err)
-    url = _opts(cfg, "kodik").get("url") or KODIK_URL
+    url = _so(cfg, sub, "kodik").get("url") or KODIK_URL
     data, err = _get_json(str(url), key, direct=True)
     if err:
         return _fail("balance", err)
@@ -364,7 +399,7 @@ def _kodik(cfg: dict, sub: dict, now: float) -> dict:
 
 
 def _tesla(cfg: dict, sub: dict, now: float) -> dict:
-    cmd = _opts(cfg, "tesla").get("cmd") or list(TESLA_CMD)
+    cmd = _so(cfg, sub, "tesla").get("cmd") or list(TESLA_CMD)
     if isinstance(cmd, str):
         cmd = shlex.split(cmd)
     try:
@@ -391,7 +426,7 @@ def _tesla(cfg: dict, sub: dict, now: float) -> dict:
 
 
 def _local(cfg: dict, sub: dict, now: float) -> dict:
-    url = _opts(cfg, "local").get("url")
+    url = _so(cfg, sub, "local").get("url")
     if not url:
         return {"source": "health", "status": "unknown", "error": "", "windows": [], "balances": [],
                 "notes": ["no health URL (limits.local.url)"]}
@@ -402,7 +437,7 @@ def _local(cfg: dict, sub: dict, now: float) -> dict:
 
 
 def _jev(cfg: dict, sub: dict, now: float) -> dict:
-    opts = _opts(cfg, "jev")
+    opts = _so(cfg, sub, "jev")
     root = os.path.expanduser(str(opts.get("journal") or ""))
     if not root or not os.path.isdir(root):
         return _fail("journal", "no journal directory (limits.jev.journal)")

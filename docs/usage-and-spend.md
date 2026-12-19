@@ -223,9 +223,19 @@ older than `limits.history_days` (30) are dropped when the file passes `HISTORY_
 `tests/test_limits.py::Cli::test_json_holds_the_rows_and_no_key`,
 `tests/test_limits.py::Cli::test_a_bad_argument_exits_2`.
 
-Sources are configurable per family under `limits`: `limits.<family>.url` (`go`, `kodik`, `minimax`, `deepseek`,
-`local`), `limits.claude.dir`, `limits.tesla.cmd`, `limits.jev.journal` and `limits.jev.price_usd_per_1m`. The status
-line writes the snapshot with `"launcher"` taken from `AIA_LAUNCHER` (plain `claude` keeps `claude-usage.json`).
+Sources are configurable. `limits.providers` is a map alias → `{"source": <adapter>, ...options}` (or alias → source
+string): it is the whole list of shown providers and says how each one's limits are read — an alias not in the map is
+not polled and not shown (e.g. omit `claude` to switch its limits off). Several subscriptions of one family are several
+aliases with the same source (`minimax`, `minimax-b`); an entry defaults to the provider config object named by the
+alias when one exists (own key) and can name it explicitly with `provider`. Entry options (`url`, `cmd`, `dir`,
+`journal`, `price_usd_per_1m`, `launcher`, `provider`) override the per-family settings `limits.<family>.url` (`go`,
+`kodik`, `minimax`, `deepseek`, `local`), `limits.claude.dir`, `limits.tesla.cmd`, `limits.jev.journal /
+price_usd_per_1m`. Without `limits.providers` the list is the aliases of `providers` with the family from
+launcher/preset/family, plus jev when its journal is set. The status line writes the snapshot with `"launcher"` taken
+from `AIA_LAUNCHER` (plain `claude` keeps `claude-usage.json`).
+`Test: tests/test_limits.py::Subscriptions::test_explicit_providers_configure_the_list_and_the_sources`,
+`tests/test_limits.py::Subscriptions::test_two_subscriptions_of_one_source_keep_their_own_provider_objects`,
+`tests/test_limits.py::Subscriptions::test_entry_options_beat_the_family_options`.
 
 ## Panel spend collectors
 

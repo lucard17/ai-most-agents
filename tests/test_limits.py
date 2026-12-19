@@ -98,6 +98,40 @@ class Subscriptions(unittest.TestCase):
         rows = limits.subscriptions({"providers": {"claude": "claude"}, "limits": {"jev": {"journal": "/tmp/x"}}})
         self.assertEqual([s["alias"] for s in rows], ["claude", "jev"])
 
+    def test_explicit_providers_configure_the_list_and_the_sources(self):
+        cfg = {"providers": {"claude": "claude", "go": "claude-go", "tesla": "claude-tesla"},
+               "limits": {"providers": {
+                   "go": {"source": "go"},
+                   "tesla": "tesla",
+                   "local": {"source": "local", "url": "http://127.0.0.1:8091/health"},
+                   "jev": {"source": "jev", "journal": "/tmp/x", "price_usd_per_1m": 0.5}}}}
+        subs = {s["alias"]: s for s in limits.subscriptions(cfg)}
+        self.assertEqual(sorted(subs), ["go", "jev", "local", "tesla"])
+        self.assertNotIn("claude", subs)                      # not listed — not polled and not shown
+        self.assertEqual((subs["go"]["family"], subs["go"]["launcher"]), ("go", "claude-go"))
+        self.assertEqual(subs["local"]["options"]["url"], "http://127.0.0.1:8091/health")
+        self.assertEqual(subs["tesla"]["options"], {})
+
+    def test_two_subscriptions_of_one_source_keep_their_own_provider_objects(self):
+        cfg = {"providers": {"minimax": "claude-minimax", "minimax-b": "claude-minimax-b"},
+               "minimax": {"key_var": "MINIMAX_SUB_KEY"},
+               "minimax-b": {"preset": "minimax", "key_var": "MINIMAX_SUB_KEY_B"},
+               "limits": {"providers": {"minimax": {"source": "minimax"},
+                                        "minimax-b": {"source": "minimax"}}}}
+        subs = {s["alias"]: s for s in limits.subscriptions(cfg)}
+        self.assertEqual((subs["minimax"]["provider"], subs["minimax"]["launcher"]), ("minimax", "claude-minimax"))
+        self.assertEqual((subs["minimax-b"]["family"], subs["minimax-b"]["provider"], subs["minimax-b"]["launcher"]),
+                         ("minimax", "minimax-b", "claude-minimax-b"))
+
+    def test_entry_options_beat_the_family_options(self):
+        cfg = {"limits": {"local": {"url": "http://legacy/health"}, "jev": {"journal": "/legacy"},
+                          "providers": {"local": {"source": "local", "url": "http://entry/health"},
+                                        "jev": {"source": "jev", "journal": "/tmp/entry", "price_usd_per_1m": 0.1}}}}
+        subs = {s["alias"]: s for s in limits.subscriptions(cfg)}
+        self.assertEqual(limits._so(cfg, subs["local"], "local")["url"], "http://entry/health")
+        self.assertEqual(limits._so(cfg, subs["jev"], "jev")["journal"], "/tmp/entry")
+        self.assertEqual(limits._so(cfg, subs["jev"], "jev")["price_usd_per_1m"], 0.1)
+
 
 class Minimax(Case):
     def test_windows_are_used_percent_and_resets_from_ms(self):
