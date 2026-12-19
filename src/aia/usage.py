@@ -481,6 +481,8 @@ def scan(con: sqlite3.Connection, path: str, side: int, stats: Counter) -> None:
 UNKNOWN_PROVIDER = "(unknown)"   # events of a session with no recipe, or whose launcher no provider names
 MCODE_PREFIX = "mcode:"
 DEFAULT_MCODE_PROVIDER = "minimax"
+CODEX_PREFIX = "codex:"
+DEFAULT_CODEX_PROVIDER = "codex"
 
 
 def _int(v) -> int:
@@ -607,7 +609,7 @@ def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
             meta[sid] = (title, atitle)
     done = {}
     for path, sid in con.execute("SELECT path,sid FROM files").fetchall():
-        if isinstance(path, str) and path.startswith(MCODE_PREFIX):
+        if isinstance(path, str) and path.startswith((MCODE_PREFIX, CODEX_PREFIX)):
             continue
         if sid not in done:
             title, atitle = meta.get(sid, (None, None))
@@ -627,6 +629,92 @@ def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
             fam = fams[alias]
             con.execute("UPDATE events SET provider=?,family=? WHERE model=? AND (COALESCE(provider,'')<>? OR COALESCE(family,'')<>?)",
                         (alias, fam, model, alias, fam))
+
+
+def _codex_sub(cfg: dict) -> tuple:
+    """(alias, family) of `usage.codex_provider` (default `codex`): the configured subscription's alias and family."""
+    u = cfg.get("usage") if isinstance(cfg.get("usage"), dict) else {}
+    alias = u.get("codex_provider") if isinstance(u.get("codex_provider"), str) and u.get("codex_provider") else DEFAULT_CODEX_PROVIDER
+    return alias, _alias_family(cfg, alias)
+
+
+def _read_codex(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
+    """Read the newest rollout of each Codex role mapped in the bridge's session map (`codex.sessions_root`,
+    `codex.sessions_map`) into the same tables: one event per `token_usage_record` (`codex:<response_id>`) under the
+    file `codex:<session>`, the role as the file's title, the provider of `usage.codex_provider` (default `codex`) —
+    or of the event's model when `usage.model_providers` names it. A record's `input_tokens` include the cached part:
+    fresh = input_tokens − cached_input_tokens, cached → cr, cache_write_input_tokens → cw5m, output_tokens → out.
+    A rollout whose size and mtime match the recorded file is skipped; known ids are ignored; the gap is from the
+    previous event of the session."""
+    from . import codex
+    smap = codex.session_map(codex.map_path(cfg))
+    if not smap:
+        return
+    root = codex.sessions_root(cfg)
+    alias, fam = _codex_sub(cfg)
+    mp = model_providers(cfg)
+    mfams: dict = {}
+    for role, sess in sorted(smap.items()):
+        path = codex.find_rollout(sess, root)
+        if not path:
+            continue
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        fpath = CODEX_PREFIX + sess
+        row = con.execute("SELECT size, mtime FROM files WHERE path=?", (fpath,)).fetchone()
+        if row and row[0] == st.st_size and row[1] == st.st_mtime:
+            continue
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        last = con.execute("SELECT MAX(ts) FROM events WHERE sid=? AND file=?", (sess, fpath)).fetchone()
+        prev = last[0] if last and last[0] is not None else None
+        recs = []
+        for ln in raw.splitlines():
+            if b'"token_usage_record"' not in ln:
+                continue
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("type") != "token_usage_record":
+                continue
+            p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+            rid, at = p.get("response_id"), d.get("timestamp")
+            u = p.get("usage") if isinstance(p.get("usage"), dict) else None
+            if not isinstance(rid, str) or not rid or not isinstance(at, str) or not u:
+                continue
+            try:
+                ts = _ts(at)
+            except ValueError:
+                continue
+            recs.append((ts, rid, p.get("model") if isinstance(p.get("model"), str) and p.get("model") else None, u))
+        recs.sort(key=lambda r: (r[0], r[1]))
+        for ts, rid, model, u in recs:
+            gap = None if prev is None else ts - prev
+            prev = ts
+            palias, pfam = alias, fam
+            mprov = model_provider(model, mp)
+            if mprov:
+                if mprov not in mfams:
+                    mfams[mprov] = _alias_family(cfg, mprov)
+                palias, pfam = mprov, mfams[mprov]
+            inp = _int(u.get("input_tokens"))
+            cached = _int(u.get("cached_input_tokens"))
+            cur = con.execute(
+                "INSERT OR IGNORE INTO events(mid,file,sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family) "
+                "VALUES(?,?,?,0,?,?,?,?,?,0,?,?,?,?,?)",
+                (CODEX_PREFIX + rid, fpath, sess, ts, gap, "codex", max(0, inp - cached),
+                 _int(u.get("output_tokens")), _int(u.get("cache_write_input_tokens")), cached,
+                 model[:80] if model else None, palias, pfam))
+            stats["events"] += cur.rowcount
+        con.execute("INSERT OR REPLACE INTO files(path,sid,side,size,mtime,offset,head_len,head_hash,prev_ts,pending,"
+                    "title,atitle) VALUES(?,?,0,?,?,0,0,'',NULL,NULL,?,NULL)",
+                    (fpath, sess, st.st_size, st.st_mtime, role))
 
 
 def _mcode_sub(cfg: dict) -> tuple:
@@ -747,6 +835,7 @@ def _update(rebuild: bool, days: int | None, progress=None) -> Counter:
                 progress(n, len(cand))
         _resolve_providers(con, cfg)
         _read_mcode(con, cfg, stats)
+        _read_codex(con, cfg, stats)
         con.commit()
     finally:
         con.close()

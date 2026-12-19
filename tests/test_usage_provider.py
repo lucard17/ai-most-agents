@@ -3,6 +3,7 @@ Synthetic transcripts, recipes and journals only; no real data."""
 
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import os
@@ -360,6 +361,81 @@ class Cli(ProviderCase):
         self.assertEqual(self.run_cli("usage", "providers", "--days", "x")[0], 2)
         self.assertEqual(self.run_cli("usage", "providers", "--nope")[0], 2)
         self.assertEqual(self.run_cli("usage", "providers", "--days")[0], 2)
+
+
+class Codexes(ProviderCase):
+    SID = "sid-codex-1"
+
+    def iso(self, ts):
+        return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def codex_env(self, mapped=None):
+        os.environ["AIA_CODEX_SESSIONS"] = os.path.join(self.tmp, "codex-sessions.json")
+        with open(os.environ["AIA_CODEX_SESSIONS"], "w") as f:
+            json.dump({"cx-role": self.SID} if mapped is None else mapped, f)
+
+    def rollout(self, events, sid=None, raw=None, append=False):
+        d = os.path.join(os.environ["AIA_CODEX_ROOT"], "2026", "12", "19")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "rollout-2026-12-19T23-00-00-%s.jsonl" % (sid or self.SID))
+        with open(p, "a" if append else "w") as f:
+            f.write(raw if raw is not None else "".join(json.dumps(e) + "\n" for e in events))
+        return p
+
+    def trec(self, at, rid, model="gpt-6.3-astra", inp=1000, cached=800, cw=10, out=50):
+        return {"timestamp": self.iso(at), "type": "token_usage_record",
+                "payload": {"session_id": self.SID, "thread_id": self.SID, "response_id": rid, "model": model,
+                            "usage": {"input_tokens": inp, "cached_input_tokens": cached,
+                                      "cache_write_input_tokens": cw, "output_tokens": out,
+                                      "reasoning_output_tokens": 0, "total_tokens": inp + out}}}
+
+    def test_rollout_records_become_events_of_the_role(self):
+        self.providers_cfg()
+        self.codex_env()
+        self.rollout([
+            {"timestamp": self.iso(T0 - 5), "type": "event_msg", "payload": {"type": "task_started"}},
+            self.trec(T0, "resp-1"),
+            self.trec(T1, "resp-2", out=30, cached=900),
+        ])
+        self.assertEqual(self.update()["events"], 2)
+        self.assertEqual(self.rows("SELECT mid,file,sid,side,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family "
+                                   "FROM events ORDER BY ts"),
+                         [("codex:resp-1", "codex:sid-codex-1", "sid-codex-1", 0, None, "codex", 200, 50, 0, 10, 800,
+                           "gpt-6.3-astra", "codex", "codex"),
+                          ("codex:resp-2", "codex:sid-codex-1", "sid-codex-1", 0, 400.0, "codex", 100, 30, 0, 10, 900,
+                           "gpt-6.3-astra", "codex", "codex")])
+        rep = self.report(days=14, tz="UTC")
+        self.assertEqual([(r["role"], r["requests"]) for r in rep["roles"]], [("cx-role", 2)])
+        pv = self.providers()
+        self.assertEqual([(p["provider"], p["requests"]) for p in pv["providers"]], [("codex", 2)])
+
+    def test_an_unchanged_rollout_is_skipped_and_an_append_gets_its_gap(self):
+        self.providers_cfg()
+        self.codex_env()
+        self.rollout([self.trec(T0, "resp-1")])
+        self.assertEqual(self.update()["events"], 1)
+        self.assertEqual(self.update()["events"], 0)
+        self.rollout([self.trec(T1, "resp-2")], append=True)
+        self.assertEqual(self.update()["events"], 1)
+        self.assertEqual(self.rows("SELECT mid,gap FROM events ORDER BY ts"), [("codex:resp-1", None),
+                                                                               ("codex:resp-2", 400.0)])
+
+    def test_the_model_provider_map_overrides_the_codex_subscription(self):
+        self.providers_cfg({"usage": {"model_providers": {"gpt-6.3": "minimax"}}})
+        self.codex_env()
+        self.rollout([self.trec(T0, "resp-1")])
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("minimax", "minimax")])
+
+    def test_without_a_session_map_and_with_bad_lines_nothing_breaks(self):
+        self.providers_cfg()
+        os.environ["AIA_CODEX_SESSIONS"] = os.path.join(self.tmp, "missing-map.json")
+        self.rollout([self.trec(T0, "resp-1")])
+        self.assertEqual(self.update()["events"], 0)
+        self.codex_env()
+        self.rollout([], raw="not json\n" + json.dumps(self.trec(T0, "resp-1")) + "\n{broken\n")
+        self.update()
+        self.assertEqual(self.rows("SELECT mid FROM events"), [("codex:resp-1",)])
 
 
 if __name__ == "__main__":

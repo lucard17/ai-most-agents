@@ -327,6 +327,96 @@ class ClaudeSnapshot(Case):
         self.assertIn("claude-usage.json", r["error"])
 
 
+class Codex(Case):
+    SID = "11111111-2222-3333-4444-555555555555"
+
+    def iso(self, ts: float) -> str:
+        return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def setup_codex(self, roles=("cx-role",), mapped=None):
+        wl = "version = 1\n"
+        for r in roles:
+            wl += '\n[[entry]]\nname = "%s"\nadapter = "codex"\nargs = ["-C", "%s"]\n' % (r, self.tmp)
+        os.environ["AIA_CODEX_WAKE_LIST"] = self.write("wake.list", wl)
+        os.environ["AIA_CODEX_SESSIONS"] = self.write("codex-sessions.json", json.dumps(mapped or {"cx-role": self.SID}))
+        self.root = os.environ["AIA_CODEX_ROOT"] = os.path.join(self.tmp, "codex-root")
+        os.makedirs(os.path.join(self.root, "2026", "12", "19"), exist_ok=True)
+        return {}
+
+    def rollout(self, name, events):
+        p = os.path.join(self.root, "2026", "12", "19", "rollout-2026-12-19T23-00-00-%s.jsonl" % name)
+        with open(p, "w") as f:
+            for e in events:
+                f.write(json.dumps(e) + "\n")
+        return p
+
+    def token_count(self, at, primary=None, secondary=None, plan="prolite"):
+        rl = {"limit_id": "codex", "limit_name": None, "primary": primary, "secondary": secondary,
+              "credits": {"has_credits": False, "unlimited": False, "balance": "0"}, "plan_type": plan}
+        return {"timestamp": self.iso(at), "type": "event_msg", "payload": {"type": "token_count", "info": {}, "rate_limits": rl}}
+
+    def cfg(self, cx, extra=None):
+        c = {"limits": {"providers": {"codex": dict({"source": "codex"}, **(extra or {}))}}, "codex": cx}
+        return c
+
+    def test_windows_come_from_the_newest_rollout_token_count(self):
+        cx = self.setup_codex()
+        self.rollout(self.SID, [
+            {"timestamp": self.iso(NOW - 1200), "type": "event_msg", "payload": {"type": "task_started"}},
+            self.token_count(NOW - 900, primary={"used_percent": 1.0, "window_minutes": 10080, "resets_at": int(NOW + 100000)}),
+            self.token_count(NOW - 300, primary={"used_percent": 12.5, "window_minutes": 10080, "resets_at": int(NOW + 100000)},
+                              secondary={"used_percent": 3.0, "window_minutes": 300, "resets_at": int(NOW + 7200)}),
+        ])
+        r = self.row(limits.collect(self.cfg(cx), refresh=True, now=NOW), "codex")
+        self.assertEqual((r["status"], r["source"], r["at"]), ("ok", "codex", int(NOW - 300)))
+        self.assertEqual(r["windows"], [
+            {"key": "week", "used_percent": 12.5, "resets_at": int(NOW + 100000)},
+            {"key": "5h", "used_percent": 3.0, "resets_at": int(NOW + 7200)}])
+        self.assertIn("plan prolite", " ".join(r["notes"]))
+        self.assertNotIn("stale", r)
+
+    def test_the_newest_snapshot_across_roles_wins_and_an_old_one_is_stale(self):
+        cx = self.setup_codex(roles=("cx-role", "cx-two"),
+                              mapped={"cx-role": self.SID, "cx-two": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"})
+        self.rollout(self.SID, [self.token_count(NOW - 500, primary={"used_percent": 40.0, "window_minutes": 10080})])
+        self.rollout("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                     [self.token_count(NOW - 3 * 3600, primary={"used_percent": 9.0, "window_minutes": 10080})])
+        r = self.row(limits.collect(self.cfg(cx), refresh=True, now=NOW), "codex")
+        self.assertEqual(r["windows"][0]["used_percent"], 40.0)
+        self.assertNotIn("stale", r)
+        os.unlink(os.path.join(self.root, "2026", "12", "19",
+                               "rollout-2026-12-19T23-00-00-%s.jsonl" % self.SID))
+        r = self.row(limits.collect(self.cfg(cx), refresh=True, now=NOW), "codex")
+        self.assertEqual(r["windows"][0]["used_percent"], 9.0)
+        self.assertTrue(r.get("stale"))
+        self.assertIn("180 min old", " ".join(r["notes"]))
+
+    def test_an_unknown_window_is_named_after_its_minutes(self):
+        cx = self.setup_codex()
+        self.rollout(self.SID, [self.token_count(NOW - 60, primary={"used_percent": 5.0, "window_minutes": 90})])
+        r = self.row(limits.collect(self.cfg(cx), refresh=True, now=NOW), "codex")
+        self.assertEqual([(w["key"], w["used_percent"], w["resets_at"]) for w in r["windows"]], [("90m", 5.0, None)])
+
+    def test_a_named_role_option_and_missing_sources_are_errors(self):
+        cx = self.setup_codex(mapped={"cx-role": self.SID})
+        cfg = self.cfg(cx, extra={"role": "cx-role"})
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "codex")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("no Codex rollout", r["error"])
+        self.rollout(self.SID, [{"timestamp": self.iso(NOW - 60), "type": "event_msg", "payload": {"type": "token_count"}}])
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "codex")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("no Codex rollout", r["error"])
+        cfg2 = self.cfg(cx, extra={"role": "nobody"})
+        r = self.row(limits.collect(cfg2, refresh=True, now=NOW), "codex")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("nobody", r["error"])
+        bad = self.setup_codex(roles=())
+        r = self.row(limits.collect(self.cfg(bad), refresh=True, now=NOW), "codex")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("no Codex roles", r["error"])
+
+
 class Tesla(Case):
     STATUS = ("slot 1 any 253952: 2026-12-18 16:07:06 pid=1 claude-tesla\n"
               "slot 2 any 253952: 2026-12-18 15:30:13 pid=2 claude-tesla\n"

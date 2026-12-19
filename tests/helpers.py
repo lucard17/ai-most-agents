@@ -133,6 +133,7 @@ class Isolated(unittest.TestCase):
                 "AIA_TMUX", "AIA_TEST_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
                 "TMUX", "TMUX_PANE", "AIA_SYNC",
                 "AIA_MCODE_WAKE_LIST", "AIA_MCODE_SESSIONS", "AIA_MCODE_ROOT",
+                "AIA_CODEX_WAKE_LIST", "AIA_CODEX_SESSIONS", "AIA_CODEX_ROOT",
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
                 "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME",
                 "AIA_SYSTEMCTL", "AIA_HOME_PIN",
@@ -170,6 +171,9 @@ class Isolated(unittest.TestCase):
             "AIA_MCODE_WAKE_LIST": os.path.join(self.tmp, "wake.list"),
             "AIA_MCODE_SESSIONS": os.path.join(self.tmp, "mcode-sessions.json"),
             "AIA_MCODE_ROOT": os.path.join(self.tmp, "mcode-root"),
+            "AIA_CODEX_WAKE_LIST": os.path.join(self.tmp, "codex-wake.list"),
+            "AIA_CODEX_SESSIONS": os.path.join(self.tmp, "codex-sessions.json"),
+            "AIA_CODEX_ROOT": os.path.join(self.tmp, "codex-root"),
         })
         # never the machine's own ~/.claude/agents: a live role there (with its own `launch:`) changes what tests see
         self.config({"tab": {"agent_dirs": ["{project}/.claude/agents"]}}, user=True)

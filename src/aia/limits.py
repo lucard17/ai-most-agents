@@ -11,6 +11,9 @@ adapter:
   deepseek  GET /user/balance (key as the deepseek config finds it): USD balance
   go        GET /inference/go/v1/usage (key: apiKeyHelper of the provider profile): rolling, weekly, monthly
   kodik     GET /v1/me (key: apiKeyHelper of the provider profile): org.credit_balance, RUB
+  codex     the newest Codex rollout of the mapped roles (~/.codex/sessions, codex.sessions_map): the account's
+            rate limits from its last `event_msg/token_count` (primary/secondary: used_percent, window_minutes,
+            resets_at); windows 5h (300 min), week (10080), month (43200), otherwise <N>m
   tesla     `tesla-slot status`: slots busy/free and the server line (no quota)
   local     GET <limits.local.url>: running or not (no quota)
   jev       events of the journal (limits.jev.journal, limits.jev.price_usd_per_1m): spend today / month; no quota API
@@ -45,7 +48,7 @@ import urllib.error
 import urllib.request
 from typing import Optional
 
-from . import config, deepseek, providers, state
+from . import codex, config, deepseek, providers, state
 
 MINIMAX_URL = "https://api.minimax.io/v1/token_plan/remains"
 DEEPSEEK_URL = deepseek.BALANCE_URL
@@ -498,8 +501,56 @@ def _jev(cfg: dict, sub: dict, now: float) -> dict:
     return _ok("journal", spend=spend, notes=["no quota API: spend from the journal"])
 
 
+def _codex(cfg: dict, sub: dict, now: float) -> dict:
+    """Codex roles' account limits: the rate limits the newest rollout's last token_count saw. The roles come from
+    the wake list (adapter = codex) and their session ids from the bridge's session map, unless the entry names a
+    `role`; `root`/`sessions_map` override the rollout root and the map."""
+    opts = _so(cfg, sub, "codex")
+    root = os.path.expanduser(str(opts.get("root") or codex.sessions_root(cfg)))
+    smap = codex.session_map(os.path.expanduser(str(opts["sessions_map"])) if opts.get("sessions_map")
+                             else codex.map_path(cfg))
+    roles = [str(opts["role"])] if opts.get("role") else sorted(codex.roles(cfg))
+    if not roles:
+        return _fail("codex", "no Codex roles in the wake list (adapter = codex)")
+    best = {}
+    for r in roles:
+        sid = smap.get(r)
+        if not sid:
+            continue
+        rl = codex.rollout_limits(codex.find_rollout(sid, root))
+        if rl and (not best or rl.get("at", 0) > best.get("at", 0)):
+            best = rl
+    if not best:
+        return _fail("codex", "no Codex rollout with rate limits for %s" % ", ".join(roles))
+    windows = []
+    for side in ("primary", "secondary"):
+        w = best.get(side)
+        if not isinstance(w, dict):
+            continue
+        pct = _num(w.get("used_percent"))
+        if pct is None:
+            continue
+        mins = _num(w.get("window_minutes"))
+        key = "5h" if mins == 300 else "week" if mins == 10080 else "month" if mins == 43200 else (
+            "%dm" % int(mins) if mins else "window")
+        resets = _num(w.get("resets_at"))
+        windows.append({"key": key, "used_percent": round(pct, 1),
+                        "resets_at": int(resets) if resets is not None else None})
+    if not windows:
+        return _fail("codex", "rate limits carry no windows")
+    at = int(best.get("at") or now)
+    notes = ["plan %s" % best["plan_type"]] if isinstance(best.get("plan_type"), str) and best["plan_type"] else []
+    stale = now - at > CLAUDE_STALE
+    if stale:
+        notes.append("snapshot %d min old" % ((now - at) // 60))
+    part = _ok("codex", windows=windows, notes=notes, at=at)
+    if stale:
+        part["stale"] = True
+    return part
+
+
 ADAPTERS = {"claude": _claude, "minimax": _minimax, "deepseek": _deepseek, "go": _go, "kodik": _kodik,
-            "tesla": _tesla, "local": _local, "jev": _jev}
+            "codex": _codex, "tesla": _tesla, "local": _local, "jev": _jev}
 
 
 # ── collect, cache, history ──────────────────────────────────────────────────

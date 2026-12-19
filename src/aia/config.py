@@ -111,6 +111,9 @@ DEFAULTS = {
         # spend belongs to (its family comes from the provider config, as for any subscription).
         "mcode_journal": "",
         "mcode_provider": "minimax",
+        # Codex roles spend in their own rollouts (`codex.sessions_root`, mapped by `codex.sessions_map`): no journal
+        # needed; `codex_provider` — the subscription alias their spend belongs to.
+        "codex_provider": "codex",
         # {"<model-name prefix>": "<subscription alias>"}: the model names a subscription serves. An event of such a
         # model is attributed to that alias whatever the session's recipe says (a recipe is rewritten on a role's
         # restart and would otherwise relabel old events). Case-sensitive prefix, the longest prefix wins.

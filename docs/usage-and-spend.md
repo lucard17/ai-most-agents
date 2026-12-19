@@ -66,6 +66,22 @@ for any alias), or the alias `usage.model_providers` names for the event's model
 `tests/test_usage_provider.py::Mcodes::test_a_second_update_skips_known_messages_and_an_append_gets_its_gap`,
 `tests/test_usage_provider.py::Mcodes::test_without_a_journal_nothing_is_read_and_a_missing_file_is_silent`,
 `tests/test_usage_provider.py::Mcodes::test_the_configured_subscription_gives_the_provider_and_family`.
+
+### The Codex rollouts
+
+Codex roles spend in their own rollouts (`~/.codex/sessions`, mapped by the bridge's session map: `codex.sessions_root`,
+`codex.sessions_map` — the same files the role's status is read from). Each `update` reads the newest rollout of each
+mapped role: one event per `token_usage_record` (`codex:<response_id>`) under the file `codex:<session>`, the role as
+the file's title, waker `codex`. A record's `input_tokens` include the cached part: `inp = input_tokens −
+cached_input_tokens`, `cr = cached_input_tokens`, `cache_write_input_tokens` as the 5-minute cache write,
+`out = output_tokens`; the gap is from the previous event of the session. A rollout whose size and mtime match the
+recorded file is skipped; known ids are ignored; bad lines are skipped. The provider is `usage.codex_provider`
+(default `codex`; its family comes from the subscription config as for any alias), or the alias
+`usage.model_providers` names for the event's model.
+`Test: tests/test_usage_provider.py::Codexes::test_rollout_records_become_events_of_the_role`,
+`tests/test_usage_provider.py::Codexes::test_an_unchanged_rollout_is_skipped_and_an_append_gets_its_gap`,
+`tests/test_usage_provider.py::Codexes::test_the_model_provider_map_overrides_the_codex_subscription`,
+`tests/test_usage_provider.py::Codexes::test_without_a_session_map_and_with_bad_lines_nothing_breaks`.
 A second update waits for the first (`BUSY_TIMEOUT` 30 s) and never wipes the database; without waiting a busy database
 is reported as an error.
 `Test: tests/test_usage.py::Safety::test_a_second_update_waits_and_does_not_wipe_the_database`.
@@ -211,6 +227,7 @@ alias whose config object has `"preset": "<family>"` or `"family": "<family>"` (
 | family | source | normalized |
 | --- | --- | --- |
 | `claude` | status line snapshot: `$XDG_RUNTIME_DIR/claude-usage.json` (plain `claude`) or `claude-usage-<launcher>.json` (session with another `AIA_LAUNCHER`; the snapshot has `"launcher"`) | windows `5h`, `week` (`used_percentage`, `resets_at`); a snapshot older than 2 h is `stale` with a note |
+| `codex` | the newest rollout of the Codex roles mapped in the bridge's session map (`codex.sessions_root`, `codex.sessions_map`): the account's rate limits from its last `event_msg/token_count` (`rate_limits.primary` / `secondary`) | windows `week` (10080 min), `5h` (300), `month` (43200), otherwise `<N>m`; `used_percent` and `resets_at` as the event saw them; the plan type as a note; a snapshot older than 2 h is `stale` with a note |
 | `minimax` | `GET /v1/token_plan/remains`; the key of the provider object as `bin/claude-compat` finds it (`<PROVIDER>_API_KEY`, `key_env`, `key_file` + `key_var`) | windows `5h`, `week` — `used_percent = 100 − remaining`; `resets_at` from `remains_time` / `weekly_remains_time` (ms) |
 | `deepseek` | `GET /user/balance`; the key as the `deepseek` config finds it (per-agent template included) | balance `USD` |
 | `go` | `GET /inference/go/v1/usage`; the key from the profile's `apiKeyHelper` (cwd = the project root, else the repo root) | windows `5h`, `week`, `month` (`percent`, `resetsAt`); a status other than `ok` is a note |
@@ -226,6 +243,9 @@ into a row, an error text or a log; an adapter's failure is its row's error and 
 `Test: tests/test_limits.py::Minimax::test_windows_are_used_percent_and_resets_from_ms`,
 `tests/test_limits.py::Minimax::test_a_second_subscription_uses_its_own_key_and_preset`,
 `tests/test_limits.py::ClaudeSnapshot::test_another_subscription_reads_its_own_snapshot`,
+`tests/test_limits.py::Codex::test_windows_come_from_the_newest_rollout_token_count`,
+`tests/test_limits.py::Codex::test_the_newest_snapshot_across_roles_wins_and_an_old_one_is_stale`,
+`tests/test_limits.py::Codex::test_a_named_role_option_and_missing_sources_are_errors`,
 `tests/test_limits.py::Go::test_windows_come_from_the_profile_key`,
 `tests/test_limits.py::DeepSeek::test_the_balance_uses_the_per_agent_key`,
 `tests/test_limits.py::Kodik::test_unauthorized_is_reported`,
@@ -267,9 +287,10 @@ string): it is the whole list of shown providers and says how each one's limits 
 not polled and not shown (e.g. omit `claude` to switch its limits off). Several subscriptions of one family are several
 aliases with the same source (`minimax`, `minimax-b`); an entry defaults to the provider config object named by the
 alias when one exists (own key) and can name it explicitly with `provider`. Entry options (`url`, `cmd`, `dir`,
-`journal`, `price_usd_per_1m`, `launcher`, `provider`, `anchor`) override the per-family settings `limits.<family>.url` (`go`,
-`kodik`, `minimax`, `deepseek`, `local`), `limits.claude.dir`, `limits.tesla.cmd`, `limits.jev.journal /
-price_usd_per_1m`. Without `limits.providers` the list is the aliases of `providers` with the family from
+`journal`, `price_usd_per_1m`, `launcher`, `provider`, `anchor`, `role`, `root`, `sessions_map`) override the per-family
+settings `limits.<family>.url` (`go`, `kodik`, `minimax`, `deepseek`, `local`), `limits.claude.dir`,
+`limits.tesla.cmd`, `limits.jev.journal / price_usd_per_1m`; for `codex` the roles come from the wake list unless the
+entry names `role`. Without `limits.providers` the list is the aliases of `providers` with the family from
 launcher/preset/family, plus jev when its journal is set. The status line writes the snapshot with `"launcher"` taken
 from `AIA_LAUNCHER` (plain `claude` keeps `claude-usage.json`).
 `Test: tests/test_limits.py::Subscriptions::test_explicit_providers_configure_the_list_and_the_sources`,

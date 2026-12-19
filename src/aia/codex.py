@@ -16,6 +16,7 @@ Read-only; nothing here raises for a missing source.
 
 from __future__ import annotations
 
+import datetime
 import glob
 import json
 import os
@@ -313,6 +314,47 @@ def rollout_status(path: Optional[str], now: Optional[float] = None) -> dict:
         if out["status"] is not None and out["model"] is not None and out["tokens"] is not None:
             break
     return out
+
+
+def _event_ts(v) -> Optional[int]:
+    """The unix second of an event's ISO timestamp ("2026-12-19T20:24:42.582Z"); None for anything else."""
+    if not isinstance(v, str) or not v:
+        return None
+    try:
+        d = datetime.datetime.fromisoformat(v.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.astimezone()
+    return int(d.timestamp())
+
+
+def rollout_limits(path: Optional[str]) -> dict:
+    """The account's rate limits as the newest `event_msg/token_count` of a rollout saw them:
+    {at, limit_id, limit_name, primary, secondary, credits, plan_type} ({} when the rollout has none).
+    `primary`/`secondary` are {used_percent, window_minutes, resets_at} for the plan's account-wide windows."""
+    if not path:
+        return {}
+    try:
+        lines, mtime = _tail_lines(path)
+    except OSError:
+        return {}
+    for ln in reversed(lines):
+        d = _parse(ln)
+        if not d or d.get("type") != "event_msg":
+            continue
+        p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+        if p.get("type") != "token_count":
+            continue
+        rl = p.get("rate_limits")
+        if not isinstance(rl, dict):
+            continue
+        out = {"at": _event_ts(d.get("timestamp")) or int(mtime)}
+        for k in ("limit_id", "limit_name", "primary", "secondary", "credits", "plan_type"):
+            if k in rl:
+                out[k] = rl[k]
+        return out
+    return {}
 
 
 def status(name: str, now: Optional[float] = None) -> Tuple[str, str]:
