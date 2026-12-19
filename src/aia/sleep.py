@@ -7,9 +7,10 @@ The window is config `sleep.window` ("HH:MM-HH:MM", local time, may cross midnig
 lives in the durable data dir (`sleep/done.json`). A role has a persistent home when its session id has a pin
 (`aia home`, the pin file `{data}/pins/{session_id}`); an mcode role can also name it with `--home <dir>` in its wake-list
 entry. A live role is nudged only while idle — through the ai-most dispatcher (`aimost inbox put`), else its pane; a closed
-Claude role is resumed in the background with `--resume <id> /ai-most-agents:sleep`; a closed mcode role runs
-`mcode exec … --session <id> /sleep` detached, only when its wake-list entry has `relaunch = "on"`. Busy and non-idle
-roles are skipped and tried again at the next tick inside the window.
+Claude role is resumed in the background with `--resume <id> /ai-most-agents:sleep` when its wake-list entry has
+`relaunch = "on"` (as a wake raises a closed role); a closed mcode role runs `mcode exec … --session <id> /sleep`
+detached, also only with `relaunch = "on"`. Busy and non-idle roles are skipped and tried again at the next tick inside
+the window.
 """
 
 from __future__ import annotations
@@ -93,10 +94,26 @@ def _arg_value(args: list, flag: str) -> str:
     return ""
 
 
+def _wake_entries(cfg: dict) -> dict:
+    """{role: {"adapter", "relaunch"}} of the ai-most wake list — the registry's rule for raising a closed role."""
+    try:
+        import tomllib
+        with open(mcode.wake_list_path(cfg), "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError, ImportError):
+        return {}
+    out = {}
+    for e in data.get("entry") if isinstance(data, dict) else []:
+        if isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"] not in out:
+            out[e["name"]] = {"adapter": str(e.get("adapter") or "claude"), "relaunch": str(e.get("relaunch") or "")}
+    return out
+
+
 def roles(cfg: dict) -> list:
     """Roles with a persistent home: [{name, kind: claude|mcode, sid, cwd, home, live?, live_mcode?, entry?, recipe?}]."""
     out, seen = [], set()
     live = claude.live()
+    wake = _wake_entries(cfg)
     try:
         names = sorted(n[:-5] for n in os.listdir(state.data_dir("recipes")) if n.endswith(".json"))
     except OSError:
@@ -114,7 +131,7 @@ def roles(cfg: dict) -> list:
             continue
         out.append({"name": name, "kind": "claude", "sid": sid,
                     "cwd": rec.get("cwd") or (row or {}).get("cwd") or cfg["_root"], "home": home_path,
-                    "live": row, "recipe": rec})
+                    "live": row, "recipe": rec, "wake": wake.get(name) or {}})
         seen.add(name)
     for row in live:                                   # a live pinned session with no recipe file yet
         name = row.get("name") or ""
@@ -125,7 +142,7 @@ def roles(cfg: dict) -> list:
         if not home_path:
             continue
         out.append({"name": name, "kind": "claude", "sid": sid, "cwd": row.get("cwd") or cfg["_root"],
-                    "home": home_path, "live": row, "recipe": recipe.read(name)})
+                    "home": home_path, "live": row, "recipe": recipe.read(name), "wake": wake.get(name) or {}})
         seen.add(name)
     for name, entry in sorted(mcode.roles(cfg).items()):
         if name in seen:
@@ -174,6 +191,8 @@ def _act(cfg: dict, r: dict, dry: bool, log) -> tuple:
                 return True, "nudge"
             how = deliver.deliver(cfg, row, _say(name, "claude"), log, sender="aia-sleep")
             return (True, "nudge via %s" % how) if how else (False, "nowhere to deliver")
+        if (r.get("wake") or {}).get("relaunch") != "on" or (r.get("wake") or {}).get("adapter") == "mcode":
+            return None, "closed, wake list relaunch is not on"
         if not r.get("sid"):
             return None, "closed, no session id"
         if dry:

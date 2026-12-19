@@ -170,6 +170,8 @@ class Pass(Base):
     def test_a_closed_claude_role_is_resumed_with_the_sleep_skill(self):
         self.recipe_of("worker", SID)
         self.pin(SID)
+        self.write(os.environ["AIA_MCODE_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "worker"\nadapter = "claude"\nrelaunch = "on"\n')
         self.load_world()
         self.world["agents"] = []
         self.save_world()
@@ -180,6 +182,20 @@ class Pass(Base):
         self.assertEqual(resumes[0][-1], "/ai-most-agents:sleep")
         self.assertIn("resumed", out)
         self.assertEqual(self.done(), {"worker": "2026-12-20"})
+
+    def test_a_closed_claude_role_without_relaunch_on_is_not_raised(self):
+        self.recipe_of("worker", SID)
+        self.pin(SID)
+        self.write(os.environ["AIA_MCODE_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "worker"\nadapter = "claude"\n')
+        self.load_world()
+        self.world["agents"] = []
+        self.save_world()
+        rc, out, _ = run("once")
+        self.assertEqual(rc, 0)
+        self.assertEqual([c for c in self.calls("claude") if "--resume" in c], [])
+        self.assertEqual(self.done(), {})
+        self.assertIn("relaunch is not on", self.log())
 
     def test_a_role_without_a_home_pin_is_not_slept(self):
         self.named(SID, "worker")
