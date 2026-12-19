@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_compare as cusagecmp
 import store
 import urllib.request
 
@@ -342,6 +342,23 @@ class H(BaseHTTPRequestHandler):
                 except ValueError:
                     return self._send(400, "bad days", "text/plain")
                 return self._send(200, cached(("usage-providers", days), 60, lambda: json.dumps(cusageprov.data(days))))
+            if path == "/api/usage-provider":               # один провайдер: модели, дни, peak/off-peak — база расхода aia, только чтение
+                alias = unquote(q.get("alias", ""))
+                if not re.match(r"^[A-Za-z0-9._()-]{1,60}\Z", alias):
+                    return self._send(400, "bad alias", "text/plain")
+                try:
+                    days = min(max(int(q.get("days", "3")), 1), 30)
+                except ValueError:
+                    return self._send(400, "bad days", "text/plain")
+                return self._send(200, cached(("usage-provider", alias, days), 60,
+                                              lambda: json.dumps(cusageprov.provider(alias, days))))
+            if path == "/api/usage-compare":                # DeepSeek по подпискам: $ peak/off-peak и связь с % лимита
+                try:
+                    days = min(max(int(q.get("days", "3")), 1), 30)
+                except ValueError:
+                    return self._send(400, "bad days", "text/plain")
+                return self._send(200, cached(("usage-compare", days), 60,
+                                              lambda: json.dumps(cusagecmp.data(days), ensure_ascii=False)))
             if path == "/api/models":                       # расход всех ролей по моделям: база расхода aia, только чтение; кэш 60 с
                 try:
                     days = min(max(int(q.get("days", "3")), 1), 30)

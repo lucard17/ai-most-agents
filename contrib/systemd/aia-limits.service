@@ -1,0 +1,11 @@
+# Example user unit: one limits sample (`aia limits --refresh`): polls the sources and appends the history line per
+# subscription (the window percents and their reset times) that `aia limits correlate` joins with tokens and money.
+# Not installed by anything.
+# Install: copy both aia-limits.* files to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now aia-limits.timer
+[Unit]
+Description=aia limits: sample subscription limits into the history
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/aia limits --refresh

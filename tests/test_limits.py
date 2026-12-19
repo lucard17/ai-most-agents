@@ -9,6 +9,7 @@ import io
 import json
 import logging
 import os
+import sqlite3
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -504,3 +505,146 @@ class Cli(Case):
         rc, out, err = self.run_cli(["--bogus"])
         self.assertEqual(rc, 2)
         self.assertIn("--bogus", err)
+
+
+class Correlate(Case):
+    """limit percent against the subscription's tokens / money: synthetic history lines and a usage database."""
+
+    def cfg(self):
+        return {"usage": {"prices": {"deepseek-flash": {"hit": 0.006, "miss": 0.30, "out": 1.20}},
+                          "price_aliases": {"deepseek-v4.1-flash": "deepseek-flash"},
+                          "off_peak_factor": 0.5, "peak_utc": {"hours": [], "weekdays": []}}}
+
+    def make_db(self, events):
+        from aia import usage
+        os.makedirs(os.path.dirname(usage.db_path()), exist_ok=True)
+        con = sqlite3.connect(usage.db_path())
+        con.executescript(usage.SCHEMA)
+        con.execute("PRAGMA user_version = %d" % usage.SCHEMA_VERSION)
+        for mid, ts, model, inp, out in events:
+            con.execute("INSERT INTO events(mid,file,sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family) "
+                        "VALUES(?,?,?,0,?,NULL,'user',?,?,0,0,0,?,?,?)", (mid, "f", "s", ts, inp, out, model, "go", "go"))
+        con.commit()
+        con.close()
+
+    def write_hist(self, rows, path=None):
+        path = path or limits.history_path()
+        with open(path, "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        return path
+
+    def run_cli(self, args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = limits.main(args)
+        return rc, out.getvalue(), err.getvalue()
+
+    def snapshots(self):
+        return [
+            {"at": NOW - 3600, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 10, "week": 40},
+             "wr": {"5h": 2000, "week": 5000}},
+            {"at": NOW - 3500, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 11, "week": 41},
+             "wr": {"5h": 2000, "week": 5000}},
+            {"at": NOW - 3400, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 0, "week": 43},
+             "wr": {"5h": 3000, "week": 5000}},
+            {"at": NOW - 3300, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 3, "week": 46},
+             "wr": {"5h": 3000, "week": 5000}},
+            {"at": NOW - 3200, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 4, "week": 46},
+             "wr": {"5h": 3000, "week": 5000}},
+        ]
+
+    def events(self):
+        # deepseek-flash off-peak (peak hours empty): miss 0.30 / out 1.20 per 1M, x0.5
+        return [("e0", NOW - 20000, "deepseek-v4.1-flash", 9_000_000, 9_000_000),
+                ("e1", NOW - 3550, "deepseek-v4.1-flash", 1_000_000, 100_000),   # 1.1M tokens, $0.21
+                ("e2", NOW - 3450, "deepseek-v4.1-flash", 2_200_000, 0),         # 2.2M, $0.33
+                ("e3", NOW - 3350, "deepseek-v4.1-flash", 3_300_000, 0),         # 3.3M, $0.495
+                ("e4", NOW - 3250, "deepseek-v4.1-flash", 1_100_000, 0)]         # 1.1M, $0.165
+
+    def test_tokens_and_money_per_percent_of_each_window(self):
+        self.write_hist(self.snapshots())
+        self.make_db(self.events())
+        rep = limits.correlate(self.cfg(), days=14, now=NOW)
+        a = rep["aliases"][0]
+        self.assertEqual((a["alias"], a["family"], a["snapshots"]), ("go", "go", 5))
+        self.assertEqual((a["from"], a["to"]), (NOW - 3600, NOW - 3200))
+        w = {x["key"]: x for x in a["windows"]}
+        # the fall 11 -> 0 of 5h is a reset: skipped; the 0 -> 3 after it (wr same) counts
+        self.assertEqual((w["5h"]["pairs"], w["5h"]["delta_pct"]), (3, 5.0))
+        self.assertEqual(w["5h"]["tokens"], 5_500_000)
+        self.assertAlmostEqual(w["5h"]["cost_usd"], 0.87, places=9)
+        self.assertAlmostEqual(w["5h"]["tokens_per_pct"], 1_100_000.0)
+        self.assertAlmostEqual(w["5h"]["usd_per_pct"], 0.174, places=9)
+        self.assertAlmostEqual(w["5h"]["r"], 1.0, places=6)
+        self.assertTrue(0.99 < w["5h"]["r_usd"] <= 1.0)
+        self.assertAlmostEqual(w["5h"]["estimated_window_tokens"], 110_000_000.0)
+        self.assertEqual((w["week"]["pairs"], w["week"]["delta_pct"]), (3, 6.0))
+        self.assertEqual(w["week"]["tokens"], 6_600_000)
+        self.assertAlmostEqual(w["week"]["cost_usd"], 1.035, places=9)
+        self.assertAlmostEqual(w["week"]["tokens_per_pct"], 1_100_000.0)
+        self.assertAlmostEqual(w["week"]["r"], 1.0, places=6)
+        all_tok = 1.1e6 + 2.2e6 +3.3e6 + 1.1e6 + 18e6
+        self.assertAlmostEqual(w["week"]["share_of_alias_tokens"], 6.6e6 / all_tok, places=9)
+        self.assertEqual(a["latest"], [{"key": "5h", "used_percent": 4.0, "resets_at": 3000},
+                                       {"key": "week", "used_percent": 46.0, "resets_at": 5000}])
+
+    def test_a_changed_reset_time_breaks_the_pair_and_a_long_5h_gap_is_skipped(self):
+        path = self.write_hist([
+            {"at": NOW - 30_000, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 1},
+             "wr": {"5h": 100}},
+            {"at": NOW - 20_000, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 2},
+             "wr": {"5h": 200}},                                       # reset time moved: not a pair
+            {"at": NOW - 19_000, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 3},
+             "wr": {"5h": 200}},                                       # gap 1000 s: a pair
+            {"at": NOW - 500, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 4},
+             "wr": {"5h": 200}}])                                      # gap 18500 s: over 5 h, skipped
+        self.make_db([("e1", NOW - 19_500, "deepseek-v4.1-flash", 1_000_000, 0),
+                      ("e2", NOW - 24_000, "deepseek-v4.1-flash", 1_000_000, 0),
+                      ("e3", NOW - 9_000, "deepseek-v4.1-flash", 1_000_000, 0)])
+        rep = limits.correlate(self.cfg(), days=14, now=NOW, history=path)
+        # only b -> c counts: a -> b has the reset time moved, c -> d is a gap over 5 h
+        w = {x["key"]: x for x in rep["aliases"][0]["windows"]}["5h"]
+        self.assertEqual(w["pairs"], 1)
+        self.assertEqual(w["tokens_per_pct"], 1_000_000.0)
+        # without a recorded reset time only a fall skips a pair
+        path2 = self.write_hist([
+            {"at": NOW - 25_000, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 1}},
+            {"at": NOW - 23_000, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 2}},
+            {"at": NOW - 1_000, "alias": "go", "family": "go", "status": "ok", "w": {"5h": 3}}], path + ".2")
+        rep = limits.correlate(self.cfg(), days=14, now=NOW, history=path2)
+        w = {x["key"]: x for x in rep["aliases"][0]["windows"]}["5h"]
+        self.assertEqual(w["pairs"], 1)                # the 2000 s gap counts, the 22000 s gap is over 5 h
+        self.assertEqual(w["tokens_per_pct"], 1_000_000.0)
+
+    def test_no_history_is_an_empty_answer(self):
+        rep = limits.correlate(self.cfg(), days=14, now=NOW)
+        self.assertEqual(rep["aliases"], [])
+
+    def test_history_line_carries_reset_times_only_when_known(self):
+        row = {"alias": "go", "family": "go", "status": "ok",
+               "windows": [{"key": "5h", "used_percent": 4.0, "resets_at": 1797728258},
+                           {"key": "week", "used_percent": 45.0, "resets_at": None}]}
+        h = json.loads(limits._hist_line(row, NOW))
+        self.assertEqual(h["w"], {"5h": 4.0, "week": 45.0})
+        self.assertEqual(h["wr"], {"5h": 1797728258})
+        h2 = json.loads(limits._hist_line(dict(row, windows=[{"key": "5h", "used_percent": 1.0}]), NOW))
+        self.assertNotIn("wr", h2)
+
+    def test_cli_json_text_and_bad_argument(self):
+        self.write_hist(self.snapshots())
+        self.make_db(self.events())
+        self.config(self.cfg(), user=True)
+        os.environ["AIA_NOW"] = str(NOW)
+        rc, out, err = self.run_cli(["correlate", "--json"])
+        self.assertEqual(rc, 0)
+        rep = json.loads(out)
+        self.assertEqual(rep["aliases"][0]["alias"], "go")
+        rc, out, err = self.run_cli(["correlate"])
+        self.assertEqual(rc, 0)
+        self.assertIn("tokens/1%", out)
+        self.assertIn("go", out)
+        rc, out, err = self.run_cli(["correlate", "--days", "x"])
+        self.assertEqual(rc, 2)
+        rc, out, err = self.run_cli(["correlate", "--nope"])
+        self.assertEqual(rc, 2)

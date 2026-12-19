@@ -111,6 +111,10 @@ DEFAULTS = {
         # spend belongs to (its family comes from the provider config, as for any subscription).
         "mcode_journal": "",
         "mcode_provider": "minimax",
+        # {"<model-name prefix>": "<subscription alias>"}: the model names a subscription serves. An event of such a
+        # model is attributed to that alias whatever the session's recipe says (a recipe is rewritten on a role's
+        # restart and would otherwise relabel old events). Case-sensitive prefix, the longest prefix wins.
+        "model_providers": {},
         # ESTIMATED weights of a token against the limit — not a bill. Defaults: public ratios, cache read 0.05 as measured
         # for the current model; change them when the provider changes its prices.
         "hosts": [],  # extra exact Host names the dashboard answers to behind a local reverse proxy (see `aia dashboard`)
@@ -122,7 +126,8 @@ DEFAULTS = {
             "deepseek-flash": {"hit": 0.006, "miss": 0.30, "out": 1.20},
             "deepseek-v4-pro": {"hit": 0.044, "miss": 1.32, "out": 3.96},
         },
-        "price_aliases": {"deepseek-v4-flash": "deepseek-flash"},  # prefix -> the price key it is billed as
+        "price_aliases": {"deepseek-v4-flash": "deepseek-flash",
+                          "deepseek-v4.1-flash": "deepseek-flash"},  # prefix -> the price key it is billed as
         # Peak hours, UTC: [from, to) hours on the given weekdays (0 = Monday). All other time is off-peak.
         # Public holidays of the provider are off-peak too; they are not modelled.
         "peak_utc": {"hours": [[1, 4], [6, 10]], "weekdays": [0, 1, 2, 3, 4]},

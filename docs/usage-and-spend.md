@@ -36,8 +36,15 @@ An event carries `provider` (the subscription alias) and `family` — from the s
 parent session. A session with no recipe, a recipe marked `launcher_unknown`, or a launcher no provider names stays
 `(unknown)` (NULL). The recipe's launch flags do not change the attribution: the provider is decided by the launcher
 alone. An event already attributed keeps its provider; events read before the recipe existed are filled on the next
-update, never rewritten.
+update, never rewritten. The exception is the model-name pin `usage.model_providers`: a map `{<model-name prefix>:
+<subscription alias>}` naming the models a subscription serves (case-sensitive prefix, the longest wins — provider
+model names may differ only in case, `DeepSeek-Flash` vs `deepseek-flash`). Such an event is attributed to that alias
+and its family whatever the recipe says, on every update: the recipe is rewritten when a role restarts on another
+launcher and would otherwise relabel old events, while the model name is what the API answered.
 `Test: tests/test_usage_provider.py::Attribution::test_the_recipe_launcher_names_the_provider_and_family`,
+`tests/test_usage_views.py::Attribution::test_model_providers_pin_the_subscription_over_the_recipe`,
+`tests/test_usage_views.py::Attribution::test_the_pin_outlives_a_later_recipe_change_and_update`,
+`tests/test_usage_views.py::Attribution::test_without_the_map_the_recipe_decides_as_before`,
 `tests/test_usage_provider.py::Attribution::test_a_preset_subscription_is_its_own_provider_of_the_family`,
 `tests/test_usage_provider.py::Attribution::test_no_recipe_and_an_unknown_launcher_stay_unknown`,
 `tests/test_usage_provider.py::Attribution::test_subagents_follow_the_parent_session`,
@@ -52,8 +59,9 @@ reads the whole file into the same tables: one event per message id (`mcode:<mes
 `inp=fresh`, `out=out`, `cache_write` as the 5-minute cache write, `cr=cached`; the idle gap is from the previous
 event of the session (the first is NULL); known ids are skipped, so an append adds only the new events; a bad line is
 skipped. The provider is `usage.mcode_provider` (default `minimax`; its family comes from the subscription config as
-for any alias).
+for any alias), or the alias `usage.model_providers` names for the event's model.
 `Test: tests/test_usage_provider.py::Mcodes::test_the_journal_becomes_events_of_the_role_with_a_gap_between_them`,
+`tests/test_usage_views.py::Attribution::test_mcode_journal_events_follow_the_model_provider_map`,
 `tests/test_usage_provider.py::Mcodes::test_the_role_is_seen_by_the_report_and_the_role_page`,
 `tests/test_usage_provider.py::Mcodes::test_a_second_update_skips_known_messages_and_an_append_gets_its_gap`,
 `tests/test_usage_provider.py::Mcodes::test_without_a_journal_nothing_is_read_and_a_missing_file_is_silent`,
@@ -83,6 +91,23 @@ Commands:
   `tests/test_usage_provider.py::ProvidersView::test_money_only_where_a_priced_model_took_part`,
   `tests/test_usage_provider.py::Cli::test_providers_json_text_days`,
   `tests/test_usage_provider.py::Cli::test_bad_arguments_exit_2`.
+- `aia usage provider <alias> [--days N] [--json]` — one subscription in detail: the figures of `providers_view` for
+  the alias, `tokens` of the parent answers and `subagent_tokens` of the sub-agents, the answers and money split into
+  peak / off-peak, the breakdown `models` and by UTC day `by_day` (each with the same peak split); `peak_cost_usd` /
+  `offpeak_cost_usd` only where a model has a price; an alias with no events is an empty view; bad arguments exit 2,
+  no database exits 1.
+  `Test: tests/test_usage_views.py::ProviderView::test_totals_models_days_and_the_peak_split`,
+  `tests/test_usage_views.py::ProviderView::test_only_the_period_is_counted`,
+  `tests/test_usage_views.py::ProviderView::test_an_unknown_provider_is_an_empty_view`,
+  `tests/test_usage_views.py::Cli::test_provider_and_compare_json_and_text`.
+- `aia usage compare [--days N] [--json]` — priced models (DeepSeek) compared by subscription alias: one row per
+  (provider, model) of the answers, all tokens (parents and sub-agents), the money by the model's price split into
+  `peak` / `offpeak` (requests, subagent_requests, tokens, cost_usd), `cost_per_request`, `cost_per_1k_tokens`,
+  `output_per_request`; `providers` folds the rows of an alias, `total` sums everything. One model name served by two
+  subscriptions is compared under each. Bad arguments exit 2, no database exits 1.
+  `Test: tests/test_usage_views.py::CompareView::test_rows_per_provider_and_model_with_peak_and_off_peak`,
+  `tests/test_usage_views.py::CompareView::test_providers_are_ordered_by_money_and_the_period_is_respected`,
+  `tests/test_usage_views.py::CompareView::test_an_empty_database_gives_an_empty_comparison`.
 
 ### Transcript archive (`aia transcript archive`)
 
@@ -213,14 +238,29 @@ into a row, an error text or a log; an adapter's failure is its row's error and 
 
 `aia limits` serves a result younger than `limits.max_age` seconds (120) for the same aliases from
 `{data}/limits-cache.json`; `--refresh` or a changed alias list polls again. Every poll appends one compact line per
-subscription to `{data}/limits-history.jsonl` (`at`, `alias`, `family`, `status`, `w`/`b`/`c` when present); lines
-older than `limits.history_days` (30) are dropped when the file passes `HISTORY_MAX_BYTES` (4 MB). `--json` prints
-`{at, subscriptions: [...]}`; bad arguments exit 2.
+subscription to `{data}/limits-history.jsonl` (`at`, `alias`, `family`, `status`, `w`/`b`/`c` when present; `wr` —
+the reset time of each window when the source reported one); lines older than `limits.history_days` (30) are dropped
+when the file passes `HISTORY_MAX_BYTES` (4 MB). `--json` prints `{at, subscriptions: [...]}`; bad arguments exit 2.
+`contrib/systemd/aia-limits.{service,timer}` samples the limits every 5 minutes so the history is dense.
 `Test: tests/test_limits.py::CacheAndHistory::test_a_fresh_cache_is_served_and_refresh_polls_again`,
 `tests/test_limits.py::CacheAndHistory::test_a_changed_subscription_list_bypasses_the_cache`,
 `tests/test_limits.py::CacheAndHistory::test_every_poll_appends_history_and_old_lines_are_trimmed`,
 `tests/test_limits.py::Cli::test_json_holds_the_rows_and_no_key`,
-`tests/test_limits.py::Cli::test_a_bad_argument_exits_2`.
+`tests/test_limits.py::Cli::test_a_bad_argument_exits_2`,
+`tests/test_limits.py::Correlate::test_history_line_carries_reset_times_only_when_known`.
+
+`aia limits correlate [--days N] [--json]` joins the snapshots with the usage database: for each alias and window a
+run goes from the snapshot where the window last changed to the snapshot where it rose again, with no reset between
+them (the percent did not fall; the reset time recorded in both is the same; a gap over 5 h restarts the run for the
+rolling 5h window) and counts the tokens and priced USD of that subscription's events in between (the tokens of the
+intervals where the whole percent had not ticked yet pile up to the next rise) — `pairs`, `delta_pct`, `tokens`,
+`cost_usd`, `tokens_per_pct`, `usd_per_pct`,
+Pearson `r` (percent step vs tokens) and `r_usd`, the full-window estimate (per 1% × 100) and the share of the alias'
+tokens. `latest` carries the last snapshot's windows with their reset times. No history gives an empty answer.
+`Test: tests/test_limits.py::Correlate::test_tokens_and_money_per_percent_of_each_window`,
+`tests/test_limits.py::Correlate::test_a_changed_reset_time_breaks_the_pair_and_a_long_5h_gap_is_skipped`,
+`tests/test_limits.py::Correlate::test_no_history_is_an_empty_answer`,
+`tests/test_limits.py::Correlate::test_cli_json_text_and_bad_argument`.
 
 Sources are configurable. `limits.providers` is a map alias → `{"source": <adapter>, ...options}` (or alias → source
 string): it is the whole list of shown providers and says how each one's limits are read — an alias not in the map is
@@ -253,6 +293,20 @@ from `AIA_LAUNCHER` (plain `claude` keeps `claude-usage.json`).
   `panel/tests/test_usage_providers.py::Route::test_route_answers_the_providers_view`,
   `panel/tests/test_usage_providers.py::Route::test_bad_days_is_400`,
   `panel/tests/test_web_static.py::Static::test_the_usage_tab_shows_providers_and_subscriptions_with_one_period`.
+- **One provider in detail** (`/api/usage-provider?alias=…&days=N`, `collectors/usage_providers.provider` → 
+  `usage.provider_view`): the card's header click opens the models and UTC days with the peak / off-peak money; the open
+  alias is in the address (`#/usage?p=go`); alias must match `[A-Za-z0-9._()-]{1,60}`, bad alias or days is a 400.
+  `Test: panel/tests/test_usage_detail.py::Collectors::test_provider_detail_lists_models_and_days_with_the_peak_split`,
+  `panel/tests/test_usage_detail.py::Collectors::test_provider_without_database_is_empty_and_days_are_clamped`,
+  `panel/tests/test_usage_detail.py::Routes::test_provider_route_passes_alias_and_days`,
+  `panel/tests/test_usage_detail.py::Routes::test_provider_route_bad_alias_or_days_is_400`.
+- **DeepSeek by subscription** (`/api/usage-compare?days=N`, `collectors/usage_compare.py`): `usage.compare_view`
+  over the usage database merged with `limits.correlate` for the same period — the tab shows one row per subscription
+  and model (answers, tokens, $, peak / off-peak $, $/answer, $/1k tokens, peak / off-peak share) and the limit
+  yield table (tokens and $ per 1% of each window, estimate for 100%, r).
+  `Test: panel/tests/test_usage_detail.py::Collectors::test_compare_collector_merges_the_comparison_and_the_limit_link`,
+  `panel/tests/test_usage_detail.py::Collectors::test_compare_without_database_or_history_is_an_empty_view`,
+  `panel/tests/test_usage_detail.py::Routes::test_compare_route_passes_days`.
 - **Spend by model** (`panel/collectors/models.py`, the usage tab): read-only over `usage.db` via `usage.models_view`;
   all roles together, top eight models plus "other"; no database or a busy one gives an empty breakdown, never an error.
   `Test: tests/test_usage_models.py::ByModel::test_the_top_eight_stay_and_the_rest_is_other`,

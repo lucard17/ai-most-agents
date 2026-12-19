@@ -28,6 +28,8 @@ class Keys(RoleCase):
         pr = usage.Pricing()
         self.assertEqual(pr.key("deepseek-flash"), "deepseek-flash")
         self.assertEqual(pr.key("deepseek-v4-flash"), "deepseek-flash")     # legacy name, billed as flash
+        self.assertEqual(pr.key("deepseek-v4.1-flash"), "deepseek-flash")   # the go subscription's name of it
+        self.assertEqual(pr.key("DeepSeek-Flash"), "deepseek-flash")        # the minimax subscription's name of it
         self.assertEqual(pr.key("deepseek-v4-pro"), "deepseek-v4-pro")
         self.assertEqual(pr.key("DeepSeek-V4-Pro-0528"), "deepseek-v4-pro")  # a dated suffix, any case
         cfg = {"usage": {"prices": {"ds": {"hit": 1, "miss": 2, "out": 3}, "ds-big": {"hit": 4, "miss": 5, "out": 6}},

@@ -1,0 +1,12 @@
+# Example user timer: samples the subscription limits every 5 minutes so the history is dense across the day.
+# Not installed by anything.
+[Unit]
+Description=aia limits every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

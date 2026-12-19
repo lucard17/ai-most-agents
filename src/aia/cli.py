@@ -9,8 +9,9 @@
   aia key set|rm|ls|path             one DeepSeek token per agent in the key file (hidden prompt, never printed)
   aia pack <agent> [--out D] [--tar] [--check] [--strict]   a clean move kit of one agent for another machine
   aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)
-  aia usage update|rebuild|report|providers  spend and wake-ups per session and per provider (local database)
+  aia usage update|rebuild|report|providers|provider|compare  spend and wake-ups per session and per provider (local database)
   aia limits [--json] [--refresh]      subscription limits of the providers: windows, balances, spend (read-only)
+  aia limits correlate [--days N] [--json]  limit percent against tokens and money of the subscription
   aia transcript archive <name|sid> [--dry] | ls [--json]   cut the transcript's prefix before its last compact_boundary into an archive; list the archives
   aia dashboard [--port N] [--tz Z] [--allow-host NAME]   the same as a local page on 127.0.0.1
   aia tiers settings|get|ls [<name>]   context thresholds per session

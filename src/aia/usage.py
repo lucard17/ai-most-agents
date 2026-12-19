@@ -9,6 +9,8 @@ woke it; never message text, never a transcript path in any output.
   aia usage rebuild                drop the database and read everything again
   aia usage report [--days N] [--tz ZONE] [--top N] [--json]
   aia usage providers [--days N] [--json]   spend by provider (subscription alias) and by family
+  aia usage provider <alias> [--days N] [--json]   one subscription: models, days, peak / off-peak money
+  aia usage compare [--days N] [--json]     priced models (DeepSeek) by subscription, peak / off-peak money
 """
 
 from __future__ import annotations
@@ -555,10 +557,47 @@ def _provider_of(cfg: dict, sid: str, title, atitle, by_sid: dict, by_name: dict
     return _launcher_sub(cfg, program if isinstance(program, str) and program else "claude", smap)
 
 
+def model_providers(cfg: dict | None = None) -> dict:
+    """The configured model-name prefix -> subscription alias map (`usage.model_providers`), bad entries dropped."""
+    cfg = cfg if cfg is not None else config.load()
+    u = cfg.get("usage") if isinstance(cfg.get("usage"), dict) else {}
+    mp = u.get("model_providers")
+    if not isinstance(mp, dict):
+        return {}
+    return {k: v for k, v in mp.items() if isinstance(k, str) and k and isinstance(v, str) and v}
+
+
+def model_provider(model, mp: dict) -> str:
+    """The subscription alias a model name belongs to (`usage.model_providers`): case-sensitive prefix, longest wins."""
+    if not isinstance(model, str) or not model or not mp:
+        return ""
+    for pre in sorted(mp, key=len, reverse=True):
+        if model.startswith(pre):
+            return mp[pre]
+    return ""
+
+
+def _alias_family(cfg: dict, alias: str) -> str:
+    """The family of a subscription alias: from limits.subscriptions, else the provider object's family / preset."""
+    from . import limits, providers
+    try:
+        for s in limits.subscriptions(cfg):
+            if s["alias"] == alias:
+                return s["family"]
+    except Exception:
+        pass
+    obj = providers.provider_object(cfg, alias)
+    for k in ("family", "preset"):
+        if isinstance(obj.get(k), str) and obj.get(k):
+            return obj[k]
+    return alias
+
+
 def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
     """Attribute the events that have no provider yet to the subscription of their session's recipe (`provider` = alias,
     `family` = family). A session with no recipe, or one whose launcher nothing names, stays unknown (NULL). Events
-    already attributed keep their provider."""
+    already attributed keep their provider, except events of a model `usage.model_providers` names: the model name is
+    what the API answered, so it pins the subscription over the recipe (the recipe can lag behind)."""
     by_sid, by_name = _recipes()
     smap = _subscription_map(cfg)
     meta = {}
@@ -575,33 +614,34 @@ def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
         sub = done[sid]
         if sub:
             con.execute("UPDATE events SET provider=?,family=? WHERE file=? AND provider IS NULL", (sub[0], sub[1], path))
+    mp = model_providers(cfg)
+    if mp:
+        fams: dict = {}
+        for (model,) in con.execute("SELECT DISTINCT model FROM events WHERE model IS NOT NULL").fetchall():
+            alias = model_provider(model, mp)
+            if not alias:
+                continue
+            if alias not in fams:
+                fams[alias] = _alias_family(cfg, alias)
+            fam = fams[alias]
+            con.execute("UPDATE events SET provider=?,family=? WHERE model=? AND (COALESCE(provider,'')<>? OR COALESCE(family,'')<>?)",
+                        (alias, fam, model, alias, fam))
 
 
 def _mcode_sub(cfg: dict) -> tuple:
-    """(alias, family) of `usage.mcode_provider` (default `minimax`): the configured subscription's alias and family,
-    else the object's family/preset, else the alias itself as the family."""
-    from . import limits, providers
+    """(alias, family) of `usage.mcode_provider` (default `minimax`): the configured subscription's alias and family."""
     u = cfg.get("usage") if isinstance(cfg.get("usage"), dict) else {}
     alias = u.get("mcode_provider") if isinstance(u.get("mcode_provider"), str) and u.get("mcode_provider") else DEFAULT_MCODE_PROVIDER
-    try:
-        for s in limits.subscriptions(cfg):
-            if s["alias"] == alias:
-                return alias, s["family"]
-    except Exception:
-        pass
-    obj = providers.provider_object(cfg, alias)
-    fam = obj.get("family") if isinstance(obj.get("family"), str) and obj.get("family") else ""
-    if not fam:
-        fam = obj.get("preset") if isinstance(obj.get("preset"), str) and obj.get("preset") else alias
-    return alias, fam
+    return alias, _alias_family(cfg, alias)
 
 
 def _read_mcode(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
     """Read the mcode usage journal (`usage.mcode_journal`, JSONL written by the bridge's Stop hook; a line holds at,
     role, model, session, message, fresh, cached, cache_write, out) into the same tables: one event per message id
     (`mcode:<message>`) under the file `mcode:<session>`, the role as the file's title (so the role pages see it), the
-    provider of `usage.mcode_provider`. The whole journal is read each time; known ids are skipped, so an append adds
-    only the new events; the gap of the first event of a session is NULL."""
+    provider of `usage.mcode_provider` — or of the event's model when `usage.model_providers` names it. The whole
+    journal is read each time; known ids are skipped, so an append adds only the new events; the gap of the first event
+    of a session is NULL."""
     u = cfg.get("usage") if isinstance(cfg.get("usage"), dict) else {}
     path = u.get("mcode_journal") if isinstance(u.get("mcode_journal"), str) else ""
     if not path:
@@ -612,6 +652,8 @@ def _read_mcode(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
     except OSError:
         return
     alias, fam = _mcode_sub(cfg)
+    mp = model_providers(cfg)
+    mfams: dict = {}
     recs = []
     for ln in raw.splitlines():
         if not ln.strip():
@@ -642,11 +684,17 @@ def _read_mcode(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
         prev = last[sess]
         gap = None if prev is None else at - prev
         model = d.get("model") if isinstance(d.get("model"), str) and d.get("model") else None
+        palias, pfam = alias, fam
+        mprov = model_provider(model, mp)
+        if mprov:
+            if mprov not in mfams:
+                mfams[mprov] = _alias_family(cfg, mprov)
+            palias, pfam = mprov, mfams[mprov]
         cur = con.execute(
             "INSERT OR IGNORE INTO events(mid,file,sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family) "
             "VALUES(?,?,?,0,?,?,?,?,?,0,?,?,?,?,?)",
             (MCODE_PREFIX + mid, MCODE_PREFIX + sess, sess, at, gap, "mcode", _int(d.get("fresh")), _int(d.get("out")),
-             _int(d.get("cache_write")), _int(d.get("cached")), model[:80] if model else None, alias, fam))
+             _int(d.get("cache_write")), _int(d.get("cached")), model[:80] if model else None, palias, pfam))
         stats["events"] += cur.rowcount
         if cur.rowcount:
             last[sess] = at
@@ -1087,6 +1135,173 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
     return {"days": days, "generated": int(now), "providers": rows, "families": f_rows, "total": total}
 
 
+def _blank_split():
+    return {"requests": 0, "subagent_requests": 0, "tokens": [0] * 5, "sub_tokens": [0] * 5, "eq": 0.0,
+            "eq_subagents": 0.0, "cost": None, "peak_cost": None, "off_cost": None,
+            "peak_requests": 0, "off_requests": 0, "peak_sub": 0, "off_sub": 0}
+
+
+def _add_split(acc: dict, n: int, s: list, eq: float, usd, peak: bool, side: int) -> None:
+    if side:
+        acc["subagent_requests"] += n
+        acc["eq_subagents"] += eq
+        acc["sub_tokens"] = [a + b for a, b in zip(acc["sub_tokens"], s)]
+        acc["peak_sub" if peak else "off_sub"] += n
+    else:
+        acc["requests"] += n
+        acc["eq"] += eq
+        acc["tokens"] = [a + b for a, b in zip(acc["tokens"], s)]
+        acc["peak_requests" if peak else "off_requests"] += n
+    if usd is not None:
+        acc["cost"] = (acc["cost"] or 0.0) + usd
+        k = "peak_cost" if peak else "off_cost"
+        acc[k] = (acc[k] or 0.0) + usd
+
+
+def _pub_split(acc: dict) -> dict:
+    r = {"requests": acc["requests"], "subagent_requests": acc["subagent_requests"],
+         "tokens": _toks(*acc["tokens"]), "subagent_tokens": _toks(*acc["sub_tokens"]),
+         "eq": acc["eq"], "eq_subagents": acc["eq_subagents"],
+         "peak_requests": acc["peak_requests"], "offpeak_requests": acc["off_requests"],
+         "peak_subagent_requests": acc["peak_sub"], "offpeak_subagent_requests": acc["off_sub"]}
+    if acc["cost"] is not None:
+        r["cost_usd"] = acc["cost"]
+        r["peak_cost_usd"] = acc["peak_cost"] or 0.0
+        r["offpeak_cost_usd"] = acc["off_cost"] or 0.0
+    return r
+
+
+def provider_view(con: sqlite3.Connection, provider: str, days: int, now: float | None = None,
+                  w: dict | None = None, pr: Pricing | None = None) -> dict:
+    """One subscription (provider alias) over the last `days` days: the figures of `providers_view` for it plus the
+    breakdown by model and by UTC day, with the answers and the money split into peak / off-peak (`usage.peak_utc`).
+    `tokens` of a row are the parent answers', `subagent_tokens` the sub-agents'; `cost_usd` counts every priced
+    answer and its split (peak / off-peak) appears only where a model has a price. A provider with no events is an empty
+    view, not an error."""
+    now = state.now() if now is None else now
+    w = w or weights()
+    pr = pr or Pricing()
+    con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
+    since = now - days * DAY
+    tot = _blank_split()
+    models: dict = {}
+    alldays: dict = {}
+    family = UNKNOWN_PROVIDER
+    for model, f, side, b, n, *raw in con.execute(
+            "SELECT model,COALESCE(NULLIF(family,''),?),side,CAST(ts/%d AS INTEGER),COUNT(*),%s FROM events "
+            "WHERE COALESCE(NULLIF(provider,''),?)=? AND ts>=? GROUP BY 1,2,3,4" % (BUCKET, SUMS),
+            (UNKNOWN_PROVIDER, UNKNOWN_PROVIDER, provider, since)):
+        if f != UNKNOWN_PROVIDER and family == UNKNOWN_PROVIDER:
+            family = f
+        fk = pr.key(model)
+        s = [x or 0 for x in raw]
+        eq = _eq(s, pr.weights(fk, w))
+        ts0 = b * BUCKET
+        usd = pr.cost(fk, s[0], s[1], s[4], s[2] + s[3], ts0) if fk else None
+        peak = pr.peak(ts0)
+        name = model or "(unknown)"
+        for acc in (tot, models.setdefault(name, _blank_split()), alldays.setdefault(int(ts0 // DAY * DAY), _blank_split())):
+            _add_split(acc, n, s, eq, usd, peak, side)
+    sessions = con.execute("SELECT COUNT(DISTINCT sid) FROM events WHERE COALESCE(NULLIF(provider,''),?)=? AND ts>=? AND side=0",
+                           (UNKNOWN_PROVIDER, provider, since)).fetchone()[0]
+    day_sids = {int(d): c for d, c in con.execute(
+        "SELECT CAST(ts/%d AS INTEGER)*%d,COUNT(DISTINCT sid) FROM events WHERE COALESCE(NULLIF(provider,''),?)=? AND ts>=? AND side=0 GROUP BY 1" % (DAY, DAY),
+        (UNKNOWN_PROVIDER, provider, since))}
+    grand = 0.0
+    for side, f, inp, o, cw1h, cw5m, cr in con.execute("SELECT side,fam(model),%s FROM events WHERE ts>=? GROUP BY 1,2" % SUMS,
+                                                       (since,)):
+        grand += _eq([inp or 0, o or 0, cw1h or 0, cw5m or 0, cr or 0], pr.weights(f, w))
+    out = {"provider": provider, "family": family, "days": days, "generated": int(now), "sessions": sessions,
+           "share_pct": (100 * (tot["eq"] + tot["eq_subagents"]) / grand) if grand else 0.0}
+    out.update(_pub_split(tot))
+    out["models"] = [dict({"model": m}, **_pub_split(models[m])) for m in
+                     sorted(models, key=lambda k: (-(models[k]["eq"] + models[k]["eq_subagents"]), k))]
+    out["by_day"] = [dict({"day": d, "sessions": day_sids.get(d, 0)}, **_pub_split(alldays[d])) for d in sorted(alldays)]
+    return out
+
+
+def compare_view(con: sqlite3.Connection, days: int, now: float | None = None, w: dict | None = None,
+                 pr: Pricing | None = None) -> dict:
+    """Priced models (DeepSeek) compared by subscription alias over the last `days` days: answers, tokens of every
+    answer (parents and sub-agents), the money by the model's price and its peak / off-peak split. A row per (provider,
+    model): one model name served by two subscriptions is compared under each. `cost_per_request` is per answer (both
+    sides), `cost_per_1k_tokens` per 1k of all tokens, `output_per_request` out tokens per answer."""
+    now = state.now() if now is None else now
+    w = w or weights()
+    pr = pr or Pricing()
+    con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
+    since = now - days * DAY
+
+    def blank():
+        return {"requests": 0, "subagent_requests": 0, "tokens": [0] * 5, "cost": 0.0,
+                "peak_tokens": [0] * 5, "off_tokens": [0] * 5, "peak_cost": 0.0, "off_cost": 0.0,
+                "peak_requests": 0, "off_requests": 0, "peak_sub": 0, "off_sub": 0}
+
+    rows: dict = {}
+    fams: dict = {}
+    for provider, f, model, side, b, n, *raw in con.execute(
+            "SELECT COALESCE(NULLIF(provider,''),?),COALESCE(NULLIF(family,''),?),model,side,CAST(ts/%d AS INTEGER),"
+            "COUNT(*),%s FROM events WHERE ts>=? AND fam(model)<>'' GROUP BY 1,2,3,4,5" % (BUCKET, SUMS),
+            (UNKNOWN_PROVIDER, UNKNOWN_PROVIDER, since)):
+        fk = pr.key(model)
+        if not fk:
+            continue
+        if f != UNKNOWN_PROVIDER and fams.get(provider, UNKNOWN_PROVIDER) == UNKNOWN_PROVIDER:
+            fams[provider] = f
+        s = [x or 0 for x in raw]
+        ts0 = b * BUCKET
+        usd = pr.cost(fk, s[0], s[1], s[4], s[2] + s[3], ts0)
+        peak = pr.peak(ts0)
+        a = rows.setdefault((provider, model), blank())
+        if side:
+            a["subagent_requests"] += n
+            a["peak_sub" if peak else "off_sub"] += n
+        else:
+            a["requests"] += n
+            a["peak_requests" if peak else "off_requests"] += n
+        a["tokens"] = [x + y for x, y in zip(a["tokens"], s)]
+        a["cost"] += usd
+        tk = "peak_tokens" if peak else "off_tokens"
+        a[tk] = [x + y for x, y in zip(a[tk], s)]
+        a["peak_cost" if peak else "off_cost"] += usd
+
+    def pub(a: dict) -> dict:
+        n = a["requests"] + a["subagent_requests"]
+        toks = sum(a["tokens"])
+        return {"requests": a["requests"], "subagent_requests": a["subagent_requests"],
+                "tokens": _toks(*a["tokens"]), "cost_usd": a["cost"],
+                "peak": {"requests": a["peak_requests"], "subagent_requests": a["peak_sub"],
+                         "tokens": _toks(*a["peak_tokens"]), "cost_usd": a["peak_cost"]},
+                "offpeak": {"requests": a["off_requests"], "subagent_requests": a["off_sub"],
+                            "tokens": _toks(*a["off_tokens"]), "cost_usd": a["off_cost"]},
+                "cost_per_request": (a["cost"] / n) if n else 0.0,
+                "cost_per_1k_tokens": (a["cost"] / toks * 1000) if toks else 0.0,
+                "output_per_request": (a["tokens"][1] / n) if n else 0.0}
+
+    total = blank()
+    by_prov: dict = {}
+    for (provider, model), a in rows.items():
+        for acc in (total, by_prov.setdefault(provider, blank())):
+            acc["requests"] += a["requests"]
+            acc["subagent_requests"] += a["subagent_requests"]
+            acc["tokens"] = [x + y for x, y in zip(acc["tokens"], a["tokens"])]
+            acc["cost"] += a["cost"]
+            acc["peak_tokens"] = [x + y for x, y in zip(acc["peak_tokens"], a["peak_tokens"])]
+            acc["off_tokens"] = [x + y for x, y in zip(acc["off_tokens"], a["off_tokens"])]
+            acc["peak_cost"] += a["peak_cost"]
+            acc["off_cost"] += a["off_cost"]
+            acc["peak_requests"] += a["peak_requests"]
+            acc["off_requests"] += a["off_requests"]
+            acc["peak_sub"] += a["peak_sub"]
+            acc["off_sub"] += a["off_sub"]
+    providers = []
+    for p in sorted(by_prov):
+        ms = [dict({"model": m}, **pub(a)) for (pp, m), a in sorted(rows.items(), key=lambda kv: (-kv[1]["cost"], kv[0])) if pp == p]
+        providers.append(dict({"provider": p, "family": fams.get(p, UNKNOWN_PROVIDER)}, **pub(by_prov[p]), models=ms))
+    providers.sort(key=lambda r: (-r["cost_usd"], r["provider"]))
+    return {"days": days, "generated": int(now), "providers": providers, "total": pub(total)}
+
+
 def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, cause: str | None = None,
               cold: bool = False, wake: bool = False, part: str = "all", tz=None, tz_spec: str | None = None,
               now: float | None = None, w: dict | None = None, pr: Pricing | None = None) -> dict:
@@ -1309,6 +1524,47 @@ def _providers_text(rep: dict) -> str:
     return "\n".join(lines)
 
 
+def _provider_text(rep: dict) -> str:
+    lines = ["provider %s (family %s), last %d days: %d answers (+%d sub-agents), %d sessions, share %.1f%%%s" % (
+        rep["provider"], rep["family"], rep["days"], rep["requests"], rep["subagent_requests"], rep["sessions"],
+        rep["share_pct"], (", USD %.4f" % rep["cost_usd"]) if "cost_usd" in rep else "")]
+    if "cost_usd" in rep:
+        lines.append("  peak: %d answers, USD %.4f; off-peak: %d answers, USD %.4f" % (
+            rep["peak_requests"] + rep["peak_subagent_requests"], rep["peak_cost_usd"],
+            rep["offpeak_requests"] + rep["offpeak_subagent_requests"], rep["offpeak_cost_usd"]))
+    lines += ["", "%-28s %8s %8s %9s %9s %9s" % ("model", "answers", "subagents", "cost_usd", "peak_usd", "off_usd")]
+    for m in rep["models"]:
+        lines.append("%-28s %8d %8d %9s %9s %9s" % (
+            m["model"][:28], m["requests"], m["subagent_requests"],
+            ("%.4f" % m["cost_usd"]) if "cost_usd" in m else "-",
+            ("%.4f" % m["peak_cost_usd"]) if "cost_usd" in m else "-",
+            ("%.4f" % m["offpeak_cost_usd"]) if "cost_usd" in m else "-"))
+    if rep["by_day"]:
+        lines += ["", "%-12s %8s %8s %8s %9s" % ("day (UTC)", "answers", "subagents", "sessions", "cost_usd")]
+        for d in rep["by_day"]:
+            day = dt.datetime.fromtimestamp(d["day"], dt.timezone.utc).strftime("%Y-%m-%d")
+            lines.append("%-12s %8d %8d %8d %9s" % (
+                day, d["requests"], d["subagent_requests"], d["sessions"],
+                ("%.4f" % d["cost_usd"]) if "cost_usd" in d else "-"))
+    return "\n".join(lines)
+
+
+def _compare_text(rep: dict) -> str:
+    lines = ["priced models by subscription, last %d days: USD at the model's peak price, off-peak x factor (`usage.peak_utc`)" % rep["days"], "",
+             "%-14s %-22s %7s %6s %11s %9s %9s %9s %9s %9s" % (
+                 "provider", "model", "answers", "subs", "tokens", "USD", "USD peak", "USD off", "$/answer", "$/1k tok")]
+    for p in rep["providers"]:
+        for m in p["models"]:
+            toks = sum(m["tokens"].values())
+            lines.append("%-14s %-22s %7d %6d %11d %9.4f %9.4f %9.4f %9.5f %9.6f" % (
+                p["provider"][:14], m["model"][:22], m["requests"], m["subagent_requests"], toks, m["cost_usd"],
+                m["peak"]["cost_usd"], m["offpeak"]["cost_usd"], m["cost_per_request"], m["cost_per_1k_tokens"]))
+    t = rep["total"]
+    lines += ["", "total: %d answers (+%d sub-agents), USD %.4f (peak %.4f, off-peak %.4f)" % (
+        t["requests"], t["subagent_requests"], t["cost_usd"], t["peak"]["cost_usd"], t["offpeak"]["cost_usd"])]
+    return "\n".join(lines)
+
+
 def main(argv: list) -> int:
     cmd = argv[0] if argv else ""
     rest = argv[1:]
@@ -1345,6 +1601,35 @@ def main(argv: list) -> int:
         finally:
             con.close()
         print(json.dumps(rep, indent=1) if as_json else _providers_text(rep))
+        return 0
+    if cmd in ("provider", "compare"):
+        days, as_json, i, alias = 14, False, 0, None
+        try:
+            while i < len(rest):
+                if rest[i] == "--json":
+                    as_json = True
+                elif rest[i] == "--days" and i + 1 < len(rest):
+                    days = int(rest[i + 1])
+                    i += 1
+                elif cmd == "provider" and alias is None and not rest[i].startswith("-"):
+                    alias = rest[i]
+                else:
+                    raise ValueError(rest[i])
+                i += 1
+            if cmd == "provider" and not alias:
+                raise ValueError("<alias>")
+        except ValueError as e:
+            print("aia usage %s: bad argument %s" % (cmd, e), file=sys.stderr)
+            return 2
+        if not os.path.exists(db_path()):
+            print("aia usage: no database yet — run `aia usage update` first", file=sys.stderr)
+            return 1
+        con = sqlite3.connect(db_path(), timeout=BUSY_TIMEOUT)
+        try:
+            rep = provider_view(con, alias, days) if cmd == "provider" else compare_view(con, days)
+        finally:
+            con.close()
+        print(json.dumps(rep, indent=1) if as_json else (_provider_text(rep) if cmd == "provider" else _compare_text(rep)))
         return 0
     if cmd == "report":
         cfg = config.load()

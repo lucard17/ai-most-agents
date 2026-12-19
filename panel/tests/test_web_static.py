@@ -184,8 +184,12 @@ class Static(unittest.TestCase):
     def test_the_usage_tab_shows_providers_and_subscriptions_with_one_period(self):
         js = read("views/usage.js")
         self.assertIn("const DAYS = [1, 3, 7, 14, 30];", js)                              # one period for providers and models
-        self.assertIn("navigate('/usage', { d: n })", js)                                 # the period is in the address
+        self.assertIn("navigate('/usage', { d: n, p: open })", js)                        # period and open provider in the address
         self.assertIn("/api/usage-providers?days=${days}", js)
+        self.assertIn("/api/usage-provider?alias=", js)                                   # a card opens its detail
+        self.assertIn("/api/usage-compare?days=${days}", js)                              # DeepSeek by subscription
+        self.assertIn("tokens_per_pct", js)                                               # and the limit yield per 1%
+        self.assertIn("params.p) || ''", js)
         self.assertIn("usePoll('/api/limits', 60000, null)", js)
         self.assertIn("export function Providers", js)
         self.assertIn("ProviderCard", js)

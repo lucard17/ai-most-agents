@@ -144,6 +144,9 @@ body.dragging .dropz{display:flex}
 .pv-fams{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11px}
 .pv-use{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:4px;font-size:12px}
 .pv-models{display:flex;gap:4px;flex-wrap:wrap;font-size:11px}
+.pv-click{cursor:pointer}.pv-detail{display:flex;flex-direction:column;gap:4px;margin-top:2px}
+.pv-scroll{margin:6px 14px 0;overflow:auto;flex:none}
+.pv-tab{border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}.pv-tab th{color:var(--dim);font-weight:normal;text-align:right;padding:2px 8px;border-bottom:1px solid var(--line)}.pv-tab td{text-align:right;padding:2px 8px;border-bottom:1px solid var(--line)}.pv-tab th:nth-child(-n+2),.pv-tab td:nth-child(-n+2){text-align:left}
 .cmpall{background:#3a3d41}.cmpall:hover{background:#4a4d52}
 
 .mx.node{background:#3b2f57;color:#c9b6ff}.mx.stale{background:#4a3a14;color:#e0b24a}.nodebad{margin:4px 8px;padding:2px 6px;font-size:11px;color:#e0b24a;border:1px solid #4a3a14}

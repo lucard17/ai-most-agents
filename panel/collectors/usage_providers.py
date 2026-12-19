@@ -26,3 +26,25 @@ def data(days, db_path=None, now=None):
             con.close()
     except sqlite3.Error:
         return _empty(days)
+
+
+def provider(alias, days, db_path=None, now=None):
+    """One subscription in detail (`usage.provider_view`): models, UTC days, peak / off-peak money. No database, a
+    busy one or an older schema gives an empty view, never an error."""
+    days = max(1, min(int(days), 30))
+    path = db_path or usage.db_path()
+    if not os.path.exists(path):
+        return {"provider": alias, "family": "", "days": days, "generated": 0, "models": [], "by_day": [],
+                "sessions": 0, "share_pct": 0.0, "requests": 0, "subagent_requests": 0,
+                "tokens": {"input": 0, "output": 0, "cache_write_1h": 0, "cache_write_5m": 0, "cache_read": 0},
+                "subagent_tokens": {"input": 0, "output": 0, "cache_write_1h": 0, "cache_write_5m": 0, "cache_read": 0},
+                "eq": 0.0, "eq_subagents": 0.0}
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5)
+        try:
+            return usage.provider_view(con, alias, days, now=now)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {"provider": alias, "family": "", "days": days, "generated": 0, "models": [], "by_day": [],
+                "sessions": 0, "share_pct": 0.0, "requests": 0, "subagent_requests": 0, "error": "db"}
