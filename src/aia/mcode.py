@@ -110,7 +110,8 @@ def roles(cfg: Optional[dict] = None) -> dict:
         raw = e.get("args")
         args = [str(a) for a in raw if isinstance(a, (str, int, float))] if isinstance(raw, list) else []
         cwd, model, tui = _split_args(args)
-        out.setdefault(name, {"cwd": cwd, "model": model, "args": args, "tui": tui})
+        out.setdefault(name, {"cwd": cwd, "model": model, "args": args, "tui": tui,
+                              "relaunch": str(e.get("relaunch") or "")})
     return out
 
 

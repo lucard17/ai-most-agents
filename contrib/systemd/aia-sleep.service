@@ -1,0 +1,10 @@
+# Example user unit: one pass of the nightly sleep. Not installed by anything.
+# Install: copy both aia-sleep.* files to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now aia-sleep.timer
+# Adjust ExecStart if `aia` is not on the default PATH of user units (e.g. %h/.local/bin/aia).
+[Unit]
+Description=aia sleep: roles with a persistent home run /sleep in the night window (03:00-05:00)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/aia sleep once

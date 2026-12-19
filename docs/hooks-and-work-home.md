@@ -145,3 +145,15 @@ the session id the bridge maps for that role (`aia.mcode.calling_session_id`; en
 `AIA_MCODE_SESSIONS`). `aia home set|show` work with it; the default home is `<main copy>/.work/<role name>/`. With
 that id `aia compact request` does not promise typing: it prints the manual `/compact <focus>` / `/wake-up <focus>`
 lines (exit 3, the Stop hook is not installed on mcode). `Test: tests/test_mcode.py::Calling`.
+
+### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
+
+Roles with a persistent work home (the session id has a pin — `aia home`; an mcode role may name it with `--home <dir>`
+in its wake-list entry) run `/sleep` inside the night window (`sleep.window`, default `03:00-05:00` local time, may
+cross midnight). `aia sleep once [--dry-run]` is one pass; the user timer (`contrib/systemd/aia-sleep.timer`, every 5
+minutes) runs it and the pass does nothing outside the window. One run per role per night (`sleep/done.json` in the
+durable data dir). A live idle role is nudged through the ai-most dispatcher (`aimost inbox put <role> … --from
+aia-sleep`), else its pane; a closed Claude role is resumed in the background with `--resume <id> /ai-most-agents:sleep`;
+a closed mcode role runs `mcode exec … --session <id> /sleep` detached, only when its wake-list entry has
+`relaunch = "on"`. Busy and non-idle roles are skipped and tried again at the next tick; skip notes are logged once per
+role per night (`sleep.log`). `aia sleep ls` lists the roles with a persistent home. `Test: tests/test_sleep.py`.

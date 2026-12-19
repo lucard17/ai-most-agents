@@ -4,6 +4,7 @@
   aia compact request [--no-wake] "<focus>"   compact this session itself (fire/type — internal)
   aia tab open|bg|attach|ls …          start a named session or role in a tab or in the background
   aia idle set|unset|ls|once|check …   compact idle sessions before their prompt cache expires (check: token threshold, exit 10 when acted)
+  aia sleep once|ls [--dry-run]        nightly sleep pass for roles with a persistent home (window 03:00-05:00)
   aia restart ls|ask|answer|run <name> [--provider P] [--dry] …   restart sessions one by one, idle and asked first
   aia key set|rm|ls|path             one DeepSeek token per agent in the key file (hidden prompt, never printed)
   aia pack <agent> [--out D] [--tar] [--check] [--strict]   a clean move kit of one agent for another machine
@@ -38,7 +39,7 @@ import sys
 
 from . import __version__
 
-MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "restart": "restart",
+MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "sleep": "sleep", "restart": "restart",
            "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node", "transcript": "transcript", "limits": "limits",
            "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "

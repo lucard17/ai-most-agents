@@ -1,0 +1,12 @@
+# Example user timer: runs aia-sleep.service every 5 minutes; outside sleep.window the pass does nothing.
+# Not installed by anything.
+[Unit]
+Description=aia sleep every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

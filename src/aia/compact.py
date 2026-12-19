@@ -252,17 +252,19 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         restart.tell_person(cfg, name, sid, str(e))
         return ""
     for attempt in (1, 2):
-        if not force and not _bg_wait(sid, "idle", cc["bg_idle_timeout"], cc["poll"]):
-            log("background session did not become idle — not touching it")
-            return ""
-        row, _ = _bg_state(sid)
-        try:
-            claude.run(["stop", (row or {}).get("id") or sid[:8]], timeout=30)
-        except (OSError, subprocess.SubprocessError):
-            pass
-        if not _bg_wait(sid, "gone", 60, cc["poll"]):
-            log("claude stop did not stop the session")
-            return ""
+        row, st0 = _bg_state(sid)
+        if st0 != "gone":                  # a closed session (no live row) is simply resumed
+            if not force and not _bg_wait(sid, "idle", cc["bg_idle_timeout"], cc["poll"]):
+                log("background session did not become idle — not touching it")
+                return ""
+            row, _ = _bg_state(sid)
+            try:
+                claude.run(["stop", (row or {}).get("id") or sid[:8]], timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            if not _bg_wait(sid, "gone", 60, cc["poll"]):
+                log("claude stop did not stop the session")
+                return ""
         from . import transcript
         arch = transcript.trim(sid, known_dead=True)
         if arch:

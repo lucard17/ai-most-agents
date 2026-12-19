@@ -52,6 +52,9 @@ DEFAULTS = {
         "compact_tokens": 100000,
         "min_growth": 50000,
     },
+    "sleep": {
+        "window": "03:00-05:00",  # local time; may cross midnight; a timer runs `aia sleep once` every few minutes
+    },
     "restart": {
         "exit_timeout": 30,
         "up_timeout": 90,
