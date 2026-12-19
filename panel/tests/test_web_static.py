@@ -175,7 +175,7 @@ class Static(unittest.TestCase):
         self.assertIn("/ui/limits.js", js)                                               # the shared row: the same in «Расходы»
         lim = read("ui/limits.js")
         self.assertIn("used_percent >= 80", lim)                                         # highlight from 80%
-        for what in ("w.resets_at", "r.balances", "r.spend", "r.capacity", "r.status === 'error'"):
+        for what in ("w.resets_at", "r.balances", "r.spend", "r.capacity", "r.status === 'error'", "r.anchor", "fmtAnchor", "r.cost_usd_month"):
             self.assertIn(what, lim, what)
         css = read("style.css")
         for sel in ("#lim{", ".lim-l{", ".lim-i{", ".lp.w{", ".lp.c{"):
@@ -189,6 +189,8 @@ class Static(unittest.TestCase):
         self.assertIn("/api/usage-provider?alias=", js)                                   # a card opens its detail
         self.assertIn("/api/usage-compare?days=${days}", js)                              # DeepSeek by subscription
         self.assertIn("tokens_per_pct", js)                                               # and the limit yield per 1%
+        self.assertIn("value_multiple", js)                                               # value for the price
+        self.assertIn("fmtAnchor", js)                                                    # the subscription anchor
         self.assertIn("params.p) || ''", js)
         self.assertIn("usePoll('/api/limits', 60000, null)", js)
         self.assertIn("export function Providers", js)

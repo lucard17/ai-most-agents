@@ -617,6 +617,70 @@ class Correlate(Case):
         self.assertEqual(w["pairs"], 1)                # the 2000 s gap counts, the 22000 s gap is over 5 h
         self.assertEqual(w["tokens_per_pct"], 1_000_000.0)
 
+    def test_anchor_cuts_the_period_before_it(self):
+        self.write_hist(self.snapshots())
+        self.make_db(self.events())
+        cfg = self.cfg()
+        cfg["limits"] = {"providers": {"go": {"source": "go", "anchor": NOW - 3400}}}
+        rep = limits.correlate(cfg, days=14, now=NOW)
+        a = rep["aliases"][0]
+        self.assertEqual((a["anchor"], a["snapshots"], a["from"]), (NOW - 3400, 3, NOW - 3400))
+        w = {x["key"]: x for x in a["windows"]}
+        self.assertEqual((w["5h"]["pairs"], w["5h"]["tokens"]), (2, 4_400_000))
+        self.assertEqual((w["week"]["pairs"], w["week"]["tokens"]), (1, 3_300_000))
+
+    def test_anchors_helper_reads_the_provider_map(self):
+        cfg = {"limits": {"providers": {"go": {"source": "go", "anchor": "2026-12-16T04:44:19Z"},
+                                        "minimax": {"source": "minimax", "anchor": "bad"},
+                                        "jev": "jev"}}}
+        self.assertEqual(limits.anchors(cfg), {"go": 1797396259})
+
+    def test_old_repeats_are_compacted_and_change_points_survive(self):
+        old = int(NOW - 3 * 86400)
+        path = limits.history_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        rows = [{"at": old, "alias": "go", "w": {"week": 1}}, {"at": old + 120, "alias": "go", "w": {"week": 1}},
+                {"at": old + 240, "alias": "go", "w": {"week": 1}},
+                {"at": old + 360, "alias": "go", "w": {"week": 2}},
+                {"at": old + 480, "alias": "go", "w": {"week": 2}},
+                {"at": int(NOW - 60), "alias": "go", "w": {"week": 2}},
+                {"at": int(NOW - 30), "alias": "go", "w": {"week": 2}}]
+        with open(path, "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        limits._compact_history(path, NOW, full_hours=48)
+        with open(path) as f:
+            kept = [json.loads(x) for x in f if x.strip()]
+        self.assertEqual([r["at"] for r in kept], [old, old + 360, int(NOW - 60), int(NOW - 30)])
+
+    def test_cost_usd_month_gives_the_value_multiple(self):
+        self.write_hist([dict(r, w={"5h": r["w"]["5h"], "week": r["w"]["week"], "month": r["w"]["week"]})
+                         for r in self.snapshots()])
+        self.make_db(self.events())
+        cfg = self.cfg()
+        cfg["limits"] = {"providers": {"go": {"source": "go", "cost_usd_month": 10}}}
+        rep = limits.correlate(cfg, days=14, now=NOW)
+        a = rep["aliases"][0]
+        self.assertEqual(a["cost_usd_month"], 10.0)
+        w = {x["key"]: x for x in a["windows"]}
+        self.assertIsNone(w["5h"]["value_multiple"])
+        self.assertIsNone(w["week"]["value_multiple"])        # the month window bounds the subscription
+        self.assertAlmostEqual(w["month"]["monthly_value_usd"], 17.25, places=6)
+        self.assertAlmostEqual(w["month"]["value_multiple"], 1.725, places=6)
+        self.assertEqual(limits.costs(cfg), {"go": 10.0})
+
+    def test_a_week_only_subscription_is_extrapolated_to_a_month(self):
+        self.write_hist([{"at": NOW - 3600, "alias": "go", "family": "go", "status": "ok", "w": {"week": 10}},
+                         {"at": NOW - 3500, "alias": "go", "family": "go", "status": "ok", "w": {"week": 12}}])
+        self.make_db([("e1", NOW - 3550, "deepseek-v4.1-flash", 1_000_000, 0)])   # $0.15 off-peak
+        cfg = self.cfg()
+        cfg["limits"] = {"providers": {"go": {"source": "go", "cost_usd_month": 55}}}
+        w = {x["key"]: x for x in limits.correlate(cfg, days=14, now=NOW)["aliases"][0]["windows"]}["week"]
+        per_month = 365.25 / 7 / 12
+        self.assertAlmostEqual(w["estimated_window_usd"], 7.5, places=9)
+        self.assertAlmostEqual(w["monthly_value_usd"], 7.5 * per_month, places=6)
+        self.assertAlmostEqual(w["value_multiple"], 7.5 * per_month / 55, places=6)
+
     def test_no_history_is_an_empty_answer(self):
         rep = limits.correlate(self.cfg(), days=14, now=NOW)
         self.assertEqual(rep["aliases"], [])
@@ -648,3 +712,37 @@ class Correlate(Case):
         self.assertEqual(rc, 2)
         rc, out, err = self.run_cli(["correlate", "--nope"])
         self.assertEqual(rc, 2)
+
+
+class Anchor(Case):
+    """The one anchor date of a subscription (`limits.providers.<alias>.anchor`): parsed into the row and the history."""
+
+    def test_anchor_is_parsed_into_the_row_and_the_history_line(self):
+        self.helper_profile("go")
+        Fake.routes["/inference/go/v1/usage"] = (200, {"usage": {
+            "rolling": {"status": "ok", "percent": 1, "resetsAt": "2026-12-19T14:56:46.000Z"}}})
+        cfg = {"providers": {"go": "claude-go"}, "limits": {"providers": {
+            "go": {"source": "go", "url": self.base + "/inference/go/v1/usage", "anchor": "2026-12-16T04:44:19Z"}}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "go")
+        self.assertEqual(r["anchor"], 1797396259)
+        with open(limits.history_path()) as f:
+            lines = [json.loads(x) for x in f if x.strip()]
+        self.assertEqual(lines[-1]["an"], 1797396259)
+
+    def test_no_or_bad_anchor_leaves_the_row_without_one(self):
+        self.assertEqual(limits._anchor_ts(1700000000), 1700000000)
+        self.assertIsNone(limits._anchor_ts("not a date"))
+        self.assertIsNone(limits._anchor_ts(None))
+        self.assertIsNone(limits._anchor_ts(""))
+        row = limits._finish({"alias": "go", "family": "go", "launcher": "claude-go", "options": {"anchor": "nope"}},
+                             {"status": "ok"}, NOW)
+        self.assertNotIn("anchor", row)
+        self.assertNotIn("an", json.loads(limits._hist_line(row, NOW)))
+        date_only = limits._anchor_ts("2026-12-16")
+        self.assertEqual(datetime.datetime.fromtimestamp(date_only).strftime("%Y-%m-%d %H:%M"), "2026-12-16 00:00")
+
+    def test_plain_subscriptions_without_an_anchor_keep_their_row(self):
+        row = limits._finish({"alias": "go", "family": "go", "launcher": "claude-go"},
+                             {"status": "ok", "windows": [{"key": "5h", "used_percent": 1, "resets_at": 1797692206}]}, NOW)
+        self.assertNotIn("anchor", row)
+        self.assertEqual(json.loads(limits._hist_line(row, NOW))["w"], {"5h": 1})

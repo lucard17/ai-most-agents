@@ -17,7 +17,8 @@ adapter:
 
 A row: alias, family, launcher, source, status (ok | error | unknown), error, at (when the source observed, unix),
 fetched_at, windows [{key: "5h" | "week" | "month", used_percent, resets_at}], balances [{currency, amount}], notes;
-optional spend, capacity, stale. A key goes only into a request header: never into a row, an error text or a log.
+optional spend, capacity, stale, anchor (the one anchor date of the subscription, `limits.providers.<alias>.anchor`;
+every count goes from it). A key goes only into a request header: never into a row, an error text or a log.
 
 `aia limits` serves a result younger than limits.max_age seconds from {data}/limits-cache.json (--refresh polls again)
 and appends one compact line per subscription to {data}/limits-history.jsonl (w: window percents, wr: their reset
@@ -53,6 +54,9 @@ KODIK_URL = "https://api.kodikrouter.ru/v1/me"
 TESLA_CMD = ("tesla-slot", "status")
 CLAUDE_STALE = 2 * 3600
 HISTORY_MAX_BYTES = 4 * 1024 * 1024
+HISTORY_COMPACT_BYTES = 256 * 1024   # past this the history is compacted: older repeats of one state are dropped
+HISTORY_FULL_HOURS = 48              # the recent part keeps every sample
+PER_PER_MONTH = {"month": 1.0, "week": 365.25 / 7 / 12}   # how many whole windows fit in a month
 CACHE_NAME = "limits-cache.json"
 HISTORY_NAME = "limits-history.jsonl"
 GO_WINDOWS = (("5h", "rolling"), ("week", "weekly"), ("month", "monthly"))
@@ -518,12 +522,45 @@ def history_days(cfg: dict) -> int:
     return int(v) if v is not None and v >= 0 else 30
 
 
+def _anchor_ts(v):
+    """The anchor date of a subscription (`limits.providers.<alias>.anchor`): a unix second, an ISO date/time
+    ("2026-12-16T04:44:19Z", a naive one is this machine's local time) or a date ("2026-12-16", local midnight);
+    None for anything else."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        return int(v)
+    if not isinstance(v, str) or not v.strip():
+        return None
+    txt = v.strip()
+    try:
+        if len(txt) == 10:
+            d = datetime.datetime.strptime(txt, "%Y-%m-%d")
+        else:
+            d = datetime.datetime.fromisoformat(txt.replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.astimezone()
+    return int(d.timestamp())
+
+
+def _cost_month(v):
+    n = _num(v)
+    return float(n) if n is not None and n > 0 else None
+
+
 def _finish(sub: dict, part: dict, now: float) -> dict:
     row = {"alias": sub["alias"], "family": sub["family"], "launcher": sub["launcher"],
            "source": part.get("source", ""), "status": part.get("status", "ok"), "error": part.get("error", "") or "",
            "at": int(part.get("at", now)), "fetched_at": int(now),
            "windows": part.get("windows") or [], "balances": part.get("balances") or [],
            "notes": part.get("notes") or []}
+    opts = sub.get("options") if isinstance(sub.get("options"), dict) else {}
+    an = _anchor_ts(opts.get("anchor"))
+    if an is not None:
+        row["anchor"] = an
+    cm = _cost_month(opts.get("cost_usd_month"))
+    if cm is not None:
+        row["cost_usd_month"] = cm
     for k in ("spend", "capacity", "stale"):
         if k in part:
             row[k] = part[k]
@@ -552,6 +589,37 @@ def _write_cache(rows: list, now: float) -> None:
         pass
 
 
+def anchors(cfg: dict) -> dict:
+    """{alias: unix} of the configured subscription anchors (`limits.providers.<alias>.anchor`); a new subscription
+    period after a pause gets a new anchor."""
+    out = {}
+    try:
+        subs = subscriptions(cfg)
+    except Exception:
+        subs = []
+    for sub in subs:
+        opts = sub.get("options") if isinstance(sub.get("options"), dict) else {}
+        an = _anchor_ts(opts.get("anchor"))
+        if an is not None and isinstance(sub.get("alias"), str):
+            out[sub["alias"]] = an
+    return out
+
+
+def costs(cfg: dict) -> dict:
+    """{alias: USD per month} of the configured subscription prices (`limits.providers.<alias>.cost_usd_month`)."""
+    out = {}
+    try:
+        subs = subscriptions(cfg)
+    except Exception:
+        subs = []
+    for sub in subs:
+        opts = sub.get("options") if isinstance(sub.get("options"), dict) else {}
+        cm = _cost_month(opts.get("cost_usd_month"))
+        if cm is not None and isinstance(sub.get("alias"), str):
+            out[sub["alias"]] = cm
+    return out
+
+
 def _hist_line(row: dict, now: float) -> str:
     h = {"at": int(now), "alias": row["alias"], "family": row["family"], "status": row["status"]}
     if row.get("windows"):
@@ -563,6 +631,10 @@ def _hist_line(row: dict, now: float) -> str:
         h["b"] = {b["currency"]: b["amount"] for b in row["balances"]}
     if "capacity" in row:
         h["c"] = row["capacity"]
+    if row.get("anchor"):
+        h["an"] = int(row["anchor"])
+    if row.get("cost_usd_month"):
+        h["cm"] = row["cost_usd_month"]
     return json.dumps(h, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -588,6 +660,43 @@ def _trim_history(path: str, cutoff: float) -> None:
         pass
 
 
+def _compact_history(path: str, now: float, full_hours: int = HISTORY_FULL_HOURS) -> None:
+    """Compaction of the history: the samples younger than `full_hours` stay as they are; for an older alias a line is
+    kept only when its state changed (status, windows and their resets, balances, slots, anchor), so the change points
+    that `correlate` joins survive while the repeats are dropped."""
+    cutoff = now - full_hours * 3600
+    kept, seen, dropped = [], {}, False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                try:
+                    r = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(r, dict) or _num(r.get("at")) is None:
+                    continue
+                if r["at"] < cutoff:
+                    alias = r.get("alias")
+                    state = (r.get("status"), r.get("w"), r.get("wr"), r.get("b"), r.get("c"), r.get("an"))
+                    key = json.dumps(state, sort_keys=True, ensure_ascii=False)
+                    if seen.get(alias) == key:
+                        dropped = True
+                        continue
+                    seen[alias] = key
+                kept.append(raw if raw.endswith("\n") else raw + "\n")
+    except OSError:
+        return
+    if not dropped:
+        return
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(kept)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def _append_history(rows: list, now: float, days: int) -> None:
     if not rows:
         return
@@ -596,6 +705,8 @@ def _append_history(rows: list, now: float, days: int) -> None:
         with open(path, "a", encoding="utf-8") as f:
             for r in rows:
                 f.write(_hist_line(r, now) + "\n")
+        if os.path.getsize(path) > HISTORY_COMPACT_BYTES:
+            _compact_history(path, now)
         if days and os.path.getsize(path) > HISTORY_MAX_BYTES:
             _trim_history(path, now - days * 86400)
     except OSError:
@@ -676,6 +787,8 @@ def correlate(cfg: dict, days: int = 14, now: Optional[float] = None, history: O
     empty or partial answer, never an error."""
     now = time.time() if now is None else now
     since = now - days * 86400
+    anch = anchors(cfg)
+    cost_of = costs(cfg)
     hist = _history_rows(history or history_path(), since)
     out = {"days": days, "generated": int(now), "aliases": []}
     if not hist:
@@ -695,7 +808,10 @@ def correlate(cfg: dict, days: int = 14, now: Optional[float] = None, history: O
         con = None
     try:
         for alias in sorted(by):
-            snaps = sorted(by[alias], key=lambda r: r["at"])
+            a0 = anch.get(alias, 0)
+            snaps = sorted((r for r in by[alias] if r["at"] >= a0), key=lambda r: r["at"])
+            if not snaps:
+                continue
             ded = []
             for r in snaps:                 # two snapshots of one second: the last one counts
                 if ded and int(ded[-1]["at"]) == int(r["at"]):
@@ -710,7 +826,7 @@ def correlate(cfg: dict, days: int = 14, now: Optional[float] = None, history: O
                     for ts, model, inp, o, cw1h, cw5m, cr in con.execute(
                             "SELECT ts,model,inp,out,cw1h,cw5m,cr FROM events "
                             "WHERE COALESCE(NULLIF(provider,''),?) = ? AND ts>=? ORDER BY ts",
-                            (usage.UNKNOWN_PROVIDER, alias, since)):
+                            (usage.UNKNOWN_PROVIDER, alias, max(since, a0))):
                         tok = (inp or 0) + (o or 0) + (cw1h or 0) + (cw5m or 0) + (cr or 0)
                         fk = pr.key(model)
                         usd = pr.cost(fk, inp or 0, o or 0, cr or 0, (cw1h or 0) + (cw5m or 0), ts) if fk else 0.0
@@ -730,6 +846,8 @@ def correlate(cfg: dict, days: int = 14, now: Optional[float] = None, history: O
                     if k not in keys:
                         keys.append(k)
             all_tok = p_tok[-1]
+            cm = cost_of.get(alias)
+            has_month = "month" in keys
             win_rows = []
             for k in keys:
                 pairs = 0
@@ -767,13 +885,20 @@ def correlate(cfg: dict, days: int = 14, now: Optional[float] = None, history: O
                     yt.append(t1 - t0)
                     yu.append(u1 - u0)
                     base = s
+                per_month = PER_PER_MONTH.get(k)
+                full_usd = (usd / dps * 100) if dps > 0 else None
+                monthly_usd = (full_usd * per_month) if (full_usd is not None and per_month) else None
+                # a subscription with a monthly window is bounded by it: its weekly rate is not multiplied to a month
+                vm_mult = per_month if (k == "month" or not has_month) else None
                 win_rows.append({
                     "key": k, "pairs": pairs, "delta_pct": dps, "tokens": toks, "cost_usd": usd,
                     "tokens_per_pct": (toks / dps) if dps > 0 else None,
                     "usd_per_pct": (usd / dps) if dps > 0 else None,
                     "r": _pearson(xs, yt), "r_usd": _pearson(xs, yu),
                     "estimated_window_tokens": (toks / dps * 100) if dps > 0 else None,
-                    "estimated_window_usd": (usd / dps * 100) if dps > 0 else None,
+                    "estimated_window_usd": full_usd,
+                    "monthly_value_usd": monthly_usd,
+                    "value_multiple": (full_usd * vm_mult / cm) if (full_usd is not None and vm_mult and cm) else None,
                     "share_of_alias_tokens": (toks / all_tok) if all_tok else None})
             last = snaps[-1]
             lw = []
@@ -782,9 +907,13 @@ def correlate(cfg: dict, days: int = 14, now: Optional[float] = None, history: O
                     rv = (last.get("wr") or {}).get(k)
                     lw.append({"key": k, "used_percent": last["w"][k],
                                "resets_at": int(rv) if _num(rv) is not None else None})
-            out["aliases"].append({"alias": alias, "family": family, "snapshots": len(snaps),
-                                   "from": int(snaps[0]["at"]), "to": int(last["at"]), "latest": lw,
-                                   "windows": win_rows})
+            row_a = {"alias": alias, "family": family, "snapshots": len(snaps),
+                     "from": int(snaps[0]["at"]), "to": int(last["at"]), "latest": lw, "windows": win_rows}
+            if anch.get(alias) is not None:
+                row_a["anchor"] = int(anch[alias])
+            if cm:
+                row_a["cost_usd_month"] = cm
+            out["aliases"].append(row_a)
     finally:
         if con is not None:
             con.close()
@@ -865,6 +994,11 @@ def _correlate_text(rep: dict) -> str:
                 w, a["alias"][:w], r["key"], r["pairs"], r["delta_pct"], r["tokens"],
                 f(r["tokens_per_pct"], "%.0f"), f(r["cost_usd"], "%.4f"), f(r["usd_per_pct"], "%.5f"),
                 f(r["r"], "%.2f"), f(r["r_usd"], "%.2f")))
+    for a in rep["aliases"]:
+        vs = [(r["key"], r["value_multiple"]) for r in a["windows"] if r.get("value_multiple") is not None]
+        if vs and a.get("cost_usd_month"):
+            lines.append("%s: subscription $%g/month; value for the price: %s" % (
+                a["alias"], a["cost_usd_month"], ", ".join("%s %.1fx" % kv for kv in vs)))
     return "\n".join(lines)
 
 

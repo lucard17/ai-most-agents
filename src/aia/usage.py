@@ -9,8 +9,9 @@ woke it; never message text, never a transcript path in any output.
   aia usage rebuild                drop the database and read everything again
   aia usage report [--days N] [--tz ZONE] [--top N] [--json]
   aia usage providers [--days N] [--json]   spend by provider (subscription alias) and by family
-  aia usage provider <alias> [--days N] [--json]   one subscription: models, days, peak / off-peak money
-  aia usage compare [--days N] [--json]     priced models (DeepSeek) by subscription, peak / off-peak money
+  aia usage provider <alias> [--days N] [--json] [--all]   one subscription: models, days, peak / off-peak money
+  aia usage compare [--days N] [--json] [--all]   priced models (DeepSeek) by subscription, peak / off-peak money
+                                                   (`--all`: the whole period; by default a subscription's anchor date cuts it)
 """
 
 from __future__ import annotations
@@ -1172,17 +1173,20 @@ def _pub_split(acc: dict) -> dict:
 
 
 def provider_view(con: sqlite3.Connection, provider: str, days: int, now: float | None = None,
-                  w: dict | None = None, pr: Pricing | None = None) -> dict:
+                  w: dict | None = None, pr: Pricing | None = None, anchor: float | None = None) -> dict:
     """One subscription (provider alias) over the last `days` days: the figures of `providers_view` for it plus the
     breakdown by model and by UTC day, with the answers and the money split into peak / off-peak (`usage.peak_utc`).
     `tokens` of a row are the parent answers', `subagent_tokens` the sub-agents'; `cost_usd` counts every priced
     answer and its split (peak / off-peak) appears only where a model has a price. A provider with no events is an empty
-    view, not an error."""
+    view, not an error. `anchor` (the subscription's anchor date, unix) cuts everything before it: the analytics is of
+    the current subscription period only."""
     now = state.now() if now is None else now
     w = w or weights()
     pr = pr or Pricing()
     con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
     since = now - days * DAY
+    if anchor is not None:
+        since = max(since, float(anchor))
     tot = _blank_split()
     models: dict = {}
     alldays: dict = {}
@@ -1211,8 +1215,10 @@ def provider_view(con: sqlite3.Connection, provider: str, days: int, now: float 
     for side, f, inp, o, cw1h, cw5m, cr in con.execute("SELECT side,fam(model),%s FROM events WHERE ts>=? GROUP BY 1,2" % SUMS,
                                                        (since,)):
         grand += _eq([inp or 0, o or 0, cw1h or 0, cw5m or 0, cr or 0], pr.weights(f, w))
-    out = {"provider": provider, "family": family, "days": days, "generated": int(now), "sessions": sessions,
-           "share_pct": (100 * (tot["eq"] + tot["eq_subagents"]) / grand) if grand else 0.0}
+    out = {"provider": provider, "family": family, "days": days, "generated": int(now), "since": int(since),
+           "sessions": sessions, "share_pct": (100 * (tot["eq"] + tot["eq_subagents"]) / grand) if grand else 0.0}
+    if anchor is not None:
+        out["anchor"] = int(anchor)
     out.update(_pub_split(tot))
     out["models"] = [dict({"model": m}, **_pub_split(models[m])) for m in
                      sorted(models, key=lambda k: (-(models[k]["eq"] + models[k]["eq_subagents"]), k))]
@@ -1221,11 +1227,13 @@ def provider_view(con: sqlite3.Connection, provider: str, days: int, now: float 
 
 
 def compare_view(con: sqlite3.Connection, days: int, now: float | None = None, w: dict | None = None,
-                 pr: Pricing | None = None) -> dict:
+                 pr: Pricing | None = None, anchors: dict | None = None) -> dict:
     """Priced models (DeepSeek) compared by subscription alias over the last `days` days: answers, tokens of every
     answer (parents and sub-agents), the money by the model's price and its peak / off-peak split. A row per (provider,
     model): one model name served by two subscriptions is compared under each. `cost_per_request` is per answer (both
-    sides), `cost_per_1k_tokens` per 1k of all tokens, `output_per_request` out tokens per answer."""
+    sides), `cost_per_1k_tokens` per 1k of all tokens, `output_per_request` out tokens per answer. `anchors` ({alias:
+    unix}) cuts each alias's events before its anchor: the yield is of the current subscription period of each one
+    (the bucket that holds the anchor counts)."""
     now = state.now() if now is None else now
     w = w or weights()
     pr = pr or Pricing()
@@ -1245,6 +1253,9 @@ def compare_view(con: sqlite3.Connection, days: int, now: float | None = None, w
             (UNKNOWN_PROVIDER, UNKNOWN_PROVIDER, since)):
         fk = pr.key(model)
         if not fk:
+            continue
+        a0 = (anchors or {}).get(provider) if isinstance(anchors, dict) else None
+        if a0 is not None and (b + 1) * BUCKET <= a0:
             continue
         if f != UNKNOWN_PROVIDER and fams.get(provider, UNKNOWN_PROVIDER) == UNKNOWN_PROVIDER:
             fams[provider] = f
@@ -1299,7 +1310,10 @@ def compare_view(con: sqlite3.Connection, days: int, now: float | None = None, w
         ms = [dict({"model": m}, **pub(a)) for (pp, m), a in sorted(rows.items(), key=lambda kv: (-kv[1]["cost"], kv[0])) if pp == p]
         providers.append(dict({"provider": p, "family": fams.get(p, UNKNOWN_PROVIDER)}, **pub(by_prov[p]), models=ms))
     providers.sort(key=lambda r: (-r["cost_usd"], r["provider"]))
-    return {"days": days, "generated": int(now), "providers": providers, "total": pub(total)}
+    out = {"days": days, "generated": int(now), "providers": providers, "total": pub(total)}
+    if isinstance(anchors, dict) and anchors:
+        out["anchors"] = {str(k): int(v) for k, v in anchors.items()}
+    return out
 
 
 def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, cause: str | None = None,
@@ -1603,11 +1617,13 @@ def main(argv: list) -> int:
         print(json.dumps(rep, indent=1) if as_json else _providers_text(rep))
         return 0
     if cmd in ("provider", "compare"):
-        days, as_json, i, alias = 14, False, 0, None
+        days, as_json, allow_all, i, alias = 14, False, False, 0, None
         try:
             while i < len(rest):
                 if rest[i] == "--json":
                     as_json = True
+                elif rest[i] == "--all":
+                    allow_all = True
                 elif rest[i] == "--days" and i + 1 < len(rest):
                     days = int(rest[i + 1])
                     i += 1
@@ -1624,9 +1640,19 @@ def main(argv: list) -> int:
         if not os.path.exists(db_path()):
             print("aia usage: no database yet — run `aia usage update` first", file=sys.stderr)
             return 1
+        anch = {}
+        if not allow_all:
+            try:
+                from . import limits
+                anch = limits.anchors(config.load())
+            except Exception:
+                anch = {}
         con = sqlite3.connect(db_path(), timeout=BUSY_TIMEOUT)
         try:
-            rep = provider_view(con, alias, days) if cmd == "provider" else compare_view(con, days)
+            if cmd == "provider":
+                rep = provider_view(con, alias, days, anchor=anch.get(alias))
+            else:
+                rep = compare_view(con, days, anchors=anch)
         finally:
             con.close()
         print(json.dumps(rep, indent=1) if as_json else (_provider_text(rep) if cmd == "provider" else _compare_text(rep)))

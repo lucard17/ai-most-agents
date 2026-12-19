@@ -267,7 +267,7 @@ string): it is the whole list of shown providers and says how each one's limits 
 not polled and not shown (e.g. omit `claude` to switch its limits off). Several subscriptions of one family are several
 aliases with the same source (`minimax`, `minimax-b`); an entry defaults to the provider config object named by the
 alias when one exists (own key) and can name it explicitly with `provider`. Entry options (`url`, `cmd`, `dir`,
-`journal`, `price_usd_per_1m`, `launcher`, `provider`) override the per-family settings `limits.<family>.url` (`go`,
+`journal`, `price_usd_per_1m`, `launcher`, `provider`, `anchor`) override the per-family settings `limits.<family>.url` (`go`,
 `kodik`, `minimax`, `deepseek`, `local`), `limits.claude.dir`, `limits.tesla.cmd`, `limits.jev.journal /
 price_usd_per_1m`. Without `limits.providers` the list is the aliases of `providers` with the family from
 launcher/preset/family, plus jev when its journal is set. The status line writes the snapshot with `"launcher"` taken
@@ -275,6 +275,32 @@ from `AIA_LAUNCHER` (plain `claude` keeps `claude-usage.json`).
 `Test: tests/test_limits.py::Subscriptions::test_explicit_providers_configure_the_list_and_the_sources`,
 `tests/test_limits.py::Subscriptions::test_two_subscriptions_of_one_source_keep_their_own_provider_objects`,
 `tests/test_limits.py::Subscriptions::test_entry_options_beat_the_family_options`.
+
+An entry may carry `anchor` — the one anchor date of the subscription, from which every count and reset goes: a unix
+second, an ISO date/time (`"2026-12-16T04:44:19Z"`; a naive one is local time) or a date (`"2026-12-16"`, local
+midnight). The row gets `anchor` (unix) when it parses, the history line `an`, and the panel shows «отсчёт с …» under
+the windows; a missing or bad anchor changes nothing. A new subscription period after a pause gets a new anchor. An
+entry may also carry `cost_usd_month` — the subscription price in USD per month (e.g. `10` or `55`): the row gets
+`cost_usd_month`, the history line `cm`, and `aia limits correlate` adds `monthly_value_usd` (a full window x windows
+per month: a month is itself, a week x 4.35; None for the rolling 5h window) and `value_multiple` — that value over the
+price; a subscription with a monthly window is bounded by it, so its weekly window gets no monthly extrapolation. The
+panel shows the price under the windows and the «отдача $/$» column of the limit yield table. The
+yield analytics is of the current subscription period only: `provider_view(anchor=…)`, `compare_view(anchors={alias:
+unix})` and `limits.correlate` cut the events and history lines before the anchor of that alias (the panel takes the
+anchors from the config for `/api/usage-provider` and `/api/usage-compare`); providers without an anchor keep the whole
+period. The history is compacted: past 256 KB, lines older than 48 h are kept only when their state changed (status,
+windows and their resets, balances, slots, anchor), the recent part keeps every sample — the change points
+`correlate` joins stay.
+`Test: tests/test_limits.py::Anchor::test_anchor_is_parsed_into_the_row_and_the_history_line`,
+`tests/test_limits.py::Anchor::test_no_or_bad_anchor_leaves_the_row_without_one`,
+`tests/test_limits.py::Anchor::test_plain_subscriptions_without_an_anchor_keep_their_row`,
+`tests/test_limits.py::Correlate::test_anchor_cuts_the_period_before_it`,
+`tests/test_limits.py::Correlate::test_anchors_helper_reads_the_provider_map`,
+`tests/test_limits.py::Correlate::test_old_repeats_are_compacted_and_change_points_survive`,
+`tests/test_limits.py::Correlate::test_cost_usd_month_gives_the_value_multiple`,
+`tests/test_usage_views.py::AnchorView::test_provider_view_cuts_before_the_anchor`,
+`tests/test_usage_views.py::AnchorView::test_compare_cuts_before_the_anchor`,
+`panel/tests/test_usage_detail.py::Collectors::test_provider_detail_lists_models_and_days_with_the_peak_split`.
 
 ## Panel spend collectors
 
@@ -303,7 +329,9 @@ from `AIA_LAUNCHER` (plain `claude` keeps `claude-usage.json`).
 - **DeepSeek by subscription** (`/api/usage-compare?days=N`, `collectors/usage_compare.py`): `usage.compare_view`
   over the usage database merged with `limits.correlate` for the same period — the tab shows one row per subscription
   and model (answers, tokens, $, peak / off-peak $, $/answer, $/1k tokens, peak / off-peak share) and the limit
-  yield table (tokens and $ per 1% of each window, estimate for 100%, r).
+  yield table (tokens and $ per 1% of each window, estimate for 100%, r); both tables are of the current subscription
+  month: each provider's anchor date (`limits.providers.<alias>.anchor`) cuts earlier events and history lines, and the
+  block names the anchors it used.
   `Test: panel/tests/test_usage_detail.py::Collectors::test_compare_collector_merges_the_comparison_and_the_limit_link`,
   `panel/tests/test_usage_detail.py::Collectors::test_compare_without_database_or_history_is_an_empty_view`,
   `panel/tests/test_usage_detail.py::Routes::test_compare_route_passes_days`.

@@ -37,7 +37,7 @@ class Collectors(unittest.TestCase):
 
     def test_provider_detail_lists_models_and_days_with_the_peak_split(self):
         make_db(self.p)
-        v = U.provider("go", 3, self.p, now=T)
+        v = U.provider("go", 3, self.p, now=T, cfg={})
         self.assertEqual((v["provider"], v["requests"], v["sessions"]), ("go", 2, 1))
         self.assertEqual([m["model"] for m in v["models"]], ["deepseek-v4.1-flash"])
         self.assertIn("cost_usd", v)
@@ -46,14 +46,16 @@ class Collectors(unittest.TestCase):
         self.assertEqual(v["by_day"][0]["requests"], 2)
         json.dumps(v)
         # a provider with no events is an empty view, not an error
-        empty = U.provider("nope", 3, self.p, now=T)
+        empty = U.provider("nope", 3, self.p, now=T, cfg={})
+        cut = U.provider("go", 3, self.p, now=T, cfg={"limits": {"providers": {"go": {"source": "go", "anchor": T - 100}}}})
+        self.assertEqual((cut["requests"], cut["anchor"]), (1, T - 100))
         self.assertEqual((empty["requests"], empty["models"], empty["by_day"]), (0, [], []))
         self.assertNotIn("cost_usd", empty)
 
     def test_provider_without_database_is_empty_and_days_are_clamped(self):
-        v = U.provider("go", 99, os.path.join(self.d, "none.db"), now=T)
+        v = U.provider("go", 99, os.path.join(self.d, "none.db"), now=T, cfg={})
         self.assertEqual((v["days"], v["requests"]), (30, 0))
-        self.assertEqual(U.provider("go", 0, self.p)["days"], 1)
+        self.assertEqual(U.provider("go", 0, self.p, cfg={})["days"], 1)
 
     def test_compare_collector_merges_the_comparison_and_the_limit_link(self):
         make_db(self.p)

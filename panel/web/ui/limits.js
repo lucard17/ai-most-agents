@@ -7,6 +7,9 @@ export const fmtReset = t => { if (!t) return ''; const d = new Date(t * 1000); 
   const sameYear = d.getFullYear() === new Date().getFullYear();
   const day = d.toLocaleDateString('ru-RU', sameYear ? { day: '2-digit', month: '2-digit' } : { day: '2-digit', month: '2-digit', year: 'numeric' });
   return t * 1000 - Date.now() > 86400000 ? day + ' ' + hm : hm; };
+export const fmtAnchor = t => { if (!t) return ''; const d = new Date(t * 1000);
+  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' '
+    + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
 export const fmtMoney = v => { const a = Math.abs(v || 0); return a >= 1 ? (v || 0).toFixed(2) : a >= 0.0001 ? (v || 0).toFixed(4) : (v || 0).toFixed(6); };
 export const curSign = c => c === 'USD' ? '$' : c === 'RUB' ? '₽' : c === 'EUR' ? '€' : (c || '') + ' ';
 
@@ -20,6 +23,7 @@ export function LimitRow({ r, name = true }) {
     ${name ? html`<div class="lim-h"><b>${r.alias}</b>${r.family && r.family !== r.alias ? html` <span class="dim">${r.family}</span>` : null}${flags}</div>`
       : (r.stale || r.status !== 'ok') ? html`<div class="lim-h">${flags}</div>` : null}
     ${ws.length ? html`<div class="lim-w">${ws.map(w => html`<span class=${'lp' + (w.used_percent >= 80 ? (w.used_percent >= 95 ? ' c' : ' w') : '')} title=${w.key + ': ' + fmtPct(w.used_percent) + (w.resets_at ? ', сброс ' + new Date(w.resets_at * 1000).toLocaleString('ru-RU') : '')}>${w.key} ${fmtPct(w.used_percent)}${w.resets_at ? html`<small> ↺ ${fmtReset(w.resets_at)}</small>` : null}</span>`)}</div>` : null}
+    ${(r.anchor || r.cost_usd_month) ? html`<div class="lim-b"><span class="dim" title="якорная дата подписки — от неё идёт отсчёт; цена подписки">${r.anchor ? 'отсчёт с ' + fmtAnchor(r.anchor) : ''}${r.anchor && r.cost_usd_month ? ' · ' : ''}${r.cost_usd_month ? 'подписка $' + r.cost_usd_month + '/мес' : ''}</span></div>` : null}
     ${bal.length ? html`<div class="lim-b">${bal.map(b => html`<span>${curSign(b.currency)}${fmtMoney(b.amount)}</span>`)}</div>` : null}
     ${sp ? html`<div class="lim-b" title=${'за месяц: ' + sp.month.requests + ' запр., ' + sp.month_errors + ' ошибок'}>сегодня ${sp.today.requests} запр. · ${curSign(sp.currency)}${fmtMoney(sp.today.amount)} · месяц ${curSign(sp.currency)}${fmtMoney(sp.month.amount)}</div>` : null}
     ${cap ? html`<div class="lim-b">слоты ${cap.used}/${cap.total}${cap.free ? ' · свободно ' + cap.free : ''}</div>` : null}

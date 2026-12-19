@@ -271,6 +271,21 @@ class Cli(Views):
         self.assertIn("priced models by subscription", out)
         self.assertIn("total:", out)
 
+    def test_anchor_cuts_by_default_and_all_shows_everything(self):
+        self.views_cfg()
+        self.recipe("a", "s1", "claude-go")
+        self.put("s1", [title("a"), turn(T0, "m1", model="deepseek-v4.1-flash", inp=M, out=100_000)])
+        self.assertEqual(self.run_cli("usage", "update")[0], 0)
+        self.config({"limits": {"providers": {"go": {"source": "go", "anchor": "2030-01-01T00:00:00Z"}}}}, user=True)
+        code, out, _ = self.run_cli("usage", "compare", "--json")
+        self.assertEqual((code, json.loads(out)["providers"]), (0, []))
+        code, out, _ = self.run_cli("usage", "compare", "--json", "--all")
+        self.assertEqual((code, json.loads(out)["providers"][0]["provider"]), (0, "go"))
+        code, out, _ = self.run_cli("usage", "provider", "go", "--json")
+        self.assertEqual((code, json.loads(out)["requests"]), (0, 0))
+        code, out, _ = self.run_cli("usage", "provider", "go", "--json", "--all")
+        self.assertEqual((code, json.loads(out)["requests"]), (0, 1))
+
     def test_bad_arguments_exit_2_and_no_database_exits_1(self):
         self.assertEqual(self.run_cli("usage", "provider")[0], 2)
         self.assertEqual(self.run_cli("usage", "provider", "go", "--days", "x")[0], 2)
@@ -287,3 +302,35 @@ class Cli(Views):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class AnchorView(Views):
+    """The subscription anchor date cuts the events before it from a provider's view and from the comparison."""
+
+    def setUp(self):
+        super().setUp()
+        self.views_cfg()
+        self.t_a = _hour(NOW) - 2 * DAY
+        self.anchor = self.t_a + 3600
+        self.t_b = self.anchor + 300
+        self.recipe("a", "s1", "claude-go")
+        self.put("s1", [title("a"), turn(self.t_a, "m1", model="deepseek-v4.1-flash", inp=M, out=10_000),
+                        turn(self.t_b, "m2", model="deepseek-v4.1-flash", inp=M, out=20_000)])
+        self.update()
+
+    def test_provider_view_cuts_before_the_anchor(self):
+        both = self.view("go")
+        self.assertEqual(both["requests"], 2)
+        cut = self.view("go", anchor=self.anchor)
+        self.assertEqual(cut["requests"], 1)
+        self.assertEqual(cut["anchor"], int(self.anchor))
+        self.assertEqual(cut["since"], int(self.anchor))
+        self.assertEqual(cut["tokens"]["output"], 20_000)
+
+    def test_compare_cuts_before_the_anchor(self):
+        full = self.compare()
+        self.assertEqual(full["providers"][0]["requests"], 2)
+        cut = self.compare(anchors={"go": self.anchor})
+        self.assertEqual(cut["providers"][0]["requests"], 1)
+        self.assertEqual(cut["anchors"], {"go": int(self.anchor)})
+        self.assertEqual(cut["providers"][0]["tokens"]["output"], 20_000)
