@@ -132,6 +132,57 @@ absent); for a background session whose process and its direct children do not c
 tiers (`session_settings.tiers_of`), then the tiers table, marked `50~`.
 `Test: tests/test_stats.py::Oracle`, `tests/test_stats.py::Thresholds`, `tests/test_stats.py::SlotWindow`.
 
+## Subscription limits (`aia limits`)
+
+`aia limits [--json] [--refresh]` is the one layer over the providers' subscription limits: one row per subscription.
+A subscription is an alias of config `providers` (alias → launcher); a second subscription of one family is another
+alias whose config object has `"preset": "<family>"` or `"family": "<family>"` (e.g. `minimax-b` inherits the
+`minimax` object with its own key). The family picks the adapter:
+
+| family | source | normalized |
+| --- | --- | --- |
+| `claude` | status line snapshot: `$XDG_RUNTIME_DIR/claude-usage.json` (plain `claude`) or `claude-usage-<launcher>.json` (session with another `AIA_LAUNCHER`; the snapshot has `"launcher"`) | windows `5h`, `week` (`used_percentage`, `resets_at`); a snapshot older than 2 h is `stale` with a note |
+| `minimax` | `GET /v1/token_plan/remains`; the key of the provider object as `bin/claude-compat` finds it (`<PROVIDER>_API_KEY`, `key_env`, `key_file` + `key_var`) | windows `5h`, `week` — `used_percent = 100 − remaining`; `resets_at` from `remains_time` / `weekly_remains_time` (ms) |
+| `deepseek` | `GET /user/balance`; the key as the `deepseek` config finds it (per-agent template included) | balance `USD` |
+| `go` | `GET /inference/go/v1/usage`; the key from the profile's `apiKeyHelper` (cwd = the project root, else the repo root) | windows `5h`, `week`, `month` (`percent`, `resetsAt`); a status other than `ok` is a note |
+| `kodik` | `GET /v1/me` (direct, no proxy); the key from the profile's `apiKeyHelper` | balance `RUB` (`org.credit_balance`) |
+| `tesla` | `tesla-slot status` | `capacity` (`total`/`used`/`free` slots) and the server line as a note |
+| `local` | `GET <limits.local.url>` | note `running`; `unknown` when no URL is configured |
+| `jev` | journal events (`limits.jev.journal`, `limits.jev.price_usd_per_1m`); not a launcher — a row only when its journal is configured | `spend`: today / month requests, input tokens, USD, month errors |
+| `flash` | derived from `go` and `tesla` | status `unknown`, note only |
+
+A row: `alias`, `family`, `launcher`, `source`, `status` (`ok` | `error` | `unknown`), `error`, `at` (when the source
+observed, unix), `fetched_at`, `windows` (`key` — `5h` | `week` | `month` — `used_percent`, `resets_at`), `balances`
+(`currency`, `amount`), `notes`; optional `spend`, `capacity`, `stale`. A key goes only into a request header — never
+into a row, an error text or a log; an adapter's failure is its row's error and never hides the other rows.
+`Test: tests/test_limits.py::Minimax::test_windows_are_used_percent_and_resets_from_ms`,
+`tests/test_limits.py::Minimax::test_a_second_subscription_uses_its_own_key_and_preset`,
+`tests/test_limits.py::ClaudeSnapshot::test_another_subscription_reads_its_own_snapshot`,
+`tests/test_limits.py::Go::test_windows_come_from_the_profile_key`,
+`tests/test_limits.py::DeepSeek::test_the_balance_uses_the_per_agent_key`,
+`tests/test_limits.py::Kodik::test_unauthorized_is_reported`,
+`tests/test_limits.py::Tesla::test_slots_are_capacity`,
+`tests/test_limits.py::LocalAndFlash::test_local_health`,
+`tests/test_limits.py::Jev::test_spend_comes_from_the_journal`,
+`tests/test_limits.py::LocalAndFlash::test_flash_is_derived_and_an_unknown_family_is_an_error`,
+`tests/test_limits.py::Go::test_a_failing_helper_never_shows_its_key`,
+`tests/test_limits.py::Subscriptions::test_families_come_from_launchers_preset_and_family`.
+
+`aia limits` serves a result younger than `limits.max_age` seconds (120) for the same aliases from
+`{data}/limits-cache.json`; `--refresh` or a changed alias list polls again. Every poll appends one compact line per
+subscription to `{data}/limits-history.jsonl` (`at`, `alias`, `family`, `status`, `w`/`b`/`c` when present); lines
+older than `limits.history_days` (30) are dropped when the file passes `HISTORY_MAX_BYTES` (4 MB). `--json` prints
+`{at, subscriptions: [...]}`; bad arguments exit 2.
+`Test: tests/test_limits.py::CacheAndHistory::test_a_fresh_cache_is_served_and_refresh_polls_again`,
+`tests/test_limits.py::CacheAndHistory::test_a_changed_subscription_list_bypasses_the_cache`,
+`tests/test_limits.py::CacheAndHistory::test_every_poll_appends_history_and_old_lines_are_trimmed`,
+`tests/test_limits.py::Cli::test_json_holds_the_rows_and_no_key`,
+`tests/test_limits.py::Cli::test_a_bad_argument_exits_2`.
+
+Sources are configurable per family under `limits`: `limits.<family>.url` (`go`, `kodik`, `minimax`, `deepseek`,
+`local`), `limits.claude.dir`, `limits.tesla.cmd`, `limits.jev.journal` and `limits.jev.price_usd_per_1m`. The status
+line writes the snapshot with `"launcher"` taken from `AIA_LAUNCHER` (plain `claude` keeps `claude-usage.json`).
+
 ## Panel spend collectors
 
 - **Spend by model** (`panel/collectors/models.py`, the usage tab): read-only over `usage.db` via `usage.models_view`;

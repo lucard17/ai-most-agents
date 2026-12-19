@@ -1,0 +1,473 @@
+"""aia.limits — subscription limits against fake HTTP servers, a fake tesla-slot, snapshots and a journal.
+Keys in these tests are made-up markers; none may appear in a row, an error text or the CLI output."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime
+import io
+import json
+import logging
+import os
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+from helpers import Isolated
+
+from aia import limits
+
+KEY = "sk-test-LIMITS-MARKER-1"
+KEY_B = "sk-test-LIMITS-MARKER-2"
+NOW = 1797700000.0
+
+
+class Fake(BaseHTTPRequestHandler):
+    routes: dict = {}
+    seen: list = []
+
+    def do_GET(self):
+        auth = self.headers.get("Authorization")
+        Fake.seen.append((self.path, auth))
+        route = Fake.routes.get(self.path)
+        if callable(route):
+            route = route(auth)
+        code, body = route if route else (404, {"error": "not found"})
+        b = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def log_message(self, *a):
+        pass
+
+
+class Case(Isolated):
+    def setUp(self):
+        super().setUp()
+        saved = {k: os.environ.pop(k) for k in list(os.environ) if k.lower().endswith("_proxy")}   # the fakes are local
+        self.addCleanup(os.environ.update, saved)
+        for k in ("MINIMAX_API_KEY", "MINIMAX_B_API_KEY", "DEEPSEEK_API_KEY"):
+            os.environ.pop(k, None)
+            self.addCleanup(os.environ.pop, k, None)
+        Fake.routes, Fake.seen = {}, []
+        self.srv = HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        self.key_path = self.write("key.txt", KEY)
+        self.helper = self.write("helper.sh", '#!/bin/sh\ncat "%s"\n' % self.key_path, mode=0o755)
+
+    def write(self, rel: str, text: str, mode: int = 0o644) -> str:
+        p = os.path.join(self.tmp, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+        os.chmod(p, mode)
+        return p
+
+    def helper_profile(self, name: str, helper: str = None):
+        """A provider profile whose apiKeyHelper prints the test key (or another helper script)."""
+        self.provider(name, apiKeyHelper=helper or (self.helper + " " + name))
+
+    def row(self, rows, alias):
+        return next(r for r in rows if r["alias"] == alias)
+
+
+class Subscriptions(unittest.TestCase):
+    def test_families_come_from_launchers_preset_and_family(self):
+        cfg = {"providers": {"claude": "claude", "go": "claude-go", "minimax": "claude-minimax",
+                             "minimax-b": "claude-minimax-b", "work": "claude-work"},
+               "minimax": {"key_var": "MINIMAX_SUB_KEY"},
+               "minimax-b": {"preset": "minimax", "key_var": "MINIMAX_SUB_KEY_B"},
+               "work": {"family": "claude"},
+               "limits": {"jev": {"journal": "/tmp/nowhere"}}}
+        subs = {s["alias"]: s for s in limits.subscriptions(cfg)}
+        self.assertEqual(subs["claude"]["family"], "claude")
+        self.assertEqual(subs["go"]["family"], "go")
+        self.assertEqual(subs["minimax"]["family"], "minimax")
+        self.assertEqual(subs["minimax-b"]["family"], "minimax")
+        self.assertEqual(subs["work"]["family"], "claude")
+        self.assertEqual(subs["jev"]["family"], "jev")
+
+    def test_jev_is_a_row_only_when_its_journal_is_configured(self):
+        self.assertEqual([s["alias"] for s in limits.subscriptions({"providers": {"claude": "claude"}})], ["claude"])
+        rows = limits.subscriptions({"providers": {"claude": "claude"}, "limits": {"jev": {"journal": "/tmp/x"}}})
+        self.assertEqual([s["alias"] for s in rows], ["claude", "jev"])
+
+
+class Minimax(Case):
+    def test_windows_are_used_percent_and_resets_from_ms(self):
+        keys = self.write("keys.env", "MINIMAX_SUB_KEY=%s\n" % KEY)
+        Fake.routes["/v1/token_plan/remains"] = (200, {"model_remains": [
+            {"model_name": "general", "current_interval_remaining_percent": 97,
+             "current_weekly_remaining_percent": 87, "remains_time": 11018396, "weekly_remains_time": 593841026}]})
+        cfg = {"providers": {"minimax": "claude-minimax"},
+               "minimax": {"key_file": keys, "key_var": "MINIMAX_SUB_KEY"},
+               "limits": {"minimax": {"url": self.base + "/v1/token_plan/remains"}}}
+        rows = limits.collect(cfg, refresh=True, now=NOW)
+        r = self.row(rows, "minimax")
+        self.assertEqual((r["family"], r["source"], r["status"]), ("minimax", "quota", "ok"))
+        self.assertEqual(r["windows"], [
+            {"key": "5h", "used_percent": 3.0, "resets_at": int(NOW + 11018396 / 1000)},
+            {"key": "week", "used_percent": 13.0, "resets_at": int(NOW + 593841026 / 1000)}])
+        self.assertIn(("/v1/token_plan/remains", "Bearer " + KEY), Fake.seen)
+        self.assertNotIn(KEY, json.dumps(rows))
+
+    def test_a_second_subscription_uses_its_own_key_and_preset(self):
+        keys = self.write("keys.env", "MINIMAX_SUB_KEY=%s\nMINIMAX_SUB_KEY_B=%s\n" % (KEY, KEY_B))
+        Fake.routes["/v1/token_plan/remains"] = lambda auth: (200, {"model_remains": [
+            {"model_name": "general",
+             "current_interval_remaining_percent": 97 if auth == "Bearer " + KEY else 60,
+             "current_weekly_remaining_percent": 87 if auth == "Bearer " + KEY else 50}]})
+        cfg = {"providers": {"minimax": "claude-minimax", "minimax-b": "claude-minimax-b"},
+               "minimax": {"key_file": keys, "key_var": "MINIMAX_SUB_KEY"},
+               "minimax-b": {"preset": "minimax", "key_var": "MINIMAX_SUB_KEY_B"},
+               "limits": {"minimax": {"url": self.base + "/v1/token_plan/remains"}}}
+        rows = limits.collect(cfg, refresh=True, now=NOW)
+        a, b = self.row(rows, "minimax"), self.row(rows, "minimax-b")
+        self.assertEqual((a["family"], b["family"]), ("minimax", "minimax"))
+        self.assertEqual([w["used_percent"] for w in a["windows"]], [3.0, 13.0])
+        self.assertEqual([w["used_percent"] for w in b["windows"]], [40.0, 50.0])
+        self.assertIn(("Bearer " + KEY_B), [auth for _, auth in Fake.seen])
+
+    def test_the_provider_environment_variable_wins(self):
+        keys = self.write("keys.env", "MINIMAX_SUB_KEY=file-key\n")
+        Fake.routes["/v1/token_plan/remains"] = (200, {"model_remains": [
+            {"model_name": "general", "current_interval_remaining_percent": 90}]})
+        os.environ["MINIMAX_B_API_KEY"] = KEY_B
+        cfg = {"providers": {"minimax-b": "claude-minimax-b"},
+               "minimax": {"key_file": keys, "key_var": "MINIMAX_SUB_KEY"},
+               "minimax-b": {"preset": "minimax"},
+               "limits": {"minimax": {"url": self.base + "/v1/token_plan/remains"}}}
+        limits.collect(cfg, refresh=True, now=NOW)
+        self.assertEqual(Fake.seen[-1][1], "Bearer " + KEY_B)
+
+    def test_http_error_and_missing_key_are_rows_not_raises(self):
+        keys = self.write("keys.env", "MINIMAX_SUB_KEY=%s\n" % KEY)
+        Fake.routes["/v1/token_plan/remains"] = (401, {"error": "unauthorized"})
+        cfg = {"providers": {"minimax": "claude-minimax"},
+               "minimax": {"key_file": keys, "key_var": "MINIMAX_SUB_KEY"},
+               "limits": {"minimax": {"url": self.base + "/v1/token_plan/remains"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "minimax")
+        self.assertEqual((r["status"], r["error"]), ("error", "HTTP 401"))
+        self.assertNotIn(KEY, json.dumps(r))
+        cfg["minimax"]["key_var"] = "MISSING_VAR"
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "minimax")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("MISSING_VAR", r["error"])
+
+
+class DeepSeek(Case):
+    def test_the_balance_uses_the_per_agent_key(self):
+        keys = self.write("keys.env", "DEEPSEEK_KEY_MP_DEPLOYER=%s\n" % KEY)
+        Fake.routes["/user/balance"] = (200, {"is_available": True, "balance_infos": [
+            {"currency": "CNY", "total_balance": "99.00"}, {"currency": "USD", "total_balance": "4.70"}]})
+        cfg = {"providers": {"deepseek": "claude-deepseek"},
+               "deepseek": {"key_file": keys, "key_var_template": "DEEPSEEK_KEY_{AGENT}"},
+               "agents": {"deployer": {"deepseek": {"key_var": "DEEPSEEK_KEY_MP_DEPLOYER"}}},
+               "limits": {"deepseek": {"url": self.base + "/user/balance"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "deepseek")
+        self.assertEqual((r["status"], r["source"]), ("ok", "balance"))
+        self.assertEqual(r["balances"], [{"currency": "USD", "amount": 4.7}])
+        self.assertIn(("/user/balance", "Bearer " + KEY), Fake.seen)
+
+    def test_no_usd_account_is_an_error(self):
+        keys = self.write("keys.env", "DEEPSEEK_KEY_X=%s\n" % KEY)
+        Fake.routes["/user/balance"] = (200, {"balance_infos": [{"currency": "CNY", "total_balance": "1"}]})
+        cfg = {"providers": {"deepseek": "claude-deepseek"},
+               "deepseek": {"key_file": keys, "key_var_template": "DEEPSEEK_KEY_{AGENT}"},
+               "agents": {"x": {"deepseek": {"key_var": "DEEPSEEK_KEY_X"}}},
+               "limits": {"deepseek": {"url": self.base + "/user/balance"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "deepseek")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("USD", r["error"])
+
+
+class Go(Case):
+    def test_windows_come_from_the_profile_key(self):
+        self.helper_profile("go")
+        Fake.routes["/inference/go/v1/usage"] = (200, {"usage": {
+            "rolling": {"status": "ok", "percent": 1, "resetsAt": "2026-12-19T14:56:46.000Z"},
+            "weekly": {"status": "ok", "percent": 38, "resetsAt": "2026-12-21T00:00:00.000Z"},
+            "monthly": {"status": "ok", "percent": 19, "resetsAt": "2027-01-16T04:44:19.000Z"}}})
+        cfg = {"providers": {"go": "claude-go"}, "limits": {"go": {"url": self.base + "/inference/go/v1/usage"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "go")
+        self.assertEqual((r["status"], r["source"]), ("ok", "usage"))
+        self.assertEqual([(w["key"], w["used_percent"]) for w in r["windows"]],
+                         [("5h", 1.0), ("week", 38.0), ("month", 19.0)])
+        self.assertEqual(r["windows"][0]["resets_at"], 1797692206)   # 2026-12-19T14:56:46Z
+        self.assertIn(("/inference/go/v1/usage", "Bearer " + KEY), Fake.seen)
+
+    def test_a_status_other_than_ok_is_a_note(self):
+        self.helper_profile("go")
+        Fake.routes["/inference/go/v1/usage"] = (200, {"usage": {
+            "rolling": {"status": "limited", "percent": 100, "resetsAt": "2026-12-19T14:56:46Z"}}})
+        cfg = {"providers": {"go": "claude-go"}, "limits": {"go": {"url": self.base + "/inference/go/v1/usage"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "go")
+        self.assertEqual(r["status"], "ok")
+        self.assertIn("5h: status limited", r["notes"])
+
+    def test_a_failing_helper_never_shows_its_key(self):
+        bad = self.write("bad.sh", '#!/bin/sh\ncat "%s"\necho "boom" >&2\nexit 1\n' % self.key_path, mode=0o755)
+        self.helper_profile("go", helper=bad)
+        cfg = {"providers": {"go": "claude-go"}, "limits": {"go": {"url": self.base + "/inference/go/v1/usage"}}}
+        with self.assertNoLogs(level=logging.DEBUG):
+            r = self.row(limits.collect(cfg, refresh=True, now=NOW), "go")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("boom", r["error"])
+        self.assertNotIn(KEY, r["error"] + json.dumps(r))
+
+    def test_no_profile_is_an_error(self):
+        cfg = {"providers": {"go": "claude-go"}, "limits": {"go": {"url": self.base + "/inference/go/v1/usage"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "go")
+        self.assertEqual((r["status"], r["error"]), ("error", "no provider profile"))
+
+
+class Kodik(Case):
+    def test_balance_is_rubles_from_v1_me(self):
+        self.helper_profile("kodik")
+        Fake.routes["/v1/me"] = (200, {"org": {"credit_balance": 123.45}})
+        cfg = {"providers": {"kodik": "claude-kodik"}, "limits": {"kodik": {"url": self.base + "/v1/me"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "kodik")
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual(r["balances"], [{"currency": "RUB", "amount": 123.45}])
+
+    def test_unauthorized_is_reported(self):
+        self.helper_profile("kodik")
+        Fake.routes["/v1/me"] = (401, {"error": "unauthorized"})
+        cfg = {"providers": {"kodik": "claude-kodik"}, "limits": {"kodik": {"url": self.base + "/v1/me"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "kodik")
+        self.assertEqual((r["status"], r["error"]), ("error", "HTTP 401"))
+        self.assertNotIn(KEY, json.dumps(r))
+
+
+class ClaudeSnapshot(Case):
+    def snap(self, name: str, data: dict) -> str:
+        d = os.path.join(self.tmp, "run")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name), "w") as f:
+            json.dump(data, f)
+        return d
+
+    def test_plain_claude_reads_the_statusline_snapshot(self):
+        d = self.snap("claude-usage.json", {"at": int(NOW - 600), "session_id": "s", "model": "m",
+                                             "seven_day": {"used_percentage": 9, "resets_at": int(NOW + 3600)}})
+        cfg = {"providers": {"claude": "claude"}, "limits": {"claude": {"dir": d}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "claude")
+        self.assertEqual((r["status"], r["source"], r["at"]), ("ok", "statusline", int(NOW - 600)))
+        self.assertEqual(r["windows"], [{"key": "week", "used_percent": 9.0, "resets_at": int(NOW + 3600)}])
+        self.assertNotIn("stale", r)
+
+    def test_another_subscription_reads_its_own_snapshot(self):
+        d = self.snap("claude-usage-claude-work.json", {"at": int(NOW), "launcher": "claude-work",
+                                                         "five_hour": {"used_percentage": 42, "resets_at": int(NOW + 60)}})
+        self.snap("claude-usage.json", {"at": int(NOW), "five_hour": {"used_percentage": 1}})
+        cfg = {"providers": {"work": "claude-work"}, "work": {"family": "claude"}, "limits": {"claude": {"dir": d}}}
+        rows = limits.collect(cfg, refresh=True, now=NOW)
+        r = self.row(rows, "work")
+        self.assertEqual((r["family"], r["status"]), ("claude", "ok"))
+        self.assertEqual([(w["key"], w["used_percent"]) for w in r["windows"]], [("5h", 42.0)])
+
+    def test_an_old_snapshot_is_stale(self):
+        d = self.snap("claude-usage.json", {"at": int(NOW - 3 * 3600), "seven_day": {"used_percentage": 9}})
+        cfg = {"providers": {"claude": "claude"}, "limits": {"claude": {"dir": d}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "claude")
+        self.assertTrue(r.get("stale"))
+        self.assertIn("180 min old", " ".join(r["notes"]))
+
+    def test_a_snapshot_of_another_launcher_and_a_missing_one_are_errors(self):
+        d = self.snap("claude-usage.json", {"at": int(NOW), "launcher": "claude-other",
+                                             "seven_day": {"used_percentage": 9}})
+        cfg = {"providers": {"claude": "claude"}, "limits": {"claude": {"dir": d}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "claude")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("claude-other", r["error"])
+        os.remove(os.path.join(d, "claude-usage.json"))
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "claude")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("claude-usage.json", r["error"])
+
+
+class Tesla(Case):
+    STATUS = ("slot 1 any 253952: 2026-12-18 16:07:06 pid=1 claude-tesla\n"
+              "slot 2 any 253952: 2026-12-18 15:30:13 pid=2 claude-tesla\n"
+              "slot 3 any 253952: free\n"
+              "slot windows: any any any (sum 761856, usable pool 1413896)\n"
+              "server: running 0, waiting 0, KV 0%\n")
+
+    def test_slots_are_capacity(self):
+        cmd = self.write("tesla-slot", "#!/bin/sh\ncat <<'EOF'\n%sEOF\n" % self.STATUS, mode=0o755)
+        cfg = {"providers": {"tesla": "claude-tesla"}, "limits": {"tesla": {"cmd": [cmd]}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "tesla")
+        self.assertEqual((r["status"], r["source"]), ("ok", "slots"))
+        self.assertEqual(r["capacity"], {"total": 3, "used": 2, "free": 1})
+        self.assertIn("server: running 0, waiting 0, KV 0%", r["notes"])
+
+    def test_no_tesla_slot_is_an_error(self):
+        cfg = {"providers": {"tesla": "claude-tesla"}, "limits": {"tesla": {"cmd": ["/nonexistent/tesla-slot"]}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "tesla")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("tesla-slot", r["error"])
+
+
+class LocalAndFlash(Case):
+    def test_local_health(self):
+        Fake.routes["/health"] = (200, {"ok": True})
+        cfg = {"providers": {"local": "claude-local"}, "limits": {"local": {"url": self.base + "/health"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "local")
+        self.assertEqual((r["status"], r["notes"]), ("ok", ["running"]))
+        cfg["limits"]["local"] = {}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "local")
+        self.assertEqual(r["status"], "unknown")
+        self.assertIn("limits.local.url", " ".join(r["notes"]))
+
+    def test_flash_is_derived_and_an_unknown_family_is_an_error(self):
+        cfg = {"providers": {"flash": "claude-flash", "weird": "claude-weird"}}
+        rows = limits.collect(cfg, refresh=True, now=NOW)
+        f, w = self.row(rows, "flash"), self.row(rows, "weird")
+        self.assertEqual((f["status"], f["source"]), ("unknown", "derived"))
+        self.assertEqual(w["status"], "error")
+        self.assertIn("unknown family", w["error"])
+
+
+class Jev(Case):
+    def journal(self, month: str, task: str, events: list) -> str:
+        root = os.path.join(self.tmp, "journal")
+        p = os.path.join(root, month, task, "events.jsonl")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            for ev in events:
+                f.write(json.dumps(ev) + "\n")
+        return root
+
+    def test_spend_comes_from_the_journal(self):
+        local = datetime.datetime.fromtimestamp(NOW)
+        day = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_ts = (day + datetime.timedelta(hours=12)).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        month = local.strftime("%Y-%m")
+        earlier = day - datetime.timedelta(days=1) if local.day > 1 else day
+        early_ts = (earlier + datetime.timedelta(hours=1)).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        root = self.journal(month, "t1", [
+            {"ts": today_ts, "ev": "jev", "usage": {"input_tokens": 1000}},
+            {"ts": early_ts, "ev": "jev", "usage": {"input_tokens": 2000}},
+            {"ts": today_ts, "ev": "jev_error"},
+            {"ts": "2026-11-15T10:00:00Z", "ev": "jev", "usage": {"input_tokens": 999999}}])
+        cfg = {"providers": {}, "limits": {"jev": {"journal": root, "price_usd_per_1m": 0.042}}}
+        rows = limits.collect(cfg, refresh=True, now=NOW)
+        r = self.row(rows, "jev")
+        self.assertEqual((r["status"], r["source"]), ("ok", "journal"))
+        s = r["spend"]
+        self.assertEqual((s["today"]["requests"], s["today"]["input_tokens"]), (1, 1000))
+        self.assertEqual((s["month"]["requests"], s["month"]["input_tokens"]), (2, 3000))
+        self.assertAlmostEqual(s["today"]["amount"], 1000 / 1e6 * 0.042, places=9)
+        self.assertAlmostEqual(s["month"]["amount"], 3000 / 1e6 * 0.042, places=9)
+        self.assertEqual(s["month_errors"], 1)
+
+    def test_a_missing_journal_is_an_error(self):
+        cfg = {"providers": {}, "limits": {"jev": {"journal": os.path.join(self.tmp, "nope")}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "jev")
+        self.assertEqual(r["status"], "error")
+        self.assertIn("journal", r["error"])
+
+
+class CacheAndHistory(Case):
+    def cfg(self):
+        keys = self.write("keys.env", "DEEPSEEK_KEY_X=%s\n" % KEY)
+        Fake.routes["/user/balance"] = (200, {"balance_infos": [{"currency": "USD", "total_balance": "1.50"}]})
+        return {"providers": {"deepseek": "claude-deepseek"},
+                "deepseek": {"key_file": keys, "key_var_template": "DEEPSEEK_KEY_{AGENT}"},
+                "agents": {"x": {"deepseek": {"key_var": "DEEPSEEK_KEY_X"}}},
+                "limits": {"max_age": 120, "deepseek": {"url": self.base + "/user/balance"}}}
+
+    def test_a_fresh_cache_is_served_and_refresh_polls_again(self):
+        cfg = self.cfg()
+        limits.collect(cfg, refresh=True, now=NOW)
+        self.assertEqual(len(Fake.seen), 1)
+        rows = limits.collect(cfg, now=NOW + 30)
+        self.assertEqual(len(Fake.seen), 1)
+        self.assertEqual(rows[0]["balances"][0]["amount"], 1.5)
+        limits.collect(cfg, now=NOW + 121)
+        self.assertEqual(len(Fake.seen), 2)
+        limits.collect(cfg, refresh=True, now=NOW + 122)
+        self.assertEqual(len(Fake.seen), 3)
+
+    def test_a_changed_subscription_list_bypasses_the_cache(self):
+        cfg = self.cfg()
+        limits.collect(cfg, refresh=True, now=NOW)
+        cfg["providers"]["flash"] = "claude-flash"
+        rows = limits.collect(cfg, now=NOW + 5)
+        self.assertEqual(len(Fake.seen), 2)
+        self.assertEqual([r["alias"] for r in rows], ["deepseek", "flash"])
+
+    def test_every_poll_appends_history_and_old_lines_are_trimmed(self):
+        cfg = self.cfg()
+        old = int(NOW - 2 * 86400)
+        with open(limits.history_path(), "a") as f:
+            f.write(json.dumps({"at": old, "alias": "deepseek", "family": "deepseek", "status": "ok"}) + "\n")
+        limits.collect(cfg, refresh=True, now=NOW)
+        with open(limits.history_path()) as f:
+            lines = [json.loads(x) for x in f if x.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[-1]["b"], {"USD": 1.5})
+        saved = limits.HISTORY_MAX_BYTES
+        limits.HISTORY_MAX_BYTES = 1
+        try:
+            limits._append_history([{"alias": "x", "family": "x", "status": "ok", "windows": [], "balances": []}],
+                                   NOW + 10, 1)
+        finally:
+            limits.HISTORY_MAX_BYTES = saved
+        with open(limits.history_path()) as f:
+            kept = [json.loads(x) for x in f if x.strip()]
+        self.assertTrue(all(r["at"] >= NOW - 86400 for r in kept))
+        self.assertNotIn(old, [r["at"] for r in kept])
+
+
+class Cli(Case):
+    def setUp(self):
+        super().setUp()
+        keys = self.write("keys.env", "MINIMAX_SUB_KEY=%s\n" % KEY)
+        Fake.routes["/v1/token_plan/remains"] = (200, {"model_remains": [
+            {"model_name": "general", "current_interval_remaining_percent": 97, "current_weekly_remaining_percent": 87}]})
+        snap = os.path.join(self.tmp, "run")
+        os.makedirs(snap, exist_ok=True)
+        with open(os.path.join(snap, "claude-usage.json"), "w") as f:
+            json.dump({"at": int(NOW), "seven_day": {"used_percentage": 9, "resets_at": int(NOW + 3600)}}, f)
+        self.config({"providers": {"claude": "claude", "minimax": "claude-minimax"},
+                     "minimax": {"key_file": keys, "key_var": "MINIMAX_SUB_KEY"},
+                     "limits": {"claude": {"dir": snap},
+                                "minimax": {"url": self.base + "/v1/token_plan/remains"}}}, user=True)
+        os.environ["AIA_NOW"] = str(NOW)
+
+    def run_cli(self, args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = limits.main(args)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_json_holds_the_rows_and_no_key(self):
+        rc, out, err = self.run_cli(["--json", "--refresh"])
+        self.assertEqual(rc, 0)
+        data = json.loads(out)
+        self.assertEqual(data["at"], int(NOW))
+        rows = {r["alias"]: r for r in data["subscriptions"]}
+        self.assertEqual(rows["claude"]["windows"][0]["key"], "week")
+        self.assertEqual([(w["key"], w["used_percent"]) for w in rows["minimax"]["windows"]],
+                         [("5h", 3.0), ("week", 13.0)])
+        self.assertNotIn(KEY, out + err)
+
+    def test_text_names_the_subscription_and_window(self):
+        rc, out, err = self.run_cli(["--refresh"])
+        self.assertEqual(rc, 0)
+        self.assertIn("claude", out)
+        self.assertIn("week 9%", out)
+        self.assertIn("5h 3%", out)
+        self.assertNotIn(KEY, out + err)
+
+    def test_a_bad_argument_exits_2(self):
+        rc, out, err = self.run_cli(["--bogus"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--bogus", err)

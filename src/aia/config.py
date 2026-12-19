@@ -62,6 +62,12 @@ DEFAULTS = {
         "env_drop": [],
     },
     "deepseek": {},   # key source for the balance check, as for bin/claude-deepseek: key_file + key_var, or key_env; per agent under "agents"
+    "limits": {
+        "max_age": 120,       # seconds `aia limits` serves a cached result without asking the sources again
+        "history_days": 30,   # days of snapshots kept in {data}/limits-history.jsonl
+        # family sources: limits.<family>.url (go, kodik, minimax, deepseek, local), limits.claude.dir,
+        # limits.tesla.cmd, limits.jev.journal / price_usd_per_1m — see docs/usage-and-spend.md
+    },
     "agents": {},     # {"<name>": {"deepseek": {...}}} overrides of the above for one agent (also "<preset>": minimax for claude-minimax)
     "providers": {"claude": "claude"},  # `--provider <alias>` -> launcher program; add your own wrappers in the user config
     "mcode": {
