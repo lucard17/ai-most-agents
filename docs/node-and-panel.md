@@ -103,7 +103,11 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   session files of `~/.claude/sessions` (mark and status as from them, `mux: bg`), its slot is a note instead of a
   terminal (`aia tab attach <name>`) with a «Во вкладку» button (`id="bg-to-tab"`: `aia up <name>`, which stops the
   background one and opens a tmux tab resuming its conversation), and the card's actions work as for any live agent.
-  Without it such a session was listed as «не запущен» and ▶ met `aia up: … is already live`.
+  Without it such a session was listed as «не запущен» and ▶ met `aia up: … is already live`. A session whose name is
+  derived by the harness (`nameSource: "derived"` in `~/.claude/sessions/*.json`) is not an agent: one-shot `claude -p`
+  helpers (the ai-most wake courier runs in `~/.local/state/aimost/wake` and is named `wake-<hex>`) live a moment and the
+  panel neither shows nor registers them; `/api/agent/new` does not count their names as taken.
+  `Test: panel/tests/test_sess_index.py`.
 - Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`, `config`, `copy`), names must be known agents, providers
   config keys; every action is logged; commands run without a shell; `POST /api/action` takes `model` for `up` and
   `restart` (passed as `--model`; refused for other actions and for remote agents; a bad model string is refused) and

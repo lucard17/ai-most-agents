@@ -30,7 +30,7 @@ Mattermost (ai-most), панель лишь показывает ящик. Ус�
 - Цвета — VS Code Dark Modern (`web/style.css`, тема терминала — `deploy/systemd/ttyd-agents.service`).
 
 ## Устройство
-- `server.py` — маршруты, проверка Host/Origin, кэш; логики данных нет. 127.0.0.1:8767, Host только agents.localhost / localhost / 127.0.0.1.
+- `server.py` — маршруты, проверка Host/Origin, кэш; логики данных нет. 127.0.0.1:8767, Host только agents.localhost / localhost / 127.0.0.1. В дерево и реестр не попадают сессии с производным именем (`nameSource: "derived"` в `~/.claude/sessions/*.json`) — одноразовые `claude -p` вроде курьера ai-most (каталог `~/.local/state/aimost/wake` → имена `wake-<hex>`); `Test: panel/tests/test_sess_index.py`.
 - `collectors/` — по сборщику на источник (`agent`, `attention`, `actions`); у каждого тест в `tests/`. `store.py` — SQLite панели.
 - **Расход и пробуждения панель не считает** — их ведёт `aia dashboard` (ai-most-agents, 127.0.0.1:8765); `/api/role` — прокси к его `/api/role`. Своего сборщика токенов нет (был, снят 14.12 как дубль).
 - `web/` — страница без сборки: `index.html`, `app.js` (навигация), `views/*.js` (по файлу на раздел), `ui/` (общие кирпичи), `vendor/` (preact, htm, uplot — версии в `vendor/README.md`).

@@ -66,7 +66,11 @@ def cached(key, ttl, fn):
 
 
 def sess_index():
-    """name -> {status, updated(ms), pid, sid} из ~/.claude/sessions/*.json (живые процессы)."""
+    """name -> {status, updated(ms), pid, sid} из ~/.claude/sessions/*.json (живые процессы).
+
+    Sessions with a harness-derived name (`nameSource: derived`: one-shot `claude -p` helpers such as the ai-most wake
+    courier, named after their cwd like `wake-3f`) are not agents: they live a moment and must not enter the tree or the
+    registry."""
     out = {}
     for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
         try:
@@ -74,7 +78,7 @@ def sess_index():
         except (OSError, ValueError):
             continue
         pid = j.get("pid")
-        if j.get("name") and pid and os.path.exists(f"/proc/{pid}"):
+        if j.get("name") and j.get("nameSource") != "derived" and pid and os.path.exists(f"/proc/{pid}"):
             out[j["name"]] = {"status": j.get("status"), "updated": j.get("statusUpdatedAt") or j.get("updatedAt"), "pid": pid, "sid": j.get("sessionId")}
     return out
 
