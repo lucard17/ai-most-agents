@@ -222,6 +222,17 @@ class Registry(unittest.TestCase):
                                                "window": "@9", "model": "m", "ctx": 3}]
         self.assertEqual(self.names().count("mc-role"), 1)
 
+    def test_a_stopped_mcode_role_in_the_registry_is_shown_once_as_mcode(self):
+        # saving categories with a `rank` puts a shown-only mcode role into `agents` (pos); the tree must still
+        # show it once — as the wake-list role with launcher mcode, not as both a known agent and an mcode role
+        self.wake('[[entry]]\nname = "mc-role"\nadapter = "mcode"\nargs = ["--cwd", "/tmp/x", "--model", "m", "--no-ptc"]\n')
+        self.server.tmux_items = lambda idx: []
+        self.registry.set_groups(self.server.DB, {"order": ["g"], "assign": {}, "rank": ["mc-role"]}, shown={"mc-role"})
+        self.assertIn("mc-role", self.registry.agents(self.server.DB))
+        items = [i for g in self.server.build_tree()["groups"] for i in g["items"] if i["name"] == "mc-role"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual((items[0]["launcher"], items[0]["status"]), ("mcode", "не запущен"))
+
     def test_tmux_items_skips_mcode_for_a_claude_session(self):
         import subprocess
         import server

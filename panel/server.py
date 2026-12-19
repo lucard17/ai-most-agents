@@ -245,10 +245,11 @@ def build_tree():
     present = {i["name"] for i in items}
     remote, node_state = cnodes.merge(POLL.snapshot() if POLL else [], present)   # remote nodes: last answers only, never a live call
     present |= {i["name"] for i in remote}                # a remote card is a live agent: no "not running" stand-in under its name
-    for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶
-        if n not in present:
+    mroles = actions.mcode_roles()                        # mcode-роли моста (wake.list): одна запись на имя, ниже
+    for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶; mcode-роль — следующей петлёй
+        if n not in present and n not in mroles:
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "seen": a["seen"]})
-    for n, r in sorted(actions.mcode_roles().items()):    # mcode-роли моста (wake.list): незапущенная — с ▶, как известный Claude-агент
+    for n, r in sorted(mroles.items()):                   # mcode-роли моста: незапущенная — с ▶, как известный Claude-агент
         if n not in present and not any(x["name"] == n for x in remote):
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "launcher": "mcode",
                           "model": r.get("model") or ""})
