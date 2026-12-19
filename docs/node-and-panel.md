@@ -95,8 +95,10 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   uplot); the URL is the page state (`#/раздел?…` — layout, slots, tabs, card `&a=`, etc.).
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
-  `aia tab open … --new`), **Расходы** (`aia dashboard` in an iframe behind nginx `usage.localhost` + the DeepSeek
-  block), **Внимание** overlay (`/api/attention`).
+  `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with spend by provider for the
+  chosen period — `GET /api/usage-providers?days=N` + `GET /api/limits` — family totals, the DeepSeek block, the
+  by-model chart, then `aia dashboard` in an iframe behind nginx `usage.localhost`), **Внимание** overlay
+  (`/api/attention`).
 - The list also carries a live background session (`claude --bg`) that has no tmux window: its item comes from the live
   session files of `~/.claude/sessions` (mark and status as from them, `mux: bg`), its slot is a note instead of a
   terminal (`aia tab attach <name>`) with a «Во вкладку» button (`id="bg-to-tab"`: `aia up <name>`, which stops the
@@ -265,7 +267,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 
 GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
-(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/attention`,
+(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/attention`,
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
 allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/groups`, `/api/layouts` (the
 page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,

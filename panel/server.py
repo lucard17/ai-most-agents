@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, models as cmodels, nodes as cnodes, limits as climits
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov
 import store
 import urllib.request
 
@@ -324,6 +324,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, cached("ds", 30, ds))
             if path == "/api/limits":                      # лимиты подписок: слой aia limits и его кэш (limits.max_age); ошибка слоя — поле error, не 500
                 return self._send(200, cached("limits", 30, lambda: json.dumps(climits.data(), ensure_ascii=False)))
+            if path == "/api/usage-providers":              # расход по провайдерам/семействам за период: база расхода aia, только чтение; кэш 60 с
+                try:
+                    days = min(max(int(q.get("days", "3")), 1), 30)
+                except ValueError:
+                    return self._send(400, "bad days", "text/plain")
+                return self._send(200, cached(("usage-providers", days), 60, lambda: json.dumps(cusageprov.data(days))))
             if path == "/api/models":                       # расход всех ролей по моделям: база расхода aia, только чтение; кэш 60 с
                 try:
                     days = min(max(int(q.get("days", "3")), 1), 30)

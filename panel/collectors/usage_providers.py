@@ -1,0 +1,28 @@
+"""Spend by provider (subscription alias) and family for the «Расходы» tab: read-only over the aia usage database, like
+collectors/models.py. No database, a busy one or an older schema gives an empty breakdown, never an error."""
+import os, sqlite3, sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src"))
+from aia import usage
+
+
+def _empty(days):
+    return {"days": days, "generated": 0, "providers": [], "families": [],
+            "total": {"requests": 0, "subagent_requests": 0, "sessions": 0,
+                      "tokens": {"input": 0, "output": 0, "cache_write_1h": 0, "cache_write_5m": 0, "cache_read": 0},
+                      "eq": 0.0, "eq_subagents": 0.0, "share_pct": 0.0}}
+
+
+def data(days, db_path=None, now=None):
+    days = max(1, min(int(days), 30))
+    path = db_path or usage.db_path()
+    if not os.path.exists(path):
+        return _empty(days)
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5)
+        try:
+            return usage.providers_view(con, days, now=now)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return _empty(days)

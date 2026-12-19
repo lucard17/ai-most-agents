@@ -229,6 +229,21 @@ line writes the snapshot with `"launcher"` taken from `AIA_LAUNCHER` (plain `cla
 
 ## Panel spend collectors
 
+- **Spend by provider** (`panel/collectors/usage_providers.py`, `/api/usage-providers?days=N`, the «Расходы» tab):
+  read-only over `usage.db` via `usage.providers_view` (days clamped 1..30, default 3; answer kept 60 s); no database,
+  a busy one or an older schema gives an empty breakdown, never an error. The tab asks it together with `/api/limits`
+  and draws one card per subscription alias: its limit row (windows, balances, journal spend, slots; shared with
+  «Сессии» via `ui/limits.js`), then requests with sub-agents, sessions, tokens, share and money where priced, and
+  the models inside the provider; family totals stand above the cards. `(unknown)` (events without a recipe) is a card
+  of its own; a subscription with no answers in the period keeps its card with its limits only. One period selector
+  for the cards and the by-model chart lives in the address (`#/usage?d=7`); the DeepSeek balance block and the
+  `aia dashboard` frame stay below.
+  `Test: panel/tests/test_usage_providers.py::Collector::test_reads_providers_and_families_read_only`,
+  `panel/tests/test_usage_providers.py::Collector::test_no_database_is_an_empty_breakdown`,
+  `panel/tests/test_usage_providers.py::Collector::test_an_old_schema_is_an_empty_breakdown_not_an_error`,
+  `panel/tests/test_usage_providers.py::Route::test_route_answers_the_providers_view`,
+  `panel/tests/test_usage_providers.py::Route::test_bad_days_is_400`,
+  `panel/tests/test_web_static.py::Static::test_the_usage_tab_shows_providers_and_subscriptions_with_one_period`.
 - **Spend by model** (`panel/collectors/models.py`, the usage tab): read-only over `usage.db` via `usage.models_view`;
   all roles together, top eight models plus "other"; no database or a busy one gives an empty breakdown, never an error.
   `Test: tests/test_usage_models.py::ByModel::test_the_top_eight_stay_and_the_rest_is_other`,

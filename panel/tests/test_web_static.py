@@ -171,12 +171,36 @@ class Static(unittest.TestCase):
         self.assertIn("params.l === '1'", js)                                            # l=1 in the address opens it
         self.assertIn("l: p.l || ''", js)                                                # and survives every state write
         self.assertIn("fetch('/api/limits')", js)
-        self.assertIn("used_percent >= 80", js)                                          # highlight from 80%
         self.assertIn("LimitRow", js)
+        self.assertIn("/ui/limits.js", js)                                               # the shared row: the same in «Расходы»
+        lim = read("ui/limits.js")
+        self.assertIn("used_percent >= 80", lim)                                         # highlight from 80%
         for what in ("w.resets_at", "r.balances", "r.spend", "r.capacity", "r.status === 'error'"):
-            self.assertIn(what, js, what)
+            self.assertIn(what, lim, what)
         css = read("style.css")
         for sel in ("#lim{", ".lim-l{", ".lim-i{", ".lp.w{", ".lp.c{"):
+            self.assertIn(sel, css, sel)
+
+    def test_the_usage_tab_shows_providers_and_subscriptions_with_one_period(self):
+        js = read("views/usage.js")
+        self.assertIn("const DAYS = [1, 3, 7, 14, 30];", js)                              # one period for providers and models
+        self.assertIn("navigate('/usage', { d: n })", js)                                 # the period is in the address
+        self.assertIn("/api/usage-providers?days=${days}", js)
+        self.assertIn("usePoll('/api/limits', 60000, null)", js)
+        self.assertIn("export function Providers", js)
+        self.assertIn("ProviderCard", js)
+        self.assertIn("/ui/limits.js", js)                                                # the same limit row as in Sessions
+        self.assertIn("p.models", js)                                                     # models inside the provider
+        self.assertIn("'cost_usd' in p", js)
+        self.assertIn("p.share_pct", js)
+        self.assertIn("usePoll('/api/deepseek', 60000, null)", js)                        # DeepSeek block stays
+        self.assertIn("ModelSpend", js)                                                   # and the by-model spend
+        self.assertIn("usage.localhost", js)                                              # and the dashboard frame
+        models = js[js.index("export function Models"):js.index("export function Usage")]
+        self.assertNotIn("seg", models)                                                   # Models has no period chips of its own
+        self.assertNotIn("setDays", models)
+        css = read("style.css")
+        for sel in (".pv-grid{", ".pv-card{", ".pv-head{", ".pv-use{", ".pv-models{"):
             self.assertIn(sel, css, sel)
 
 

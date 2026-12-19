@@ -3,6 +3,7 @@ import { html, usePoll, navigate, parseHash, dec, enc, post, fmtIdle, statusClas
 import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks';
 import { Agent } from '/views/agent.js';
 import { runAction, PROVIDERS } from '/ui/actions.js';
+import { LimitRow } from '/ui/limits.js';
 
 const UNGROUPED = 'Без категории';
 export const SCHEMES = {
@@ -69,28 +70,7 @@ function Meta({ i, show = {} }) {                                 // поряд�
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
 
-// Лимиты подписок (aia limits): строка на подписку — окна (%, ближайший сброс), баланс, расход журнала, слоты;
-// окно >= 80% — жёлтым, >= 95% — красным; ошибка источника — красной заметкой, не рушит остальные строки.
-const fmtPct = v => Number.isInteger(v) ? v + '%' : (Math.round(v * 10) / 10) + '%';
-const fmtReset = t => { if (!t) return ''; const d = new Date(t * 1000); const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  return t * 1000 - Date.now() > 86400000 ? d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + hm : hm; };
-const fmtMoney = v => { const a = Math.abs(v || 0); return a >= 1 ? (v || 0).toFixed(2) : a >= 0.0001 ? (v || 0).toFixed(4) : (v || 0).toFixed(6); };
-const curSign = c => c === 'USD' ? '$' : c === 'RUB' ? '₽' : c === 'EUR' ? '€' : (c || '') + ' ';
-function LimitRow({ r }) {
-  const ws = r.windows || [], bal = r.balances || [], sp = r.spend || null, cap = r.capacity || null;
-  const tip = [r.family && r.family !== r.alias ? 'семейство ' + r.family : '', ...(r.notes || [])].filter(Boolean).join(' · ');
-  return html`<div class=${'lim-i' + (r.status === 'error' ? ' bad' : '')} title=${tip}>
-    <div class="lim-h"><b>${r.alias}</b>${r.family && r.family !== r.alias ? html` <span class="dim">${r.family}</span>` : null}
-      ${r.stale ? html`<span class="lp w" title="источник давно не обновлялся">устарело</span>` : null}
-      ${r.status === 'error' ? html`<span class="lp c">ошибка</span>` : null}
-      ${r.status === 'unknown' ? html`<span class="lp">нет данных</span>` : null}</div>
-    ${ws.length ? html`<div class="lim-w">${ws.map(w => html`<span class=${'lp' + (w.used_percent >= 80 ? (w.used_percent >= 95 ? ' c' : ' w') : '')} title=${w.key + ': ' + fmtPct(w.used_percent) + (w.resets_at ? ', сброс ' + new Date(w.resets_at * 1000).toLocaleString('ru-RU') : '')}>${w.key} ${fmtPct(w.used_percent)}${w.resets_at ? html`<small> ↺ ${fmtReset(w.resets_at)}</small>` : null}</span>`)}</div>` : null}
-    ${bal.length ? html`<div class="lim-b">${bal.map(b => html`<span>${curSign(b.currency)}${fmtMoney(b.amount)}</span>`)}</div>` : null}
-    ${sp ? html`<div class="lim-b" title=${'за месяц: ' + sp.month.requests + ' запр., ' + sp.month_errors + ' ошибок'}>сегодня ${sp.today.requests} запр. · ${curSign(sp.currency)}${fmtMoney(sp.today.amount)} · месяц ${curSign(sp.currency)}${fmtMoney(sp.month.amount)}</div>` : null}
-    ${cap ? html`<div class="lim-b">слоты ${cap.used}/${cap.total}${cap.free ? ' · свободно ' + cap.free : ''}</div>` : null}
-    ${r.status === 'error' && r.error ? html`<div class="lim-b bad">${r.error}</div>` : null}</div>`;
-}
-
+// Лимиты подписок (aia limits): строка подписки — общий кирпич /ui/limits.js (тот же вид в «Расходах»).
 // Агент, переезжающий из слота в слот: пока старый терминал закрывает соединение, новый не открывается (иначе два клиента
 // одного окна подключаются одновременно и спорят за размер — терминалы чернеют, страница виснет). Пауза — заглушка вместо iframe.
 const held = new Set();
