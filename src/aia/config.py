@@ -76,6 +76,11 @@ DEFAULTS = {
     "mcode": {
         "wake_list": "~/.config/aimost/wake.list",  # roles on MiniMax Code: the bridge's wake-list entries with adapter = "mcode" (their --cwd, --model, args)
     },
+    "codex": {
+        "wake_list": "~/.config/aimost/wake.list",  # roles on Codex: entries with adapter = "codex" (`-C <dir>`, `-m <model>`, flags)
+        "sessions_map": "~/.local/state/aimost/adapters/codex-sessions.json",  # role -> Codex session id (written by the bridge's hook)
+        "sessions_root": "~/.codex/sessions",  # rollouts: status and tokens
+    },
     "protected_launcher_prefixes": [],  # executables on PATH with such a name prefix are identities (account wrappers); an old recipe launcher with one is read as `identity`
     "identities": [],  # more identity wrapper names (besides the PATH scan by the prefixes above)
     "close": {

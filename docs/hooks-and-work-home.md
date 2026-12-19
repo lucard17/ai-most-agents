@@ -146,6 +146,17 @@ the session id the bridge maps for that role (`aia.mcode.calling_session_id`; en
 that id `aia compact request` does not promise typing: it prints the manual `/compact <focus>` / `/wake-up <focus>`
 lines (exit 3, the Stop hook is not installed on mcode). `Test: tests/test_mcode.py::Calling`.
 
+### Codex roles — wake list `adapter = "codex"`
+
+A Codex role is an ai-most wake-list entry with `adapter = "codex"` (`args`: `-C <dir>`, `-m <model>` and Codex's own
+flags). `aia up <role>` opens a tmux window named after the role running `codex` from PATH with `AIMOST_ROLE=<role>`
+and `-C <dir>` (`codex resume -C <dir> … <id>` when the bridge maps a session for the role in
+`~/.local/state/aimost/adapters/codex-sessions.json`); `aia close` stops it, `aia restart run` stops and opens it again.
+The turn state (busy/idle), model and tokens come from the session rollout under `~/.codex/sessions/…/rollout-*<id>.jsonl`
+(`event_msg` `task_started` / `task_complete` / `turn_aborted`). The panel shows stopped Codex roles as stand-ins and
+live ones with their status; `aia home show|set` works in a Codex session shell through `AIMOST_ROLE` and the session
+map. `Test: tests/test_codex.py`, `panel/tests/test_codex.py`.
+
 ### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
 
 Roles with a persistent work home (the session id has a pin — `aia home`; an mcode role may name it with `--home <dir>`

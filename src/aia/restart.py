@@ -531,9 +531,11 @@ def _until_idle(name: str, seconds: float, poll: float):
 
 def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
     cfg = config.load()
-    from . import mcode as _mc
+    from . import mcode as _mc, codex as _cx
     if not claude.by_name(name) and _mc.role(cfg, name) is not None:
         return _mcode_restart(cfg, name, force, wait, then, None, False, model)
+    if not claude.by_name(name) and _cx.role(cfg, name) is not None:
+        return _codex_restart(cfg, name, force, wait, then, None, False, model)
     row, err = _until_idle(name, wait, cfg["compact"]["poll"]) if wait else _row(name)
     if not row:
         return _fail(err)
@@ -796,12 +798,43 @@ def _mcode_restart(cfg: dict, name: str, force: bool, wait: float, then: str, pr
     return 0
 
 
+def _codex_restart(cfg: dict, name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
+                   model: str) -> int:
+    """`aia restart run` of a Codex role: the window is taken down and opened again on the same mapped session."""
+    from . import codex, sessions
+    if prov is not None:
+        return _fail("--provider is for Claude sessions: a codex role takes its model from the wake list (--model overrides)", 2)
+    if then:
+        return _fail("--then is not supported for a codex role — type into its tab", 2)
+    if wait and not force:
+        end = time.time() + wait
+        while codex.windows(cfg, name) and codex.status(name)[0] != "idle" and time.time() < end:
+            time.sleep(float(cfg["compact"].get("poll") or 1))
+    if not codex.windows(cfg, name):
+        return _fail("no live session %r — start it: aia up %s" % (name, name))
+    st, why = codex.status(name)
+    if st != "idle" and not force:
+        return _fail("%r is not idle (%s) — a restart would cut its turn; --force restarts anyway" % (name, why))
+    if dry:
+        print("aia restart: (dry) would restart %s (codex)%s" % (name, (" --model " + model) if model else ""))
+        return 0
+    if sessions.codex_close(cfg, name, True, force):
+        return _fail("%r was not stopped — not restarted" % name)
+    if sessions.codex_open(cfg, name, codex.role(cfg, name), None, model or None, False, []):
+        return _fail("%r did not come back — see the log or `aia up %s`" % (name, name))
+    _log("run %s: codex, stop → open%s" % (name, ", --model " + model if model else ""))
+    print("aia restart: %r restarted (codex)" % name)
+    return 0
+
+
 def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
                        model: str = "") -> int:
-    from . import mcode, providers, sessions
+    from . import mcode, codex, providers, sessions
     cfg = config.load()
     if not claude.by_name(name) and mcode.role(cfg, name) is not None:
         return _mcode_restart(cfg, name, force, wait, then, prov, dry, model)
+    if not claude.by_name(name) and codex.role(cfg, name) is not None:
+        return _codex_restart(cfg, name, force, wait, then, prov, dry, model)
     if prov is None and not dry:
         return run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
     if prov is not None and providers.resolve(cfg, prov) is None:

@@ -102,6 +102,17 @@ def mcode_roles():
         return {}
 
 
+def codex_roles():
+    """Codex-роли моста (записи wake.list с `adapter = "codex"`): `aia.codex.roles`. Пусто при любой ошибке."""
+    try:
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import codex
+        return codex.roles()
+    except Exception:
+        return {}
+
+
 def _ensure_path():
     """The panel's service has a bare PATH without `claude` (a mise shim): in process, `claude agents --json` then fails and
     every session looks stopped. The directories `_run` already adds for the commands it starts are added once here too."""

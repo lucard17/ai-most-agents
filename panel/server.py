@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov
 import store
 import urllib.request
 
@@ -221,6 +221,8 @@ def tmux_items(idx):
         it = _enrich({"name": name, "mark": mark, "status": MARKS.get(mark, "—"), "mux": "tmux", "kind": "tmux", "tsession": sname, "window": wid}, si)
         if pcmd == cmcode.COMMAND and not si:               # MiniMax Code window: facts from its pane and journal (read only)
             cmcode.apply(it, cmcode.cached_info(name, wid))
+        if pcmd == ccodex.COMMAND and not si:               # Codex window: facts from its rollout (read only)
+            ccodex.apply(it, ccodex.cached_info(name, wid))
         items.append(it)
     return items
 
@@ -250,12 +252,17 @@ def build_tree():
     remote, node_state = cnodes.merge(POLL.snapshot() if POLL else [], present)   # remote nodes: last answers only, never a live call
     present |= {i["name"] for i in remote}                # a remote card is a live agent: no "not running" stand-in under its name
     mroles = actions.mcode_roles()                        # mcode-роли моста (wake.list): одна запись на имя, ниже
-    for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶; mcode-роль — следующей петлёй
-        if n not in present and n not in mroles:
+    croles = actions.codex_roles()                        # Codex-роли моста (wake.list)
+    for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶; mcode/codex-роль — следующей петлёй
+        if n not in present and n not in mroles and n not in croles:
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "seen": a["seen"]})
     for n, r in sorted(mroles.items()):                   # mcode-роли моста: незапущенная — с ▶, как известный Claude-агент
         if n not in present and not any(x["name"] == n for x in remote):
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "launcher": "mcode",
+                          "model": r.get("model") or ""})
+    for n, r in sorted(croles.items()):                   # Codex-роли моста: так же
+        if n not in present and n not in mroles and not any(x["name"] == n for x in remote):
+            items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "launcher": "codex",
                           "model": r.get("model") or ""})
     items += remote
     d = {"order": d["order"], "assign": d["assign"], "rank": d.get("rank", [])}
@@ -394,8 +401,8 @@ class H(BaseHTTPRequestHandler):
                     return self._send(404, json.dumps({"error": "такого агента нет"}, ensure_ascii=False))
                 if it.get("remote"):
                     return self._send(400, json.dumps({"error": "удалённый агент: настройки его сессии здесь не меняются"}, ensure_ascii=False))
-                if it.get("launcher") == "mcode":
-                    return self._send(400, json.dumps({"error": "mcode не сессия Claude: настроек сессии у неё нет"}, ensure_ascii=False))
+                if it.get("launcher") in ("mcode", "codex"):
+                    return self._send(400, json.dumps({"error": "%s не сессия Claude: настроек сессии у неё нет" % it.get("launcher")}, ensure_ascii=False))
                 try:
                     return self._send(200, json.dumps(cached(("cfg", name), 3, lambda: actions.session_show(name)), ensure_ascii=False))
                 except LookupError:
@@ -463,7 +470,16 @@ class H(BaseHTTPRequestHandler):
                             raise ValueError("mcode не сессия Claude: провайдер, модель и настройки для неё не применяются")
                         if force and act not in ("restart", "close"):
                             raise ValueError("mcode: force — только для «перезапустить» и «закрыть»")
-                    live_names = set(sess_index()) | {i["name"] for i in items if i.get("launcher") == "mcode" and i.get("live") is not False}
+                    codex_item = next((i for i in items if i["name"] == b.get("name") and i.get("launcher") == "codex"), None)
+                    if codex_item:                               # Codex-роль: те же три действия и те же запреты
+                        act = str(b.get("action"))
+                        if act not in ("up", "restart", "close"):
+                            raise ValueError("codex: доступны только поднять, перезапустить и закрыть")
+                        if b.get("provider") or model or changes is not None:
+                            raise ValueError("codex не сессия Claude: провайдер, модель и настройки для неё не применяются")
+                        if force and act not in ("restart", "close"):
+                            raise ValueError("codex: force — только для «перезапустить» и «закрыть»")
+                    live_names = set(sess_index()) | {i["name"] for i in items if i.get("launcher") in ("mcode", "codex") and i.get("live") is not False}
                     args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, live_names)
                     if not args[3] and args[0] in LONG_ACTIONS:
                         actions.build(args[0], args[1], args[2], False, args[4], model, changes, force, to)      # a bad request is a 400 now, not a failed job

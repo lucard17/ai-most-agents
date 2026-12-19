@@ -25,7 +25,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, launch, mcode, procs, providers, recipe, session_settings, tab, terminal
+from . import claude, codex, config, launch, mcode, procs, providers, recipe, session_settings, tab, terminal
 
 NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
 
@@ -243,6 +243,87 @@ def mcode_close(cfg: dict, name: str, yes: bool = True, force: bool = False) -> 
     return 0
 
 
+# codex roles (the ai-most wake list entries with adapter = "codex") --------------------------------------------------
+
+
+def codex_open(cfg: dict, name: str, entry: Optional[dict] = None, prov: Optional[str] = None, model: Optional[str] = None,
+               dry: bool = False, extra: Optional[List[str]] = None) -> int:
+    """`aia up` of a Codex role: a tmux window named `name` running `codex`, resuming the role's mapped session."""
+    entry = entry if entry is not None else (codex.role(cfg, name) or {})
+    if prov is not None:
+        _say("--provider is for Claude sessions: a codex role takes its model from the wake list (--model overrides)")
+        return 2
+    wins = codex.windows(cfg, name)
+    if wins:
+        _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)"
+             % (name, wins[0].get("pid") or "?", name))
+        return 1
+    wd = os.path.expanduser(entry.get("cwd") or "")
+    if not wd or not os.path.isdir(wd):
+        _say("codex role %r has no -C directory in the wake list — nothing to start it in" % name)
+        return 1
+    argv = codex.launch_argv(cfg, name, entry, model or "", extra or [])
+    sid = codex.session_id(name)
+    if dry:
+        _say("(dry) %s [tmux, %s, cwd %s]" % (" ".join(shlex.quote(a) for a in argv),
+                                              "session " + sid if sid else "new conversation", wd))
+        return 0
+    try:
+        err, target = codex.open_tab(cfg, name, argv, wd)
+    except tab.Fail as e:
+        print("aia: %s" % e, file=sys.stderr)
+        return e.code
+    if err:
+        _say(err)
+        return 1
+    print("tab %s (tmux:%s), %s" % (name, target, "session " + sid if sid else "new conversation"))
+    terr = codex.wait_live(cfg, name, float(cfg["tab"].get("verify_timeout") or 40))
+    if terr:
+        _say(terr)
+        return 1
+    w = codex.windows(cfg, name)
+    _say("%s is up, pid %s (codex)" % (name, w[0]["pid"] if w else "?"))
+    return 0
+
+
+def codex_close(cfg: dict, name: str, yes: bool = True, force: bool = False) -> int:
+    """`aia close` of a Codex role: TERM its codex window's process, wait, take the window down."""
+    wins = codex.windows(cfg, name)
+    if not wins:
+        _say("%s is not live" % name)
+        return 1
+    st, why = codex.status(name)
+    if st != "idle" and not force:
+        _say("%s is not idle (%s) — closing it would cut its turn; --force closes it anyway" % (name, why))
+        return 1
+    pids = ", ".join(str(w.get("pid") or "?") for w in wins)
+    _say("close %s%s (codex, %s): stop pid %s, remove the window%s; bring it back: aia up %s"
+         % (name, " (busy, " + why + ")" if st != "idle" else "", "doing it" if yes else "show only", pids,
+            "s" if len(wins) > 1 else "", name))
+    if not yes:
+        return 0
+    for w in wins:
+        try:
+            pid = int(w.get("pid") or 0)
+            if pid > 1 and pid != os.getpid():
+                os.kill(pid, 15)
+        except (OSError, ValueError):
+            pass
+    end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
+    while codex.windows(cfg, name) and time.time() < end:
+        time.sleep(0.2)
+    for w in codex.windows(cfg, name):
+        terminal.get("tmux", cfg).run(["kill-window", "-t", w["wid"]])
+    end = time.time() + 5
+    while codex.windows(cfg, name) and time.time() < end:
+        time.sleep(0.2)
+    if codex.windows(cfg, name):
+        _say("%s did not stop — the window is left alone" % name)
+        return 1
+    _say("%s stopped" % name)
+    return 0
+
+
 def up(argv: List[str]) -> int:
     pos, prov, dry, extra, model = _take(argv)
     cfg = config.load()
@@ -265,6 +346,9 @@ def up(argv: List[str]) -> int:
         mrec = mcode.role(cfg, name)
         if mrec is not None:
             return mcode_open(cfg, name, mrec, prov, model, dry, extra)
+        crec = codex.role(cfg, name)
+        if crec is not None:
+            return codex_open(cfg, name, crec, prov, model, dry, extra)
     from_bg = None
     if row:
         if row.get("kind") != "background":                 # an interactive session is already in a tab
@@ -384,6 +468,8 @@ def close(argv: List[str]) -> int:
     if not row:
         if mcode.role(cfg, name) is not None or mcode.windows(cfg, name):
             return mcode_close(cfg, name, yes, force)
+        if codex.role(cfg, name) is not None or codex.windows(cfg, name):
+            return codex_close(cfg, name, yes, force)
         _say("%s is not live" % name)
         return 1
     if not claude.is_idle(row) and not force:

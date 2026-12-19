@@ -1,0 +1,340 @@
+"""Codex (`codex`) roles: entries of the ai-most wake list with `adapter = "codex"`.
+
+A `codex` role is not a Claude session: no Claude transcript, no `claude agents --json` row. Its launch line is the
+entry's `args` — `-C <dir>` (the directory the role runs in), `-m <model>` and Codex's own flags. The session id the
+bridge maps for the role (`{state}/adapters/codex-sessions.json`, written by the session's own first hook when it speaks
+to the bridge with `AIMOST_ROLE`) is resumed with `codex resume <id>`; a role without one opens a new conversation.
+The role's tmux window runs `codex` from PATH (the user's wrapper carries the proxy and the node PATH) with
+`AIMOST_ROLE=<role>` in its environment. A live role is a tmux window named after it whose pane runs `codex`; the turn
+state comes from the tail of the session rollout `~/.codex/sessions/…/rollout-*<id>.jsonl` (`task_started` — busy,
+`task_complete`/`turn_aborted` — idle).
+
+Sources: wake list `~/.config/aimost/wake.list` (env `AIA_CODEX_WAKE_LIST`, config `codex.wake_list`), session map
+(env `AIA_CODEX_SESSIONS`, config `codex.sessions_map`), rollouts (env `AIA_CODEX_ROOT`, config `codex.sessions_root`).
+Read-only; nothing here raises for a missing source.
+"""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import shlex
+import time
+from typing import List, Optional, Tuple
+
+from . import config, terminal
+
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+COMMAND = "codex"
+DEFAULT_WAKE_LIST = "~/.config/aimost/wake.list"
+DEFAULT_SESSIONS = "~/.local/state/aimost/adapters/codex-sessions.json"
+DEFAULT_ROOT = "~/.codex/sessions"
+TAIL = 64 * 1024
+TAIL_CAP = 1024 * 1024
+STALE = 600
+# flags with a value in an entry's args: -C/-m are read out for the TUI launch line
+VALUE_FLAGS = {"-C", "--cd", "-m", "--model", "-c", "--config", "-p", "--profile", "--sandbox", "-s",
+               "--ask-for-approval", "-a", "--enable", "--disable", "--color", "--output-last-message", "-o",
+               "--output-schema", "--input-file", "--image", "-i", "--model-provider", "--add-dir"}
+
+
+def _expand(raw: str, cfg: Optional[dict]) -> str:
+    c = cfg if cfg is not None else config.load()
+    return config.expand(raw, c.get("_root") or os.getcwd())
+
+
+def wake_list_path(cfg: Optional[dict] = None) -> str:
+    env = os.environ.get("AIA_CODEX_WAKE_LIST")
+    if env:
+        return os.path.expanduser(env)
+    c = cfg if cfg is not None else config.load()
+    raw = str((c.get("codex") or {}).get("wake_list") or DEFAULT_WAKE_LIST)
+    return _expand(raw, c)
+
+
+def map_path(cfg: Optional[dict] = None) -> str:
+    env = os.environ.get("AIA_CODEX_SESSIONS")
+    if env:
+        return os.path.expanduser(env)
+    c = cfg if cfg is not None else config.load()
+    raw = str((c.get("codex") or {}).get("sessions_map") or DEFAULT_SESSIONS)
+    return _expand(raw, c)
+
+
+def sessions_root(cfg: Optional[dict] = None) -> str:
+    env = os.environ.get("AIA_CODEX_ROOT")
+    if env:
+        return os.path.expanduser(env)
+    c = cfg if cfg is not None else config.load()
+    raw = str((c.get("codex") or {}).get("sessions_root") or DEFAULT_ROOT)
+    return _expand(raw, c)
+
+
+def _split_args(args: List[str]) -> Tuple[str, str, List[str]]:
+    """(cwd, model, TUI flags) of an entry's args: `-C`/`--cd` and `-m`/`--model` are read out, the rest kept."""
+    cwd = model = ""
+    tui: List[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        flag, val, has = a, None, False
+        if a.startswith("--") and "=" in a:
+            flag, val = a.split("=", 1)
+            has = True
+        elif a.startswith("-C") and len(a) > 2:
+            flag, val, has = "-C", a[2:], True
+        elif a.startswith("-m") and len(a) > 2:
+            flag, val, has = "-m", a[2:], True
+        if flag in VALUE_FLAGS:
+            if not has:
+                if i + 1 >= len(args):
+                    i += 1
+                    continue
+                val, i = args[i + 1], i + 2
+            else:
+                i += 1
+            if flag in ("-C", "--cd"):
+                cwd = val or ""
+                continue
+            if flag in ("-m", "--model"):
+                model = val or ""
+                continue
+            tui += [flag] + ([val] if val is not None else [])
+            continue
+        tui.append(a)
+        i += 1
+    return cwd, model, tui
+
+
+def roles(cfg: Optional[dict] = None) -> dict:
+    """{role: {"cwd", "model", "args", "tui"}} for the wake-list entries with `adapter = "codex"` ({} — unreadable)."""
+    try:
+        import tomllib
+        with open(wake_list_path(cfg), "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError, ImportError):
+        return {}
+    entries = data.get("entry") if isinstance(data, dict) else None
+    out = {}
+    for e in entries if isinstance(entries, list) else []:
+        if not isinstance(e, dict) or e.get("adapter") != "codex":
+            continue
+        name = e.get("name")
+        if not isinstance(name, str) or not NAME.match(name):
+            continue
+        raw = e.get("args")
+        args = [str(a) for a in raw if isinstance(a, (str, int, float))] if isinstance(raw, list) else []
+        cwd, model, tui = _split_args(args)
+        out.setdefault(name, {"cwd": cwd, "model": model, "args": args, "tui": tui})
+    return out
+
+
+def role(cfg: Optional[dict], name: str) -> Optional[dict]:
+    return roles(cfg).get(name)
+
+
+def session_map(path: Optional[str] = None) -> dict:
+    """{role: session id} written by the bridge when the role's session first speaks to it."""
+    try:
+        with open(path or map_path(), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(k, str) and isinstance(v, str) and v} if isinstance(d, dict) else {}
+
+
+def session_id(name: str, path: Optional[str] = None) -> Optional[str]:
+    return session_map(path).get(name) or None
+
+
+def role_of_session(sid: str, path: Optional[str] = None) -> str:
+    if not sid:
+        return ""
+    for r, s in session_map(path).items():
+        if s == sid:
+            return r
+    return ""
+
+
+def calling_role(cfg: Optional[dict] = None) -> str:
+    """The role of a Codex shell: `AIMOST_ROLE` names it (set when the session starts); "" outside."""
+    r = os.environ.get("AIMOST_ROLE") or ""
+    return r if r and NAME.match(r) and role(cfg, r) is not None else ""
+
+
+def calling_session_id(cfg: Optional[dict] = None) -> str:
+    """The session id of the calling session: `CLAUDE_CODE_SESSION_ID`, or in a Codex session the one the bridge
+    maps for `AIMOST_ROLE` ("" — neither)."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if sid:
+        return sid
+    r = calling_role(cfg)
+    return (session_id(r) or "") if r else ""
+
+
+def launch_argv(cfg: Optional[dict], name: str, entry: Optional[dict] = None, model: str = "",
+                extra=()) -> List[str]:
+    """`codex [-C <dir>] [-m <m>] <flags>`, or `codex resume -C <dir> [-m <m>] <flags> <id>` when the role is mapped."""
+    entry = entry if entry is not None else (role(cfg, name) or {})
+    sid = session_id(name)
+    m = model or entry.get("model") or ""
+    cwd = entry.get("cwd") or ""
+    flags = [str(a) for a in (entry.get("tui") or [])] + list(extra or ())
+    opts: List[str] = []
+    if cwd:
+        opts += ["-C", cwd]
+    if m:
+        opts += ["-m", m]
+    opts += flags
+    if sid:
+        return ["codex", "resume"] + opts + [sid]
+    return ["codex"] + opts
+
+
+def windows(cfg: dict, name: str) -> List[dict]:
+    """Live tmux windows named `name` whose pane runs `codex`: [{tsession, wid, pid}] (browser views skipped)."""
+    adapter = terminal.get("tmux", cfg)
+    out = adapter.run(["list-windows", "-a", "-F",
+                       "#{session_name}\t#{window_id}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}"]) or ""
+    out_list = []
+    for ln in out.splitlines():
+        p = (ln.split("\t") + ["", "", "", "", ""])[:5]
+        if p[0].startswith("view-") or p[2] != name or p[4] not in (COMMAND, "node"):
+            continue
+        try:
+            pid = int(p[3])
+        except ValueError:
+            pid = 0
+        out_list.append({"tsession": p[0], "wid": p[1], "pid": pid})
+    return out_list
+
+
+def open_tab(cfg: dict, name: str, argv: List[str], wd: str) -> Tuple[Optional[str], str]:
+    """(error, tmux target): the role's window in its tmux session, in `wd`, running `argv` with `AIMOST_ROLE`."""
+    from . import tab
+    adapter = tab.pick_adapter(cfg)
+    target = tab.mux_session(cfg, name)
+    cmd = "cd %s && exec %s" % (shlex.quote(wd), shlex.join(["env", "AIMOST_ROLE=" + name] + [str(a) for a in argv]))
+    err = adapter.open_tab(target, name, wd, cmd)
+    return (err or None), target
+
+
+def wait_live(cfg: dict, name: str, timeout: float) -> Optional[str]:
+    end = time.time() + timeout
+    while True:
+        if windows(cfg, name):
+            return None
+        if time.time() >= end:
+            return "codex did not appear in a tmux window within %d s — look at the tab (login? hooks? launch error?)" % timeout
+        time.sleep(min(1.0, max(timeout, 0.02)))
+
+
+# rollouts ------------------------------------------------------------------------------------------------------------
+
+def find_rollout(sid: Optional[str], root: Optional[str] = None) -> Optional[str]:
+    """Newest rollout file of session `sid` under the Codex sessions root, else None."""
+    if not sid:
+        return None
+    pat = os.path.join(glob.escape(root or sessions_root()), "*", "*", "*", "rollout-*%s*.jsonl" % glob.escape(sid))
+    hits = glob.glob(pat)
+    if not hits:
+        hits = glob.glob(os.path.join(glob.escape(root or sessions_root()), "**", "rollout-*%s*.jsonl" % glob.escape(sid)),
+                         recursive=True)
+    return max(hits, key=lambda p: os.path.getmtime(p)) if hits else None
+
+
+def _tail_lines(path: str) -> Tuple[List[str], float]:
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        n = TAIL
+        while True:
+            f.seek(max(0, size - n))
+            data = f.read(n)
+            lines = data.decode("utf-8", "replace").splitlines()
+            if size <= n or n >= TAIL_CAP or len(lines) > 1:
+                break
+            n *= 2
+    return lines, os.path.getmtime(path)
+
+
+def _parse(ln: str):
+    try:
+        v = json.loads(ln)
+        return v if isinstance(v, dict) else None
+    except ValueError:
+        return None
+
+
+def rollout_status(path: Optional[str], now: Optional[float] = None) -> dict:
+    """{status, idle, model, tokens} from the tail of a rollout: task_started → busy (while the file is fresh),
+    task_complete/turn_aborted → idle; model from the last turn_context / token_usage_record; tokens — the last
+    token_count's total context (input + cached + output of the last usage)."""
+    none = {"status": None, "idle": None, "model": None, "tokens": None}
+    if not path:
+        return none
+    try:
+        lines, mtime = _tail_lines(path)
+    except OSError:
+        return none
+    age = max(0, int((now if now is not None else time.time()) - mtime))
+    out = dict(none)
+    for ln in reversed(lines):
+        d = _parse(ln)
+        if not d:
+            continue
+        typ = d.get("type")
+        p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+        if typ == "turn_context" and out["model"] is None:
+            m = p.get("model")
+            if isinstance(m, str) and m:
+                out["model"] = m
+        elif typ == "token_usage_record" and out["model"] is None:
+            m = p.get("model")
+            if isinstance(m, str) and m:
+                out["model"] = m
+        elif typ == "event_msg":
+            pt = p.get("type")
+            if pt == "token_count" and out["tokens"] is None:
+                info = p.get("info") if isinstance(p.get("info"), dict) else {}
+                u = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else {}
+                vals = [u.get("input_tokens"), u.get("cached_input_tokens"), u.get("output_tokens")]
+                nums = [v for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                if nums:
+                    out["tokens"] = int(sum(nums))
+            elif pt == "task_started" and out["status"] is None:
+                out["status"] = "busy" if age <= STALE else None
+                out["idle"] = None
+            elif pt in ("task_complete", "turn_aborted") and out["status"] is None:
+                out["status"] = "idle"
+                out["idle"] = age
+        if out["status"] is not None and out["model"] is not None and out["tokens"] is not None:
+            break
+    return out
+
+
+def status(name: str, now: Optional[float] = None) -> Tuple[str, str]:
+    """("idle"|"busy"|"unknown", why): the turn state from the tail of the role's rollout."""
+    sid = session_id(name)
+    if not sid:
+        return "unknown", "codex: no session mapped for the role"
+    p = find_rollout(sid)
+    if not p:
+        return "unknown", "codex: no rollout for session %s" % sid[:8]
+    st = rollout_status(p, now)
+    if st["status"] == "busy":
+        return "busy", "codex: turn in progress"
+    if st["status"] == "idle":
+        return "idle", "codex: idle %d s" % (st["idle"] or 0)
+    return "unknown", "codex: state unknown (rollout has no task events)"
+
+
+def session_info(name: str, now: Optional[float] = None) -> dict:
+    """Status, model and tokens of the role's mapped session (for the panel); {status: None} without data."""
+    sid = session_id(name)
+    p = find_rollout(sid) if sid else None
+    info = rollout_status(p, now) if p else {"status": None, "idle": None, "model": None, "tokens": None}
+    info["sid"] = sid
+    return info

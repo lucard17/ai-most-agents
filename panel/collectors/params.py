@@ -349,12 +349,21 @@ def _mcode(name, item, mc):
     return {"source": "mcode", "by_recipe": False, "groups": [_grp("MiniMax Code", rows)]}
 
 
+def _codex(name, item):
+    rows = [("Модель", item.get("model")), ("Статус", item.get("status")), ("Простой", ago(item.get("idle"))),
+            ("Токенов в контексте", item.get("tokens")), ("Программа", "codex"),
+            ("tmux", f"{item['tsession']}:{name}" if item.get("tsession") else None)]
+    return {"source": "codex", "by_recipe": False, "groups": [_grp("Codex", rows)]}
+
+
 def build(name, item, sess, argv, env, recipe, settings, extras, mcode=None):
     """The `params` object of the agent card. `sess` — the live session record (None: stopped), `argv`/`env` — of its process (env already
     merged with the `--settings` env), `recipe` — `aia recipe` dict, `settings` — parsed settings dicts, `extras` — home/tiers/reminders/window."""
     item, extras = item or {}, extras or {}
     if item.get("launcher") == "mcode":
         return _mcode(name, item, mcode)
+    if item.get("launcher") == "codex":
+        return _codex(name, item)
     live = bool(sess)
     if not live:
         if not recipe:

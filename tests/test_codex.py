@@ -1,0 +1,133 @@
+"""Codex roles (wake-list entries with adapter = "codex"): args, launch line, session map, rollout status, home."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import unittest
+from unittest import mock
+
+from helpers import Isolated
+
+from aia import codex, config, sessions
+
+SID = "01a25545-3a54-7c41-b84b-7a2782274390"
+
+
+class Base(Isolated):
+    def setUp(self):
+        super().setUp()
+        self._saved = {k: os.environ.get(k) for k in ("AIA_CODEX_WAKE_LIST", "AIA_CODEX_SESSIONS", "AIA_CODEX_ROOT", "AIMOST_ROLE")}
+        os.environ["AIA_CODEX_WAKE_LIST"] = os.path.join(self.tmp, "wake.list")
+        os.environ["AIA_CODEX_SESSIONS"] = os.path.join(self.tmp, "codex-sessions.json")
+        os.environ["AIA_CODEX_ROOT"] = os.path.join(self.tmp, "codex-root")
+        os.environ.pop("AIMOST_ROLE", None)
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "mc-role"\nadapter = "mcode"\nrelaunch = "on"\nargs = ["--cwd", "%s"]\n\n'
+                   '[[entry]]\nname = "cx-role"\nadapter = "codex"\nargs = ["-C", "%s", "-m", "gpt-6", "-s", "workspace-write"]\n'
+                   % (self.project, self.project))
+        self.write(os.environ["AIA_CODEX_SESSIONS"], json.dumps({"cx-role": SID}))
+        self.cfg = config.load()
+
+    def tearDown(self):
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        super().tearDown()
+
+    def rollout(self, name="rollout-2026-12-19T23-00-00-" + SID + ".jsonl", events=()):
+        d = os.path.join(os.environ["AIA_CODEX_ROOT"], "2026", "12", "19")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, name)
+        with open(p, "w") as f:
+            for e in events:
+                f.write(json.dumps(e) + "\n")
+        return p
+
+
+class Roles(Base):
+    def test_roles_read_only_the_codex_entries(self):
+        r = codex.roles(self.cfg)
+        self.assertEqual(sorted(r), ["cx-role"])
+        e = r["cx-role"]
+        self.assertEqual((e["cwd"], e["model"]), (self.project, "gpt-6"))
+        self.assertEqual(e["tui"], ["-s", "workspace-write"])
+
+    def test_missing_or_broken_list_is_no_roles(self):
+        os.unlink(os.environ["AIA_CODEX_WAKE_LIST"])
+        self.assertEqual(codex.roles(self.cfg), {})
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"], "[[entry]\nname = ")
+        self.assertEqual(codex.roles(self.cfg), {})
+
+    def test_launch_line_new_and_resume(self):
+        e = codex.role(self.cfg, "cx-role")
+        self.assertEqual(codex.launch_argv(self.cfg, "cx-role", e),
+                         ["codex", "resume", "-C", self.project, "-m", "gpt-6", "-s", "workspace-write", SID])
+        os.unlink(os.environ["AIA_CODEX_SESSIONS"])
+        self.assertEqual(codex.launch_argv(self.cfg, "cx-role", e),
+                         ["codex", "-C", self.project, "-m", "gpt-6", "-s", "workspace-write"])
+        self.assertEqual(codex.launch_argv(self.cfg, "cx-role", e, model="gpt-7")[:7],
+                         ["codex", "-C", self.project, "-m", "gpt-7", "-s", "workspace-write"])
+
+    def test_up_dry_shows_the_codex_tab_and_session(self):
+        with mock.patch.object(codex, "windows", return_value=[]):
+            rc = sessions.codex_open(self.cfg, "cx-role", codex.role(self.cfg, "cx-role"), dry=True)
+        self.assertEqual(rc, 0)
+
+
+class Status(Base):
+    def test_busy_while_a_turn_runs_and_idle_after_it_completes(self):
+        self.rollout(events=[
+            {"type": "turn_context", "payload": {"model": "gpt-6"}},
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {
+                "input_tokens": 100, "cached_input_tokens": 50, "output_tokens": 7}}}},
+            {"type": "event_msg", "payload": {"type": "task_started"}},
+        ])
+        self.assertEqual(codex.status("cx-role")[0], "busy")
+        info = codex.session_info("cx-role")
+        self.assertEqual((info["model"], info["tokens"]), ("gpt-6", 157))
+        self.rollout(name="rollout-2026-12-19T23-00-00-" + SID + ".jsonl", events=[
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {
+                "input_tokens": 100, "cached_input_tokens": 50, "output_tokens": 7}}}},
+            {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "ok"}},
+        ])
+        self.assertEqual(codex.status("cx-role")[0], "idle")
+
+    def test_no_map_or_rollout_is_unknown(self):
+        self.assertEqual(codex.status("nobody")[0], "unknown")
+        os.unlink(os.environ["AIA_CODEX_SESSIONS"])
+        self.assertEqual(codex.status("cx-role")[0], "unknown")
+
+    def test_a_stale_task_started_is_not_busy(self):
+        p = self.rollout(events=[{"type": "event_msg", "payload": {"type": "task_started"}}])
+        old = time.time() - codex.STALE - 5
+        os.utime(p, (old, old))
+        self.assertEqual(codex.status("cx-role")[0], "unknown")
+
+
+class Calling(Base):
+    def test_a_codex_shell_resolves_its_role_session(self):
+        self.assertEqual(codex.calling_session_id(self.cfg), "")
+        os.environ["AIMOST_ROLE"] = "cx-role"
+        self.assertEqual(codex.calling_session_id(self.cfg), SID)
+        os.environ["AIMOST_ROLE"] = "unknown-role"
+        self.assertEqual(codex.calling_session_id(self.cfg), "")
+
+    def test_codex_open_tab_sets_the_role_in_the_environment(self):
+        fake = mock.Mock()
+        fake.open_tab = mock.Mock(return_value=None)
+        with mock.patch.object(codex.terminal, "get", return_value=fake), \
+                mock.patch("aia.tab.pick_adapter", return_value=fake), \
+                mock.patch("aia.tab.mux_session", return_value="agents"):
+            err, target = codex.open_tab(self.cfg, "cx-role", ["codex", "-C", self.project], self.project)
+        self.assertIsNone(err)
+        cmd = fake.open_tab.call_args[0][3]
+        self.assertIn("AIMOST_ROLE=cx-role", cmd)
+        self.assertIn("codex -C", cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,7 +10,8 @@ import { Modal } from '/ui/modal.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 // провайдер live-сессии: её AIA_LAUNCHER (`claude-go` → go, `claude-minimax` → minimax); пусто — обычный claude
-const provOf = x => !x || x.launcher === undefined ? '' : x.launcher === 'mcode' ? 'mcode' : x.launcher ? x.launcher.replace('claude-', '') : 'claude';
+const provOf = x => !x || x.launcher === undefined ? '' : ['mcode', 'codex'].includes(x.launcher) ? x.launcher : x.launcher ? x.launcher.replace('claude-', '') : 'claude';
+const isExt = x => !!x && ['mcode', 'codex'].includes(x.launcher);
 const money = v => '$' + v.toFixed(v < 1 ? 3 : 2);
 const ago = s => s == null ? '—' : fmtIdle(s) + ' назад';
 
@@ -110,7 +111,7 @@ export function Agent({ name, onClose }) {
   const rows = has ? r.feed.rows : [];
   const daily = has ? r.daily : [];
   const series = has && r.series || [];
-  const canCfg = !!a && !remote && !(it && it.launcher === 'mcode');   // удалённые агенты и mcode — без формы
+  const canCfg = !!a && !remote && !isExt(it);   // удалённые агенты и mcode — без формы
   const cfg = canCfg && route.params.ct === 'cfg';
   useEffect(() => { if (cfg) setSeenCfg(true); }, [cfg]);
   const setTab = v => navigate(route.path, { ...route.params, ct: v });
@@ -171,10 +172,10 @@ export function Agent({ name, onClose }) {
     ${canCfg && (cfg || seenCfg) ? html`<div style=${cfg ? '' : 'display:none'}><${Config} key=${name} name=${name} visible=${cfg} onDirty=${setDirty} api=${cfgApi} onHdr=${setCfgHdr} /><${Params} p=${a && a.params} /></div>` : null}
     <div style=${cfg ? 'display:none' : ''}>${!a ? html`<div class="dim">загрузка…</div>` : html`
     <div class="cards">
-      <div class="card"><b>Сессия</b>${it && it.launcher === 'mcode' ? (it.live === false ? html`<div class="dim">процесса нет — не запущена (mcode)</div>` : html`<div>${it.mark ? it.mark + ' ' : ''}${it.status}${it.idle != null ? ' · ' + ago(it.idle) : ''}</div><div class="dim">mcode${it.tsession ? ' · tmux ' + it.tsession : ''}</div>`) : a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
+      <div class="card"><b>Сессия</b>${it && isExt(it) ? (it.live === false ? html`<div class="dim">процесса нет — не запущена (${it.launcher})</div>` : html`<div>${it.mark ? it.mark + ' ' : ''}${it.status}${it.idle != null ? ' · ' + ago(it.idle) : ''}</div><div class="dim">${it.launcher}${it.tsession ? ' · tmux ' + it.tsession : ''}</div>`) : a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
       <div class="card"><b>Модель и контекст</b><div>${it && it.model || (has && r.models[0] && r.models[0].model) || '—'} ${provOf(it) ? html`<span class="lc" title="провайдер">${provOf(it)}</span>` : null}</div>${it && it.ctx != null ? html`<div>контекст занят на ${it.ctx}%</div>` : null}${has ? html`<div class="dim">сжатий за ${days} д: ${r.compacts_total}</div>` : null}</div>
       <div class="card"><b>Расход за ${days} д</b>${has && cost != null ? html`<div title="по прайсу провайдера (пик и непик по времени ответа); баланс на сайте провайдера обновляется с задержкой">расход за ${days} д: ${money(cost)} по прайсу</div>` : null}${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>
-      ${it && it.launcher === 'mcode' ? html`<div class="card"><b>Управление</b><div class="row">
+      ${it && isExt(it) ? html`<div class="card"><b>Управление</b><div class="row">
         ${it.live === false ? html`<button id="mcode-up" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); hdrRun('up'); }}>▶ Поднять</button>`
           : html`<button id="mcode-restart" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); hdrRun('restart'); }}>↻ Перезапустить</button>
                  <button id="mcode-close" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); hdrRun('close'); }}>✕ Закрыть сессию</button>`}

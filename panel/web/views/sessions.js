@@ -59,7 +59,8 @@ const setTabPref = (k, v) => { tabPrefs = { ...tabPrefs, [k]: v }; try { localSt
 function useTabPrefs() { const [, tick] = useState(0); useEffect(() => { const f = () => tick(n => n + 1); addEventListener('tabprefs', f); return () => removeEventListener('tabprefs', f); }, []); return tabPrefs; }
 
 // провайдер live-сессии: её AIA_LAUNCHER (`claude-go` → go, `claude-minimax` → minimax); пусто — обычный claude
-const provOf = i => !i || i.launcher === undefined ? '' : i.launcher === 'mcode' ? 'mcode' : i.launcher ? i.launcher.replace('claude-', '') : 'claude';
+const provOf = i => !i || i.launcher === undefined ? '' : ['mcode', 'codex'].includes(i.launcher) ? i.launcher : i.launcher ? i.launcher.replace('claude-', '') : 'claude';
+const isExt = i => !!i && ['mcode', 'codex'].includes(i.launcher);
 // ctx — отдельно: у вкладки он второй строкой под названием, в списке слева — в общем ряду
 const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста, %">${i.ctx}%</span>` : null;
 function Meta({ i, show = {} }) {                                 // порядок бейджей: провайдер -> модель -> контекст -> прочее
@@ -155,7 +156,7 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
   const go = (a, label, provider = '', ask = true) => e => { e.stopPropagation(); setOpen(false); onAct(a, item.name, label, provider, ask); };
   return html`<span class="rm" ref=${btn} onClick=${e => { e.stopPropagation(); setOpen(!open); }}>⋯${open && html`<div class="menu" ref=${menu} style=${pos ? `left:${pos.left}px;top:${pos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
     ${remote ? html`<div class="lbl">узел ${item.node}${item.term || (item.ops || []).length ? '' : ': только чтение'}</div>${(item.ops || []).includes('restart') ? html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>` : null}${(item.ops || []).includes('close') ? html`<div onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>` : null}${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
-      : item.launcher === 'mcode' ? (live
+      : isExt(item) ? (live
         ? html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>
         <div onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>
         ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
@@ -394,8 +395,8 @@ export function Sessions({ route, onTitle }) {
         <div class="lay-h" id="lim-h" onClick=${toggleLimits} title="лимиты подписок (окна, сброс, баланс) — слой aia limits">${limOpen ? '▾' : '▸'} Лимиты <small class="dim">${((limData && limData.subscriptions) || []).length || ''}</small></div>
         ${limOpen && html`<div class="lay-l lim-l">${!limData ? html`<div class="dim lay-e">загрузка…</div>` : limData.error ? html`<div class="dim lay-e">ошибка: ${limData.error}</div>` : !(limData.subscriptions || []).length ? html`<div class="dim lay-e">подписок нет</div>` : limData.subscriptions.map(r => html`<${LimitRow} key=${r.alias} r=${r} />`)}</div>`}
       </div>
-      ${(() => { const missing = all.filter(i => i.live === false && i.launcher !== 'mcode'); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
-      ${(() => { const live = all.filter(i => i.live !== false && !i.remote && i.launcher !== 'mcode' && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
+      ${(() => { const missing = all.filter(i => i.live === false && !isExt(i)); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
+      ${(() => { const live = all.filter(i => i.live !== false && !i.remote && !isExt(i) && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}
       <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
       </div>

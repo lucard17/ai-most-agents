@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import sys
 
-from . import config, home, mcode
+from . import codex, config, home, mcode
 
 
 def main(argv: list) -> int:
@@ -16,10 +16,10 @@ def main(argv: list) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     cfg = config.load()
-    sid = mcode.calling_session_id(cfg)
+    sid = mcode.calling_session_id(cfg) or codex.calling_session_id(cfg)
     if not sid:
-        print("aia home: no CLAUDE_CODE_SESSION_ID and no mcode role session for this directory — call it from a "
-              "Claude Code session or an mcode role shell", file=sys.stderr)
+        print("aia home: no CLAUDE_CODE_SESSION_ID and no mcode/codex role session for this directory — call it from "
+              "a Claude Code session, an mcode role shell or a Codex role shell", file=sys.stderr)
         return 2
     if cmd == "set":
         if len(argv) > 2:

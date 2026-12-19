@@ -19,6 +19,8 @@
   aia steps pre-compact|wake-up|sleep the project's extra steps for a skill, if any
   aia up <name> [--provider P] [--dry] [-- <tab args>]   start a named session in tmux (refuses a live one), check its wrapper
   aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
+                                       mcode/codex roles (wake-list entries with adapter = mcode|codex) are raised and closed
+                                       as their own tmux windows (codex: with AIMOST_ROLE and the mapped session resumed)
   aia provider <name>                  launcher of the session's recipe and whether a person set it
   aia identity ls|check|fix|undo …     bring an identity wrapper to the AIA_INNER contract (fix shows a diff; --yes writes, with a backup)
   aia check                            live sessions started around their wrapper (exit 1 if any)
