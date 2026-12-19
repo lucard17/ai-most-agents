@@ -252,7 +252,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   only for its page via the nginx header override (`deploy/nginx/usage.conf`). ttyd is writable and has no password —
   keep these ports loopback-only.
 
-- **«Лимиты»** in «Сессии» (left column, under «Раскладки»; `web/views/sessions.js`): a collapsible block of the
+- **«Провайдеры»** in «Сессии» (the subscription limits block; left column, under «Раскладки»; `web/views/sessions.js`): a collapsible block of the
   subscriptions' limits from `aia limits` — a row per subscription (alias, family, status) with its windows
   (`5h` | `week` | `month`: used %, nearest reset), balances, the journal spend (today / month requests and money)
   and slots capacity; a window at 80 % or more is highlighted (amber, red at 95 %); a failed or unknown source is a

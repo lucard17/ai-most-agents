@@ -239,11 +239,12 @@ def build_tree():
         it = {"name": nm, "mark": _mark_of(si), "status": MARKS.get(_mark_of(si), "—"), "mux": "bg", "kind": "bg"}
         items[nm] = _enrich(it, si)
     items = list(items.values())
-    live = [i["name"] for i in items if i.get("launcher") != "mcode" and (i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx)]   # настоящие агенты (есть процесс claude); mcode — не агент Claude, в реестр не попадает
+    live = [i["name"] for i in items if i.get("launcher") not in ("mcode", "codex") and (i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx)]   # настоящие агенты (есть процесс claude); mcode/codex — не агенты Claude, в реестр не попадают
     cmcode.forget_except({i.get("window") for i in items if i.get("launcher") == "mcode"})
+    ccodex.forget_except({i.get("window") for i in items if i.get("launcher") == "codex"})
     registry.touch(DB, live)
     known = registry.agents(DB)                           # вкладка/окно известного агента без живого процесса — это «не запущен», а не живой агент
-    items = [i for i in items if i["name"] in idx or i.get("launcher") == "mcode" or i["name"] not in known]   # a live mcode window is shown even if a Claude role once had its name
+    items = [i for i in items if i["name"] in idx or i.get("launcher") in ("mcode", "codex") or i["name"] not in known]   # a live mcode/codex window is shown even if a Claude role once had its name
     d = registry.get_groups(DB)
     if not registry.seeded(DB):                           # первый запуск: категории = где агенты стоят сейчас
         d = groups.seed(items)

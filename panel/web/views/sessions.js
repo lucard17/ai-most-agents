@@ -71,7 +71,7 @@ function Meta({ i, show = {} }) {                                 // поряд�
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
 
-// Лимиты подписок (aia limits): строка подписки — общий кирпич /ui/limits.js (тот же вид в «Расходах»).
+// Провайдеры (aia limits): строка подписки — общий кирпич /ui/limits.js (тот же вид в «Расходах»).
 // Агент, переезжающий из слота в слот: пока старый терминал закрывает соединение, новый не открывается (иначе два клиента
 // одного окна подключаются одновременно и спорят за размер — терминалы чернеют, страница виснет). Пауза — заглушка вместо iframe.
 const held = new Set();
@@ -392,7 +392,7 @@ export function Sessions({ route, onTitle }) {
           ${!Object.keys(layouts).length && html`<div class="dim lay-e">пока нет сохранённых</div>`}
           <div class="lay-i add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = (prompt('Название раскладки') || '').trim(); if (!n) return; if (layouts[n] && !confirm(`Раскладка «${n}» есть — заменить?`)) return; saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить текущую</div></div>`}</div>
       <div id="lim">
-        <div class="lay-h" id="lim-h" onClick=${toggleLimits} title="лимиты подписок (окна, сброс, баланс) — слой aia limits">${limOpen ? '▾' : '▸'} Лимиты <small class="dim">${((limData && limData.subscriptions) || []).length || ''}</small></div>
+        <div class="lay-h" id="lim-h" onClick=${toggleLimits} title="провайдеры: лимиты подписок (окна, сброс, баланс) — слой aia limits">${limOpen ? '▾' : '▸'} Провайдеры <small class="dim">${((limData && limData.subscriptions) || []).length || ''}</small></div>
         ${limOpen && html`<div class="lay-l lim-l">${!limData ? html`<div class="dim lay-e">загрузка…</div>` : limData.error ? html`<div class="dim lay-e">ошибка: ${limData.error}</div>` : !(limData.subscriptions || []).length ? html`<div class="dim lay-e">подписок нет</div>` : limData.subscriptions.map(r => html`<${LimitRow} key=${r.alias} r=${r} />`)}</div>`}
       </div>
       ${(() => { const missing = all.filter(i => i.live === false && !isExt(i)); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
