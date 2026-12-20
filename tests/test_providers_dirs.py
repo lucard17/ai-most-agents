@@ -1,0 +1,107 @@
+"""The provider folder and the Claude Code config dirs of providers: values, dirs, profile env (proxy/TZ)."""
+
+from __future__ import annotations
+
+import os
+import unittest
+
+from helpers import Isolated
+
+from aia import providers
+
+
+class ProviderFolder(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.root = os.environ["AIA_PROVIDERS_DIR"]
+        self.pdir = os.path.join(self.root, "go-b")
+        os.makedirs(self.pdir)
+
+    def put(self, name, text):
+        with open(os.path.join(self.pdir, name), "w") as f:
+            f.write(text)
+
+    def test_folder_and_trimmed_values(self):
+        self.assertEqual(providers.provider_folder("go-b"), self.pdir)
+        self.put("proxy", "  http://127.0.0.1:1108 \n")
+        self.put("tz", "\n Europe/Belgrade \n")
+        self.put("key", "  sk-test-key \n")
+        self.assertEqual(providers.provider_value("go-b", "proxy"), "http://127.0.0.1:1108")
+        self.assertEqual(providers.provider_value("go-b", "tz"), "Europe/Belgrade")
+        self.assertEqual(providers.provider_value("go-b", "key"), "sk-test-key")
+        self.assertEqual(providers.provider_value("go-b", "missing"), "")
+        self.assertEqual(providers.provider_value("nope", "proxy"), "")
+
+    def test_root_follows_xdg_config_home_without_the_override(self):
+        saved = {k: os.environ.pop(k) for k in ("AIA_PROVIDERS_DIR", "XDG_CONFIG_HOME") if k in os.environ}
+        self.addCleanup(os.environ.update, saved)
+        os.environ["XDG_CONFIG_HOME"] = self.tmp
+        self.assertEqual(providers.provider_folder("go"), os.path.join(self.tmp, "providers", "go"))
+
+
+class ClaudeDirs(Isolated):
+    def test_main_first_then_provider_claude_dirs_and_config_claude_dir(self):
+        os.environ.pop("AIA_CLAUDE_CONFIG_DIRS", None)
+        root = os.environ["AIA_PROVIDERS_DIR"]
+        main = os.path.expanduser("~/.claude")
+        for p in ("go-b", "other", "empty"):
+            os.makedirs(os.path.join(root, p))
+        os.makedirs(os.path.join(root, "go-b", "claude"))
+        os.makedirs(os.path.join(root, "other", "claude"))
+        cfg = os.path.join(self.tmp, "cfg-claude")
+        dirs = providers.claude_dirs({"providers": {"go-b": "claude-go-b", "other": "claude-other"},
+                                      "go-b": {"preset": "go"}, "go": {"claude_dir": cfg}})
+        self.assertEqual(dirs, [main, os.path.join(root, "go-b", "claude"), os.path.join(root, "other", "claude"), cfg])
+        self.assertEqual(len(dirs), len(set(dirs)))
+
+    def test_env_list_replaces_the_dirs(self):
+        os.environ["AIA_CLAUDE_CONFIG_DIRS"] = "%s%s%s" % (os.path.join(self.tmp, "a"), os.pathsep, os.path.join(self.tmp, "b"))
+        self.assertEqual(providers.claude_dirs({}), [os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")])
+
+    def test_claude_dir_for_a_launcher(self):
+        root = os.environ["AIA_PROVIDERS_DIR"]
+        folder_claude = os.path.join(root, "go-b", "claude")
+        os.makedirs(folder_claude)
+        cfg_dir = os.path.join(self.tmp, "elsewhere")
+        cfg = {"providers": {"go-b": "claude-go-b", "x": "claude-x"},
+               "x": {"claude_dir": cfg_dir}}
+        self.assertEqual(providers.claude_dir_for(cfg, "claude-go-b"), folder_claude)
+        self.assertEqual(providers.claude_dir_for(cfg, "/bin/claude-go-b"), folder_claude)
+        self.assertEqual(providers.claude_dir_for(cfg, "claude-x"), cfg_dir)
+        self.assertEqual(providers.claude_dir_for(cfg, "claude"), "")
+        self.assertEqual(providers.claude_dir_for(cfg, "claude-unknown"), "")
+
+
+class CompatProfile(Isolated):
+    def test_preset_inherits_and_carries_proxy_tz_from_the_folder(self):
+        root = os.environ["AIA_PROVIDERS_DIR"]
+        pdir = os.path.join(root, "go-b")
+        os.makedirs(pdir)
+        with open(os.path.join(pdir, "proxy"), "w") as f:
+            f.write("http://127.0.0.1:1108\n")
+        with open(os.path.join(pdir, "tz"), "w") as f:
+            f.write("Europe/Belgrade\n")
+        cfg = {"providers": {"go-b": "claude-go-b"},
+               "go": {"base_url": "https://opencode.ai/inference/go/anthropic", "model": "deepseek-v4.1-flash",
+                      "subagent_model": "deepseek-v4.1-flash", "window": 200000},
+               "go-b": {"preset": "go"}}
+        prof = providers.compat_profile(cfg, "go-b")
+        env = prof["env"]
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], "https://opencode.ai/inference/go/anthropic")
+        self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:1108")
+        self.assertEqual(env["HTTP_PROXY"], "http://127.0.0.1:1108")
+        self.assertEqual(env["ALL_PROXY"], "http://127.0.0.1:1108")
+        self.assertEqual(env["TZ"], "Europe/Belgrade")
+        self.assertEqual(prof["model"], "deepseek-v4.1-flash")
+        self.assertTrue(prof["apiKeyHelper"].endswith("claude-go-b --aia-key"))
+
+    def test_config_fields_fill_in_when_the_folder_has_no_proxy(self):
+        cfg = {"providers": {"go-b": "claude-go-b"},
+               "go": {"base_url": "https://x.example/anthropic", "model": "m"},
+               "go-b": {"preset": "go", "proxy": "http://127.0.0.1:1108", "tz": "Europe/Belgrade"}}
+        env = providers.compat_profile(cfg, "go-b")["env"]
+        self.assertEqual((env["HTTPS_PROXY"], env["TZ"]), ("http://127.0.0.1:1108", "Europe/Belgrade"))
+
+
+if __name__ == "__main__":
+    unittest.main()

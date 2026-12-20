@@ -101,9 +101,11 @@ def role_launch(cfg: dict, role: str, name: str) -> List[str]:
 
 # sessions and transcripts --------------------------------------------------------------------------------------------
 
-def project_dir(wd: str) -> str:
-    """Claude Code keeps the transcripts of a directory in projects/<path with / and . as ->."""
-    return os.path.join(claude.projects_dir(), re.sub(r"[/.]", "-", os.path.abspath(wd)))
+def project_dir(wd: str, config_dir: Optional[str] = None) -> str:
+    """Claude Code keeps the transcripts of a directory in projects/<path with / and . as ->, in the config dir
+    `config_dir` (or, with none, the projects dir — `$AIA_PROJECTS` or the main one)."""
+    base = os.path.join(config_dir, "projects") if config_dir else claude.projects_dir()
+    return os.path.join(base, re.sub(r"[/.]", "-", os.path.abspath(wd)))
 
 
 def transcript_cwd(sid: str) -> str:
@@ -120,9 +122,11 @@ def _title(path: str) -> str:
 
 
 def last_session(name: str, wd: str) -> str:
-    """Full id of the most recent transcript in the project of `wd` whose session name is `name` ("" — none).
-    `claude --resume <id>` only finds sessions of the current directory's project."""
-    files = glob.glob(os.path.join(project_dir(wd), "*.jsonl"))
+    """Full id of the most recent transcript in the project of `wd` whose session name is `name`, across every config
+    dir ("" — none). `claude --resume <id>` only finds sessions of the current directory's project."""
+    files = []
+    for cd in ([None] if os.environ.get("AIA_PROJECTS") else claude.config_dirs()):
+        files.extend(glob.glob(os.path.join(project_dir(wd, cd), "*.jsonl")))
     files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
     for path in files:
         sid = os.path.basename(path)[:-len(".jsonl")]
@@ -463,6 +467,9 @@ def cmd_bg(argv: List[str]) -> int:
     brec = recipe.read(name) or {}
     program = brec.get("launcher") or "claude"  # the provider of this session, not plain claude
     run_program, run_env = launch.runner(brec.get("identity") or None, program)  # an account wrapper runs it (AIA_INNER)
+    cdir = providers.claude_dir_for(cfg, program)  # a provider's own config dir for its background supervisor
+    if cdir:
+        run_env = dict(run_env, CLAUDE_CONFIG_DIR=cdir)
     bg_args = list(cfg["tab"].get("bg_args") or [])
     # the person's own extras of the recipe go with the launch (a hand-written `--settings` among them is merged by the builder)
     from . import restart

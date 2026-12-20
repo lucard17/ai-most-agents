@@ -65,14 +65,41 @@ def cached(key, ttl, fn):
     return val
 
 
+def _claude_dirs():
+    """All Claude Code config dirs (main `~/.claude` and each provider's own), via the engine's own list."""
+    try:
+        src = os.path.join(HERE, "..", "src")
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        from aia import claude
+        return claude.config_dirs()
+    except Exception:
+        return [os.path.expanduser("~/.claude")]
+
+
+def _projects_dirs():
+    try:
+        src = os.path.join(HERE, "..", "src")
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        from aia import claude
+        return claude.projects_dirs()
+    except Exception:
+        return [os.path.expanduser("~/.claude/projects")]
+
+
 def sess_index():
-    """name -> {status, updated(ms), pid, sid} из ~/.claude/sessions/*.json (живые процессы).
+    """name -> {status, updated(ms), pid, sid} из `<config dir>/sessions/*.json` всех каталогов Claude Code (главного и
+    провайдеров) — живые процессы.
 
     Sessions with a harness-derived name (`nameSource: derived`: one-shot `claude -p` helpers such as the ai-most wake
     courier, named after their cwd like `wake-3f`) are not agents: they live a moment and must not enter the tree or the
     registry."""
     out = {}
-    for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+    files = []
+    for d in _claude_dirs():
+        files.extend(sorted(glob.glob(os.path.join(d, "sessions", "*.json"))))
+    for f in files:
         try:
             j = json.load(open(f))
         except (OSError, ValueError):
@@ -103,7 +130,9 @@ def proc_info(pid):
 def ctx_pct(sid, window=1_000_000):
     """Доля занятого окна контекста: токены последнего ответа (input + cache) из хвоста журнала; окно 1M, как в aia stats."""
     def f():
-        paths = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl"))
+        paths = []
+        for pd in _projects_dirs():
+            paths.extend(glob.glob(os.path.join(pd, "*", f"{sid}.jsonl")))
         if not paths:
             return None
         try:
@@ -130,7 +159,9 @@ def ctx_pct(sid, window=1_000_000):
 def log_model(sid):
     """Модель последнего ответа из хвоста журнала сессии (обёртки-лаунчеры выбирают её сами — в командной строке --model нет)."""
     def f():
-        paths = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl"))
+        paths = []
+        for pd in _projects_dirs():
+            paths.extend(glob.glob(os.path.join(pd, "*", f"{sid}.jsonl")))
         if not paths:
             return ""
         try:

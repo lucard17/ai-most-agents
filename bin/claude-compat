@@ -15,10 +15,16 @@
 # family gives base_url and model in its own object. A launcher for `aia up --provider <provider>` / `aia restart run
 # <name> --provider <provider>`; the same Claude Code, the same hooks and plugin, only the model behind it changes.
 #
-# The key is never stored here: <PROVIDER>_API_KEY (upper case, `-` -> `_`: MINIMAX_B_API_KEY), or the config object:
-# key_file + key_var_template ("DEEPSEEK_KEY_{AGENT}": one key per agent by its name, looked up in key_file), key_file +
-# key_var (a KEY=value file, read never sourced, and the variable in it), key_env (name of an environment variable
-# holding the key), model, subagent_model, base_url, window (window tokens -> CLAUDE_CODE_MAX_CONTEXT_TOKENS).
+# Provider folder (`$XDG_CONFIG_HOME/providers/<provider>/`, 700): `key` (the whole file, trimmed — one key per file),
+# `proxy` (one URL: HTTP(S)_PROXY/ALL_PROXY for the session), `tz` (TZ), `claude/` (the account's own CLAUDE_CONFIG_DIR:
+# the launcher prepares it and seeds it from the main ~/.claude). Precedence for proxy/tz/claude_dir:
+# <PROVIDER>_PROXY / <PROVIDER>_TZ / <PROVIDER>_CLAUDE_CONFIG_DIR -> provider folder -> config object field.
+#
+# The key is never stored here: the provider folder's `key`, or <PROVIDER>_API_KEY (upper case, `-` -> `_`:
+# MINIMAX_B_API_KEY), or the config object: key_file + key_var_template ("DEEPSEEK_KEY_{AGENT}": one key per agent by its
+# name, looked up in key_file), key_file + key_var (a KEY=value file, read never sourced, and the variable in it), key_file
+# alone (the whole file is the key), key_env (name of an environment variable holding the key), model, subagent_model,
+# base_url, window (window tokens -> CLAUDE_CODE_MAX_CONTEXT_TOKENS).
 # "agents": {"<name>": {"<provider>": {...}}} overrides the object for one agent (the name comes from -n/--name).
 # <PROVIDER>_API_KEY / <PROVIDER>_MODEL / <PROVIDER>_SUBAGENT_MODEL / <PROVIDER>_BASE_URL / <PROVIDER>_WINDOW in the
 # environment win over the config. `claude-minimax --aia-show -n <name>` prints what would run (never the key).
@@ -43,11 +49,12 @@ done
 
 # Settings: the config object of the provider, inheriting its family object ("preset"), overridden per agent by
 # "agents": {"<name>": {"<provider>": {...}}}. Keys: key_file + key_var (a KEY=value file and the variable in it),
-# key_env (name of an environment variable), model, subagent_model, base_url, window. <PROVIDER>_* wins over the config.
+# key_env (name of an environment variable), model, subagent_model, base_url, window, proxy, tz, claude_dir.
+# <PROVIDER>_* wins over the config.
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/ai-most-agents/config.json"
-preset=""; kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""; win=""
+preset=""; kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""; win=""; c_proxy=""; c_tz=""; c_cdir=""
 if [ -r "$cfg" ] && command -v python3 >/dev/null; then
-  IFS=$'\t' read -r preset kf kv ke model sub base kt win < <(python3 -I - "$cfg" "$role" "$PROVIDER" <<'PY' 2>/dev/null || true
+  IFS=$'\t' read -r preset kf kv ke model sub base kt win c_proxy c_tz c_cdir < <(python3 -I - "$cfg" "$role" "$PROVIDER" <<'PY' 2>/dev/null || true
 import json, sys
 c = json.load(open(sys.argv[1]))
 role, name = sys.argv[2], sys.argv[3]
@@ -58,10 +65,10 @@ if family != name and isinstance(c.get(family), dict):
     d.update(c[family])
 d.update(raw)
 d.update(((c.get("agents") or {}).get(role) or {}).get(name) or {})
-print("\t".join([family] + [str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template", "window")]))
+print("\t".join([family] + [str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template", "window", "proxy", "tz", "claude_dir")]))
 PY
 )
-  for v in preset kf kv ke model sub base kt win; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
+  for v in preset kf kv ke model sub base kt win c_proxy c_tz c_cdir; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
 fi
 [ -n "$preset" ] || preset="$PROVIDER"
 case "$preset" in
@@ -69,19 +76,53 @@ case "$preset" in
   minimax)  DEF_MODEL=DeepSeek-Flash;  DEF_SUB=DeepSeek-Flash;  DEF_BASE=https://api.minimax.io/anthropic ;;
   *) DEF_MODEL=""; DEF_SUB=""; DEF_BASE="" ;;
 esac
-var="${ENVPFX}_API_KEY"; key="${!var:-}"
-if [ -z "$key" ] && [ -n "$ke" ]; then key="${!ke:-}"; fi
-src="env"
-if [ -z "$key" ] && [ -n "$kf" ] && [ -n "$kt" ] && [ -n "$role" ] && [ -r "$kf" ]; then
-  # one key per agent by name: key_var_template "DEEPSEEK_KEY_{AGENT}" -> DEEPSEEK_KEY_CHAT_STEWARD
-  tv="${kt//\{AGENT\}/$(printf '%s' "$role" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')}"
-  key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${tv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
-  [ -n "$key" ] && src="$kf:$tv"
+
+# The provider folder: key, proxy, tz, claude/ (the account's own config dir).
+pdir="${XDG_CONFIG_HOME:-$HOME/.config}/providers/$PROVIDER"
+pkey=""
+if [ -r "$pdir/key" ]; then
+  pkey=$(tr -d '[:space:]' < "$pdir/key" 2>/dev/null || true)
 fi
-if [ -z "$key" ] && [ -n "$kf" ] && [ -n "$kv" ] && [ -r "$kf" ]; then
-  # KEY=value or export KEY=value, optional quotes; the first match wins; read, never sourced
-  key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${kv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
-  src="$kf:$kv"
+var="${ENVPFX}_PROXY"; PROXY="${!var:-}"
+if [ -z "$PROXY" ] && [ -r "$pdir/proxy" ]; then
+  PROXY=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$pdir/proxy" | head -1)
+fi
+[ -n "$PROXY" ] || PROXY="$c_proxy"
+var="${ENVPFX}_TZ"; TZVAL="${!var:-}"
+if [ -z "$TZVAL" ] && [ -r "$pdir/tz" ]; then
+  TZVAL=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$pdir/tz" | head -1)
+fi
+[ -n "$TZVAL" ] || TZVAL="$c_tz"
+var="${ENVPFX}_CLAUDE_CONFIG_DIR"; CDIR="${!var:-}"
+if [ -z "$CDIR" ] && [ -d "$pdir/claude" ]; then
+  CDIR="$pdir/claude"
+fi
+[ -n "$CDIR" ] || CDIR="$c_cdir"
+
+# Key: the provider folder's `key` (the whole file) first; else <PROVIDER>_API_KEY -> key_env -> key_file (template,
+# variable, or the whole file when neither is named).
+key=""; src=""
+if [ -n "$pkey" ]; then key="$pkey"; src="$pdir/key"; fi
+var="${ENVPFX}_API_KEY"
+if [ -z "$key" ] && [ -n "${!var:-}" ]; then key="${!var}"; src="env"; fi
+if [ -z "$key" ] && [ -n "$ke" ] && [ -n "${!ke:-}" ]; then key="${!ke}"; src="env"; fi
+if [ -z "$key" ] && [ -n "$kf" ] && [ -r "$kf" ]; then
+  if [ -n "$kt" ] && [ -n "$role" ]; then
+    # one key per agent by name: key_var_template "DEEPSEEK_KEY_{AGENT}" -> DEEPSEEK_KEY_CHAT_STEWARD
+    tv="${kt//\{AGENT\}/$(printf '%s' "$role" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')}"
+    key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${tv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
+    [ -n "$key" ] && src="$kf:$tv"
+  fi
+  if [ -z "$key" ] && [ -n "$kv" ]; then
+    # KEY=value or export KEY=value, optional quotes; the first match wins; read, never sourced
+    key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${kv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
+    [ -n "$key" ] && src="$kf:$kv"
+  fi
+  if [ -z "$key" ] && [ -z "$kt" ] && [ -z "$kv" ]; then
+    # key_file alone: the whole file is the key (one line, trimmed)
+    key=$(tr -d '[:space:]' < "$kf")
+    [ -n "$key" ] && src="$kf"
+  fi
 fi
 var="${ENVPFX}_MODEL"; e_model="${!var:-}"
 var="${ENVPFX}_SUBAGENT_MODEL"; e_sub="${!var:-}"
@@ -92,14 +133,92 @@ SUB="${e_sub:-${sub:-${DEF_SUB:-$MODEL}}}"
 BASE="${e_base:-${base:-$DEF_BASE}}"
 WIN="${e_win:-${win:-}}"
 if [ "${1:-}" = "--aia-show" ]; then   # what would run, the key never printed
-  echo "provider=$PROVIDER preset=$preset agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
+  echo "provider=$PROVIDER preset=$preset agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} proxy=${PROXY:-none} tz=${TZVAL:-none} claude_dir=${CDIR:-none} key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
 fi
-[ -n "$key" ] || { echo "$NAME: no key — set ${ENVPFX}_API_KEY, or \"$PROVIDER\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
+[ -n "$key" ] || { echo "$NAME: no key — set ${ENVPFX}_API_KEY, put it in $pdir/key, or \"$PROVIDER\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
 if [ "${1:-}" = "--aia-key" ]; then   # apiKeyHelper of the builder's synthesized profile: the key, never in settings/argv
   printf '%s\n' "$key"; exit 0
 fi
 [ -n "$BASE" ] || { echo "$NAME: no base_url — put \"$PROVIDER\": {\"base_url\": ...} (or \"preset\": \"minimax\" / \"deepseek\") in the user config" >&2; exit 2; }
 [ -n "$MODEL" ] || { echo "$NAME: no model — put \"$PROVIDER\": {\"model\": ...} in the user config" >&2; exit 2; }
+
+# Proxy/TZ: the main settings.json overrides the environment (T0/P1), a --settings file overrides the main settings.json
+# (T0/P1b). So the launcher writes <provider>/claude-settings.json with the env there and passes it as --settings unless
+# the caller already gave one (aia's builder --settings is last and carries them itself through compat_profile).
+SETTINGS_FILE=""
+if [ -n "$PROXY" ] || [ -n "$TZVAL" ]; then
+  SETTINGS_FILE="$pdir/claude-settings.json"
+  if command -v python3 >/dev/null; then
+    mkdir -p "$pdir"
+    chmod 700 "$pdir" 2>/dev/null || true
+    python3 -I - "$SETTINGS_FILE" "$PROXY" "$TZVAL" <<'PY'
+import json, os, sys
+path, proxy, tz = sys.argv[1], sys.argv[2], sys.argv[3]
+env = {}
+if proxy:
+    env["HTTPS_PROXY"] = proxy
+    env["HTTP_PROXY"] = proxy
+    env["ALL_PROXY"] = proxy
+if tz:
+    env["TZ"] = tz
+tmp = path + ".tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump({"env": env}, f)
+os.chmod(tmp, 0o600)
+os.replace(tmp, path)
+PY
+  else
+    SETTINGS_FILE=""
+  fi
+fi
+has_settings=0
+for a in "$@"; do
+  case "$a" in --settings|--settings=*) has_settings=1 ;; esac
+done
+
+# CLAUDE_CONFIG_DIR: the account's own .claude (provider folder's claude/ or the config's claude_dir). Prepared
+# idempotently before export: symlinks to the main ~/.claude's shared pieces (only what exists there and is absent
+# here), and a seeded .claude.json (onboarding done + the trusted projects of the main one; no account/statistics) so a
+# fresh dir starts without the onboarding/trust screens (T0/P2, T0/P3).
+if [ -n "$CDIR" ]; then
+  mkdir -p "$CDIR"
+  chmod 700 "$CDIR" 2>/dev/null || true
+  main="${HOME}/.claude"
+  for n in settings.json CLAUDE.md plugins agents commands skills agent-memory flow providers statusline-command.sh report-profiles; do
+    if [ -e "$main/$n" ] && [ ! -e "$CDIR/$n" ] && [ ! -L "$CDIR/$n" ]; then
+      ln -s "$main/$n" "$CDIR/$n" 2>/dev/null || true
+    fi
+  done
+  if [ ! -e "$CDIR/.claude.json" ] && command -v python3 >/dev/null; then
+    python3 -I - "$CDIR/.claude.json" "$HOME/.claude.json" <<'PY'
+import json, os, sys
+out, main = sys.argv[1], sys.argv[2]
+d = {"hasCompletedOnboarding": True, "lastOnboardingVersion": "2.1.329"}
+projects = {}
+try:
+    with open(main) as f:
+        m = json.load(f)
+    for cwd, p in (m.get("projects") or {}).items():
+        if not isinstance(p, dict) or not p.get("hasTrustDialogAccepted"):
+            continue
+        e = {"hasTrustDialogAccepted": True}
+        if "hasClaudeMdExternalIncludesApproved" in p:
+            e["hasClaudeMdExternalIncludesApproved"] = p["hasClaudeMdExternalIncludesApproved"]
+        projects[cwd] = e
+except (OSError, ValueError):
+    pass
+d["projects"] = projects
+tmp = out + ".tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(d, f)
+os.chmod(tmp, 0o600)
+os.replace(tmp, out)
+PY
+  fi
+  export CLAUDE_CONFIG_DIR="$CDIR"
+fi
 
 export ANTHROPIC_BASE_URL="$BASE"
 # a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
@@ -111,6 +230,11 @@ export ANTHROPIC_DEFAULT_HAIKU_MODEL="$SUB"
 export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 if [ -n "$WIN" ]; then export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$WIN"; fi
+if [ -n "$PROXY" ]; then
+  export HTTPS_PROXY="$PROXY" HTTP_PROXY="$PROXY" ALL_PROXY="$PROXY"
+  if [ -z "${NO_PROXY:-}" ]; then export NO_PROXY="localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8"; fi
+fi
+if [ -n "$TZVAL" ]; then export TZ="$TZVAL"; fi
 # An OpenCode Go endpoint refuses a request without a session header (400 MissingSessionID): one id per launch.
 case "$BASE" in
   https://opencode.ai/inference/go/*)
@@ -123,5 +247,8 @@ extra=()
 var="${ENVPFX}_NO_BYPASS"
 if [ "${!var:-}" != 1 ]; then
   case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) extra=(--dangerously-skip-permissions) ;; esac
+fi
+if [ -n "$SETTINGS_FILE" ] && [ "$has_settings" = 0 ]; then
+  extra+=(--settings "$SETTINGS_FILE")
 fi
 exec claude-capped "${extra[@]}" "$@"

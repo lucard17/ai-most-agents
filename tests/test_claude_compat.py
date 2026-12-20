@@ -1,0 +1,246 @@
+"""bin/claude-compat: the provider folder (key, proxy, tz, claude/), CLAUDE_CONFIG_DIR and --settings for proxy/TZ."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LAUNCHER = os.path.join(ROOT, "bin", "claude-compat")
+
+STRIP_PREFIXES = ("GO_B_", "DEEPSEEK_", "MINIMAX_", "ACME_", "MINI_", "AIMOST_ROLE", "CLAUDE_", "ANTHROPIC_", "AIA_")
+STRIP_EXACT = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "TZ", "CLAUDE_CONFIG_DIR")
+
+
+class Base(unittest.TestCase):
+    PROVIDER = "go-b"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aia-cc-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.home = os.path.join(self.tmp, "home")
+        self.xdg = os.path.join(self.tmp, "xdg")
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(os.path.join(self.xdg, "ai-most-agents"))
+        os.makedirs(self.home)
+        os.makedirs(self.bin)
+        self.stub = os.path.join(self.bin, "claude-capped")
+        with open(self.stub, "w") as f:
+            f.write('#!/bin/sh\n'
+                    'echo "ARGS: $*"\n'
+                    'echo "ENV: HTTPS_PROXY=${HTTPS_PROXY:-none} HTTP_PROXY=${HTTP_PROXY:-none} ALL_PROXY=${ALL_PROXY:-none} '
+                    'NO_PROXY=${NO_PROXY:-none} TZ=${TZ:-none} CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-none} '
+                    'AUTHORITY=${ANTHROPIC_AUTH_TOKEN:+yes} L=${AIA_LAUNCHER:-none} "\n')
+        os.chmod(self.stub, 0o755)
+        self.launcher = os.path.join(self.bin, "claude-" + self.PROVIDER)
+        os.symlink(LAUNCHER, self.launcher)
+        self.pdir = os.path.join(self.xdg, "providers", self.PROVIDER)
+        self.config({"go": {"base_url": "https://opencode.ai/inference/go/anthropic", "model": "deepseek-v4.1-flash",
+                            "subagent_model": "deepseek-v4.1-flash", "window": 200000},
+                     "go-b": {"preset": "go"}})
+
+    def config(self, c):
+        with open(os.path.join(self.xdg, "ai-most-agents", "config.json"), "w") as f:
+            json.dump(c, f)
+
+    def put(self, rel, text, base=None, mode=0o644):
+        p = os.path.join(base or self.pdir, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+        os.chmod(p, mode)
+        return p
+
+    def env(self, **extra):
+        e = {k: v for k, v in os.environ.items()
+             if not k.startswith(STRIP_PREFIXES) and k not in STRIP_EXACT}
+        e.update(PATH=self.bin + ":" + os.environ.get("PATH", ""), HOME=self.home, XDG_CONFIG_HOME=self.xdg)
+        e.update(extra)
+        return e
+
+    def show(self, *args, **extra_env):
+        p = subprocess.run([self.launcher, "--aia-show"] + list(args), capture_output=True, text=True, env=self.env(**extra_env))
+        return p.returncode, p.stdout.strip(), p.stderr
+
+    def run_launcher(self, *args, **extra_env):
+        p = subprocess.run([self.launcher] + list(args), capture_output=True, text=True, env=self.env(**extra_env))
+        return p.returncode, p.stdout, p.stderr
+
+
+class ProviderFolder(Base):
+    def test_key_comes_from_the_folder_whole_file_and_never_leaks(self):
+        self.put("key", "  sk-go-b-secret-key\n")
+        rc, out, _ = self.show("-n", "alice")
+        self.assertEqual(rc, 0)
+        self.assertIn("key=found(%s)" % os.path.join(self.pdir, "key"), out)
+        self.assertNotIn("secret", out)
+        p = subprocess.run([self.launcher, "--aia-key"], capture_output=True, text=True, env=self.env())
+        self.assertEqual((p.returncode, p.stdout), (0, "sk-go-b-secret-key\n"))
+        self.assertFalse(os.path.exists(os.path.join(self.pdir, "claude-settings.json")))
+
+    def test_key_file_alone_is_the_whole_key(self):
+        self.put("key", "")
+        kf = os.path.join(self.tmp, "acme.key")
+        with open(kf, "w") as f:
+            f.write("  sk-acme-whole\n")
+        self.config({"acme": {"key_file": kf, "base_url": "https://acme.example/anthropic", "model": "acme-1"}})
+        os.symlink(LAUNCHER, os.path.join(self.bin, "claude-acme"))
+        e = self.env()
+        _, out, _ = (lambda p: (p.returncode, p.stdout, p.stderr))(subprocess.run(
+            [os.path.join(self.bin, "claude-acme"), "--aia-show"], capture_output=True, text=True, env=e))
+        self.assertIn("key=found(%s)" % kf, out)
+        p = subprocess.run([os.path.join(self.bin, "claude-acme"), "--aia-key"], capture_output=True, text=True, env=e)
+        self.assertEqual((p.returncode, p.stdout), (0, "sk-acme-whole\n"))
+
+    def test_proxy_tz_and_claude_dir_in_show_with_precedence(self):
+        self.put("key", "sk-go-b-secret\n")
+        self.put("proxy", "http://127.0.0.1:1108\n")
+        self.put("tz", "Europe/Belgrade\n")
+        rc, out, _ = self.show()
+        self.assertEqual(rc, 0)
+        self.assertIn("proxy=http://127.0.0.1:1108 tz=Europe/Belgrade", out)
+        self.assertIn("claude_dir=none", out)
+        os.makedirs(os.path.join(self.pdir, "claude"))
+        _, out, _ = self.show()
+        self.assertIn("claude_dir=%s" % os.path.join(self.pdir, "claude"), out)
+        _, out, _ = self.show(GO_B_PROXY="http://127.0.0.1:9999", GO_B_TZ="UTC", GO_B_CLAUDE_CONFIG_DIR="/tmp/cc-env")
+        self.assertIn("proxy=http://127.0.0.1:9999 tz=UTC claude_dir=/tmp/cc-env", out)
+
+    def test_config_fields_fill_in_when_the_folder_has_none(self):
+        self.put("key", "sk-go-b-secret\n")
+        self.config({"go": {"base_url": "https://opencode.ai/inference/go/anthropic", "model": "m"},
+                     "go-b": {"preset": "go", "proxy": "http://127.0.0.1:1108", "tz": "Europe/Belgrade", "claude_dir": "/tmp/cc-cfg"}})
+        _, out, _ = self.show()
+        self.assertIn("proxy=http://127.0.0.1:1108 tz=Europe/Belgrade claude_dir=/tmp/cc-cfg", out)
+
+    def test_env_key_still_works_without_a_key_file(self):
+        _, out, _ = self.show(GO_B_API_KEY="sk-env")
+        self.assertIn("key=found(env)", out)
+
+
+class ProxyAndSettings(Base):
+    def test_proxy_and_tz_go_to_the_settings_file_and_exported_env(self):
+        self.put("key", "sk-go-b-secret\n")
+        self.put("proxy", "http://127.0.0.1:1108")
+        self.put("tz", "Europe/Belgrade")
+        rc, out, err = self.run_launcher("-n", "alice")
+        self.assertEqual(rc, 0, err)
+        sf = os.path.join(self.pdir, "claude-settings.json")
+        self.assertTrue(out.startswith("ARGS: --dangerously-skip-permissions --settings %s -n alice" % sf), out)
+        with open(sf) as f:
+            self.assertEqual(json.load(f), {"env": {"HTTPS_PROXY": "http://127.0.0.1:1108", "HTTP_PROXY": "http://127.0.0.1:1108",
+                                                     "ALL_PROXY": "http://127.0.0.1:1108", "TZ": "Europe/Belgrade"}})
+        self.assertEqual(stat.S_IMODE(os.stat(sf).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.pdir).st_mode), 0o700)
+        self.assertIn("ENV: HTTPS_PROXY=http://127.0.0.1:1108 HTTP_PROXY=http://127.0.0.1:1108 ALL_PROXY=http://127.0.0.1:1108 "
+                      "NO_PROXY=localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8 TZ=Europe/Belgrade", out)
+        self.assertNotIn("secret", out)
+
+    def test_existing_settings_arg_skips_the_provider_one(self):
+        self.put("key", "sk-go-b-secret\n")
+        self.put("proxy", "http://127.0.0.1:1108")
+        _, out, _ = self.run_launcher("--settings", "/tmp/mine.json")
+        self.assertIn("ARGS: --dangerously-skip-permissions --settings /tmp/mine.json", out)
+        self.assertNotIn("claude-settings.json", out)
+        _, out, _ = self.run_launcher("--settings=/tmp/mine.json")
+        self.assertNotIn("claude-settings.json", out)
+        self.assertIn("--settings=/tmp/mine.json", out)
+
+    def test_no_proxy_or_tz_means_no_settings_file_and_no_flag(self):
+        self.put("key", "sk-go-b-secret\n")
+        rc, out, _ = self.run_launcher("-n", "alice")
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.splitlines()[0], "ARGS: --dangerously-skip-permissions -n alice")
+        self.assertFalse(os.path.exists(os.path.join(self.pdir, "claude-settings.json")))
+
+    def test_no_proxy_keeps_a_given_no_proxy(self):
+        self.put("key", "sk-go-b-secret\n")
+        self.put("proxy", "http://127.0.0.1:1108")
+        _, out, _ = self.run_launcher("-n", "alice", NO_PROXY="10.0.0.0/8")
+        self.assertIn("NO_PROXY=10.0.0.0/8 TZ=none", out)
+
+    def test_opencode_endpoint_gets_a_session_header_and_bypass_once(self):
+        self.put("key", "sk-go-b-secret\n")
+        self.put("proxy", "http://127.0.0.1:1108")
+        _, out, _ = self.run_launcher("-n", "alice", "--dangerously-skip-permissions")
+        self.assertEqual(out.splitlines()[0], "ARGS: --settings %s -n alice --dangerously-skip-permissions"
+                         % os.path.join(self.pdir, "claude-settings.json"))
+        self.assertIn("AUTHORITY=yes", out)
+        self.assertIn('L=claude-go-b', out)
+
+
+class ClaudeConfigDir(Base):
+    def setUp(self):
+        super().setUp()
+        self.put("key", "sk-go-b-secret\n")
+        self.cdir = os.path.join(self.pdir, "claude")
+        self.main = os.path.join(self.home, ".claude")
+        for n in ("settings.json", "CLAUDE.md", "plugins", "agents", "flow"):
+            p = os.path.join(self.main, n)
+            if n in ("plugins", "agents", "flow"):
+                os.makedirs(p)
+            else:
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w") as f:
+                    f.write("main\n")
+        with open(os.path.join(self.home, ".claude.json"), "w") as f:
+            json.dump({"oauthAccount": {"x": 1}, "userID": "u", "projects": {
+                "/trusted": {"hasTrustDialogAccepted": True, "allowedTools": ["Bash"], "hasClaudeMdExternalIncludesApproved": True},
+                "/untrusted": {"hasTrustDialogAccepted": False}}}, f)
+
+    def test_no_claude_folder_means_no_config_dir(self):
+        _, out, _ = self.run_launcher("-n", "alice")
+        self.assertIn("CLAUDE_CONFIG_DIR=none", out)
+
+    def test_claude_folder_is_exported_and_prepared(self):
+        os.makedirs(self.cdir)
+        rc, out, err = self.run_launcher("-n", "alice")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("CLAUDE_CONFIG_DIR=%s" % self.cdir, out)
+        self.assertEqual(stat.S_IMODE(os.stat(self.cdir).st_mode), 0o700)
+        for n in ("settings.json", "CLAUDE.md", "plugins", "agents", "flow"):
+            link = os.path.join(self.cdir, n)
+            self.assertTrue(os.path.islink(link), n)
+            self.assertEqual(os.readlink(link), os.path.join(self.main, n))
+        self.assertFalse(os.path.lexists(os.path.join(self.cdir, "providers")))  # absent in main: not created
+        with open(os.path.join(self.cdir, ".claude.json")) as f:
+            seed = json.load(f)
+        self.assertEqual(seed, {"hasCompletedOnboarding": True, "lastOnboardingVersion": "2.1.329",
+                                "projects": {"/trusted": {"hasTrustDialogAccepted": True,
+                                                          "hasClaudeMdExternalIncludesApproved": True}}})
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.cdir, ".claude.json")).st_mode), 0o600)
+
+    def test_prepare_is_idempotent_and_keeps_existing_entries(self):
+        os.makedirs(self.cdir)
+        with open(os.path.join(self.cdir, "settings.json"), "w") as f:
+            f.write("own\n")
+        os.makedirs(os.path.join(self.cdir, "agents"))
+        with open(os.path.join(self.cdir, ".claude.json"), "w") as f:
+            f.write('{"mine": true}')
+        self.run_launcher("-n", "alice")
+        rc, out, err = self.run_launcher("-n", "alice")
+        self.assertEqual(rc, 0, err)
+        with open(os.path.join(self.cdir, "settings.json")) as f:
+            self.assertEqual(f.read(), "own\n")
+        self.assertFalse(os.path.islink(os.path.join(self.cdir, "settings.json")))
+        self.assertFalse(os.path.islink(os.path.join(self.cdir, "agents")))
+        self.assertTrue(os.path.islink(os.path.join(self.cdir, "CLAUDE.md")))
+        with open(os.path.join(self.cdir, ".claude.json")) as f:
+            self.assertEqual(f.read(), '{"mine": true}')
+        self.assertEqual(len([n for n in os.listdir(self.cdir) if n == "CLAUDE.md"]), 1)
+
+    def test_claude_dir_from_config_also_works(self):
+        c = os.path.join(self.tmp, "cc-cfg")
+        self.config({"go": {"base_url": "https://opencode.ai/inference/go/anthropic", "model": "m"},
+                     "go-b": {"preset": "go", "claude_dir": c}})
+        _, out, _ = self.run_launcher("-n", "alice")
+        self.assertIn("CLAUDE_CONFIG_DIR=%s" % c, out)
+        self.assertTrue(os.path.islink(os.path.join(c, "settings.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

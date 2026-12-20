@@ -44,6 +44,24 @@ class T(unittest.TestCase):
         self.put(999999999, "gone", "user")
         self.assertEqual(server.sess_index(), {})
 
+    def test_a_provider_claude_dir_session_and_transcript_are_seen(self):
+        cdir = os.path.join(self.home, ".config", "providers", "go-b", "claude")
+        sess = os.path.join(cdir, "sessions")
+        os.makedirs(sess)
+        sid = "22222222-2222-4222-8222-222222222222"
+        with open(os.path.join(sess, "1.json"), "w") as f:
+            json.dump({"pid": os.getpid(), "sessionId": sid, "name": "prov-builder", "status": "idle"}, f)
+        pdir = os.path.join(cdir, "projects", "slug")
+        os.makedirs(pdir)
+        with open(os.path.join(pdir, sid + ".jsonl"), "w") as f:
+            f.write(json.dumps({"message": {"model": "deepseek-v4.1-flash",
+                                            "usage": {"input_tokens": 50, "cache_read_input_tokens": 250}}}) + "\n")
+        self.assertEqual(sorted(server.sess_index()), ["prov-builder"])
+        self.assertEqual(server.ctx_pct(sid, window=1000), 30.0)
+        self.assertEqual(server.log_model(sid), "deepseek-v4.1-flash")
+        from collectors import agent
+        self.assertEqual(agent.session_json("prov-builder")["sessionId"], sid)
+
 
 if __name__ == "__main__":
     unittest.main()

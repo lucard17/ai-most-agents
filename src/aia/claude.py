@@ -1,6 +1,8 @@
 """Claude Code from the outside: live sessions (`claude agents --json`), transcripts, names, usage, compactions.
 
-`$AIA_CLAUDE` replaces the `claude` binary (tests); `$AIA_PROJECTS` replaces ~/.claude/projects.
+The main config dir is `~/.claude`; a provider's own `claude/` folder (see providers.claude_dirs) is another Claude Code
+config dir with its own sessions and transcripts. `$AIA_CLAUDE` replaces the `claude` binary (tests);
+`$AIA_PROJECTS` replaces the projects dirs of all config dirs (one dir, as before).
 """
 
 from __future__ import annotations
@@ -56,13 +58,53 @@ def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None, env: Op
     return subprocess.run([program if program and program != "claude" else binary()] + args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
 
 
-def agents() -> list:
-    try:
-        out = run(["agents", "--json"], timeout=20).stdout
-        data = json.loads(out or "[]")
-        return data if isinstance(data, list) else []
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return []
+def _main_dir() -> str:
+    return os.path.expanduser("~/.claude")
+
+
+def config_dirs(cfg=None) -> List[str]:
+    """Every Claude Code config dir: the main `~/.claude` first, then provider dirs (providers.claude_dirs)."""
+    from . import providers
+    return providers.claude_dirs(cfg)
+
+
+def agents(rows: Optional[list] = None) -> list:
+    """Live sessions of every config dir, merged; each row carries `_dir` — the config dir it came from. A provider's
+    own dir has its own supervisor: `claude agents --json` runs once per dir with `CLAUDE_CONFIG_DIR`."""
+    if rows is not None:
+        return rows
+    out: list = []
+    main = os.path.realpath(_main_dir())
+    for d in config_dirs():
+        env_add = {"CLAUDE_CONFIG_DIR": None if os.path.realpath(d) == main else d}
+        try:
+            res = run(["agents", "--json"], timeout=20, env_add=env_add)
+            data = json.loads(res.stdout or "[]")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            data = []
+        if not isinstance(data, list):
+            continue
+        for r in data:
+            if isinstance(r, dict):
+                r = dict(r)
+                r["_dir"] = d
+                out.append(r)
+    return out
+
+
+def stop(row_or_id) -> None:
+    """Stop a live session with `claude stop <id>` in its own config dir: a row from `agents()` carries `_dir`; a bare
+    id is of the main dir."""
+    row = row_or_id if isinstance(row_or_id, dict) else {}
+    ident = row.get("id") or (row.get("sessionId") or "")[:8] if row else str(row_or_id or "")
+    d = row.get("_dir") if isinstance(row, dict) else ""
+    if d:
+        env_add = {"CLAUDE_CONFIG_DIR": None if os.path.realpath(d) == os.path.realpath(_main_dir()) else d}
+    elif os.environ.get("CLAUDE_CONFIG_DIR"):
+        env_add = {"CLAUDE_CONFIG_DIR": None}
+    else:
+        env_add = None
+    run(["stop", ident], timeout=30, env_add=env_add)
 
 
 def live(rows: Optional[list] = None) -> list:
@@ -95,13 +137,37 @@ def busy_why(row: dict) -> str:
     return "status %s" % (row.get("status") or "?")
 
 
-def projects_dir() -> str:
-    return os.environ.get("AIA_PROJECTS") or os.path.expanduser("~/.claude/projects")
+def projects_dirs(cfg=None) -> List[str]:
+    """The transcripts dirs: `$AIA_PROJECTS` (single, as before) or `<config dir>/projects` for every config dir."""
+    env = os.environ.get("AIA_PROJECTS")
+    if env:
+        return [env]
+    return [os.path.join(d, "projects") for d in config_dirs(cfg)]
+
+
+def projects_dir(cfg=None) -> str:
+    return projects_dirs(cfg)[0]
+
+
+def transcripts(sid: str, cfg=None) -> List[Tuple[str, str]]:
+    """Every transcript file of a session id, with the config dir it lives in: `[(path, config_dir)]`."""
+    if not sid:
+        return []
+    env = os.environ.get("AIA_PROJECTS")
+    if env:
+        pairs = [(env, "")]
+    else:
+        pairs = [(os.path.join(d, "projects"), d) for d in config_dirs(cfg)]
+    out: List[Tuple[str, str]] = []
+    for pd, cd in pairs:
+        for hit in sorted(glob.glob(os.path.join(pd, "*", sid + ".jsonl"))):
+            out.append((hit, cd))
+    return out
 
 
 def transcript(sid: str) -> Optional[str]:
-    hits = sorted(glob.glob(os.path.join(projects_dir(), "*", sid + ".jsonl")))
-    return hits[0] if hits else None
+    hits = transcripts(sid)
+    return hits[0][0] if hits else None
 
 
 def _lines(path: str, tail: int = 0):

@@ -388,7 +388,7 @@ def up(argv: List[str]) -> int:
         return 0
     if from_bg:                                            # background → tab: stop the daemon's session, the tab resumes it
         try:
-            claude.run(["stop", from_bg.get("id") or (from_bg.get("sessionId") or "")[:8]], timeout=30)
+            claude.stop(from_bg)
         except (OSError, subprocess.SubprocessError) as e:
             _say("claude stop failed: %s" % e)
             return 1
@@ -483,7 +483,7 @@ def close(argv: List[str]) -> int:
         if not yes:
             return 0
         try:
-            claude.run(["stop", row.get("id") or sid[:8]], timeout=30)
+            claude.stop(row)
         except (OSError, subprocess.SubprocessError) as e:
             _say("claude stop failed: %s" % e)
             return 1

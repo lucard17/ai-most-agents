@@ -31,8 +31,22 @@ def inbox_events(name, limit=40):
     return {"events": evs[::-1], "total": total, "unread": max(0, len(lines) - cur)}
 
 
+def _claude_dirs():
+    """Все каталоги Claude Code: главный `~/.claude` и свои каталоги провайдеров (список движка)."""
+    try:
+        if _SRC not in sys.path:
+            sys.path.insert(0, _SRC)
+        from aia import claude
+        return claude.config_dirs()
+    except Exception:
+        return [os.path.expanduser("~/.claude")]
+
+
 def session_json(name):
-    for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+    files = []
+    for d in _claude_dirs():
+        files.extend(sorted(glob.glob(os.path.join(d, "sessions", "*.json"))))
+    for f in files:
         try:
             j = json.load(open(f))
         except (OSError, ValueError):

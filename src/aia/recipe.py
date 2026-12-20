@@ -11,7 +11,8 @@ File: `{data}/recipes/<name>.json`, schema version 1:
    or set), "args_skipped" (value flags the recorder refused to record: the next token was another flag), "launcher" (only when not plain claude: the PROVIDER program the live process came through —
    the person's choice, or its AIA_LAUNCHER; never the role's `launch:`), "identity" (optional: the account wrapper the
    session runs through — `AIA_INNER=<launcher> <identity> …`; an old recipe whose `launcher` starts with a protected
-   prefix is read as identity, see `_migrate`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
+   prefix is read as identity, see `_migrate`), "claude_dir" (optional, observed: the provider's own CLAUDE_CONFIG_DIR
+   the live session ran in — absent for the main `~/.claude`), "env_read" (true: the launcher decision was made from the session's real environment — an unmarked recipe is not
    trusted when that environment is unknown), "provider_vars" (names of the provider variables the unknown launcher had), "launcher_unknown" (true: the process runs
    on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
    "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time),
@@ -244,6 +245,12 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
             rec["provider_vars"] = names  # names only, so a later refusal can say what the session had
     elif program != "claude":  # the program the live process came through, not claude itself
         rec["launcher"] = program
+    cenv = env if env is not None else (restart.known_env(pid) or {}) if pid else {}
+    cdir = cenv.get("CLAUDE_CONFIG_DIR") if isinstance(cenv, dict) else ""
+    if isinstance(cdir, str) and cdir.strip():
+        cdir = os.path.abspath(os.path.expanduser(cdir.strip()))
+        if cdir != os.path.abspath(os.path.expanduser("~/.claude")):
+            rec["claude_dir"] = cdir  # observed: the provider's own config dir the session ran in
     if ident and "identity" not in user_set:  # the account wrapper the process came through (names only)
         rec["identity"] = ident
     for f in user_set:

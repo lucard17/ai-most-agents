@@ -598,9 +598,11 @@ def _alias_family(cfg: dict, alias: str) -> str:
 
 def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
     """Attribute the events that have no provider yet to the subscription of their session's recipe (`provider` = alias,
-    `family` = family). A session with no recipe, or one whose launcher nothing names, stays unknown (NULL). Events
-    already attributed keep their provider, except events of a model `usage.model_providers` names: the model name is
-    what the API answered, so it pins the subscription over the recipe (the recipe can lag behind)."""
+    `family` = family). A session with no recipe, or one whose launcher nothing names, stays unknown (NULL). Then the
+    model map `usage.model_providers` fills in events of another (or no) family: a model prefix names its subscription
+    alias; an event whose family already equals the alias's family keeps the provider its launcher gave it — a second
+    subscription of the same family (`go-b`) stays itself, while an old `minimax` event on a `go` model is re-attributed
+    to `go`."""
     by_sid, by_name = _recipes()
     smap = _subscription_map(cfg)
     meta = {}
@@ -627,8 +629,10 @@ def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
             if alias not in fams:
                 fams[alias] = _alias_family(cfg, alias)
             fam = fams[alias]
-            con.execute("UPDATE events SET provider=?,family=? WHERE model=? AND (COALESCE(provider,'')<>? OR COALESCE(family,'')<>?)",
-                        (alias, fam, model, alias, fam))
+            # an event keeps the provider its launcher (recipe) gave it when that family is the model alias's family
+            # (a second subscription of the same family stays itself); another or no family is re-attributed to the alias
+            con.execute("UPDATE events SET provider=?,family=? WHERE model=? AND COALESCE(family,'')<>?",
+                        (alias, fam, model, fam))
 
 
 def _codex_sub(cfg: dict) -> tuple:
@@ -809,16 +813,16 @@ def _update(rebuild: bool, days: int | None, progress=None) -> Counter:
     since = state.now() - days * DAY
     known = {r[0] for r in con.execute("SELECT path FROM files")}
     cand = set(known)
-    root = claude.projects_dir()
-    for pat in (os.path.join(root, "*", "*.jsonl"), os.path.join(root, "*", "*", "subagents", "*.jsonl")):
-        for f in glob.glob(pat):
-            if f in known:
-                continue
-            try:
-                if os.path.getmtime(f) >= since:
-                    cand.add(f)
-            except OSError:
-                pass
+    for root in claude.projects_dirs(cfg):
+        for pat in (os.path.join(root, "*", "*.jsonl"), os.path.join(root, "*", "*", "subagents", "*.jsonl")):
+            for f in glob.glob(pat):
+                if f in known:
+                    continue
+                try:
+                    if os.path.getmtime(f) >= since:
+                        cand.add(f)
+                except OSError:
+                    pass
     try:
         if progress:
             progress(0, len(cand))

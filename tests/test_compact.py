@@ -332,6 +332,19 @@ class Background(Isolated):
         self.assertEqual([r[-1] for r in resumes], ["/compact f"])
         self.assertIn("no compaction boundary", self.log())
 
+    def test_relaunch_bg_passes_the_provider_claude_dir(self):
+        from aia import config as aia_config, recipe
+        cdir = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "go-b", "claude")
+        os.makedirs(cdir)
+        self.provider("go-b")
+        rec = recipe.read("worker-2")
+        recipe._write(dict(rec, launcher=self.launcher("claude-go-b"), user_set=["launcher"]))
+        compact.relaunch_bg(aia_config.load(), SID, self.project, "worker-2", "/wake-up", lambda m: None)
+        calls = self.calls("claude")
+        vals = self.env_values("claude")
+        idx = max(i for i, c in enumerate(calls) if "--resume" in c)
+        self.assertEqual(vals[idx]["CLAUDE_CONFIG_DIR"], cdir)
+
     def test_relaunch_bg_with_a_model_puts_it_before_resume(self):
         from aia import config
         new = compact.relaunch_bg(config.load(), SID, self.project, "worker-2", "/wake-up", lambda m: None, model="m-new")

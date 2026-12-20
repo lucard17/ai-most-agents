@@ -131,6 +131,43 @@ class Attribution(ProviderCase):
         self.update()
         self.assertEqual(self.rows("SELECT provider,family FROM events"), [("custom", "minimax")])
 
+    def test_a_second_subscription_of_the_same_family_stays_itself(self):
+        self.providers_cfg({"providers": {"go": "claude-go", "go-b": "claude-go-b", "minimax": "claude-minimax"},
+                            "go": {"base_url": "https://opencode.ai/inference/go/anthropic", "model": "deepseek-v4.1-flash"},
+                            "go-b": {"preset": "go"},
+                            "usage": {"model_providers": {"deepseek-v4.1-flash": "go"}}})
+        self.recipe("alpha", "s1", "claude-go-b")
+        self.put("s1", [title("alpha"), turn(T0, "m1", model="deepseek-v4.1-flash")])
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("go-b", "go")])
+
+    def test_an_old_event_of_another_family_on_the_go_model_moves_to_go(self):
+        self.providers_cfg({"providers": {"go": "claude-go", "minimax": "claude-minimax"},
+                            "go": {"base_url": "https://opencode.ai/inference/go/anthropic", "model": "deepseek-v4.1-flash"},
+                            "usage": {"model_providers": {"deepseek-v4.1-flash": "go"}}})
+        self.recipe("alpha", "s1", "claude-go")
+        self.put("s1", [title("alpha"), turn(T0, "m1", model="deepseek-v4.1-flash")])
+        self.recipe("beta", "s2", "claude-minimax")
+        self.put("s2", [title("beta"), turn(T0, "m2", model="deepseek-v4.1-flash")])
+        self.update()
+        self.assertEqual(self.rows("SELECT mid,provider,family FROM events ORDER BY mid"),
+                         [("m1", "go", "go"), ("m2", "go", "go")])
+
+    def test_transcripts_of_every_provider_config_dir_are_scanned(self):
+        self.providers_cfg()
+        os.environ.pop("AIA_PROJECTS", None)
+        main = os.path.join(self.tmp, "main-claude")
+        prov = os.path.join(self.tmp, "prov-claude")
+        os.environ["AIA_CLAUDE_CONFIG_DIRS"] = os.pathsep.join([main, prov])
+        self.addCleanup(os.environ.pop, "AIA_CLAUDE_CONFIG_DIRS", None)
+        self.recipe("beta", "s2", "claude-minimax-b")
+        pdir = os.path.join(prov, "projects", "p")
+        os.makedirs(pdir)
+        with open(os.path.join(pdir, "s2.jsonl"), "w") as f:
+            f.write(line(title("beta")) + line(ans(T0, "m1", inp=10, out=2)) + "\n")
+        self.update()
+        self.assertEqual(self.rows("SELECT mid,provider,family FROM events"), [("m1", "minimax-b", "minimax")])
+
 
 class Migration(ProviderCase):
     def make_v2(self, events=()):

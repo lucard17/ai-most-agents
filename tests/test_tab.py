@@ -524,6 +524,20 @@ class Background(Base):
         self.assertEqual(settings["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
         self.assertEqual(args.count("--dangerously-skip-permissions"), 1)
 
+    def test_bg_of_a_provider_with_own_claude_dir_passes_it(self):
+        from aia import recipe
+        cdir = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "go-b", "claude")
+        os.makedirs(cdir)
+        self.provider("go-b")
+        recipe._write({"name": "reviewer-14", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": [], "launcher": self.launcher("claude-go-b"), "user_set": ["launcher"]})
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-14", "/inbox"])
+        self.assertEqual(rc, 0, err)
+        calls = self.calls("claude")
+        vals = self.env_values("claude")
+        idx = next(i for i, c in enumerate(calls) if "--bg" in c)
+        self.assertEqual(vals[idx]["CLAUDE_CONFIG_DIR"], cdir)
+
     def test_bg_applies_the_session_settings_of_the_recipe(self):
         from aia import recipe
         self.provider("go", aia={"max_context": {"m-flash": 1000000}})

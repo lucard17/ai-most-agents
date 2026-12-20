@@ -261,6 +261,45 @@ class Go(Case):
         r = self.row(limits.collect(cfg, refresh=True, now=NOW), "go")
         self.assertEqual((r["status"], r["error"]), ("error", "no provider profile"))
 
+    def test_a_providers_own_proxy_goes_with_its_own_key(self):
+        from unittest import mock
+        self.helper_profile("go")
+        self.helper_profile("go-b")
+        pdir = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "go-b")
+        os.makedirs(pdir)
+        with open(os.path.join(pdir, "proxy"), "w") as f:
+            f.write("http://127.0.0.1:1108\n")
+        Fake.routes["/inference/go/v1/usage"] = (200, {"usage": {
+            "rolling": {"status": "ok", "percent": 1, "resetsAt": "2026-12-19T14:56:46.000Z"}}})
+        cfg = {"providers": {"go": "claude-go", "go-b": "claude-go-b"},
+               "go": {"base_url": "https://opencode.ai/inference/go/anthropic", "model": "m"},
+               "go-b": {"preset": "go"},
+               "limits": {"providers": {"go": {"source": "go", "url": self.base + "/inference/go/v1/usage"},
+                                        "go-b": {"source": "go", "url": self.base + "/inference/go/v1/usage"}}}}
+        seen = []
+        orig = limits._get_json
+
+        def fake(url, key="", timeout=limits.TIMEOUT, direct=False, proxy=""):
+            seen.append(proxy)
+            return orig(url, key, timeout=timeout, direct=True)
+
+        with mock.patch.object(limits, "_get_json", side_effect=fake):
+            rows = limits.collect(cfg, refresh=True, now=NOW)
+        self.assertEqual([self.row(rows, a)["status"] for a in ("go", "go-b")], ["ok", "ok"])
+        self.assertEqual(seen, ["", "http://127.0.0.1:1108"])
+
+    def test_get_json_builds_an_opener_with_the_given_proxy(self):
+        from unittest import mock
+        with mock.patch.object(limits.urllib.request, "build_opener") as bo:
+            opener = mock.Mock()
+            opener.open.side_effect = OSError("boom")
+            bo.return_value = opener
+            data, err = limits._get_json("http://example.invalid/u", "k", proxy="http://127.0.0.1:1108")
+        self.assertEqual((data, err), (None, "OSError"))
+        handler = bo.call_args[0][0]
+        self.assertEqual((handler.proxies["http"], handler.proxies["https"]),
+                         ("http://127.0.0.1:1108", "http://127.0.0.1:1108"))
+
 
 class Kodik(Case):
     def test_balance_is_rubles_from_v1_me(self):

@@ -76,6 +76,19 @@ class Record(Isolated):
         self.assertIsNone(recipe.read("old-name"))
         self.assertEqual(recipe.settings("new-name"), {"window": 700000, "tiers": [10, 20, 30]})
 
+    def test_claude_dir_is_observed_from_the_hooks_environment(self):
+        prov = os.path.join(self.tmp, "providers", "go-b", "claude")
+        os.environ["CLAUDE_CONFIG_DIR"] = prov
+        self.addCleanup(os.environ.pop, "CLAUDE_CONFIG_DIR", None)
+        self.launched(["-n", "probe"])
+        self.assertEqual(recipe.read("probe")["claude_dir"], prov)
+
+    def test_main_claude_dir_is_not_recorded(self):
+        os.environ["CLAUDE_CONFIG_DIR"] = os.path.expanduser("~/.claude")
+        self.addCleanup(os.environ.pop, "CLAUDE_CONFIG_DIR", None)
+        self.launched(["-n", "probe"])
+        self.assertNotIn("claude_dir", recipe.read("probe"))
+
     def test_unnamed_and_print_sessions_get_none(self):
         self.launched([D])
         self.launched(["-p", "-n", "oneshot", "do x"])

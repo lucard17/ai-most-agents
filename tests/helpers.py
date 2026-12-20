@@ -26,6 +26,8 @@ FAKE = textwrap.dedent('''\
         f.write(json.dumps(["%(tool)s"] + args) + "\\n")
     with open(os.path.join(T, "envs"), "a") as f:  # the markers a fake was started with
         f.write(json.dumps(["%(tool)s", sorted(k for k in os.environ if k.startswith(("CLAUDE", "PLAN_")))]) + "\\n")
+    with open(os.path.join(T, "env_values"), "a") as f:  # selected values for assertions that need them
+        f.write(json.dumps(["%(tool)s", {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "TZ")}]) + "\\n")
     world_path = os.path.join(T, "world.json")
     world = json.load(open(world_path)) if os.path.exists(world_path) else {}
     def save():
@@ -131,7 +133,7 @@ class Isolated(unittest.TestCase):
 
     ENV_KEYS = ("AIA_STATE_DIR", "AIA_CONFIG_HOME", "AIA_PROJECTS", "AIA_PROC", "AIA_CLAUDE",
                 "AIA_TMUX", "AIA_TEST_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
-                "TMUX", "TMUX_PANE", "AIA_SYNC",
+                "TMUX", "TMUX_PANE", "AIA_SYNC", "AIA_CLAUDE_CONFIG_DIRS", "AIA_PROVIDERS_DIR",
                 "AIA_MCODE_WAKE_LIST", "AIA_MCODE_SESSIONS", "AIA_MCODE_ROOT",
                 "AIA_CODEX_WAKE_LIST", "AIA_CODEX_SESSIONS", "AIA_CODEX_ROOT",
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
@@ -163,6 +165,8 @@ class Isolated(unittest.TestCase):
             "AIA_CONFIG_HOME": os.path.join(self.tmp, "config"),
             "AIA_PROJECTS": os.path.join(self.tmp, "projects"),
             "AIA_PROC": os.path.join(self.tmp, "proc"),
+            "AIA_CLAUDE_CONFIG_DIRS": os.path.expanduser("~/.claude"),  # no provider dirs of the machine leak into tests
+            "AIA_PROVIDERS_DIR": os.path.join(self.tmp, "providers-dir"),
             "CLAUDE_PROJECT_DIR": self.project,
             "AIA_SYNC": "1",
             "AIA_SPAWN_TRIES": "1",
@@ -244,6 +248,15 @@ class Isolated(unittest.TestCase):
         """Per call of a fake: the Claude / PLAN_ variables of its environment."""
         try:
             with open(os.path.join(self.tmp, "envs")) as f:
+                rows = [json.loads(l) for l in f if l.strip()]
+        except OSError:
+            return []
+        return [r[1] for r in rows if not tool or r[0] == tool]
+
+    def env_values(self, tool: str = "") -> list:
+        """Per call of a fake: {name: value} for CLAUDE_CONFIG_DIR, HTTPS_PROXY, TZ (None when unset)."""
+        try:
+            with open(os.path.join(self.tmp, "env_values")) as f:
                 rows = [json.loads(l) for l in f if l.strip()]
         except OSError:
             return []

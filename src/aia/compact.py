@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from . import claude, codex, config, home, launch, procs, session_settings, state, terminal
+from . import claude, codex, config, home, launch, procs, providers, session_settings, state, terminal
 
 C = "compact"
 
@@ -343,7 +343,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
                 return ""
             row, _ = _bg_state(sid)
             try:
-                claude.run(["stop", (row or {}).get("id") or sid[:8]], timeout=30)
+                claude.stop(row or sid[:8])
             except (OSError, subprocess.SubprocessError):
                 pass
             if not _bg_wait(sid, "gone", 60, cc["poll"]):
@@ -379,6 +379,9 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
                 from . import freshenv
                 env = freshenv.without_provider(env if env is not None else freshenv.without_markers(dict(os.environ)))
             run_program, env_add = launch.runner(identity, program)  # an identity wrapper runs the provider program (AIA_INNER)
+            cdir = providers.claude_dir_for(cfg, program)  # a provider's own config dir for its background supervisor
+            if cdir:
+                env_add = dict(env_add or {}, CLAUDE_CONFIG_DIR=cdir)
             ok = claude.run(args, timeout=60, cwd=cwd, env=env, env_add=env_add or None,
                             program=run_program).returncode == 0
         except (OSError, subprocess.SubprocessError):

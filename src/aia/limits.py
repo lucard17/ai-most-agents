@@ -200,15 +200,21 @@ def subscriptions(cfg: dict) -> list:
 
 # ── HTTP and keys ────────────────────────────────────────────────────────────
 
-def _get_json(url: str, key: str = "", timeout: float = TIMEOUT, direct: bool = False):
+def _get_json(url: str, key: str = "", timeout: float = TIMEOUT, direct: bool = False, proxy: str = ""):
     """(parsed JSON, "") or (None, one-line reason). The key is only in the Authorization header; the error names the
-    HTTP code or the exception type, never the request."""
+    HTTP code or the exception type, never the request. `proxy` — go through this HTTP proxy (a provider's own
+    `proxy`); `direct` — bypass any environment proxy."""
     headers = {"Accept": "application/json", "User-Agent": UA}
     if key:
         headers["Authorization"] = "Bearer " + key
     try:
         req = urllib.request.Request(url, headers=headers)
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if direct else urllib.request.build_opener()
+        if proxy:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+        elif direct:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        else:
+            opener = urllib.request.build_opener()
         with opener.open(req, timeout=timeout) as r:
             raw = r.read(400_000)
         data = json.loads(raw.decode("utf-8", "replace") or "{}")
@@ -370,8 +376,12 @@ def _go(cfg: dict, sub: dict, now: float) -> dict:
     key, err = _profile_key(cfg, sub)
     if err:
         return _fail("usage", err)
+    prof = providers.profile_for(sub["launcher"], cfg) or {}
+    penv = prof.get("env") if isinstance(prof.get("env"), dict) else {}
+    proxy = (_so(cfg, sub, "go").get("proxy") or penv.get("HTTPS_PROXY") or penv.get("HTTP_PROXY")
+             or providers.provider_value(sub["provider"], "proxy"))
     url = _so(cfg, sub, "go").get("url") or GO_URL
-    data, err = _get_json(str(url), key)
+    data, err = _get_json(str(url), key, proxy=str(proxy or "").strip())
     if err:
         return _fail("usage", err)
     usage = data.get("usage") if isinstance(data, dict) else None

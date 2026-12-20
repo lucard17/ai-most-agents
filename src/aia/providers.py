@@ -89,6 +89,96 @@ def identities(cfg: dict) -> List[str]:
     return sorted(found)
 
 
+def providers_root() -> str:
+    """The providers folder: `$AIA_PROVIDERS_DIR`, else `$XDG_CONFIG_HOME/providers` (default `~/.config/providers`)."""
+    env = os.environ.get("AIA_PROVIDERS_DIR")
+    if env:
+        return os.path.expanduser(env)
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(xdg, "providers")
+
+
+def provider_folder(provider: str) -> str:
+    """The folder of one provider account: `<providers root>/<provider>/` (key, proxy, tz, claude/)."""
+    return os.path.join(providers_root(), provider)
+
+
+def provider_value(provider: str, name: str) -> str:
+    """One trimmed value of the provider folder's files (`key`, `proxy`, `tz`); "" when absent or empty."""
+    try:
+        with open(os.path.join(provider_folder(provider), name), encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def provider_name_of(program: str) -> str:
+    """The provider name of a `claude-<provider>` launcher; "" for anything else (plain `claude`, an identity)."""
+    base = os.path.basename(program or "")
+    if base.startswith("claude-") and base != "claude-":
+        return base[len("claude-"):]
+    return ""
+
+
+def claude_dir_for(cfg: dict, program: str) -> str:
+    """The provider's own CLAUDE_CONFIG_DIR for the launcher `claude-<provider>`: its provider folder's `claude/` when
+    it exists, else the object's `claude_dir` field; "" — the main `~/.claude`."""
+    provider = provider_name_of(program)
+    if not provider:
+        return ""
+    d = os.path.join(provider_folder(provider), "claude")
+    if os.path.isdir(d):
+        return d
+    sec = provider_object(cfg, provider)
+    cd = sec.get("claude_dir")
+    if isinstance(cd, str) and cd:
+        return os.path.expanduser(cd)
+    return ""
+
+
+def claude_dirs(cfg: Optional[dict] = None) -> List[str]:
+    """Every Claude Code config dir in use: the main `~/.claude` first, then the providers' own dirs (an existing
+    `~/.config/providers/<provider>/claude` folder and any `claude_dir` in the config objects), without duplicates.
+    `$AIA_CLAUDE_CONFIG_DIRS` (os.pathsep) replaces the list (tests, isolation)."""
+    env = os.environ.get("AIA_CLAUDE_CONFIG_DIRS")
+    if env:
+        out: List[str] = []
+        for p in env.split(os.pathsep):
+            p = os.path.expanduser(p)
+            if p and p not in out:
+                out.append(p)
+        return out
+    if cfg is None:
+        from . import config
+        cfg = config.load()
+    out = [os.path.expanduser("~/.claude")]
+
+    def add(d):
+        if isinstance(d, str) and d:
+            d = os.path.expanduser(d)
+            if d not in out:
+                out.append(d)
+
+    root = providers_root()
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        names = []
+    for n in names:
+        d = os.path.join(root, n, "claude")
+        if os.path.isdir(d):
+            add(d)
+    for program in table(cfg).values():
+        if isinstance(program, str) and provider_name_of(program):
+            d = os.path.join(provider_folder(provider_name_of(program)), "claude")
+            if os.path.isdir(d):
+                add(d)
+    for v in cfg.values():
+        if isinstance(v, dict) and isinstance(v.get("claude_dir"), str):
+            add(v["claude_dir"])
+    return out
+
+
 def provider_object(cfg: dict, name: str) -> dict:
     """The config object of a config-driven launcher: `claude-<provider>` reads the object named `<provider>`; an
     object with `"preset": "<family>"` inherits the family's object first ("minimax-b" ← "minimax"). {} when absent."""
@@ -127,6 +217,14 @@ def compat_profile(cfg: dict, provider: str) -> dict:
         win = 0
     if win:
         env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(win)
+    proxy = provider_value(provider, "proxy") or (sec.get("proxy").strip() if isinstance(sec.get("proxy"), str) else "")
+    if proxy:
+        env["HTTPS_PROXY"] = proxy
+        env["HTTP_PROXY"] = proxy
+        env["ALL_PROXY"] = proxy
+    tz = provider_value(provider, "tz") or (sec.get("tz").strip() if isinstance(sec.get("tz"), str) else "")
+    if tz:
+        env["TZ"] = tz
     launcher = "claude-" + provider
     local = os.path.join(os.path.expanduser("~/.local/bin"), launcher)
     which = shutil.which(launcher) or (local if os.access(local, os.X_OK) else launcher)
