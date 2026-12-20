@@ -49,7 +49,9 @@ of git.
   off|remind|force (`idle-compact:` in the role); state — marks/done/base/last in the state dir, log `idle.log`.
 - **Sleep** (`aia sleep once|ls [--dry-run]`, `aia-sleep.timer`): inside `sleep.window` (03:00–05:00) roles with a
   persistent home get `/sleep`: a live one is nudged, a closed Claude/mcode one is resumed in the background when
-  `relaunch = "on"`; codex roles are skipped; one run per role per night (`sleep/done.json`), log `sleep.log`.
+  `relaunch = "on"`; a Codex role is nudged in the inbox with `$ai-most-agents:sleep` while live idle, and a closed
+  one runs `codex exec resume <id> $ai-most-agents:sleep` with `relaunch = "on"`; one run per role per night
+  (`sleep/done.json`), log `sleep.log`.
 - **Limits and spend** (`docs/usage-and-spend.md`): `aia limits [--json] [--refresh]` and `aia limits correlate` —
   subscriptions `limits.providers` (source adapters claude, minimax, go, deepseek, kodik, tesla, codex, local, jev;
   options url, launcher, provider, anchor, cost_usd_month…), history `limits-history.jsonl`; `aia usage

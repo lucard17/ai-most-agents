@@ -9,8 +9,11 @@ lives in the durable data dir (`sleep/done.json`). A role has a persistent home 
 entry. A live role is nudged only while idle — through the ai-most dispatcher (`aimost inbox put`), else its pane; a closed
 Claude role is resumed in the background with `--resume <id> /ai-most-agents:sleep` when its wake-list entry has
 `relaunch = "on"` (as a wake raises a closed role); a closed mcode role runs `mcode exec … --session <id> /sleep`
-detached, also only with `relaunch = "on"`. Busy and non-idle roles are skipped and tried again at the next tick inside
-the window.
+detached, also only with `relaunch = "on"`. A Codex role (`adapter = "codex"`, wake list `-C <dir>` and flags) is
+nudged through the dispatcher with the skill mention `$ai-most-agents:sleep` while live and idle, and a closed one with
+`relaunch = "on"` runs `codex exec resume <id> $ai-most-agents:sleep` detached in its cwd with `AIMOST_ROLE` (the TUI's
+`-C`/`--no-daemon` are dropped; `-c`, `-m` and the bypass flag are kept). Busy and non-idle roles are skipped and tried
+again at the next tick inside the window.
 """
 
 from __future__ import annotations
@@ -23,11 +26,15 @@ import sys
 import time
 from typing import Optional
 
-from . import claude, compact, config, deliver, home, mcode, recipe, state
+from . import claude, codex, compact, config, deliver, home, mcode, recipe, state
 
 C = "sleep"
 CLAUDE_SKILL = "/ai-most-agents:sleep"
 MCODE_SKILL = "/sleep"
+CODEX_SKILL = "$ai-most-agents:sleep"
+CODEX_EXEC_VALUE = {"-c", "--config", "-m", "--model", "--enable", "--disable"}
+CODEX_EXEC_FLAGS = {"--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
+                    "--dangerously-bypass-hook-trust"}
 WINDOW_RE = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*-\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
 
 
@@ -94,11 +101,11 @@ def _arg_value(args: list, flag: str) -> str:
     return ""
 
 
-def _wake_entries(cfg: dict) -> dict:
-    """{role: {"adapter", "relaunch"}} of the ai-most wake list — the registry's rule for raising a closed role."""
+def _wake_entries_path(path: str) -> dict:
+    """{role: {"adapter", "relaunch"}} of a wake list file."""
     try:
         import tomllib
-        with open(mcode.wake_list_path(cfg), "rb") as f:
+        with open(path, "rb") as f:
             data = tomllib.load(f)
     except (OSError, ValueError, ImportError):
         return {}
@@ -109,16 +116,27 @@ def _wake_entries(cfg: dict) -> dict:
     return out
 
 
+def _wake_entries(cfg: dict) -> dict:
+    """{role: {"adapter", "relaunch"}} of the ai-most wake list — the registry's rule for raising a closed role."""
+    return _wake_entries_path(mcode.wake_list_path(cfg))
+
+
 def roles(cfg: dict) -> list:
-    """Roles with a persistent home: [{name, kind: claude|mcode, sid, cwd, home, live?, live_mcode?, entry?, recipe?}]."""
+    """Roles with a persistent home: [{name, kind: claude|mcode|codex, sid, cwd, home, live?, live_mcode?,
+    live_codex?, entry?, recipe?, wake?}]. A wake-list entry with `adapter = "codex"` decides the role's kind:
+    a stale Claude recipe of the same name (a role moved from Claude to Codex) does not shadow it."""
     out, seen = [], set()
     live = claude.live()
     wake = _wake_entries(cfg)
+    creg = codex.roles(cfg)
+    codex_wake = _wake_entries_path(codex.wake_list_path(cfg))
     try:
         names = sorted(n[:-5] for n in os.listdir(state.data_dir("recipes")) if n.endswith(".json"))
     except OSError:
         names = []
     for name in names:
+        if name in creg:
+            continue
         rec = recipe.read(name)
         if not rec:
             continue
@@ -135,7 +153,7 @@ def roles(cfg: dict) -> list:
         seen.add(name)
     for row in live:                                   # a live pinned session with no recipe file yet
         name = row.get("name") or ""
-        if not name or name in seen:
+        if not name or name in seen or name in creg:
             continue
         sid = str(row.get("sessionId") or "")
         home_path = home.home_of(cfg, sid) if sid else None
@@ -145,7 +163,7 @@ def roles(cfg: dict) -> list:
                     "home": home_path, "live": row, "recipe": recipe.read(name), "wake": wake.get(name) or {}})
         seen.add(name)
     for name, entry in sorted(mcode.roles(cfg).items()):
-        if name in seen:
+        if name in seen or name in creg:
             continue
         sid = mcode.session_id(name) or ""
         home_path = home.home_of(cfg, sid) if sid else None
@@ -156,11 +174,23 @@ def roles(cfg: dict) -> list:
             continue
         out.append({"name": name, "kind": "mcode", "sid": sid, "cwd": entry.get("cwd") or cfg["_root"],
                     "home": home_path, "live_mcode": bool(mcode.windows(cfg, name)), "entry": entry})
+        seen.add(name)
+    for name, entry in sorted(creg.items()):
+        if name in seen:
+            continue
+        sid = codex.session_id(name) or ""
+        home_path = home.home_of(cfg, sid) if sid else None
+        if not home_path:
+            continue
+        out.append({"name": name, "kind": "codex", "sid": sid, "cwd": entry.get("cwd") or cfg["_root"],
+                    "home": home_path, "live_codex": bool(codex.windows(cfg, name)), "entry": entry,
+                    "wake": codex_wake.get(name) or {}})
+        seen.add(name)
     return out
 
 
 def _say(name: str, kind: str) -> str:
-    skill = MCODE_SKILL if kind == "mcode" else CLAUDE_SKILL
+    skill = {"mcode": MCODE_SKILL, "codex": CODEX_SKILL}.get(kind, CLAUDE_SKILL)
     return ("aia sleep → %s: ночная уборка — выполни %s (дом и память роли); итог — «## Sleep <дата>» в context.md."
             % (name, skill))
 
@@ -179,12 +209,52 @@ def _mcode_exec(cfg: dict, r: dict, log) -> tuple:
     return True, "mcode exec (pid %d)" % p.pid
 
 
+def _codex_exec_argv(entry: dict, sid: str, prompt: str) -> list:
+    """`codex exec resume` takes no `-C`/`--cd` or `--no-daemon` (the cwd comes from the child's working directory):
+    keep only the flags it accepts, plus the session id and the skill mention."""
+    args = [str(a) for a in (entry.get("args") or [])]
+    kept: list = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        flag = a.split("=", 1)[0] if a.startswith("--") and "=" in a else a
+        if flag in CODEX_EXEC_VALUE:
+            if a.startswith("--") and "=" in a:
+                kept.append(a)
+                i += 1
+            elif i + 1 < len(args):
+                kept += [a, args[i + 1]]
+                i += 2
+            else:
+                i += 1
+            continue
+        if a in CODEX_EXEC_FLAGS:
+            kept.append(a)
+        i += 1
+    return ["codex", "exec", "resume"] + kept + [sid, prompt]
+
+
+def _codex_exec(r: dict, log) -> tuple:
+    name, entry = r["name"], r["entry"]
+    argv = _codex_exec_argv(entry, r["sid"], CODEX_SKILL)
+    out_path = os.path.join(state.state_dir(), "sleep-codex-%s.log" % name)
+    env = dict(os.environ, AIMOST_ROLE=name)
+    try:
+        with open(out_path, "ab") as out:
+            p = subprocess.Popen(argv, cwd=r["cwd"], env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                 stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
+    except OSError as e:
+        return False, "codex exec did not start (%s)" % e
+    log("codex exec started, pid %d" % p.pid)
+    return True, "codex exec (pid %d)" % p.pid
+
+
 def _act(cfg: dict, r: dict, dry: bool, log) -> tuple:
     """(True/False/None, what): acted / failed / skipped (not idle or nothing to raise)."""
     name, kind = r["name"], r["kind"]
     if kind == "claude":
         if (r.get("wake") or {}).get("adapter") == "codex":
-            return None, "codex role — sleep is not wired for codex yet"
+            return None, "wake list adapter is codex, not a Claude role — skipped"
         row = r.get("live")
         if row:
             if not claude.is_idle(row):
@@ -201,6 +271,31 @@ def _act(cfg: dict, r: dict, dry: bool, log) -> tuple:
             return True, "resume"
         new = compact.relaunch_bg(cfg, r["sid"], r["cwd"], name, CLAUDE_SKILL, log)
         return (True, "resumed (id %s)" % new) if new else (False, "resume failed — see the log")
+    # codex
+    if kind == "codex":
+        if r.get("live_codex"):
+            st, why = codex.status(name)
+            if st != "idle":
+                return None, "not idle (%s)" % why
+            if dry:
+                return True, "nudge"
+            bridge = deliver.aimost()
+            if not bridge:
+                return False, "no ai-most bridge — nowhere to deliver"
+            try:
+                rc = subprocess.run([bridge, "inbox", "put", name, _say(name, "codex"), "--from", "aia-sleep",
+                                     "--kind", "message"], stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=20).returncode
+            except (OSError, subprocess.SubprocessError):
+                rc = 1
+            return (True, "nudge via aimost") if rc == 0 else (False, "aimost inbox put failed")
+        if (r.get("wake") or {}).get("relaunch") != "on":
+            return None, "closed, wake list relaunch is not on"
+        if not r.get("sid"):
+            return None, "closed, no session id"
+        if dry:
+            return True, "codex exec"
+        return _codex_exec(r, log)
     # mcode
     if r.get("live_mcode"):
         st, why = mcode.status(name)
@@ -290,9 +385,12 @@ def ls(cfg: dict, now: Optional[float] = None) -> int:
         if r["kind"] == "claude":
             row = r.get("live")
             what = "live, " + ("idle" if claude.is_idle(row) else claude.busy_why(row)) if row else "closed"
-        else:
+        elif r["kind"] == "mcode":
             what = ("live, " + mcode.status(r["name"])[0]) if r.get("live_mcode") else (
                 "closed" if (r["entry"].get("relaunch") or "") == "on" else "closed (relaunch off)")
+        else:
+            what = ("live, " + codex.status(r["name"])[0]) if r.get("live_codex") else (
+                "closed" if (r.get("wake") or {}).get("relaunch") == "on" else "closed (relaunch off)")
         mark = "  slept %s" % done[r["name"]] if done.get(r["name"]) == night else ""
         print("%-26s %-6s %-24s %s%s" % (r["name"], r["kind"], what, r["home"], mark))
     return 0

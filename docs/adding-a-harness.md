@@ -92,7 +92,9 @@ Record the answers in a probe note next to the design; a claim without a command
 - [ ] Idle compaction: `aia idle ls/once/check` lists live harness roles, reads usage from its state, uses a trigger
       that exists for that harness (Codex has no cache kind in the rollout: share of window `pct` % plus growth);
       deliver via the bridge inbox; `force` types `/compact` and the wake-up skill after the compaction event.
-- [ ] Sleep: either wire the night pass (nudge/resume with the sleep skill) or document why it is skipped yet.
+- [ ] Sleep: either wire the night pass (a live idle role is nudged with the harness's sleep invocation, a closed one
+      is raised with it when `relaunch = "on"` — e.g. Codex: inbox `$ai-most-agents:sleep`, closed
+      `codex exec resume <id> $ai-most-agents:sleep`) or document why it is skipped yet.
 - [ ] Stats / transcripts / archives: teach `aia stats` and `aia transcript archive` the harness format if the
       system claims them; otherwise say so in docs.
 - [ ] Docs: extend `docs/hooks-and-work-home.md`, `docs/idle-compaction.md`, `docs/usage-and-spend.md` (with `Test:`

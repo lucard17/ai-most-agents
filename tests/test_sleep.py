@@ -293,22 +293,108 @@ class McodeRole(Base):
 
 
 class CodexRole(Base):
-    """A Codex role (wake list `adapter = "codex"`) is never resumed as a Claude session by the night pass."""
+    """A Codex role (`adapter = "codex"`): a live idle one is nudged in the inbox with `$ai-most-agents:sleep`; a
+    closed one with `relaunch = "on"` runs `codex exec resume <id> $ai-most-agents:sleep` detached in its cwd."""
 
-    def test_a_closed_codex_role_is_skipped(self):
-        self.recipe_of("worker", SID)
-        self.pin(SID)
-        self.write(os.environ["AIA_MCODE_WAKE_LIST"],
-                   'version = 1\n\n[[entry]]\nname = "worker"\nadapter = "codex"\nrelaunch = "on"\nargs = ["-C", "%s"]\n'
-                   % self.project)
-        self.load_world()
-        self.world["agents"] = []
-        self.save_world()
-        rc, out, _ = run("once")
+    def setUp(self):
+        super().setUp()
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "cx-role"\nadapter = "codex"\nrelaunch = "on"\n'
+                   'args = ["-C", "%s", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", '
+                   '"-c", "model_context_window=872000"]\n' % self.project)
+        self.write(os.environ["AIA_CODEX_SESSIONS"], json.dumps({"cx-role": SID3}))
+        self.pin(SID3, "cx-home")
+        self.bin = os.path.join(self.tmp, "fakebin")
+        os.makedirs(self.bin)
+        codex_bin = os.path.join(self.bin, "codex")
+        self.write(codex_bin, "#!%s\nimport json, os, sys\n"
+                   "open(os.path.join(os.environ['AIA_TEST_DIR'], 'codex-calls'), 'a').write("
+                   "json.dumps({'argv': sys.argv[1:], 'role': os.environ.get('AIMOST_ROLE')}) + '\\n')\n"
+                   % sys.executable)
+        os.chmod(codex_bin, 0o755)
+        os.environ["PATH"] = self.bin + os.pathsep + os.environ["PATH"]
+
+    def codex_calls(self, wait=2.0):
+        p = os.path.join(self.tmp, "codex-calls")
+        end = time.time() + wait
+        while time.time() < end:
+            if os.path.exists(p):
+                with open(p, encoding="utf-8") as f:
+                    return [json.loads(l) for l in f]
+            time.sleep(0.02)
+        return []
+
+    def test_a_live_idle_codex_role_is_nudged_through_the_dispatcher(self):
+        self.fake_aimost()
+        with mock.patch.object(sleep.codex, "windows",
+                               return_value=[{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]), \
+                mock.patch.object(sleep.codex, "status", return_value=("idle", "codex: idle 5 s")):
+            rc, out, _ = run("once")
+        self.assertEqual(rc, 0, out)
+        calls = self.aimost_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:3], ["inbox", "put", "cx-role"])
+        self.assertIn("$ai-most-agents:sleep", calls[0][3])
+        self.assertEqual(calls[0][4:8], ["--from", "aia-sleep", "--kind", "message"])
+        self.assertEqual(self.done(), {"cx-role": "2026-12-20"})
+        self.assertIn("nudge via aimost", out)
+
+    def test_a_busy_codex_role_is_skipped(self):
+        self.fake_aimost()
+        with mock.patch.object(sleep.codex, "windows",
+                               return_value=[{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]), \
+                mock.patch.object(sleep.codex, "status", return_value=("busy", "codex: turn in progress")):
+            rc, out, _ = run("once")
         self.assertEqual(rc, 0)
-        self.assertEqual([c for c in self.calls("claude") if "--bg" in c], [])
+        self.assertEqual(self.aimost_calls(), [])
         self.assertEqual(self.done(), {})
-        self.assertIn("codex role", self.log())
+        self.assertIn("skip cx-role", self.log())
+
+    def test_a_closed_codex_role_runs_codex_exec_resume(self):
+        with mock.patch.object(sleep.codex, "windows", return_value=[]):
+            rc, out, _ = run("once")
+        self.assertEqual(rc, 0, out)
+        calls = self.codex_calls()
+        self.assertEqual(len(calls), 1)
+        c = calls[0]
+        self.assertEqual(c["role"], "cx-role")
+        argv = c["argv"]
+        self.assertEqual(argv[:2], ["exec", "resume"])
+        self.assertNotIn("--no-daemon", argv)
+        self.assertNotIn("-C", argv)
+        self.assertIn(["-c", "model_context_window=872000"], [argv[i:i + 2] for i in range(len(argv) - 1)])
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", argv)
+        self.assertEqual(argv[-2:], [SID3, "$ai-most-agents:sleep"])
+        self.assertIn("codex exec", out)
+        self.assertEqual(self.done(), {"cx-role": "2026-12-20"})
+
+    def test_a_closed_codex_role_with_relaunch_off_is_not_raised(self):
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "cx-role"\nadapter = "codex"\nargs = ["-C", "%s"]\n' % self.project)
+        with mock.patch.object(sleep.codex, "windows", return_value=[]):
+            rc, out, _ = run("once")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.codex_calls(wait=0.2), [])
+        self.assertEqual(self.done(), {})
+        self.assertIn("relaunch is not on", self.log())
+
+    def test_a_codex_role_without_a_home_pin_is_not_slept(self):
+        self.write(os.environ["AIA_CODEX_SESSIONS"], "{}")
+        with mock.patch.object(sleep.codex, "windows", return_value=[]):
+            rc, out, _ = run("once")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.codex_calls(wait=0.2), [])
+        self.assertEqual(self.done(), {})
+
+    def test_a_stale_claude_recipe_does_not_shadow_the_codex_role(self):
+        """A role moved from Claude to Codex still has an old Claude recipe: the wake list's adapter = codex wins."""
+        self.recipe_of("cx-role", SID3)
+        with mock.patch.object(sleep.codex, "windows", return_value=[]):
+            rc, out, _ = run("once")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.codex_calls()), 1)
+        self.assertEqual([c for c in self.calls("claude") if "--resume" in c], [])
+        self.assertEqual(self.done(), {"cx-role": "2026-12-20"})
 
 
 class ToolPath(unittest.TestCase):
