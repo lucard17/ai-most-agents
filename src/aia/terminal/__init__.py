@@ -256,3 +256,50 @@ def type_line(adapter, addr: dict, text: str, shell: bool = False) -> bool:
     """Type a line and send it: into Claude Code's input (submit), or into a shell (`shell`: a plain Enter)."""
     send = adapter.enter if shell else adapter.submit
     return adapter.type_text(addr["session"], addr["pane"], text) and send(addr["session"], addr["pane"])
+
+
+CODEX_PLACEHOLDER = "Ask Codex to do anything"
+
+
+def codex_input_of_screen(screen: str) -> Optional[str]:
+    """Text of Codex's composer: the last line starting with `›`; "" — empty (its placeholder is shown); None — no
+    composer on screen (another screen or a dialog). A history line also starts with `›`, but the composer is below it."""
+    if not screen:
+        return None
+    for raw in reversed(screen.splitlines()):
+        s = raw.replace(" ", " ").strip()
+        if s.startswith("›"):
+            text = s[1:].strip()
+            return "" if not text or text == CODEX_PLACEHOLDER else text
+    return None
+
+
+def input_free_codex(adapter, addr: dict, tries: int, pause: float, log=None) -> bool:
+    for i in range(1, tries + 1):
+        txt = codex_input_of_screen(adapter.screen(addr["session"], addr["pane"]) or "")
+        if txt == "":
+            return True
+        if log:
+            log("codex input busy (try %d/%d): %r" % (i, tries, (txt or "")[:40]) if txt is not None
+                else "no codex composer on screen (try %d/%d)" % (i, tries))
+        if i < tries:
+            time.sleep(pause)
+    return False
+
+
+def type_codex_line(adapter, addr: dict, text: str, submit_keys=("enter",)) -> bool:
+    """Type a line into Codex's composer and submit it with the first known submit key from its keymap."""
+    if not adapter.type_text(addr["session"], addr["pane"], text):
+        return False
+    for k in (submit_keys or ("enter",)):
+        k = str(k).lower()
+        if k in ("enter", "return"):
+            if adapter.enter(addr["session"], addr["pane"]):
+                return True
+        elif k in ("ctrl-enter", "control-enter"):
+            if adapter.write(addr["session"], addr["pane"], "\x1b[13;5u"):  # kitty keyboard CSI u for Ctrl+Enter
+                return True
+        elif k in ("ctrl-m", "ctrl-j"):
+            if adapter.write(addr["session"], addr["pane"], "\r" if k == "ctrl-m" else "\n"):
+                return True
+    return False

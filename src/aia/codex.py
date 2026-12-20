@@ -175,6 +175,39 @@ def calling_session_id(cfg: Optional[dict] = None) -> str:
     return (session_id(r) or "") if r else ""
 
 
+# The wake-up skill as Codex names it in its skill catalog (`ai-most-agents:wake-up` on this machine): Codex skills
+# are invoked by a `$` mention, not a slash command.
+WAKE_SKILL = "$ai-most-agents:wake-up"
+DEFAULT_SUBMIT = ("enter",)
+
+
+def config_path() -> str:
+    """Codex's config file: `AIA_CODEX_CONFIG`, else `$CODEX_HOME/config.toml`, else `~/.codex/config.toml`."""
+    env = os.environ.get("AIA_CODEX_CONFIG")
+    if env:
+        return os.path.expanduser(env)
+    return os.path.join(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"), "config.toml")
+
+
+def submit_keys(cfg: Optional[dict] = None) -> List[str]:
+    """The composer's submit key names from `tui.keymap.composer.submit` in Codex's config (default `["enter"]`)."""
+    try:
+        import tomllib
+        with open(config_path(), "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError, ImportError):
+        return list(DEFAULT_SUBMIT)
+    node = data
+    for k in ("tui", "keymap", "composer"):
+        node = node.get(k) if isinstance(node, dict) else None
+    raw = node.get("submit") if isinstance(node, dict) else None
+    if isinstance(raw, str) and raw:
+        return [raw]
+    if isinstance(raw, (list, tuple)) and raw:
+        return [str(x) for x in raw]
+    return list(DEFAULT_SUBMIT)
+
+
 def launch_argv(cfg: Optional[dict], name: str, entry: Optional[dict] = None, model: str = "",
                 extra=()) -> List[str]:
     """`codex [-C <dir>] [-m <m>] --no-daemon <flags>`, or `codex resume -C <dir> [-m <m>] --no-daemon <flags> <id>`

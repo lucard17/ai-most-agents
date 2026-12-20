@@ -1,6 +1,7 @@
 """Claude Code hooks: `aia hook stop|session-start|budget|rm-home` with the hook JSON on stdin.
 
-stop          — compact spec: execute this session's self-compaction request, if any.
+stop          — compact spec: execute this session's self-compaction request, if any. A payload with `turn_id` is a
+                Codex Stop hook (only `compact.fire` of the mapped session).
 session-start — home spec: tell the session its pinned home.
 budget        — context spec: real context size; advice / require /self-compact at the session's thresholds.
 bash-lint     — refuse a Bash command with `${` inside double quotes (it would stop for a permission prompt).
@@ -22,6 +23,9 @@ def _emit(event: str, text: str) -> None:
 
 
 def stop(data: dict) -> None:
+    if "turn_id" in data:  # Codex Stop hook: only the session's self-compaction request
+        compact.fire(data.get("session_id") or "")
+        return
     # the question guard first: if the turn does not end, nothing that waits for its end may start
     from . import ask_guard
     reason = ask_guard.check(config.load(data.get("cwd") or None), data)

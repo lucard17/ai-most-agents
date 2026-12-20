@@ -1,10 +1,14 @@
 """Self-compaction (compact spec): `aia compact request|fire|type`.
 
 request — from the session (Bash): check the home's context.md, find the session's own pane, write the request.
+          Claude Code sessions and Codex roles (the mapped session of the role) both file a request; mcode prints
+          the manual lines (no Stop hook there).
 fire    — from the Stop hook: the request of this session, once, not stale → a detached child runs `type` after a delay.
 type    — check the pane again, wait for an empty input, type `/compact <focus>`⏎ and `/wake-up <focus>`⏎; a background
-          session is stopped and resumed with `/compact <focus>`, then with `/wake-up <focus>`. The focus of the last
-          request is also kept in `compact/last-focus.json` — the brief for waking up must not live only in the summary.
+          session is stopped and resumed with `/compact <focus>`, then with `/wake-up <focus>`. On a Codex role the
+          input is Codex's composer (its submit key from the keymap), and the wake-up waits for `context_compacted` in
+          the rollout before typing the wake-up skill mention. The focus of the last request is also kept in
+          `compact/last-focus.json` — the brief for waking up must not live only in the summary.
 Exit codes of request: 0 accepted; 2 usage; 3 nothing can type — the `/compact …` line is printed; 4 stale context.md.
 """
 
@@ -16,7 +20,7 @@ import subprocess
 import sys
 import time
 
-from . import claude, config, home, launch, procs, session_settings, state, terminal
+from . import claude, codex, config, home, launch, procs, session_settings, state, terminal
 
 C = "compact"
 
@@ -29,11 +33,11 @@ def _log(msg: str) -> None:
     state.log(C, msg)
 
 
-def _manual(why: str, focus: str, wake: bool = True) -> int:
+def _manual(why: str, focus: str, wake: bool = True, wake_word: str = "/wake-up ") -> int:
     print("aia compact: %s — run it yourself:" % why)
     print("/compact " + focus)
     if wake:
-        print("/wake-up " + focus)  # paste it after the compaction is done
+        print(wake_word + focus)  # paste it after the compaction is done
     return 3
 
 
@@ -66,8 +70,10 @@ def request(argv: list) -> int:
         return 2
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     cfg = None
+    harness = ""
+    title = ""
     if not sid:
-        from . import codex, mcode
+        from . import mcode
         cfg = config.load()
         mrole = mcode.calling_role(cfg)
         if mrole and mcode.session_id(mrole):
@@ -75,16 +81,18 @@ def request(argv: list) -> int:
                            focus, wake)
         crole = codex.calling_role(cfg)
         if crole and codex.session_id(crole):
-            return _manual("codex: no compaction hook wired in this harness — type /compact yourself after this turn "
-                           "(then /wake-up)", focus, wake)
-        return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake)
+            sid, harness, title = codex.session_id(crole) or "", "codex", crole
+        else:
+            return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake)
+    codex_harness = harness == "codex"
+    wake_word = (codex.WAKE_SKILL + " ") if codex_harness else "/wake-up "
     cfg = cfg or config.load()
     cc = cfg["compact"]
-    bg = os.environ.get("AIA_FORCE_BG") == "1" or procs.in_background()
+    bg = not codex_harness and (os.environ.get("AIA_FORCE_BG") == "1" or procs.in_background())
     cpid = procs.claude_ancestor()
     adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""), cpid or os.getpid())
     if not bg and not adapter_name:
-        return _manual("the session is not in tmux", focus, wake)
+        return _manual("the session is not in tmux", focus, wake, wake_word)
     h = home.home_of(cfg, sid)
     if h:
         age = home.context_age(h)
@@ -97,9 +105,9 @@ def request(argv: list) -> int:
             print("aia compact: %s not updated for %d min — rewrite it in place (/pre-compact) and repeat the request"
                   % (ctx, age // 60), file=sys.stderr)
             return 4
-    title = claude.session_title(sid)
+    title = title or claude.session_title(sid)
     if not title:
-        return _manual("the session has no name (/rename) — its pane cannot be identified", focus, wake)
+        return _manual("the session has no name (/rename) — its pane cannot be identified", focus, wake, wake_word)
     _keep_focus(sid, title, focus)
     if bg:
         from . import recipe, restart
@@ -127,16 +135,18 @@ def request(argv: list) -> int:
             if t is not None:
                 cand.append("%s: %r" % (s, t))
         return _manual("pane %s %r is not found unambiguously in any %s session (panes with this id: %s)"
-                       % (pane, title, adapter_name, "; ".join(cand) or "none"), focus, wake)
+                       % (pane, title, adapter_name, "; ".join(cand) or "none"), focus, wake, wake_word)
     env_key = "TMUX_PANE"
     pid = procs.claude_ancestor(need_env={env_key: pane})
     req = dict(addr, sid=sid, title=title, focus=focus, wake=wake, pid=str(pid or ""),
                start=procs.start(pid) if pid else "")
+    if codex_harness:
+        req["harness"] = "codex"
     _write(sid, req)
-    _log("request %s %s=%s pane=%s title=%s pid=%s wake=%s" % (sid, adapter_name, addr["session"], pane, title,
-                                                              pid or "?", wake))
+    _log("request %s %s=%s pane=%s title=%s pid=%s wake=%s%s" % (sid, adapter_name, addr["session"], pane, title,
+                                                                  pid or "?", wake, " codex" if codex_harness else ""))
     print("aia compact: request accepted — %s %s, pane %s %r; /compact will come by itself after this turn%s."
-          % (adapter_name, addr["session"], pane, title, ", then /wake-up" if wake else ""))
+          % (adapter_name, addr["session"], pane, title, (", then " + wake_word.strip()) if wake else ""))
     return 0
 
 
@@ -176,6 +186,60 @@ def fire(sid: str) -> int:
     return 0
 
 
+def _wait_compacted(sid: str, offset: int, cc: dict, log) -> bool:
+    """Wait for a `context_compacted` rollout event after `offset` (the size before /compact) or timeout."""
+    end = time.time() + float(cc.get("codex_compact_timeout", 600))
+    poll = max(0.01, float(cc.get("poll") or 1))
+    while True:
+        p = codex.find_rollout(sid)
+        if p:
+            try:
+                with open(p, "rb") as f:
+                    f.seek(offset)
+                    if b"context_compacted" in f.read():
+                        return True
+            except OSError:
+                pass
+        left = end - time.time()
+        if left <= 0:
+            log("context_compacted not seen in %s s" % cc.get("codex_compact_timeout", 600))
+            return False
+        time.sleep(min(poll, left))
+
+
+def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
+    """Type /compact into the Codex TUI, wait for the compaction event, then type the wake-up skill mention."""
+    lg = lambda m: _log("type %s: %s (codex /compact)" % (sid, m))
+    if not terminal.input_free_codex(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
+        _log("type %s: codex input busy — /compact not typed" % sid)
+        return "busy"
+    keys = codex.submit_keys(cfg)
+    rollout = codex.find_rollout(sid)
+    offset = 0
+    if rollout:
+        try:
+            offset = os.path.getsize(rollout)
+        except OSError:
+            offset = 0
+    if not terminal.type_codex_line(adapter, req, "/compact " + req["focus"], keys):
+        _log("type %s: %s did not type (codex)" % (sid, req["adapter"]))
+        return "failed"
+    _log("type %s: typed into %s %s (codex)" % (sid, req["session"], req["pane"]))
+    if not req.get("wake"):
+        return ""
+    if not _wait_compacted(sid, offset, cc, _log):
+        _log("type %s: wake-up not typed (codex, no compaction event)" % sid)
+        return "failed"
+    time.sleep(float(cc.get("wake_delay") or 0))
+    lg = lambda m: _log("type %s: %s (codex wake-up)" % (sid, m))
+    if terminal.input_free_codex(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
+            terminal.type_codex_line(adapter, req, codex.WAKE_SKILL + " " + req["focus"], codex.submit_keys(cfg)):
+        _log("type %s: wake-up queued (codex)" % sid)
+    else:
+        _log("type %s: wake-up not typed (codex)" % sid)
+    return ""
+
+
 def type_(sid: str, delay: float = 0) -> int:
     if delay:
         time.sleep(float(delay))
@@ -204,6 +268,8 @@ def type_(sid: str, delay: float = 0) -> int:
         _log("type %s: pane %s %r in %s is no longer the same — not typing" % (sid, req["pane"], req["title"],
                                                                                req["session"]))
         return done("failed")
+    if req.get("harness") == "codex":
+        return done(_type_codex(cfg, req, adapter, sid, cc))
     lg = lambda m: _log("type %s: %s (/compact)" % (sid, m))
     if not terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
         _log("type %s: input busy — /compact not typed" % sid)

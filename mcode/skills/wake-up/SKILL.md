@@ -1,6 +1,6 @@
 ---
 name: wake-up
-description: Bring the session back after compaction, a pause or a hand-over — read the work home's context.md and check it against the world (outside-git state, alarms, background tasks, inbox, git, clock), then continue. Pair to /pre-compact; on mcode the person types /compact and then /wake-up (no Stop hook types them). Use on "/wake-up", after compaction, or when told the summary is stale.
+description: Bring the session back after compaction, a pause or a hand-over — read the work home's context.md and check it against the world (outside-git state, alarms, background tasks, inbox, git, clock), then continue. Pair to /pre-compact; on mcode the person types /compact and then /wake-up (no Stop hook types them); on Codex the Stop hook of self-compact types both when it is trusted. Use on "/wake-up", after compaction, or when told the summary is stale.
 ---
 
 # /wake-up — the summary is a hint, the home is the anchor, the world is the truth

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -440,3 +441,134 @@ class TmuxGroupedSessions(unittest.TestCase):
 
         got = Fake({}).live_sessions()
         self.assertEqual(sorted(got), ["agents", "solo", "x"])
+
+
+CODEX_EMPTY = ("› Ask Codex to do anything\n\n"
+               "  GPT-6.3-Astra high · ~/work\n"
+               "  ← for agents · ? for shortcuts\n")
+CODEX_TYPED = ("› something typed\n\n"
+               "  GPT-6.3-Astra high · ~/work\n")
+
+
+def codex_stop(sid, turn_id="t1"):
+    import sys
+    old = sys.stdin
+    sys.stdin = io.StringIO(json.dumps({"session_id": sid, "turn_id": turn_id,
+                                        "hook_event_name": "Stop", "cwd": ""}))
+    try:
+        return run(hooks.main, ["stop"])
+    finally:
+        sys.stdin = old
+
+
+class CodexCompact(Isolated):
+    """A Codex role: request by AIMOST_ROLE and the session map, the Stop hook (turn_id payload) types /compact in
+    Codex's composer, waits for `context_compacted` in its rollout, then types the wake-up skill mention."""
+
+    def setUp(self):
+        super().setUp()
+        self._saved = {k: os.environ.get(k) for k in ("AIA_CODEX_CONFIG", "AIMOST_ROLE", "CODEX_HOME")}
+        os.environ.pop("CODEX_HOME", None)
+        os.environ["AIA_CODEX_CONFIG"] = os.path.join(self.tmp, "codex-config.toml")
+        self.write(os.environ["AIA_CODEX_CONFIG"], '[tui.keymap.composer]\nsubmit = ["enter"]\n')
+        os.environ["AIMOST_ROLE"] = "infra"
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "infra"\nadapter = "codex"\nrelaunch = "on"\n'
+                   'args = ["-C", "%s"]\n' % self.project)
+        self.write(os.environ["AIA_CODEX_SESSIONS"], json.dumps({"infra": SID}))
+        d = os.path.join(os.environ["AIA_CODEX_ROOT"], "2026", "12", "20")
+        os.makedirs(d, exist_ok=True)
+        self.roll = os.path.join(d, "rollout-2026-12-20T10-00-00-%s.jsonl" % SID)
+        self.write(self.roll, '{"type":"event_msg","payload":{"type":"task_started"}}\n')
+        # the pane title is Codex's thread title; the role is known by the window name (as on the real pane)
+        self.world["tmux"] = {"dev": {"panes": [
+            {"id": "%11", "window": "infra", "title": "thread title", "screen": CODEX_EMPTY}]}}
+        self.save_world()
+        os.environ.update({"TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%11"})
+        self.config({"compact": {"codex_compact_timeout": 0.5, "poll": 0.02}}, user=True)
+
+    def tearDown(self):
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        super().tearDown()
+
+    def typed(self):
+        return self.load_world()["tmux"]["dev"]["panes"][0].get("typed", [])
+
+    def keys(self):
+        return self.load_world()["tmux"]["dev"]["panes"][0].get("keys", [])
+
+    def append_compacted(self, after=0.02):
+        def add():
+            deadline = time.time() + 2  # wait until /compact was typed, then append the compaction event
+            while time.time() < deadline:
+                try:
+                    if self.load_world()["tmux"]["dev"]["panes"][0].get("typed"):
+                        break
+                except (OSError, ValueError, KeyError, IndexError):
+                    pass
+                time.sleep(0.01)
+            time.sleep(after)
+            with open(self.roll, "ab") as f:
+                f.write(b'{"type":"event_msg","payload":{"type":"context_compacted"}}\n')
+        t = threading.Thread(target=add)
+        t.start()
+        return t
+
+    def request(self, *args):
+        return run(compact.request, list(args))
+
+    def test_request_and_stop_hook_type_compact_then_wake_skill(self):
+        rc, out, err = self.request("focus here")
+        self.assertEqual(rc, 0, out + err)
+        reqp = os.path.join(self.tmp, "state", "compact", SID + ".json")
+        req = json.loads(self.read(reqp))
+        self.assertEqual((req["harness"], req["adapter"], req["session"], req["pane"]),
+                         ("codex", "tmux", "dev", "%11"))
+        t = self.append_compacted()
+        codex_stop(SID)
+        t.join(1)
+        self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>",
+                                        "$ai-most-agents:wake-up focus here", "<ENTER>"])
+        self.assertEqual(self.keys(), ["enter", "enter"])
+        self.assertFalse(os.path.exists(reqp))
+
+    def test_the_composer_submit_follows_the_codex_keymap(self):
+        self.write(os.environ["AIA_CODEX_CONFIG"], '[tui.keymap.composer]\nsubmit = ["ctrl-enter"]\n')
+        self.assertEqual(self.request("focus")[0], 0)
+        t = self.append_compacted()
+        codex_stop(SID)
+        t.join(1)
+        self.assertEqual(self.typed(), ["/compact focus", "\x1b[13;5u",
+                                        "$ai-most-agents:wake-up focus", "\x1b[13;5u"])
+        self.assertEqual(self.keys(), [])
+
+    def test_busy_codex_composer_is_not_typed_over(self):
+        self.world["tmux"]["dev"]["panes"][0]["screen"] = CODEX_TYPED
+        self.save_world()
+        self.assertEqual(self.request("focus")[0], 0)
+        codex_stop(SID)
+        self.assertEqual(self.typed(), [])
+        self.assertIn("codex input busy", self.log())
+
+    def test_without_a_compaction_event_the_wake_up_is_not_typed(self):
+        self.config({"compact": {"codex_compact_timeout": 0.08}}, user=True)
+        self.assertEqual(self.request("f")[0], 0)
+        codex_stop(SID)
+        self.assertEqual(self.typed(), ["/compact f", "<ENTER>"])
+        self.assertIn("context_compacted not seen", self.log())
+
+    def test_no_wake_types_only_compact(self):
+        self.assertEqual(self.request("--no-wake", "f")[0], 0)
+        codex_stop(SID)
+        self.assertEqual(self.typed(), ["/compact f", "<ENTER>"])
+
+
+class CodexScreen(unittest.TestCase):
+    def test_codex_composer_detection(self):
+        self.assertEqual(terminal.codex_input_of_screen(CODEX_EMPTY), "")
+        self.assertEqual(terminal.codex_input_of_screen(CODEX_TYPED), "something typed")
+        self.assertIsNone(terminal.codex_input_of_screen("Session status\n  Model: gpt\n"))

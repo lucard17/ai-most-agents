@@ -1,31 +1,37 @@
 ---
 name: self-compact
-description: Compact this Codex session's context by itself — move the state into files first (context.md rewritten in place, a focus line kept in the home), then the person types /compact and /wake-up (Codex has no compaction hook wired to type them). Use on "/self-compact", "compact yourself", or when the context is about to be compacted.
+description: Compact this Codex session's context by itself — move the state into files (/pre-compact), file a request, and "/compact <pointers-only focus>" is typed into this session's own tmux pane after the turn ends, followed by the wake-up skill with the same focus. Use on "/self-compact", "compact yourself", or when the context is about to be compacted.
 ---
 
-# /self-compact on Codex — state into files, then the person runs /compact
+# /self-compact on Codex — compact yourself
 
-On Claude Code the plugin types `/compact <focus>` and `/wake-up <focus>` into the pane after the turn (Stop hook).
-In a Codex role there is no such hook installed: a request cannot be typed by itself, so the compaction is asked from
-the person and `/compact` is Codex's own built-in command. The important part still goes into files first, and the
-summary is pointers only.
+Why not a bare `/compact`: the important part goes into files first, and the summary is pointers only. The session id
+stays the same.
 
 `aia` is on `PATH` (`~/.local/bin/aia`).
 
 ## Steps
 
-1. **Rewrite the work home's `context.md` in place** (`aia home show` names it; `aia home set <dir>` pins one): decisions
-   of the person with quotes, the next step, what we do not do and why, state outside git, alarms and background tasks.
-   Run `/pre-compact` in full first.
+1. **Rewrite the work home's `context.md` in place** (`aia home show` names it): decisions of the person with quotes,
+   the next step, what we do not do and why, state outside git, alarms and background tasks. A request with a
+   `context.md` older than 15 minutes is refused with code 4. Then run **`/pre-compact` in full**.
 2. **Focus** — one line, up to ~1500 characters, pointers not a retelling: the home path, open branches / PRs with their
    ids, alarms, promises to sessions, decisions of the person with dates, what waits for the person. End with the
    sentence "Do not retell command outputs, diffs and logs — they are in files." No secrets, no values from `.env`.
    Write it to `<home>/focus.txt` (so it outlives the conversation) and show it in your answer.
-3. **End the turn** with one short line: "State saved (<home>); type /compact, then /wake-up — starting nothing else."
-   No tool calls after it, no new work: the person types `/compact` (Codex 0.174 also takes a focus: `/compact <focus>`)
-   and then `/wake-up`, which loads the `wake-up` skill with the focus.
-4. After `/compact`, `/wake-up`: read `context.md` and `focus.txt` first; check the summary against the files and the
-   world — where they disagree, trust the files.
+3. **Request:** `aia compact request "<focus>"`
+   - code 0 — after this turn ends Codex's Stop hook (`aia hook stop`, if trusted in `/hooks`) types `/compact <focus>`
+     into this pane through Codex's composer, waits for the `context_compacted` event in the session rollout, and then
+     types the wake-up skill mention `$ai-most-agents:wake-up <focus>`. Without the wake-up:
+     `aia compact request --no-wake "<focus>"`.
+   - code 4 — `context.md` is not fresh: rewrite it and repeat the request.
+   - code 3 — nothing can type here (not in tmux, the pane is ambiguous): show the person the printed lines —
+     `/compact <focus>`, then the wake-up skill (`$ai-most-agents:wake-up <focus>`, or `/skills` → wake-up).
+4. **End the turn at once**, with one line: "State saved (<where>); /compact and wake-up will come by themselves —
+   starting nothing else." After the request — no tool calls and no new work: the turn must end, otherwise the typing
+   lands in a busy session.
+5. After the compaction the wake-up skill comes by itself (with `--no-wake` — call it yourself): read `context.md` and
+   `focus.txt` first; check the summary against the files and the world — where they disagree, trust the files.
 
 Codex also compacts automatically when its context window fills: `context.md` is the anchor either way — keep it
 current.

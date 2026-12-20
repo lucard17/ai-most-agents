@@ -167,12 +167,19 @@ session map. `Test: tests/test_codex.py`, `panel/tests/test_codex.py`.
 Codex reads user skills from `~/.codex/skills/<name>/SKILL.md`; `bin/aia-codex-skills [install [--force] | remove |
 status]` symlinks the shared `home`, `pre-compact`, `sleep` and `wake-up` skills from `mcode/skills/` and the Codex-only
 `self-compact` from `codex/skills/` (env `AIA_CODEX_SKILLS_DIR`, default `~/.codex/skills`), never touching a name
-that is not our link. Codex has its own built-in `/compact` (with an optional focus in 0.174+) and auto-compaction;
-`self-compact` is manual like on mcode: the skill puts the state into files, ends the turn, and the person types
-`/compact` then `/wake-up` — there is no compaction hook wired into Codex's hooks. In a Codex shell `aia compact
-request` does not promise typing either: it prints the manual `/compact <focus>` and `/wake-up <focus>` lines (exit 3)
-for the role mapped in the session map (`aia.codex.calling_role`). `Test: tests/test_codex.py::Calling`,
-`tests/test_codex_skills.py`.
+that is not our link. Codex invokes a skill by a `$` mention (`$ai-most-agents:wake-up`) or `/skills`, not as a slash
+command; it has its own built-in `/compact` (with an optional focus in 0.174+) and auto-compaction.
+
+`self-compact` on a Codex role works like on Claude Code: `aia compact request "<focus>"` in the role's shell resolves
+the session by `AIMOST_ROLE` and the session map, checks the home, and writes the request; a Codex `Stop` hook running
+`aia hook stop` (a trusted group in `~/.codex/hooks.json`; its payload carries `turn_id`) fires the request after the
+turn and `type` waits for Codex's composer (`›`, empty while it shows `Ask Codex to do anything`), submits with the
+keymap's `tui.keymap.composer.submit` key (`enter`, or `ESC[13;5u` for `ctrl-enter`), types `/compact <focus>`, waits
+for a `context_compacted` event in the session rollout (`compact.codex_compact_timeout`, default 600 s), then types
+the wake-up skill mention `$ai-most-agents:wake-up <focus>`. Without the hook trust, outside tmux or an ambiguous pane
+`aia compact request` prints the manual lines (`/compact <focus>`, then the mention) and exits 3; a `--no-wake`
+request types only `/compact`. `Test: tests/test_codex.py`, `tests/test_compact.py::CodexCompact`,
+`tests/test_compact.py::CodexScreen`, `tests/test_codex_skills.py`.
 
 ### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
 

@@ -15,12 +15,12 @@ INSTALLER = os.path.join(ROOT, "bin", "aia-codex-skills")
 
 
 class Texts(unittest.TestCase):
-    def test_self_compact_skill_describes_the_manual_flow(self):
+    def test_self_compact_skill_describes_the_automatic_flow(self):
         with open(SKILL, encoding="utf-8") as f:
             text = f.read()
         self.assertTrue(text.startswith("---\nname: self-compact\ndescription: "))
-        for needed in ("context.md", "in place", "focus.txt", "/compact", "/wake-up", "`aia` is on `PATH`",
-                       "End the turn", "No secrets"):
+        for needed in ("context.md", "in place", "focus.txt", "aia compact request", "context_compacted",
+                       "$ai-most-agents:wake-up", "`aia` is on `PATH`", "End the turn", "No secrets"):
             self.assertIn(needed, text)
 
 
