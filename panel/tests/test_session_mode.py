@@ -47,10 +47,25 @@ class Collector(unittest.TestCase):
         S._run = lambda argv: (None, "error: invalid choice: 'global-mode'")
         v = S.state()
         self.assertEqual((v["ok"], v["value"]), (False, None))
-        self.assertIn("не знает команду global-mode", v["error"])
+        self.assertIn("invalid choice", v["error"])
         for bad in ("not json", json.dumps({"value": "on", "at": None}), json.dumps({"value": "chat", "at": "x"}), "[]"):
             S._run = lambda argv, b=bad: (b, "")
             self.assertFalse(S.state()["ok"], bad)
+
+    def test_an_old_aimost_without_the_command_gets_a_clear_error(self):
+        import subprocess, types
+        saved = S.subprocess
+        try:
+            S._aimost = lambda: "/x/aimost"
+            S.subprocess = types.SimpleNamespace(
+                TimeoutExpired=subprocess.TimeoutExpired,
+                run=lambda *a, **k: types.SimpleNamespace(
+                    returncode=2, stdout="", stderr="usage: aimost inbox ... error: argument cmd: invalid choice: 'global-mode' (choose f"))
+            v = S.state()
+        finally:
+            S.subprocess = saved
+        self.assertFalse(v["ok"])
+        self.assertEqual(v["error"], "aimost не знает команду global-mode — нужна версия моста ai-most с ней")
 
     def test_set_value_runs_the_command_and_reads_the_state_back(self):
         seen = []
