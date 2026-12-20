@@ -282,6 +282,10 @@ not exposed; the tiers column shows the session's Codex `tiers` or the role row 
 `tests/test_stats.py::CodexStats::test_a_closed_role_is_listed_only_with_all_and_a_fresh_rollout`,
 `tests/test_stats.py::CodexStats::test_text_row_and_summary_count_codex_compactions`.
 
+MiniMax Code (`mcode`) roles are not rows of `aia stats` and their sessions are not in `aia transcript db`: the
+bridge's mcode journal has no context/window record (spend only — see «The mcode usage journal» above) and mcode keeps
+its sessions in its own store, which the engine does not claim.
+
 ## Subscription limits (`aia limits`)
 
 `aia limits [--json] [--refresh]` is the one layer over the providers' subscription limits: one row per subscription.

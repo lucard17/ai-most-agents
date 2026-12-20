@@ -117,6 +117,11 @@ role's mode and ping settings (`pct`, `growth`, `period`, `ping.mode`)
 come from its codex-settings file (`session_settings.codex_of`; `/session-config` via `aia session-config`), not from a
 stale Claude recipe of the same name. `Test: tests/test_idle.py::CodexIdle`.
 
+**MiniMax Code (`mcode`) roles** are not listed by `aia idle ls` and the idle pass does not touch them: mcode has no
+Stop hook or context-budget source in the engine. A role compacts by hand — `/compact` then `/wake-up`; the
+`self-compact` skill prints those lines and `aia compact request` exits 3 for an mcode role (see
+[`hooks-and-work-home.md`](hooks-and-work-home.md)).
+
 ### How a reminder or a force reaches the session
 
 - `remind`: `deliver` tries the ai-most bridge's inbox (`aimost inbox put <name> …`), else for an idle background session
