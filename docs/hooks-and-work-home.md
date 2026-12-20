@@ -151,7 +151,10 @@ lines (exit 3, the Stop hook is not installed on mcode). `Test: tests/test_mcode
 A Codex role is an ai-most wake-list entry with `adapter = "codex"` (`args`: `-C <dir>`, `-m <model>` and Codex's own
 flags). `aia up <role>` opens a tmux window named after the role running `codex` from PATH with `AIMOST_ROLE=<role>`
 and `-C <dir>` (`codex resume -C <dir> … <id>` when the bridge maps a session for the role in
-`~/.local/state/aimost/adapters/codex-sessions.json`); `aia close` stops it, `aia restart run` stops and opens it again.
+`~/.local/state/aimost/adapters/codex-sessions.json`); the launch always carries `--no-daemon` (added once, also when
+the wake list already names it), so the TUI does not attach to the shared app-server daemon, whose environment would
+run the turn and its hooks without `AIMOST_ROLE` and the window's proxy; `aia close` stops it, `aia restart run` stops
+and opens it again.
 The turn state (busy/idle), model and tokens come from the session rollout under `~/.codex/sessions/…/rollout-*<id>.jsonl`
 (`event_msg` `task_started` / `task_complete` / `turn_aborted`). The panel shows stopped Codex roles as stand-ins and
 live ones with their status; `aia home show|set` works in a Codex session shell through `AIMOST_ROLE` and the session

@@ -177,12 +177,17 @@ def calling_session_id(cfg: Optional[dict] = None) -> str:
 
 def launch_argv(cfg: Optional[dict], name: str, entry: Optional[dict] = None, model: str = "",
                 extra=()) -> List[str]:
-    """`codex [-C <dir>] [-m <m>] <flags>`, or `codex resume -C <dir> [-m <m>] <flags> <id>` when the role is mapped."""
+    """`codex [-C <dir>] [-m <m>] --no-daemon <flags>`, or `codex resume -C <dir> [-m <m>] --no-daemon <flags> <id>`
+    when the role is mapped. `--no-daemon` keeps the TUI from attaching to the shared managed app-server daemon: a
+    turn and its hooks would run in that daemon's environment (no `AIMOST_ROLE`, another proxy) instead of the
+    window's."""
     entry = entry if entry is not None else (role(cfg, name) or {})
     sid = session_id(name)
     m = model or entry.get("model") or ""
     cwd = entry.get("cwd") or ""
     flags = [str(a) for a in (entry.get("tui") or [])] + list(extra or ())
+    if "--no-daemon" not in flags:
+        flags = ["--no-daemon"] + flags
     opts: List[str] = []
     if cwd:
         opts += ["-C", cwd]

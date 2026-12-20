@@ -65,12 +65,20 @@ class Roles(Base):
     def test_launch_line_new_and_resume(self):
         e = codex.role(self.cfg, "cx-role")
         self.assertEqual(codex.launch_argv(self.cfg, "cx-role", e),
-                         ["codex", "resume", "-C", self.project, "-m", "gpt-6", "-s", "workspace-write", SID])
+                         ["codex", "resume", "-C", self.project, "-m", "gpt-6", "--no-daemon", "-s", "workspace-write", SID])
         os.unlink(os.environ["AIA_CODEX_SESSIONS"])
         self.assertEqual(codex.launch_argv(self.cfg, "cx-role", e),
-                         ["codex", "-C", self.project, "-m", "gpt-6", "-s", "workspace-write"])
-        self.assertEqual(codex.launch_argv(self.cfg, "cx-role", e, model="gpt-7")[:7],
-                         ["codex", "-C", self.project, "-m", "gpt-7", "-s", "workspace-write"])
+                         ["codex", "-C", self.project, "-m", "gpt-6", "--no-daemon", "-s", "workspace-write"])
+        self.assertEqual(codex.launch_argv(self.cfg, "cx-role", e, model="gpt-7")[:8],
+                         ["codex", "-C", self.project, "-m", "gpt-7", "--no-daemon", "-s", "workspace-write"])
+
+    def test_no_daemon_is_added_once(self):
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "cx2"\nadapter = "codex"\nargs = ["-C", "%s", "--no-daemon"]\n'
+                   % self.project)
+        e = codex.role(self.cfg, "cx2")
+        self.assertEqual(codex.launch_argv(self.cfg, "cx2", e).count("--no-daemon"), 1)
+        self.assertIn("--no-daemon", codex.launch_argv(self.cfg, "cx2", {"cwd": self.project, "tui": []}))
 
     def test_up_dry_shows_the_codex_tab_and_session(self):
         with mock.patch.object(codex, "windows", return_value=[]):
