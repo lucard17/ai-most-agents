@@ -52,6 +52,14 @@ class Dirs(Isolated):
         with open(self.log) as f:
             return [json.loads(l) for l in f if l.strip()]
 
+    def temp_main(self):
+        """A temp 'main' config dir for the transcript tests: never write test transcripts into the real ~/.claude."""
+        m = os.path.join(self.tmp, "temp-main-claude")
+        os.makedirs(m, exist_ok=True)
+        os.environ["AIA_CLAUDE_CONFIG_DIRS"] = os.pathsep.join([m, self.prov])
+        os.environ.pop("AIA_PROJECTS", None)
+        return m
+
     def test_agents_are_merged_from_every_config_dir_with_their_dir(self):
         rows = claude.agents()
         self.assertEqual([(r["name"], r["_dir"]) for r in rows],
@@ -72,8 +80,8 @@ class Dirs(Isolated):
         self.assertEqual(calls[2]["dir"], None)
 
     def test_transcript_picks_the_most_recent_copy_across_config_dirs(self):
-        os.environ.pop("AIA_PROJECTS", None)
-        old_dir = os.path.join(self.main, "projects", "slug")
+        main = self.temp_main()
+        old_dir = os.path.join(main, "projects", "slug")
         new_dir = os.path.join(self.prov, "projects", "slug")
         os.makedirs(old_dir); os.makedirs(new_dir)
         old = os.path.join(old_dir, SID2 + ".jsonl")
@@ -89,7 +97,7 @@ class Dirs(Isolated):
         self.assertEqual(claude.transcript(SID2), old)
 
     def test_transcript_is_found_in_the_provider_dir(self):
-        os.environ.pop("AIA_PROJECTS", None)
+        self.temp_main()
         pdir = os.path.join(self.prov, "projects", "slug")
         os.makedirs(pdir)
         path = os.path.join(pdir, SID2 + ".jsonl")
@@ -102,12 +110,12 @@ class Dirs(Isolated):
         self.assertEqual(tab.transcript_cwd(SID2), self.project)
 
     def test_last_session_searches_every_config_dir(self):
-        os.environ.pop("AIA_PROJECTS", None)
+        main = self.temp_main()
         pdir = os.path.join(self.prov, "projects", re.sub(r"[/.]", "-", os.path.abspath(self.project)))
         os.makedirs(pdir)
         with open(os.path.join(pdir, SID2 + ".jsonl"), "w") as f:
             f.write(json.dumps({"type": "custom-title", "customTitle": "worker-b"}) + "\n")
-        mdir = os.path.join(self.main, "projects", re.sub(r"[/.]", "-", os.path.abspath(self.project)))
+        mdir = os.path.join(main, "projects", re.sub(r"[/.]", "-", os.path.abspath(self.project)))
         os.makedirs(mdir, exist_ok=True)
         with open(os.path.join(mdir, SID1 + ".jsonl"), "w") as f:
             f.write(json.dumps({"type": "custom-title", "customTitle": "worker-main"}) + "\n")
