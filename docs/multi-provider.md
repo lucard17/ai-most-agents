@@ -77,8 +77,9 @@ and no `claude_dir` `CLAUDE_CONFIG_DIR` is unset (the main `~/.claude`).
   the list in tests); `providers.claude_dir_for(cfg, program)` — the dir of a `claude-<provider>` launcher, `""` for
   the main one.
 - `claude.config_dirs()`, `claude.projects_dirs()` (each `<config dir>/projects`; `$AIA_PROJECTS` stays one dir),
-  `claude.transcripts(sid)` → `[(path, config_dir)]`; `claude.transcript(sid)`, `session_title` and `boundaries` find a
-  transcript in any of them.
+  `claude.transcripts(sid)` → `[(path, config_dir)]`; `claude.transcript(sid)` picks the most recently modified copy
+  when the same session id exists in several config dirs (an old copy left in the main dir stops growing after a move),
+  `session_title` and `boundaries` find a transcript in any of them.
 - `claude.agents()` runs `claude agents --json` once per config dir (with `CLAUDE_CONFIG_DIR`; the main dir drops it)
   and merges the rows, each carrying `_dir`; `live`, `by_name`, `by_sid` work on the merged list. `claude.stop(row)`
   runs `claude stop` in the row's config dir.
@@ -86,6 +87,27 @@ and no `claude_dir` `CLAUDE_CONFIG_DIR` is unset (the main `~/.claude`).
   `compact.relaunch_bg` add `CLAUDE_CONFIG_DIR` to the launcher's env for a provider with its own dir.
 - `recipe.record` keeps the observed `claude_dir` (normalized `CLAUDE_CONFIG_DIR`, absent for the main one); it is not
   an editable recipe field.
+## Moving a session to another provider
+
+`providers.apply` (called by `aia restart run --provider P`, `aia up --provider P` and the panel's provider setting)
+prepares the session's files before it records the new launcher in the recipe (`src/aia/session_move.py`):
+- the transcript `<sid>.jsonl` and its sidecar dir `<sid>/` (subagents, tool-results) are moved from the config dir
+  they live in (the main `~/.claude` or another provider's `claude/`) into the target provider's own config dir, keeping
+  the project dir name; on one filesystem it is an `os.rename`, otherwise a copy with a size check and removal of the
+  source; an existing target is refused, never overwritten, and a failed move rolls back what was done;
+- the session's `cwd` is marked trusted in the target `.claude.json` (the target provider dir is prepared first);
+- `usage.db` follows the file in one transaction: the `files`/`events`/`toolcalls`/`compacts` rows of the old path (and
+  of the sidecar subagent files under it) get the new path, so the next `aia usage update` continues from the same byte
+  offset — no re-read, no lost or doubled numbers; events already counted keep their provider, new messages get the
+  target provider from the recipe;
+- a session `model` setting that belongs to another family (`usage.model_providers`) is reset to the target provider's
+  default model (a MiniMax model left in a Go session is a 400); a model of the same family stays;
+- `--dry` reports the planned move and model reset and writes nothing.
+`Test: tests/test_provider_move.py::Move::test_transcript_sidecar_trust_usage_and_model_follow_the_provider`,
+`tests/test_provider_move.py::Move::test_dry_reports_the_move_and_changes_nothing`,
+`tests/test_provider_move.py::Move::test_a_same_family_model_stays`,
+`tests/test_claude_dirs.py::Dirs::test_transcript_picks_the_most_recent_copy_across_config_dirs`.
+
 `Test: tests/test_providers_dirs.py::ClaudeDirs`, `tests/test_claude_dirs.py::Dirs`,
 `tests/test_tab.py::Background::test_bg_of_a_provider_with_own_claude_dir_passes_it`,
 `tests/test_compact.py::Background::test_relaunch_bg_passes_the_provider_claude_dir`,
