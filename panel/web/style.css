@@ -136,6 +136,7 @@ body.dragging .dropz{display:flex}
 /* верх бокового списка (схемы, раскладки, «поднять всех», поиск) не прокручивается вместе с агентами */
 #sidetop{position:sticky;top:0;z-index:5;background:var(--side);padding-bottom:2px;border-bottom:1px solid var(--line)}.lay-l{max-height:30vh}
 #lim{padding:2px 8px 0}.lim-l{max-height:30vh;overflow:auto}.lim-i{padding:4px 8px;border-bottom:1px solid var(--line)}.lim-i:last-child{border-bottom:0}
+#gm{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:6px 8px 0;font-size:12px}.gm-h{color:var(--dim);margin-right:2px}.gm-v{padding:2px 7px;border:1px solid var(--line);cursor:pointer;color:var(--dim);font-size:12px}.gm-v.on{background:#04395e;color:#fff;border-color:#4a5570}.gm-err{color:#f48771}
 .lim-i.bad{color:#f48771}.lim-h{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.lim-h b{color:var(--fg)}
 .lim-w,.lim-b{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px;color:var(--dim);font-size:11px}.lim-b.bad{color:#f48771}
 .lp{padding:0 4px;border-radius:0;background:#04395e}.lp.w{background:#8a6a1a;color:#fff}.lp.c{background:#9a2f2f;color:#fff}.lp small{opacity:.75}

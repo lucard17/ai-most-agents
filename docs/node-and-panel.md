@@ -270,13 +270,29 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_limits.py::Route::test_a_failing_collector_is_still_a_json_answer`,
   `panel/tests/test_web_static.py::Static::test_the_limits_block_sits_under_the_layouts_and_its_open_state_is_in_the_address`.
 
+- **«Режим ящика»** in «Сессии» (left column, `web/views/sessions.js`): the global inbox mode of ai-most — one value
+  for every role, `auto` | `chat` | `cli` — from `aimost inbox global-mode --json` (`GET /api/session-mode`, cached
+  5 s; the page polls it every 15 s). The current value is highlighted; a click sends `POST /api/session-mode
+  {"value": …}` and the collector (`collectors/session_mode.py`) runs `aimost inbox global-mode <value>`; the switch
+  works over the personal mode files and `auto` returns every role to its own mode (`aimost` never rewrites a role's
+  file for it; under `cli` a live background session stays in `chat`). An old `aimost` without the command or a
+  missing one is `{"ok": false, "error": …}` — the block shows «недоступно», never a 500.
+  `Test: panel/tests/test_session_mode.py::Collector::test_build_argv_needs_aimost`,
+  `panel/tests/test_session_mode.py::Collector::test_state_reads_the_json_and_formats_since`,
+  `panel/tests/test_session_mode.py::Collector::test_state_failures_are_ok_false_with_a_reason`,
+  `panel/tests/test_session_mode.py::Collector::test_set_value_runs_the_command_and_reads_the_state_back`,
+  `panel/tests/test_session_mode.py::Routes::test_get_returns_the_global_mode`,
+  `panel/tests/test_session_mode.py::Routes::test_post_sets_the_value_and_returns_the_new_state`,
+  `panel/tests/test_session_mode.py::Routes::test_post_bad_value_is_400_and_does_not_reach_aimost`,
+  `panel/tests/test_web_static.py::Static::test_the_global_inbox_mode_switch_is_in_the_sessions_sidebar`.
+
 ### Panel API (agents use only the read-only GETs)
 
 GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
-(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/usage-compare?days=N` (priced models by subscription with the limit-percent yield), `/api/attention`,
+(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/usage-compare?days=N` (priced models by subscription with the limit-percent yield), `/api/attention`,
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
-allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/groups`, `/api/layouts` (the
+allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/session-mode` (`{"value": "auto"|"chat"|"cli"}`, a bad value is a 400), `/api/groups`, `/api/layouts` (the
 page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
 `pid` — the page needs them), so the API is for the person's machine only.
 `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`,

@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_compare as cusagecmp
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_compare as cusagecmp, session_mode as csessionmode
 import store
 import urllib.request
 
@@ -336,6 +336,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, cached("ds", 30, ds))
             if path == "/api/limits":                      # лимиты подписок: слой aia limits и его кэш (limits.max_age); ошибка слоя — поле error, не 500
                 return self._send(200, cached("limits", 30, lambda: json.dumps(climits.data(), ensure_ascii=False)))
+            if path == "/api/session-mode":                # глобальный режим ящика ai-most: `aimost inbox global-mode --json`, кэш 5 с
+                return self._send(200, cached("session-mode", 5, lambda: json.dumps(csessionmode.state(), ensure_ascii=False)))
             if path == "/api/usage-providers":              # расход по провайдерам/семействам за период: база расхода aia, только чтение; кэш 60 с
                 try:
                     days = min(max(int(q.get("days", "3")), 1), 30)
@@ -436,6 +438,19 @@ class H(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin") or ""
         if host not in HOSTS or (origin and re.sub(r"^https?://", "", origin).split(":")[0] not in HOSTS):
             return self._send(403, "not allowed", "text/plain")
+        if self.path == "/api/session-mode":           # глобальный режим ящика: `aimost inbox global-mode <value>`
+            try:
+                b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4000)) or b"{}")
+                value = str(b.get("value") or "")
+                if value not in csessionmode.VALUES:
+                    return self._send(400, json.dumps({"error": "режим: auto, chat или cli"}, ensure_ascii=False))
+                r = csessionmode.set_value(value)
+                _cache.pop("session-mode", None)
+                return self._send(200, json.dumps(r, ensure_ascii=False))
+            except ValueError as e:
+                return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+            except Exception as e:
+                return self._send(500, f"error: {type(e).__name__}", "text/plain")
         if self.path == "/api/groups":
             try:
                 registry.set_groups(DB, json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}"),

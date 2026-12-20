@@ -51,6 +51,11 @@ const PAD = 6, GAP = 6, HW = 8;                                 // как в #ma
 const layOf = v => Array.isArray(v) ? { scheme: v.length <= 1 ? '1' : v.length == 2 ? '2h' : v.length <= 4 ? '4' : '6', slots: v } : v;
 const pad = (a, n) => a.map(x => typeof x === 'object' ? showSlot(x) : x).concat(Array(12).fill('')).slice(0, n).join('\u0001');
 
+// Глобальный режим ящика ai-most (`/api/session-mode`): одно значение на все роли, личные режимы ролей не трогаются.
+const GM_VALUES = ['auto', 'chat', 'cli'];
+const GM_TEXT = { auto: 'у каждой роли свой режим', chat: 'все сессии в чате', cli: 'все в cli, живые фоновые остаются в чате' };
+const GM_TIP = { auto: 'каждая роль ведёт себя по своему файлу режима (как без рубильника)', chat: 'все роли в чате: ящик будит сессию и отдаёт события посреди хода, вопросы в чат', cli: 'все роли в cli: сессии ждут /inbox; живые фоновые сессии остаются в чате' };
+
 // Что показывать на вкладке слота (хранится в браузере; по умолчанию всё). Меняется в меню правой кнопки по вкладке.
 const TAB_FIELDS = [['provider', 'провайдер'], ['model', 'модель'], ['ctx', 'контекст %'], ['idle', 'время в статусе'], ['unread', 'непрочитанное']];
 const readPrefs = () => { try { return JSON.parse(localStorage.getItem('tabShow') || '{}'); } catch { return {}; } };
@@ -249,6 +254,25 @@ export function Sessions({ route, onTitle }) {
     const go = async () => { if (document.hidden) return; try { const r = await fetch('/api/limits'); if (!dead && r.ok) setLimData(await r.json()); } catch { } };
     go(); const t = setInterval(go, 60000); return () => { dead = true; clearInterval(t); };
   }, [limOpen]);
+  const [gm, setGm] = useState(null);                        // глобальный режим ящика: {ok, value, at, since, error}
+  useEffect(() => {
+    let dead = false;
+    const go = async () => { if (document.hidden) return; try { const r = await fetch('/api/session-mode'); if (!dead && r.ok) setGm(await r.json()); } catch { } };
+    go(); const t = setInterval(go, 15000); return () => { dead = true; clearInterval(t); };
+  }, []);
+  const setGlobalMode = async v => {
+    if (gm && gm.value === v) return;
+    const r = await post('/api/session-mode', { value: v });
+    const d = await r.json().catch(() => ({}));
+    if (d.state) setGm(d.state);
+    if (!r.ok || d.rc) {
+      setToast({ text: 'Режим ящика не изменён: ' + ((!r.ok ? d.error : d.out) || r.status), bad: true });
+    } else {
+      const st = d.state || {};
+      setToast({ text: `Режим ящика: ${v} — ${GM_TEXT[v]}${v !== 'auto' && st.since ? ' (с ' + st.since + ')' : ''}` });
+    }
+    setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
+  };
   const [rowOver, setRowOver] = useState(null);              // над какой строкой агента тащат: {name, after} — линия до/после
   const [toast, setToast] = useState(null);                  // результат последнего действия
   const act = async (action, name, label, provider = '', ask = true) => {
@@ -394,6 +418,12 @@ export function Sessions({ route, onTitle }) {
       <div id="lim">
         <div class="lay-h" id="lim-h" onClick=${toggleLimits} title="провайдеры: лимиты подписок (окна, сброс, баланс) — слой aia limits">${limOpen ? '▾' : '▸'} Провайдеры <small class="dim">${((limData && limData.subscriptions) || []).length || ''}</small></div>
         ${limOpen && html`<div class="lay-l lim-l">${!limData ? html`<div class="dim lay-e">загрузка…</div>` : limData.error ? html`<div class="dim lay-e">ошибка: ${limData.error}</div>` : !(limData.subscriptions || []).length ? html`<div class="dim lay-e">подписок нет</div>` : limData.subscriptions.map(r => html`<${LimitRow} key=${r.alias} r=${r} />`)}</div>`}
+      </div>
+      <div id="gm" title="глобальный режим ящика ai-most: одно значение на все роли; личные режимы ролей не меняются и вернутся при auto">
+        <span class="gm-h">Режим ящика</span>
+        ${GM_VALUES.map(v => html`<span key=${v} class=${'gm-v' + (gm && gm.value === v ? ' on' : '')} title=${GM_TIP[v]} onClick=${() => setGlobalMode(v)}>${v}</span>`)}
+        ${gm && gm.value && gm.value !== 'auto' && gm.since ? html`<small class="dim">с ${gm.since}</small>` : null}
+        ${gm && gm.ok === false ? html`<small class="dim gm-err" title=${gm.error || ''}>недоступно</small>` : null}
       </div>
       ${(() => { const missing = all.filter(i => i.live === false && !isExt(i)); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
       ${(() => { const live = all.filter(i => i.live !== false && !i.remote && !isExt(i) && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
