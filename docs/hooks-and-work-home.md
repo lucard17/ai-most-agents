@@ -169,6 +169,9 @@ minutes) runs it and the pass does nothing outside the window. One run per role 
 durable data dir). A live idle role is nudged through the ai-most dispatcher (`aimost inbox put <role> … --from
 aia-sleep`), else its pane; a closed Claude role is resumed in the background with `--resume <id> /ai-most-agents:sleep`
 when its wake-list entry has `relaunch = "on"` (as a wake raises a closed role); a closed mcode role runs
-`mcode exec … --session <id> /sleep` detached, also only with `relaunch = "on"`. Busy and non-idle roles are skipped and
+`mcode exec … --session <id> /sleep` detached, also only with `relaunch = "on"`. A Codex role (`adapter = "codex"`) is
+skipped by the night pass: sleep is not wired for codex yet. Busy and non-idle roles are skipped and
 tried again at the next tick; skip notes are logged once per role per night (`sleep.log`). `aia sleep ls` lists the
-roles with a persistent home. `Test: tests/test_sleep.py`.
+roles with a persistent home. The timer runs with the user manager's PATH (no mise): `claude.run` appends the existing
+user tool dirs it lacks (`~/.local/bin`, mise's shims) to the child's PATH, so `claude` and its wrappers are found.
+`Test: tests/test_sleep.py`.

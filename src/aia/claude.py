@@ -20,13 +20,30 @@ def binary() -> str:
     return os.environ.get("AIA_CLAUDE") or "claude"
 
 
+def user_path_dirs() -> List[str]:
+    """User tool directories a systemd user unit's PATH lacks: ~/.local/bin and mise's shims — `claude` is a script
+    there and needs them (live 20.12: `aia sleep` under the timer saw every live session as closed)."""
+    home = os.path.expanduser("~")
+    return [os.path.join(home, ".local", "bin"), os.path.join(home, ".local", "share", "mise", "shims")]
+
+
+def ensure_path(path: str) -> str:
+    """`path` (the caller's order kept) with the existing user tool dirs that are missing appended."""
+    parts = [p for p in (path or "").split(os.pathsep) if p]
+    for d in user_path_dirs():
+        if d not in parts and os.path.isdir(d):
+            parts.append(d)
+    return os.pathsep.join(parts)
+
+
 def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None, env: Optional[dict] = None,
         env_drop: Optional[List[str]] = None, env_add: Optional[dict] = None,
         program: str = "") -> subprocess.CompletedProcess:
     """`claude <args>`; without `env` — this process's environment minus the calling session's markers (a session it
     starts must not think it is a child of ours, see freshenv.without_markers). `env_add` — variables to set in the
     started process whatever the environment came from. `program`: a launcher (a wrapper that runs claude) instead of
-    the claude binary; "" or "claude" — the binary."""
+    the claude binary; "" or "claude" — the binary. The child's PATH gains the user tool dirs it lacks
+    (`ensure_path`), so a unit's bare PATH still finds `claude` and what its wrappers call."""
     if env is None:
         from .freshenv import without_markers
         env = without_markers(dict(os.environ), env_drop)
@@ -35,6 +52,7 @@ def run(args: List[str], timeout: float = 30, cwd: Optional[str] = None, env: Op
             env.pop(k, None)  # a variable that must not be inherited
         else:
             env[k] = v
+    env["PATH"] = ensure_path(env.get("PATH", ""))
     return subprocess.run([program if program and program != "claude" else binary()] + args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
 
 

@@ -183,6 +183,8 @@ def _act(cfg: dict, r: dict, dry: bool, log) -> tuple:
     """(True/False/None, what): acted / failed / skipped (not idle or nothing to raise)."""
     name, kind = r["name"], r["kind"]
     if kind == "claude":
+        if (r.get("wake") or {}).get("adapter") == "codex":
+            return None, "codex role — sleep is not wired for codex yet"
         row = r.get("live")
         if row:
             if not claude.is_idle(row):

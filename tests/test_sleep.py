@@ -292,5 +292,51 @@ class McodeRole(Base):
         self.assertIn("relaunch is not on", self.log())
 
 
+class CodexRole(Base):
+    """A Codex role (wake list `adapter = "codex"`) is never resumed as a Claude session by the night pass."""
+
+    def test_a_closed_codex_role_is_skipped(self):
+        self.recipe_of("worker", SID)
+        self.pin(SID)
+        self.write(os.environ["AIA_MCODE_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "worker"\nadapter = "codex"\nrelaunch = "on"\nargs = ["-C", "%s"]\n'
+                   % self.project)
+        self.load_world()
+        self.world["agents"] = []
+        self.save_world()
+        rc, out, _ = run("once")
+        self.assertEqual(rc, 0)
+        self.assertEqual([c for c in self.calls("claude") if "--bg" in c], [])
+        self.assertEqual(self.done(), {})
+        self.assertIn("codex role", self.log())
+
+
+class ToolPath(unittest.TestCase):
+    """The unit's bare PATH still has to find `claude`: the child's PATH gains the user tool dirs it lacks."""
+
+    def test_ensure_path_appends_the_missing_existing_user_dirs(self):
+        from aia import claude
+        with mock.patch.object(claude, "user_path_dirs",
+                               return_value=["/u/.local/bin", "/u/.local/share/mise/shims", "/u/absent"]), \
+                mock.patch.object(os.path, "isdir", side_effect=lambda p: p != "/u/absent"):
+            self.assertEqual(claude.ensure_path("/usr/bin:/u/.local/bin"),
+                             "/usr/bin:/u/.local/bin:/u/.local/share/mise/shims")
+            self.assertEqual(claude.ensure_path(""), "/u/.local/bin:/u/.local/share/mise/shims")
+
+    def test_claude_run_gives_the_child_the_ensured_path(self):
+        from aia import claude
+        seen = {}
+
+        def fake(argv, **kw):
+            seen["env"] = kw.get("env") or {}
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(claude, "ensure_path", return_value="/usr/bin:/u/shims"), \
+                mock.patch.object(claude.subprocess, "run", side_effect=fake):
+            claude.run(["agents", "--json"], env={"PATH": "/usr/bin"})
+        self.assertEqual(seen["env"]["PATH"], "/usr/bin:/u/shims")
+        self.assertTrue(os.path.expanduser("~/.local/share/mise/shims") in claude.user_path_dirs())
+
+
 if __name__ == "__main__":
     unittest.main()
