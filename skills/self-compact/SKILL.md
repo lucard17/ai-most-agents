@@ -17,14 +17,17 @@ first, and the summary is pointers only.
    the next step, what we do not do and why, state outside git, alarms and background tasks. A request with a
    `context.md` older than 15 minutes is refused with code 4. Then run **`/pre-compact` in full**. Alarms and background
    tasks survive `/compact`, but list them in the home anyway (they survive compaction, not a restart).
-2. **Focus** — one line, up to ~1500 characters, pointers not a retelling: the home path, open branches / PRs with their
-   ids, alarms, promises to sessions, decisions of the person with dates, what waits for the person. End with the
-   sentence "Do not retell command outputs, diffs and logs — they are in files." No secrets, no values from `.env`.
-   This line is also the brief `/wake-up` will carry — if `context.md` keeps a "Wake-up: what to do in the first moves"
+2. **Focus** — clear `focus.md` in the home and write it anew on every `/self-compact` (never append to the old text;
+   start from an empty file: goal now, the next step (1–3 concrete actions), what waits for the person, timers, open
+   branches / PRs with their ids, alarms, promises to sessions, decisions of the person with dates, pointers — ≤ ~1500
+   characters, no retelling). This is the first file of the home: focus → context → log. End with the sentence
+   "Do not retell command outputs, diffs and logs — they are in files." No secrets, no values from `.env`.
+   This text is also the brief `/wake-up` will carry — if `context.md` keeps a "Wake-up: what to do in the first moves"
    block, put its essence into the focus too.
-3. **Request:** `aia compact request "<focus>"`
+3. **Request:** `aia compact request` — with no argument it reads `<home>/focus.md` (whitespace-normalized to one line);
+   an explicit `aia compact request "<focus>"` still wins.
    - code 0 — after this turn ends the Stop hook types `/compact <focus>` into this pane (about 3 s later), and 2 s
-     after it `"/wake-up <focus>"` (queued, runs after the compaction). Without the wake-up: `aia compact request --no-wake "<focus>"`.
+     after it `"/wake-up <focus>"` (queued, runs after the compaction). Without the wake-up: `aia compact request --no-wake`.
    - code 4 — `context.md` is not fresh: rewrite it and repeat.
    - code 3 — nothing can type here (plain terminal, the session has no name, the pane is ambiguous): show the person the
      two printed lines — `/compact <focus>` and `"/wake-up <focus>"` — and ask them to paste the first, then the second

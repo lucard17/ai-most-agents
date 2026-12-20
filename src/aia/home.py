@@ -39,6 +39,20 @@ def context_age(home: str) -> Optional[float]:
         return None
 
 
+def focus_path(home: str) -> str:
+    """The home's brief for the first moves: `focus.md` next to `context.md` (the first file of the home)."""
+    return os.path.join(home, "focus.md")
+
+
+def focus_text(home: str) -> str:
+    """`focus.md` of the home as one whitespace-normalized line; "" when the file is absent or unreadable."""
+    try:
+        with open(focus_path(home), encoding="utf-8") as f:
+            return " ".join(f.read().split())
+    except OSError:
+        return ""
+
+
 def describe(home: str) -> str:
     age = context_age(home)
     return "%s (context.md: %s)" % (home, "missing" if age is None else "updated %d min ago" % (age // 60))

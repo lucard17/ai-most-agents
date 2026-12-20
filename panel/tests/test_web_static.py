@@ -51,6 +51,14 @@ class Static(unittest.TestCase):
         self.assertIn("visible=${cfg} onDirty=${setDirty}", js)              # the form and the params sit in the configuration tab
         self.assertRegex(js, r"onDirty=\$\{setDirty\}[^>]*/><\$\{Params\} p=\$\{a && a\.params\}")
 
+    def test_the_agent_card_shows_the_home_focus_first(self):
+        js = read("views/agent.js")
+        self.assertIn('id="ct-focus"', js)                                        # the home's focus.md card
+        self.assertIn("a.focus", js)
+        self.assertIn("focus.md", js)
+        ov = js[js.index("const live = !!(a && a.live);"):]
+        self.assertLess(ov.index('id="ct-focus"'), ov.index("<b>Сессия</b>"), "focus is the first card of the overview")
+
     def test_the_actions_are_icon_buttons_in_the_sticky_head(self):
         js = read("views/agent.js")
         head = js[js.index('<div class="dhead">'):js.index("${canCfg && (cfg || seenCfg)")]

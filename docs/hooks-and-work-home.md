@@ -6,8 +6,13 @@ requests, and guards the unattended flow. This file is the source of rules; `Tes
 
 ## Work home
 
-A work home is one folder per task, pinned to the session id: `context.md` (current state, rewritten in place before
-every compaction) plus whatever else the task keeps. The pin file is config `home.pin` (default
+A work home is one folder per task, pinned to the session id. Its files are read in order — **`focus.md` → `context.md`
+→ `log.md`** → everything else the task keeps:
+- `focus.md` — the brief for the first moves: goal now in one line, the next step (1–3 concrete actions), what waits for
+  the person, timers/deadlines, pointers; ≤ 15 lines, cleared and written anew before every compaction/restart;
+- `context.md` — the current state, rewritten in place before every compaction;
+- `log.md` — the history (what was done and checked), appended over time;
+plus whatever else the task keeps. The pin file is config `home.pin` (default
 `{data}/pins/{session_id}`); its first line is the home path — absolute, or relative to the project root when the pin
 keeps the project's own pin format (`home.pin` in the project's `.claude/ai-most-agents.json`).
 `Test: tests/test_home.py::Home::test_pin_means_the_same_from_any_project_dir`,
@@ -31,6 +36,12 @@ keeps the project's own pin format (`home.pin` in the project's `.claude/ai-most
   `tests/test_tiers_budget.py::SessionStart::test_launcher_home_never_overwrites_a_pin`.
 - `context.md` is rewritten by `/pre-compact`, read back by `/wake-up` (check every anchor line against the world) and
   required fresh before a self-compaction request (see [`idle-compaction.md`](idle-compaction.md)).
+- `focus.md` is the first file of the home: `/pre-compact` rewrites it, `/wake-up` reads it first, and
+  `aia compact request` with no argument takes the focus from it (whitespace-normalized to one line; an explicit argument
+  wins); a request with neither gives code 2 naming `focus.md`.
+  `Test: tests/test_compact.py::Home::test_no_argument_reads_focus_md_of_the_home`,
+  `tests/test_compact.py::Home::test_an_explicit_argument_wins_over_focus_md`,
+  `tests/test_compact.py::Home::test_no_argument_and_no_focus_md_is_code_2`.
 - Hygiene: `rm-home` lets a plain `rm` whose every path resolves inside the session's own home (the pin, else the launcher's `AIA_HOME_PIN`, else the default
   `<main copy>/.work/<session name>/` — so also a session with no pinned home; or a scratch path
   carrying the session id) through without the permission prompt. It never denies, never deletes, and is silent

@@ -28,6 +28,23 @@ class T(unittest.TestCase):
         agent.INBOX = tempfile.mkdtemp()
         self.assertEqual(agent.inbox_events("none"), {"events": [], "total": 0, "unread": 0})
 
+    def test_focus_reads_the_home_focus_md_bounded(self):
+        import unittest.mock as mock
+        src = os.path.join(os.path.dirname(__file__), "..", "..", "src")
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        import aia.config as acfg, aia.home as ahome, aia.recipe as arecipe
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "focus.md"), "w", encoding="utf-8").write("# Фокус\n- шаг 1\n")
+        with mock.patch.object(acfg, "load", return_value={}), \
+             mock.patch.object(arecipe, "read", return_value={"session_id": "s1"}), \
+             mock.patch.object(ahome, "home_of", return_value=d):
+            self.assertEqual(agent._focus("a"), "# Фокус\n- шаг 1")
+        with mock.patch.object(acfg, "load", return_value={}), \
+             mock.patch.object(arecipe, "read", return_value={}), \
+             mock.patch.object(ahome, "home_of", return_value=None):
+            self.assertIsNone(agent._focus("a"))
+
 
 if __name__ == "__main__":
     unittest.main()

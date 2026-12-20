@@ -88,6 +88,24 @@ def _identity(name):
         return None
 
 
+def _focus(name, sid=None):
+    """The home's `focus.md` (bounded): what the session is doing now and what is next; None when there is none."""
+    try:
+        if _SRC not in sys.path:
+            sys.path.insert(0, _SRC)
+        from aia import config, home, recipe
+        cfg = config.load()
+        s = sid or ((recipe.read(name) or {}).get("session_id") or "")
+        h = home.home_of(cfg, s) if s else None
+        if not h:
+            return None
+        with open(home.focus_path(h), encoding="utf-8") as f:
+            t = f.read(2000).strip()
+        return t or None
+    except Exception:
+        return None
+
+
 def card(name, item=None, mcode=None):
     """The agent card. `item` — the agent's tree item (model, tmux session), `mcode` — {"sid", "journal"} of a MiniMax Code window."""
     j = session_json(name)
@@ -102,6 +120,7 @@ def card(name, item=None, mcode=None):
         sess = {k: out[k] for k in ("pid", "sid", "cwd", "version", "started_ago", "status_ago")}
     out["params"] = _params(name, item, sess, mcode, out.get("window"))
     out["identity"] = _identity(name)
+    out["focus"] = _focus(name, out.get("sid"))
     return out
 
 

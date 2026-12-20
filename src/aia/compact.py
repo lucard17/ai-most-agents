@@ -1,8 +1,9 @@
 """Self-compaction (compact spec): `aia compact request|fire|type`.
 
 request — from the session (Bash): check the home's context.md, find the session's own pane, write the request.
-          Claude Code sessions and Codex roles (the mapped session of the role) both file a request; mcode prints
-          the manual lines (no Stop hook there).
+          With no argument the focus is read from the home's `focus.md` (the first file of the home: focus → context
+          → log); an explicit argument still wins. Claude Code sessions and Codex roles (the mapped session of the
+          role) both file a request; mcode prints the manual lines (no Stop hook there).
 fire    — from the Stop hook: the request of this session, once, not stale → a detached child runs `type` after a delay.
 type    — check the pane again, wait for an empty input, type `/compact <focus>`⏎ and `/wake-up <focus>`⏎; a background
           session is stopped and resumed with `/compact <focus>`, then with `/wake-up <focus>`. On a Codex role the
@@ -61,14 +62,22 @@ def _write(sid: str, req: dict) -> None:
     os.replace(path + ".tmp", path)
 
 
+def _home_focus(cfg: dict, sid: str) -> str:
+    h = home.home_of(cfg, sid) if sid else None
+    return home.focus_text(h) if h else ""
+
+
+def _empty_focus() -> int:
+    print("aia compact: empty focus — write focus.md in the work home (`aia home show`) or pass it: "
+          "aia compact request \"<focus>\"", file=sys.stderr)
+    return 2
+
+
 def request(argv: list) -> int:
     wake = True
     if argv and argv[0] == "--no-wake":
         wake, argv = False, argv[1:]
     focus = " ".join(" ".join(argv).split())
-    if not focus:
-        print("aia compact: empty focus", file=sys.stderr)
-        return 2
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     cfg = None
     harness = ""
@@ -78,13 +87,24 @@ def request(argv: list) -> int:
         cfg = config.load()
         mrole = mcode.calling_role(cfg)
         if mrole and mcode.session_id(mrole):
+            focus = focus or _home_focus(cfg, mcode.session_id(mrole) or "")
+            if not focus:
+                return _empty_focus()
             return _manual("mcode: no Stop hook in this harness — type /compact yourself after this turn (then /wake-up)",
                            focus, wake)
         crole = codex.calling_role(cfg)
         if crole and codex.session_id(crole):
             sid, harness, title = codex.session_id(crole) or "", "codex", crole
+            focus = focus or _home_focus(cfg, sid)
         else:
+            if not focus:
+                return _empty_focus()
             return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake)
+    if not focus:
+        cfg = cfg or config.load()
+        focus = _home_focus(cfg, sid)
+    if not focus:
+        return _empty_focus()
     codex_harness = harness == "codex"
     wake_word = (codex.WAKE_SKILL + " ") if codex_harness else "/wake-up "
     cfg = cfg or config.load()

@@ -244,6 +244,28 @@ class Home(Isolated):
         rc, _, _ = run(compact.request, ["f"])
         self.assertEqual(rc, 0)
 
+    def test_no_argument_reads_focus_md_of_the_home(self):
+        self.write(self.ctx, "state")
+        self.write(os.path.join(self.project, "temp", "billing", "focus.md"),
+                   "# Фокус\n\n- **Цель:** проверить go-b\n- **Шаг:** `aia limits --refresh`\n")
+        rc, _, err = run(compact.request, [])
+        self.assertEqual(rc, 0, err)
+        req = json.loads(self.read(os.path.join(self.tmp, "state", "compact", SID + ".json")))
+        self.assertEqual(req["focus"], "# Фокус - **Цель:** проверить go-b - **Шаг:** `aia limits --refresh`")
+
+    def test_an_explicit_argument_wins_over_focus_md(self):
+        self.write(self.ctx, "state")
+        self.write(os.path.join(self.project, "temp", "billing", "focus.md"), "from file")
+        self.assertEqual(run(compact.request, ["from arg"])[0], 0)
+        req = json.loads(self.read(os.path.join(self.tmp, "state", "compact", SID + ".json")))
+        self.assertEqual(req["focus"], "from arg")
+
+    def test_no_argument_and_no_focus_md_is_code_2(self):
+        self.write(self.ctx, "state")
+        rc, _, err = run(compact.request, [])
+        self.assertEqual(rc, 2)
+        self.assertIn("focus.md", err)
+
 
 class Background(Isolated):
     def setUp(self):
