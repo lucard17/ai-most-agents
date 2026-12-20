@@ -776,20 +776,29 @@ class CodexIdle(Base):
 
     def test_codex_force_types_compact_then_wake_skill(self):
         from unittest import mock
-        from aia import idle as ia
+        from aia import idle as ia, terminal
         self.write_tokens(60000)
         ia.set_mode("infra", "force")
-        seen = []
+        seen, comds = [], []
+        addr = {"adapter": "tmux", "session": "agents", "pane": "%1"}
 
         def fake_type(cfg, row, lines, log):
             seen.append(list(lines))
             return True
 
+        def fake_cmd(adapter, a, command):
+            comds.append(command)
+            return True
+
         with mock.patch.object(ia, "_codex_rows", return_value=[self.row]), \
+                mock.patch.object(ia.deliver, "locate", return_value=addr), \
                 mock.patch.object(ia.deliver, "type_into", side_effect=fake_type), \
+                mock.patch.object(terminal, "input_free_codex", return_value=True), \
+                mock.patch.object(terminal, "type_codex_command", side_effect=fake_cmd), \
                 mock.patch("aia.compact._wait_compacted", return_value=True):
             run("once")
-        self.assertEqual(seen, [["/compact " + ia.FOCUS], ["$ai-most-agents:wake-up"]])
+        self.assertEqual(comds, ["/compact"])
+        self.assertEqual(seen, [["$ai-most-agents:wake-up"]])
         self.assertIn("force infra: /compact typed", self.log("idle"))
 
     def test_codex_ping_settings_drive_the_idle_pass(self):

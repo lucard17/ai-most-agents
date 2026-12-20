@@ -303,3 +303,39 @@ def type_codex_line(adapter, addr: dict, text: str, submit_keys=("enter",)) -> b
             if adapter.write(addr["session"], addr["pane"], "\r" if k == "ctrl-m" else "\n"):
                 return True
     return False
+
+
+def _codex_slash_popup(screen: str, command: str) -> bool:
+    """A slash-command popup line for `command` (`› /compact  summarize …`) is on screen."""
+    for ln in (screen or "").splitlines():
+        s = ln.strip()
+        if not s.startswith("›"):
+            continue
+        rest = s[1:].strip()
+        if rest.startswith(command):
+            tail = rest[len(command):]
+            if tail.startswith("  ") and tail.strip():
+                return True
+    return False
+
+
+def type_codex_command(adapter, addr: dict, command: str) -> bool:
+    """Run a bare slash command in Codex's TUI: type it alone, wait for the slash-command popup, then send Ctrl+Enter
+    as a key event through the adapter's key encoder (`send_key "C-Enter"`). Codex 0.174 runs the command only from
+    the popup: a trailing focus (`/compact <focus>`) is sent as an ordinary user message, raw `\\n` inserts a newline
+    instead of running it, and raw CSI-u does nothing on the popup (while it does submit a normal prompt)."""
+    if not adapter.type_text(addr["session"], addr["pane"], command):
+        return False
+    capture = getattr(adapter, "capture", None)
+    end = time.time() + 0.6
+    while time.time() < end:
+        if capture is None:
+            time.sleep(0.15)
+            break
+        if _codex_slash_popup(capture(addr["session"], addr["pane"]) or "", command):
+            break
+        time.sleep(0.02)
+    sender = getattr(adapter, "send_key", None)
+    if sender is not None:
+        return sender(addr["session"], addr["pane"], "C-Enter")
+    return adapter.write(addr["session"], addr["pane"], "\n")

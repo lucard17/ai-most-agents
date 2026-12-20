@@ -155,7 +155,8 @@ class Calling(Base):
         self.assertEqual(rc, 3)
         text = out.getvalue()
         self.assertIn("the session is not in tmux", text)
-        self.assertIn("/compact follow the plan", text)
+        self.assertIn("/compact\n", text)  # bare /compact: a trailing focus would be an ordinary message in Codex TUI
+        self.assertNotIn("/compact follow", text)
         self.assertIn("$ai-most-agents:wake-up follow the plan", text)
 
     def test_codex_open_tab_sets_the_role_in_the_environment(self):

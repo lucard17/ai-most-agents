@@ -88,7 +88,10 @@ Record the answers in a probe note next to the design; a claim without a command
 - [ ] Typing into the harness's composer: an input parser for its screen (e.g. Codex: the last `›` line, placeholder
       `Ask Codex to do anything` = empty; no Claude `────` rules), the submit key from the harness's config keymap
       (`enter`; `ctrl-enter` as `ESC[13;5u`), and a wait for the harness's compaction completion event before the
-      wake-up skill mention.
+      wake-up skill mention. A bare slash command can be its own quirk: in Codex 0.174 `/compact` with focus is
+      treated as an ordinary user message; type bare `/compact`, wait for the slash-command popup and send Ctrl+Enter
+      as a key event through the multiplexer (`send-keys … C-Enter`; raw `\n` inserts a newline, raw CSI-u does
+      nothing on the popup) — `terminal.type_codex_command`.
 - [ ] Per-session settings: `/session-config` hook or a CLI (`aia session-config`) + skill; store a harness role's
       settings apart from Claude recipes (e.g. `{data}/codex-settings/<role>.json`) and apply them in the launch line
       (`model`/`window` at the next start), the budget hook (`tiers`) and idle (`ping`/`ping.mode`).
@@ -166,7 +169,11 @@ Record the answers in a probe note next to the design; a claim without a command
 - Codex token usage: `input_tokens` includes cached tokens (`total_tokens` is the context size); the rollout window
   is `info.model_context_window` (already effective, e.g. 95 % of the model catalog window).
 - Compaction events and status can sit megabytes before the end of a long rollout — scan backwards, do not trust the
-  last 64 KB only.
+  last 64 KB only. Codex's compaction event is a top-level `{"type":"compacted",…}` line; the word `context_compacted`
+  appears only in text/tool output, so match the parsed event record, never a substring.
+- A role moved from one harness to another keeps its old recipe file (`recipes/<name>.json` from its Claude life): code
+  that resolves by name must let the wake-list `adapter` decide (Codex role settings live in
+  `{data}/codex-settings/<role>.json`, sleep/session-config/idle/home-default treat it as Codex, not Claude).
 - Codex skills are not slash commands: `$ai-most-agents:<skill>` or `/skills`; a role started before installing a
   skill does not see it until restarted.
 - A custom Codex keymap can make `enter` a newline and `ctrl-enter` submit; send `ESC[13;5u` for `ctrl-enter` through
@@ -174,3 +181,10 @@ Record the answers in a probe note next to the design; a claim without a command
 - `~/.codex/config.toml` `/statusline` (or `[tui] status_line`) persists visually for new sessions; a resumed process
   may omit the context item until its next `token_count`.
 - Never touch a live role's process without the owner's word; read `api/agents` first (idle vs busy).
+- A running Codex process reads `hooks.json` at start: groups added while it runs are invisible to its `/hooks` until
+  a restart. After the restart Codex shows `Hooks need review …` — pick `Trust all and continue` (or review in
+  `/hooks`); then `aia codex-hooks check` exits 0 and the status line shows the new window.
+- A TUI slash command can have its own submission quirk: in Codex 0.174 `/compact` executes only from the slash popup
+  (type bare `/compact`, pick with a Ctrl+Enter key event via `send-keys … C-Enter`); `/compact <focus>` is sent as an
+  ordinary user message, raw `\n` inserts a newline and raw CSI-u does nothing on the popup. Carry the focus in the
+  wake-up skill mention.

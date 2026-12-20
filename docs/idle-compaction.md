@@ -47,12 +47,13 @@ end the turn at once (the compact and wake-up lines arrive after it).
 
 On a **Codex role** (`adapter = "codex"`) the same request is resolved by `AIMOST_ROLE` and the session map (the pane
 is found by its window name); a Codex `Stop` payload carries `turn_id`, so `aia hook stop` only calls `compact.fire`.
-The type step waits for Codex's composer (its placeholder is empty), submits with the key `tui.keymap.composer.submit`
-of `~/.codex/config.toml` (`enter`, or `ESC[13;5u` for `ctrl-enter`), types `/compact <focus>`, waits for a
-Codex's compaction event (`"type":"compacted"` record in the rollout; `compact.codex_compact_timeout`, 600 s) and
-then types the wake-up skill
-mention `$ai-most-agents:wake-up <focus>`. Without the Codex Stop hook, outside tmux or an ambiguous pane the command
-prints the manual lines (exit 3). `Test: tests/test_compact.py::CodexCompact`.
+The type step waits for Codex's composer (its placeholder is empty), types bare `/compact` and picks it from the
+slash-command popup with a Ctrl+Enter key event sent through the multiplexer (`send-keys … C-Enter`; raw `\n` inserts a
+newline, raw CSI-u does nothing on the popup) — Codex 0.174's `/compact` takes no inline focus (text after `/compact`
+is sent as an ordinary user message) — then waits for Codex's compaction event (`"type":"compacted"` record in the
+rollout; `compact.codex_compact_timeout`, 600 s) and types the wake-up skill mention `$ai-most-agents:wake-up <focus>`
+with the keymap's submit key. Without the Codex Stop hook, outside tmux or an ambiguous pane the command prints the
+manual lines (exit 3): bare `/compact`, then the wake-up mention. `Test: tests/test_compact.py::CodexCompact`.
 
 ## Idle compaction (`aia idle`)
 
@@ -104,10 +105,11 @@ keys (`pct`, `tokens`, `lead`, `growth`, `period`) override them; `ping.tokens` 
 **Codex roles** (`adapter = "codex"`, live when their tmux window exists) have no transcript and no cache kind in the
 rollout: `token_count` gives the current context and window, so the pass acts when the context is at least `pct` % of
 that window (and grew by `growth`); the cache-window and token-threshold rules are Claude's. `remind` goes through the
-ai-most inbox (`codex queue` wakes an open idle role); `force` types `/compact <focus>` into Codex's composer, waits
-for the compaction event (`"type":"compacted"`) in the rollout and then types the wake-up skill mention
-(`$ai-most-agents:wake-up`); a busy
-composer or no pane falls back to `remind`. The role's mode and ping settings (`pct`, `growth`, `period`, `ping.mode`)
+ai-most inbox (`codex queue` wakes an open idle role); `force` types bare `/compact` into Codex's composer, picks it
+from the slash-command popup with a Ctrl+Enter key event, waits for the compaction event (`"type":"compacted"`) in the
+rollout and then types the wake-up skill mention (`$ai-most-agents:wake-up`); a busy composer or no pane falls back to
+`remind`. The
+role's mode and ping settings (`pct`, `growth`, `period`, `ping.mode`)
 come from its codex-settings file (`session_settings.codex_of`; `/session-config` via `aia session-config`), not from a
 stale Claude recipe of the same name. `Test: tests/test_idle.py::CodexIdle`.
 

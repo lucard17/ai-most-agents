@@ -6,8 +6,9 @@ request — from the session (Bash): check the home's context.md, find the sessi
 fire    — from the Stop hook: the request of this session, once, not stale → a detached child runs `type` after a delay.
 type    — check the pane again, wait for an empty input, type `/compact <focus>`⏎ and `/wake-up <focus>`⏎; a background
           session is stopped and resumed with `/compact <focus>`, then with `/wake-up <focus>`. On a Codex role the
-          input is Codex's composer (its submit key from the keymap), and the wake-up waits for Codex's compaction
-          event ({`"type":"compacted"`} in the rollout) before typing the wake-up skill mention. The focus of the last request is also kept in
+          input is Codex's composer: the bare `/compact` is picked from the slash-command popup with a Ctrl+Enter key
+          event (a trailing focus would be sent as an ordinary message), then the wake-up waits for Codex's compaction event
+          (`{"type":"compacted"}` in the rollout) before typing the wake-up skill mention with the focus. The focus of the last request is also kept in
           `compact/last-focus.json` — the brief for waking up must not live only in the summary.
 Exit codes of request: 0 accepted; 2 usage; 3 nothing can type — the `/compact …` line is printed; 4 stale context.md.
 """
@@ -35,7 +36,7 @@ def _log(msg: str) -> None:
 
 def _manual(why: str, focus: str, wake: bool = True, wake_word: str = "/wake-up ") -> int:
     print("aia compact: %s — run it yourself:" % why)
-    print("/compact " + focus)
+    print("/compact" if wake_word.startswith("$") else "/compact " + focus)  # Codex TUI: bare /compact, no inline focus
     if wake:
         print(wake_word + focus)  # paste it after the compaction is done
     return 3
@@ -234,10 +235,10 @@ def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
             offset = os.path.getsize(rollout)
         except OSError:
             offset = 0
-    if not terminal.type_codex_line(adapter, req, "/compact " + req["focus"], keys):
+    if not terminal.type_codex_command(adapter, req, "/compact"):
         _log("type %s: %s did not type (codex)" % (sid, req["adapter"]))
         return "failed"
-    _log("type %s: typed into %s %s (codex)" % (sid, req["session"], req["pane"]))
+    _log("type %s: typed /compact into %s %s (codex)" % (sid, req["session"], req["pane"]))
     if not req.get("wake"):
         return ""
     if not _wait_compacted(sid, offset, cc, _log):

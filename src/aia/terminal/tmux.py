@@ -73,6 +73,10 @@ class Tmux(Adapter):
     def enter(self, session, pane):
         return self.run(["send-keys", "-t", pane, "Enter"]) is not None
 
+    def send_key(self, session, pane, key):
+        """Send a named key through tmux's key encoder (`C-Enter`, `Tab`, …): the pane's keyboard mode (kitty) applies."""
+        return self.run(["send-keys", "-t", pane, key]) is not None
+
     def submit(self, session, pane):
         return self.run(["send-keys", "-t", pane, "C-x", "Enter"]) is not None
 

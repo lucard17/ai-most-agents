@@ -178,18 +178,22 @@ bridge's groups (never moving existing groups — Codex keys trust by position),
 that declares hooks inline (prints the block as `[[hooks.<Event>]]` TOML instead), and never writes trust: the person
 trusts the groups in `/hooks` (CLI) or Settings → Hooks (desktop app); `check` exits 1 while a group is missing, stale
 or untrusted (`[hooks.state]` of `config.toml`, keys `<hooks file>:<event>:<group>:<handler>`), `status` prints the
-same read-only.
-`Test: tests/test_codex_hooks.py`.
+same read-only. A running Codex process reads `hooks.json` at start, so new groups appear only after a restart; that
+start shows `Hooks need review` — pick `Trust all and continue` (or review in `/hooks`), then `aia codex-hooks check`
+exits 0. `Test: tests/test_codex_hooks.py`.
 
 `self-compact` on a Codex role works like on Claude Code: `aia compact request "<focus>"` in the role's shell resolves
 the session by `AIMOST_ROLE` and the session map, checks the home, and writes the request; a Codex `Stop` hook running
 `aia hook stop` (installed by `aia codex-hooks install`, trusted in `/hooks`; its payload carries `turn_id`) fires the
 request after the turn and `type` waits for Codex's composer (`›`, empty while it shows `Ask Codex to do anything`),
-submits with the keymap's `tui.keymap.composer.submit` key (`enter`, or `ESC[13;5u` for `ctrl-enter`), types
-`/compact <focus>`, waits for the compaction event (`"type":"compacted"` record) in the session rollout
-(`compact.codex_compact_timeout`, default 600 s), then types the wake-up skill mention `$ai-most-agents:wake-up <focus>`.
-Without the hook trust, outside tmux or an ambiguous pane `aia compact request` prints the manual lines
-(`/compact <focus>`, then the mention) and exits 3; a `--no-wake` request types only `/compact`. A Codex `PostToolUse`
+types bare `/compact` and picks it from the slash-command popup with a Ctrl+Enter key event sent through the
+multiplexer (`send-keys … C-Enter`; raw `\n` inserts a newline, raw CSI-u does nothing on the popup; Codex 0.174 takes
+no inline focus: text after `/compact` is sent as an ordinary user message), waits for the compaction event
+(`"type":"compacted"` record) in the session rollout
+(`compact.codex_compact_timeout`, default 600 s), then types the wake-up skill mention `$ai-most-agents:wake-up <focus>`
+with the keymap's submit key. Without the hook trust, outside tmux or an ambiguous pane `aia compact request` prints the
+manual lines (bare `/compact`, then the mention) and exits 3; a `--no-wake` request types only `/compact`. A Codex
+`PostToolUse`
 hook `aia hook budget` (installed by `aia codex-hooks install`, trusted in `/hooks`; its payload also carries
 `turn_id`) reads the context share from the rollout and emits the tier advice / requirement message, with thresholds
 from `context.tiers` matching the role, else `AIA_CONTEXT_TIERS` / `context.default_tiers`; the crossing is remembered

@@ -274,7 +274,7 @@ def _force(cfg: dict, row: dict, log) -> bool:
 
 
 def _force_codex(cfg: dict, row: dict, log) -> bool:
-    from . import compact
+    from . import compact, terminal
     sid = row["sessionId"]
     offset = 0
     p = codex.find_rollout(sid)
@@ -283,7 +283,13 @@ def _force_codex(cfg: dict, row: dict, log) -> bool:
             offset = os.path.getsize(p)
         except OSError:
             offset = 0
-    if not deliver.type_into(cfg, row, ["/compact " + FOCUS], log):
+    addr = deliver.locate(cfg, row)
+    if not addr:
+        return False
+    adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
+    cc = cfg["compact"]
+    if not terminal.input_free_codex(adapter, addr, cc["busy_tries"], cc["busy_pause"], log) or \
+            not terminal.type_codex_command(adapter, addr, "/compact"):
         return False
     if not compact._wait_compacted(sid, offset, cfg["compact"], log):
         log("wake-up not typed (codex, no compaction event)")

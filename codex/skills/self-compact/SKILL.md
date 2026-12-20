@@ -1,6 +1,6 @@
 ---
 name: self-compact
-description: Compact this Codex session's context by itself — move the state into files (/pre-compact), file a request, and "/compact <pointers-only focus>" is typed into this session's own tmux pane after the turn ends, followed by the wake-up skill with the same focus. Use on "/self-compact", "compact yourself", or when the context is about to be compacted.
+description: Compact this Codex session's context by itself — move the state into files (/pre-compact), file a request, and bare `/compact` is typed into this session's own tmux pane after the turn ends (Codex TUI executes it from the slash-command popup), followed by the wake-up skill with the pointers-only focus. Use on "/self-compact", "compact yourself", or when the context is about to be compacted.
 ---
 
 # /self-compact on Codex — compact yourself
@@ -20,14 +20,16 @@ stays the same.
    sentence "Do not retell command outputs, diffs and logs — they are in files." No secrets, no values from `.env`.
    Write it to `<home>/focus.txt` (so it outlives the conversation) and show it in your answer.
 3. **Request:** `aia compact request "<focus>"`
-   - code 0 — after this turn ends Codex's Stop hook (`aia hook stop`, if trusted in `/hooks`) types `/compact <focus>`
-     into this pane through Codex's composer, waits for the compaction event (`"type":"compacted"`) in the session
-     rollout, and then
-     types the wake-up skill mention `$ai-most-agents:wake-up <focus>`. Without the wake-up:
-     `aia compact request --no-wake "<focus>"`.
+   - code 0 — after this turn ends Codex's Stop hook (`aia hook stop`, if trusted in `/hooks`) types bare `/compact`
+     into this pane and picks it from the slash-command popup (Ctrl+Enter as a key event), waits for the compaction
+     event (`"type":"compacted"`) in the session rollout, and then types the wake-up skill mention
+     `$ai-most-agents:wake-up <focus>`. Codex 0.174's `/compact` takes no inline focus: text after `/compact` is sent
+     as an ordinary user message, so the focus travels in the wake-up mention and in `<home>/focus.txt`. Without the
+     wake-up: `aia compact request --no-wake "<focus>"`.
    - code 4 — `context.md` is not fresh: rewrite it and repeat the request.
-   - code 3 — nothing can type here (not in tmux, the pane is ambiguous): show the person the printed lines —
-     `/compact <focus>`, then the wake-up skill (`$ai-most-agents:wake-up <focus>`, or `/skills` → wake-up).
+   - code 3 — nothing can type here (not in tmux, the pane is ambiguous): show the person the printed lines — bare
+     `/compact` (run it from the TUI's slash-command popup), then the wake-up skill (`$ai-most-agents:wake-up <focus>`,
+     or `/skills` → wake-up).
 4. **End the turn at once**, with one line: "State saved (<where>); /compact and wake-up will come by themselves —
    starting nothing else." After the request — no tool calls and no new work: the turn must end, otherwise the typing
    lands in a busy session.

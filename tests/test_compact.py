@@ -463,7 +463,9 @@ def codex_stop(sid, turn_id="t1"):
 
 class CodexCompact(Isolated):
     """A Codex role: request by AIMOST_ROLE and the session map, the Stop hook (turn_id payload) types /compact in
-    Codex's composer, waits for the `{"type":"compacted"}` event in its rollout, then types the wake-up skill mention."""
+    Codex's composer (the bare `/compact` picked from the slash popup with Ctrl+Enter as a key event: a trailing focus
+    would be sent as an ordinary user message), waits for the `{"type":"compacted"}` event in its rollout, then types
+    the wake-up skill mention."""
 
     def setUp(self):
         super().setUp()
@@ -531,9 +533,9 @@ class CodexCompact(Isolated):
         t = self.append_compacted()
         codex_stop(SID)
         t.join(1)
-        self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>",
+        self.assertEqual(self.typed(), ["/compact", "C-Enter",
                                         "$ai-most-agents:wake-up focus here", "<ENTER>"])
-        self.assertEqual(self.keys(), ["enter", "enter"])
+        self.assertEqual(self.keys(), ["enter"])
         self.assertFalse(os.path.exists(reqp))
 
     def test_the_composer_submit_follows_the_codex_keymap(self):
@@ -542,7 +544,7 @@ class CodexCompact(Isolated):
         t = self.append_compacted()
         codex_stop(SID)
         t.join(1)
-        self.assertEqual(self.typed(), ["/compact focus", "\x1b[13;5u",
+        self.assertEqual(self.typed(), ["/compact", "C-Enter",
                                         "$ai-most-agents:wake-up focus", "\x1b[13;5u"])
         self.assertEqual(self.keys(), [])
 
@@ -558,7 +560,7 @@ class CodexCompact(Isolated):
         self.config({"compact": {"codex_compact_timeout": 0.08}}, user=True)
         self.assertEqual(self.request("f")[0], 0)
         codex_stop(SID)
-        self.assertEqual(self.typed(), ["/compact f", "<ENTER>"])
+        self.assertEqual(self.typed(), ["/compact", "C-Enter"])
         self.assertIn("compacted event not seen", self.log())
 
     def test_mentions_of_the_event_name_in_tool_output_do_not_count(self):
@@ -582,13 +584,13 @@ class CodexCompact(Isolated):
         t.start()
         codex_stop(SID)
         t.join(1)
-        self.assertEqual(self.typed(), ["/compact f", "<ENTER>"])
+        self.assertEqual(self.typed(), ["/compact", "C-Enter"])
         self.assertIn("compacted event not seen", self.log())
 
     def test_no_wake_types_only_compact(self):
         self.assertEqual(self.request("--no-wake", "f")[0], 0)
         codex_stop(SID)
-        self.assertEqual(self.typed(), ["/compact f", "<ENTER>"])
+        self.assertEqual(self.typed(), ["/compact", "C-Enter"])
 
 
 class CodexScreen(unittest.TestCase):
