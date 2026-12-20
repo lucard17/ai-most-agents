@@ -1,13 +1,81 @@
-# ai-most-agents — всё про агентов
+# ai-most-agents — everything about agents
 
-Движок сессий, панель «Workbench» в браузере и управление сессиями — одно место, логичное продолжение ai-most.
+The session engine `aia` for Claude Code, the "Workbench" browser panel and session management — one place, the natural
+continuation of ai-most. Public repository: code, docs and commits in English; personal paths, names and secrets stay out
+of git.
 
-- `src/aia/` — движок: дом с `context.md`, `/self-compact`, `/wake-up`, перезапуск, вкладки tmux, дашборд расходов (`aia dashboard`); `aia up|close|provider|check` и `aia restart run --provider` — `sessions.py`, `providers.py` (алиасы провайдеров и учётки-обёртки — ключи конфига `providers`, `protected_launcher_prefixes`, `identities`; учётка и провайдер независимы).
-- `panel/` — панель `http://agents.localhost` только про агентов (Сессии, Внимание, Расходы): сервер, сборщики, `web/`, свои тесты и `CLAUDE.md`. Действия зовут `bin/aia` этого репозитория.
-- `deploy/` — systemd и nginx панели. `contrib/systemd` — таймер idle.
-- `skills/`, `hooks/` — команды и хуки плагина (плагин ставится из этой папки).
+## Where things live
 
-Как работаем: правка → тесты локально → коммит → push прямо в `main`. Без веток, PR, openspec и мутаций. CI (Ubuntu, около 2 минут) проверяет задним числом.
-Требования — в README. Тесты: `PYTHONPATH=src python3 -m unittest discover -s tests -t tests` и `cd panel && python3 -m unittest discover tests`.
-Только tmux (другие мультиплексоры убраны 14.12). Старая история и тяжёлая обвязка — в `ai-most-agents-old` (архив).
-Не делать: `/self-restart` без слова владельца; не печатать секреты.
+- `src/aia/` — the engine; `bin/aia` — the CLI; `bin/claude-compat` — the provider launcher `claude-<name>` (key, base
+  URL, model, window from the provider object in the config); `bin/claude-deepseek`, `bin/claude-minimax` — its old
+  symlinks; `bin/aia-mcode-skills` — skills for mcode roles (`mcode/skills/`).
+- `panel/` — the panel at `http://agents.localhost` (port 8767): Sessions, Attention, Spend; server, collectors, `web/`,
+  its own tests and `panel/CLAUDE.md`.
+- `deploy/` — panel systemd units, nginx, `install.sh`/`uninstall.sh`; `contrib/systemd/` — `aia-idle.timer`,
+  `aia-limits.timer`, `aia-sleep.timer`; `deploy/container/` — running a role in a container.
+- `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `self-compact`, `self-restart`,
+  `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint`.
+- `docs/` — **the behaviour canon**: each part is ruled by a document with `Test:` lines; when code and document
+  disagree, check the test; when behaviour changes, change the rule and its test together. Index — `docs/README.md`.
+
+## Functionality (brief; details in docs/)
+
+- **Home and compaction** (`docs/hooks-and-work-home.md`, `docs/idle-compaction.md`): a session has a home with
+  `context.md` (pin `aia home set <dir>|show`, default `<repo>/.work/<name>/`); `/pre-compact` puts the state into
+  files, `/self-compact` files a request (`aia compact request`) — the hooks type `/compact` and `/wake-up`; `/wake-up`
+  checks the anchor against the world; `/self-restart` restarts the same session (`aia restart self [--no-wake]`).
+- **Session settings** (`docs/session-settings.md`): `aia session show|set <name> key=value…` — keys `provider
+  identity model window tiers ping.mode ping.pct ping.tokens ping.lead ping.growth ping.period inbox_mode home
+  reply_shape cwd args`; "restart" keys act at the next start, the rest immediately; `/session-config` — the same from
+  inside a session; `tiers` = advice / require / autocompact in % of the window; the idle ping — `ping.tokens` (token
+  threshold) and `ping.pct` (% of the window in the cache window).
+- **Launch and return** (`docs/launch-builder.md`, `docs/session-lifecycle.md`, `docs/recipes-and-restart.md`): one
+  builder `launch.build` — layers provider profile → role tiers → session settings → explicit flags; one `--settings`;
+  `aia launch show <name>`; `aia providers limits <provider>`; the return recipe `{data}/recipes/<name>.json`
+  (`aia recipe show|set|off`); `aia restart ls|ask|answer|run <name> [--provider P] [--dry]`; `aia up <name>
+  [--provider P] [--dry]`, `aia close <name> [--yes]`, `aia tab open|bg|attach|ls`; `aia session copy <from> <to>`;
+  `aia check` (a live session runs around its own wrapper); `aia identity ls|check|fix|undo` — the account wrapper
+  contract (AIA_INNER / AIA_IDENTITY); external launcher wrappers are their own scripts that hand
+  `claude --settings <profile>` or env.
+- **Providers**: `providers` (alias → launcher), `protected_launcher_prefixes`, `identities`, `agents.<name>.<provider>`,
+  `aia provider <name>`; mcode and codex roles — wake.list entries with `adapter = mcode|codex` (their `aia up|close`
+  raise and close them in their own windows; `codex.launch_argv` adds `--no-daemon`).
+- **Idle compaction** (`aia idle set|unset|ls|once|check`, `aia-idle.timer` every 5 min): triggers — the cache window
+  (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`
+  (default `idle.compact_tokens` = 100000); not again until the context grew by `ping.growth` (50000); modes
+  off|remind|force (`idle-compact:` in the role); state — marks/done/base/last in the state dir, log `idle.log`.
+- **Sleep** (`aia sleep once|ls [--dry-run]`, `aia-sleep.timer`): inside `sleep.window` (03:00–05:00) roles with a
+  persistent home get `/sleep`: a live one is nudged, a closed Claude/mcode one is resumed in the background when
+  `relaunch = "on"`; codex roles are skipped; one run per role per night (`sleep/done.json`), log `sleep.log`.
+- **Limits and spend** (`docs/usage-and-spend.md`): `aia limits [--json] [--refresh]` and `aia limits correlate` —
+  subscriptions `limits.providers` (source adapters claude, minimax, go, deepseek, kodik, tesla, codex, local, jev;
+  options url, launcher, provider, anchor, cost_usd_month…), history `limits-history.jsonl`; `aia usage
+  update|rebuild|report|providers|provider|compare` — the event database (`provider`, `family`, `model`, tokens, money;
+  maps `usage.model_providers` and `price_aliases`), `aia stats` — context and compactions per session, `aia dashboard`
+  — the spend page; `aia transcript archive <name|sid> | ls` — archives the transcript prefix before the last
+  `compact_boundary`; `aia key set|rm|ls|path`, `aia pack <agent>`.
+- **Panel** (`docs/node-and-panel.md`, `panel/CLAUDE.md`): services `agents-web` (127.0.0.1:8767, `agents.localhost` via
+  nginx), `ttyd-agents` (7682, terminals), `aia-dashboard` (8765, spend), tmux session `agents`; sections Sessions
+  (role/category tree, cards, session settings, Providers/limits, inbox mode), Attention, Spend; API `/api/…`,
+  collectors `panel/collectors/`; `aia node tree --json` — the remote-node contract.
+
+## Config (personal, outside git)
+
+`~/.config/ai-most-agents/config.json` (project one — `<root>/.claude/ai-most-agents.json`, stronger): `providers`,
+`identities`, `protected_launcher_prefixes`, `agents`, `context` (`tiers`, `default_tiers`, `windows`), `idle`, `sleep`,
+`limits` (`providers`, `max_age`, `history_days`), `usage` (`model_providers`, `price_aliases`, `mcode_journal`,
+`codex_*`), `restart` (`fresh_env`, `wrapper_adds`, …), `mcode`/`codex` (`wake_list`, `sessions_map`, `sessions_root`),
+`close`, `tab`, `terminal`, `compact`, `home`, `extra_steps`, `reply_shape`, `ask_guard`, `transcript`.
+Data: `~/.local/state/ai-most-agents/` (recipes, pins, limits, `usage.db`, `idle/`, `sleep/`, boards); Claude limit
+snapshots — `$XDG_RUNTIME_DIR/claude-usage*.json`.
+
+## How we work
+
+- Change → tests locally → commit → push straight to `main`. No branches, PRs, openspec or mutations. CI (Ubuntu,
+  ~2 minutes) checks afterwards.
+- Tests: `PYTHONPATH=src python3 -m unittest discover -s tests -t tests` and
+  `cd panel && python3 -m unittest discover tests`. Requirements — `README.md`.
+- Public: no names, logins, `/home/<user>` paths, personal hosts or secrets; before push — grep added lines against
+  denylist patterns. Conventional Commits.
+- tmux only (other multiplexers removed 14.12). Old history and heavy tooling — in `ai-most-agents-old` (archive).
+- Do not: `/self-restart` without the owner's word; never print secrets.
