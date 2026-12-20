@@ -99,10 +99,17 @@ Commands:
 - `aia usage rebuild` — drop and read everything again.
 - `aia usage report [--days N] [--tz ZONE] [--top N] [--json]` — the numbers; default 14 days, top 25; the zone is
   `usage.tz` of the config or this machine's; an IANA zone needs Python 3.9+; bad arguments exit 2; no database exits 1
-  with the hint to run `aia usage update`.
+  with the hint to run `aia usage update`. Each role row carries `cost_usd` (money of its priced answers, parents) and
+  `cost_usd_subagents` — only where a priced model took part — and `providers`: the role's answers split by subscription
+  (provider, family, requests, subagent_requests, tokens, subagent_tokens, eq, eq_subagents, share_pct of the role,
+  `cost_usd` where priced); `total` sums `cost_usd` / `cost_usd_subagents`; the text adds the `cost_usd` column and
+  the "by role and provider" table.
   `Test: tests/test_usage.py::Cli::test_update_report_rebuild`,
   `tests/test_usage.py::Cli::test_report_without_a_database_says_so`,
-  `tests/test_usage.py::Cli::test_bad_arguments`.
+  `tests/test_usage.py::Cli::test_bad_arguments`,
+  `tests/test_usage_provider.py::RoleCosts::test_report_roles_carry_cost_and_provider_breakdown`,
+  `tests/test_usage_provider.py::RoleCosts::test_an_unpriced_role_has_no_money_keys`,
+  `tests/test_usage_provider.py::RoleCosts::test_the_text_shows_the_money_column_and_the_breakdown`.
 - `aia usage providers [--days N] [--json]` — spend by provider (subscription alias) and by family from the same
   database: `providers` (provider, family, requests, subagent_requests, sessions, tokens of the parent answers, `eq`,
   `eq_subagents`, `share_pct`, `cost_usd` where a priced model took part, models of the parent answers), `families`

@@ -898,7 +898,12 @@ def cold_kind(gap):
 def _new_role() -> dict:
     return {"sessions": set(), "requests": 0, "tok": Counter(), "eq": 0.0, "side_eq": 0.0, "wakes": 0, "wakes_1h": 0,
             "wakes_6h": 0, "gaps": [], "causes": Counter(), "cold": {k: [0, 0, 0.0] for k in COLD_KINDS},
-            "heat": [0] * 168}
+            "heat": [0] * 168, "cost": None, "side_cost": None, "by_prov": {}}
+
+
+def _new_prov() -> dict:
+    return {"family": UNKNOWN_PROVIDER, "requests": 0, "subagent_requests": 0, "tokens": [0] * 5,
+            "sub_tokens": [0] * 5, "eq": 0.0, "eq_subagents": 0.0, "cost": None}
 
 
 def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = None, now: float | None = None,
@@ -911,18 +916,36 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
     for sid, title, atitle in con.execute("SELECT sid,title,atitle FROM files WHERE side=0"):
         role_of[sid] = atitle or title or UNNAMED
     roles = defaultdict(_new_role)
-    for sid, side, t, gap, waker, inp, out, cw1h, cw5m, cr, model in con.execute(
-            "SELECT sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model FROM events WHERE ts>=? ORDER BY ts", (since,)):
+    for sid, side, t, gap, waker, inp, out, cw1h, cw5m, cr, model, provider, family in con.execute(
+            "SELECT sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family FROM events WHERE ts>=? ORDER BY ts",
+            (since,)):
         a = roles[role_of.get(sid) or UNNAMED]
-        w = pr.weights(pr.key(model), base)
+        key = pr.key(model)
+        w = pr.weights(key, base)
         eq = weighted(inp, out, cw1h, cw5m, cr, w)
+        usd = pr.cost(key, inp or 0, out or 0, cr or 0, (cw1h or 0) + (cw5m or 0), t) if key else None
+        pv = a["by_prov"].setdefault(provider or UNKNOWN_PROVIDER, _new_prov())
+        if family and pv["family"] == UNKNOWN_PROVIDER:
+            pv["family"] = family
+        pv["eq_subagents" if side else "eq"] += eq
+        if usd is not None:
+            pv["cost"] = (pv["cost"] or 0.0) + usd
+            if side:
+                a["side_cost"] = (a["side_cost"] or 0.0) + usd
+            else:
+                a["cost"] = (a["cost"] or 0.0) + usd
+        tok = [inp or 0, out or 0, cw1h or 0, cw5m or 0, cr or 0]
         if side:                      # a sub-agent's spend belongs to its parent's role; it never wakes anything
             a["side_eq"] += eq
+            pv["subagent_requests"] += 1
+            pv["sub_tokens"] = [x + y for x, y in zip(pv["sub_tokens"], tok)]
             continue
         a["sessions"].add(sid)
         a["requests"] += 1
         a["eq"] += eq
         a["tok"].update(input=inp, output=out, cache_write=cw1h + cw5m, cache_read=cr)
+        pv["requests"] += 1
+        pv["tokens"] = [x + y for x, y in zip(pv["tokens"], tok)]
         kind = cold_kind(gap)
         if kind:
             a["cold"][kind][0] += 1
@@ -940,12 +963,13 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
             a["heat"][lt.weekday() * 24 + lt.hour] += 1
     grand = sum(a["eq"] + a["side_eq"] for a in roles.values()) or 1.0
     rows = []
-    total = {"causes": Counter(), "cold": {k: [0, 0, 0.0] for k in COLD_KINDS}, "heat": [0] * 168, "wakes": 0, "requests": 0}
+    total = {"causes": Counter(), "cold": {k: [0, 0, 0.0] for k in COLD_KINDS}, "heat": [0] * 168, "wakes": 0, "requests": 0,
+             "cost": None, "side_cost": None}
     for name, a in roles.items():
         cold_n = sum(v[0] for v in a["cold"].values())
         cold_cw = sum(v[1] for v in a["cold"].values())
         cold_eq = sum(v[2] for v in a["cold"].values())
-        rows.append({
+        row = {
             "role": name, "sessions": len(a["sessions"]), "requests": a["requests"],
             "share_pct": 100 * (a["eq"] + a["side_eq"]) / grand,
             "wakes": a["wakes"], "wakes_1h": a["wakes_1h"], "wakes_6h": a["wakes_6h"],
@@ -953,7 +977,26 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
             "cold_n": cold_n, "cold_cache_write": cold_cw,
             "cold_share_pct": 100 * cold_eq / grand,
             "tokens": dict(a["tok"]), "causes": dict(a["causes"]),
-            "cold": {k: {"n": v[0], "cache_write": v[1]} for k, v in a["cold"].items()}, "heat": a["heat"]})
+            "cold": {k: {"n": v[0], "cache_write": v[1]} for k, v in a["cold"].items()}, "heat": a["heat"]}
+        if a["cost"] is not None:
+            row["cost_usd"] = a["cost"]
+            total["cost"] = (total["cost"] or 0.0) + a["cost"]
+        if a["side_cost"] is not None:
+            row["cost_usd_subagents"] = a["side_cost"]
+            total["side_cost"] = (total["side_cost"] or 0.0) + a["side_cost"]
+        pshare = a["eq"] + a["side_eq"]
+        provs = []
+        for pname, pv in sorted(a["by_prov"].items(),
+                                key=lambda kv: (-(kv[1]["cost"] or 0.0), -(kv[1]["eq"] + kv[1]["eq_subagents"]), kv[0])):
+            pr_row = {"provider": pname, "family": pv["family"], "requests": pv["requests"],
+                      "subagent_requests": pv["subagent_requests"], "tokens": _toks(*pv["tokens"]),
+                      "subagent_tokens": _toks(*pv["sub_tokens"]), "eq": pv["eq"], "eq_subagents": pv["eq_subagents"],
+                      "share_pct": 100 * (pv["eq"] + pv["eq_subagents"]) / pshare if pshare else 0.0}
+            if pv["cost"] is not None:
+                pr_row["cost_usd"] = pv["cost"]
+            provs.append(pr_row)
+        row["providers"] = provs
+        rows.append(row)
         total["causes"].update(a["causes"])
         total["wakes"] += a["wakes"]
         total["requests"] += a["requests"]
@@ -966,6 +1009,11 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
     total["causes"] = dict(total["causes"])
     total["cold"] = {k: {"n": v[0], "cache_write": v[1],
                          "share_pct": 100 * v[2] / grand} for k, v in total["cold"].items()}
+    if total["cost"] is not None:
+        total["cost_usd"] = total["cost"]
+    if total["side_cost"] is not None:
+        total["cost_usd_subagents"] = total["side_cost"]
+    del total["cost"], total["side_cost"]
     return {"days": days, "tz": tz_label(tz_spec, tz), "generated": int(now), "weights": dict(base),
             "total": total, "roles": rows}
 
@@ -1602,15 +1650,29 @@ def _fmt_dur(sec) -> str:
 
 def _text(rep: dict, top: int) -> str:
     lines = ["usage, last %d days (zone: %s). share = ESTIMATED weighted tokens of all sessions (weights: usage.weights); wakes = answers after >= 5 min idle;"
-             " cold = cache written after >= 1 h idle or at a session start" % (rep["days"], rep["tz"]), ""]
-    lines.append("%-30s %7s %6s %6s %6s %9s %10s" % ("role", "share%", "wakes", ">=1h", ">=6h", "cold n", "med.idle"))
+             " cold = cache written after >= 1 h idle or at a session start; cost_usd = money of priced models (parents + sub-agents)" % (rep["days"], rep["tz"]), ""]
+    lines.append("%-30s %7s %6s %6s %6s %9s %10s %9s" % ("role", "share%", "wakes", ">=1h", ">=6h", "cold n", "med.idle", "cost_usd"))
     for r in rep["roles"][:top]:
-        lines.append("%-30s %7.1f %6d %6d %6d %9d %10s" % (r["role"][:30], r["share_pct"], r["wakes"], r["wakes_1h"],
-                                                           r["wakes_6h"], r["cold_n"], _fmt_dur(r["median_idle"])))
+        cost = None
+        if "cost_usd" in r or "cost_usd_subagents" in r:
+            cost = r.get("cost_usd", 0.0) + r.get("cost_usd_subagents", 0.0)
+        lines.append("%-30s %7.1f %6d %6d %6d %9d %10s %9s" % (
+            r["role"][:30], r["share_pct"], r["wakes"], r["wakes_1h"], r["wakes_6h"], r["cold_n"],
+            _fmt_dur(r["median_idle"]), ("%.4f" % cost) if cost is not None else "-"))
+    lines += ["", "by role and provider:", "%-28s %-16s %7s %7s %12s %8s %9s" % (
+        "role", "provider", "reqs", "subs", "tokens", "share%", "cost_usd")]
+    for r in rep["roles"][:top]:
+        for p in r.get("providers") or []:
+            toks = sum(p["tokens"].values()) + sum(p["subagent_tokens"].values())
+            lines.append("%-28s %-16s %7d %7d %12d %8.1f %9s" % (
+                r["role"][:28], p["provider"][:16], p["requests"], p["subagent_requests"], toks, p["share_pct"],
+                ("%.4f" % p["cost_usd"]) if "cost_usd" in p else "-"))
     t = rep["total"]
     lines += ["", "wake causes: " + ", ".join("%s %d" % kv for kv in sorted(t["causes"].items(), key=lambda kv: -kv[1])),
               "cold writes: " + ", ".join("%s %d (%.1f%% of limit)" % (k, v["n"], v["share_pct"])
                                           for k, v in t["cold"].items())]
+    if "cost_usd" in t or "cost_usd_subagents" in t:
+        lines.append("money: USD %.4f (sub-agents %.4f)" % (t.get("cost_usd", 0.0), t.get("cost_usd_subagents", 0.0)))
     return "\n".join(lines)
 
 

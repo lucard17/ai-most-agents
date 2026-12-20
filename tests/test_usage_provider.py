@@ -475,5 +475,67 @@ class Codexes(ProviderCase):
         self.assertEqual(self.rows("SELECT mid FROM events"), [("codex:resp-1",)])
 
 
+class RoleCosts(ProviderCase):
+    """`aia usage report`: money per role and the breakdown of a role by subscription."""
+
+    def setUp(self):
+        super().setUp()
+        self.providers_cfg({"usage": {"model_providers": {"deepseek-v4-pro": "deepseek"}}})
+        self.recipe("mix-a", "s1", "claude-minimax")
+        self.put("s1", [title("mix"), turn(T0, "m1", model="claude-x", inp=1000, out=100)])
+        self.put("s1", [turn(T0 + 5, "x1", model="deepseek-v4-pro", out=1000000)], sub="ag")
+        self.recipe("mix-b", "s2", "claude-deepseek")
+        self.put("s2", [title("mix"), turn(T0 + 10, "m2", model="deepseek-flash", inp=1000000)])
+        self.put("s3", [title("plain"), turn(T0 + 20, "m3", model="claude-x", out=10)])
+        self.update()
+
+    def test_report_roles_carry_cost_and_provider_breakdown(self):
+        rep = self.report(days=14, tz="UTC")
+        r = [x for x in rep["roles"] if x["role"] == "mix"][0]
+        pr = usage.Pricing()
+        c1 = pr.cost("deepseek-v4-pro", 0, 1000000, 0, 0, T0 + 5)          # the sub-agent, reattributed to deepseek
+        c2 = pr.cost("deepseek-flash", 1000000, 0, 0, 0, T0 + 10)          # the parent answer
+        self.assertAlmostEqual(r["cost_usd"], c2)
+        self.assertAlmostEqual(r["cost_usd_subagents"], c1)
+        by = {p["provider"]: p for p in r["providers"]}
+        self.assertEqual(set(by), {"minimax", "deepseek"})
+        self.assertEqual((by["minimax"]["requests"], by["minimax"]["subagent_requests"]), (1, 0))
+        self.assertEqual(by["minimax"]["tokens"]["input"], 1000)
+        self.assertNotIn("cost_usd", by["minimax"])
+        self.assertEqual((by["deepseek"]["requests"], by["deepseek"]["subagent_requests"]), (1, 1))
+        self.assertEqual(by["deepseek"]["tokens"]["input"], 1000000)
+        self.assertEqual(by["deepseek"]["subagent_tokens"]["output"], 1000000)
+        self.assertAlmostEqual(by["deepseek"]["cost_usd"], c1 + c2)
+        self.assertAlmostEqual(sum(p["share_pct"] for p in r["providers"]), 100.0)
+        self.assertAlmostEqual(rep["total"]["cost_usd"], c2)
+        self.assertAlmostEqual(rep["total"]["cost_usd_subagents"], c1)
+
+    def test_an_unpriced_role_has_no_money_keys(self):
+        rep = self.report(days=14, tz="UTC")
+        r = [x for x in rep["roles"] if x["role"] == "plain"][0]
+        self.assertNotIn("cost_usd", r)
+        self.assertNotIn("cost_usd_subagents", r)
+        self.assertEqual(r["providers"][0]["provider"], "(unknown)")
+        self.assertNotIn("cost_usd", r["providers"][0])
+        unpriced = usage.compute(sqlite3.connect(usage.db_path()), 14, usage.parse_tz("UTC"), "UTC",
+                                 pr=usage.Pricing({"usage": {"prices": {}}}))
+        self.assertFalse(any("cost_usd" in x or "cost_usd_subagents" in x for x in unpriced["roles"]))
+        self.assertFalse(any("cost_usd" in p for x in unpriced["roles"] for p in x["providers"]))
+        self.assertNotIn("cost_usd", unpriced["total"])
+        self.assertNotIn("cost_usd_subagents", unpriced["total"])
+
+    def test_the_text_shows_the_money_column_and_the_breakdown(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["usage", "report", "--tz", "UTC", "--days", "14"])
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("cost_usd", text)
+        self.assertIn("by role and provider:", text)
+        line = [l for l in text.splitlines() if l.startswith("mix ") and "deepseek" in l]
+        self.assertEqual(len(line), 1)
+        self.assertIn("money: USD", text)
+
+
 if __name__ == "__main__":
     unittest.main()
