@@ -192,9 +192,10 @@ class ClaudeConfigDir(Base):
             "env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-old-oauth-secret", "HTTPS_PROXY": "http://127.0.0.1:1108",
                     "HTTP_PROXY": "http://127.0.0.1:1108", "NO_PROXY": "localhost", "TZ": "Europe/Amsterdam",
                     "ANTHROPIC_API_KEY": "sk-old-api", "ANTHROPIC_BASE_URL": "https://old.example",
-                    "KEEP_ME": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+                    "KEEP_ME": "1", "DISABLE_TELEMETRY": "1",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
             "apiKeyHelper": "/old/helper", "permissions": {"allow": ["Bash(ls)"]}, "hooks": {"PreToolUse": []},
-            "model": "old-model"}
+            "model": "old-model", "weirdUnknown": {"x": 1}}
         for n in ("CLAUDE.md", "plugins", "agents", "flow"):
             p = os.path.join(self.main, n)
             if n in ("plugins", "agents", "flow"):
@@ -219,7 +220,7 @@ class ClaudeConfigDir(Base):
 
     def test_claude_folder_is_exported_and_prepared(self):
         os.makedirs(self.cdir)
-        rc, out, err = self.run_launcher("-n", "alice")
+        rc, out, err = self.run_launcher("-n", "alice", AIA_STATE_DIR=self.tmp)
         self.assertEqual(rc, 0, err)
         self.assertIn("CLAUDE_CONFIG_DIR=%s" % self.cdir, out)
         self.assertNotIn("old-oauth-secret", out)
@@ -237,8 +238,13 @@ class ClaudeConfigDir(Base):
         self.assertNotIn("old-api", raw)
         self.assertNotIn("/old/helper", raw)
         s = json.loads(raw)
-        self.assertEqual(s, {"env": {"KEEP_ME": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+        self.assertEqual(s, {"env": {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"},
                              "permissions": {"allow": ["Bash(ls)"]}, "hooks": {"PreToolUse": []}, "model": "old-model"})
+        with open(os.path.join(self.tmp, "provider-dir.log")) as f:
+            log = f.read()
+        self.assertIn("weirdUnknown", log)
+        self.assertIn("KEEP_ME", log)
+        self.assertNotIn("old-oauth-secret", log)
         self.assertFalse(os.path.lexists(os.path.join(self.cdir, "providers")))  # absent in main: not created
         with open(os.path.join(self.cdir, ".claude.json")) as f:
             seed = json.load(f)
@@ -276,6 +282,26 @@ class ClaudeConfigDir(Base):
         self.assertFalse(os.path.islink(target))
         with open(target) as f:
             self.assertNotIn("sk-old-oauth-secret", f.read())
+
+    def test_a_corrupted_generated_settings_is_backed_up_and_rebuilt(self):
+        os.makedirs(self.cdir)
+        self.run_launcher("-n", "alice")
+        target = os.path.join(self.cdir, "settings.json")
+        with open(target, "w") as f:
+            f.write("{broken")
+        self.run_launcher("-n", "alice")
+        with open(target) as f:
+            self.assertEqual(json.load(f)["model"], "old-model")
+        backups = [n for n in os.listdir(self.cdir) if n.startswith("settings.json.corrupt-")]
+        self.assertEqual(len(backups), 1)
+
+    def test_the_main_config_dir_is_never_prepared_as_a_provider_dir(self):
+        self.config({"go": {"base_url": "https://x/anthropic", "model": "m"}, "go-b": {"preset": "go", "claude_dir": self.main}})
+        self.run_launcher("-n", "alice", AIA_STATE_DIR=self.tmp)
+        self.assertFalse(os.path.exists(os.path.join(self.main, "settings.json.tmp")))
+        with open(os.path.join(self.main, "settings.json")) as f:
+            self.assertIn("sk-old-oauth-secret", f.read())                 # the main settings stay as they were
+        self.assertFalse(os.path.islink(os.path.join(self.main, "CLAUDE.md")))
 
     def test_prepare_is_idempotent_and_keeps_existing_entries(self):
         os.makedirs(self.cdir)

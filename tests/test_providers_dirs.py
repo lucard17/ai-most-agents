@@ -113,7 +113,8 @@ class ProvidersInit(Isolated):
         with open(os.path.join(main, "CLAUDE.md"), "w") as f:
             f.write("rules\n")
         with open(os.path.join(main, "settings.json"), "w") as f:
-            json.dump({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-old-secret", "KEEP": "1"}, "model": "m"}, f)
+            json.dump({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-old-secret", "KEEP": "1", "DISABLE_TELEMETRY": "1"},
+                       "model": "m"}, f)
         with open(os.environ["AIA_MAIN_CLAUDE_JSON"], "w") as f:
             json.dump({"userID": "old-user-id", "machineID": "old-machine-id",
                        "oauthAccount": {"accountUuid": "old-account"},
@@ -126,10 +127,18 @@ class ProvidersInit(Isolated):
         self.assertEqual(stat.S_IMODE(os.stat(claude).st_mode), 0o700)
         self.assertEqual(providers.provider_value("go-b", "proxy"), "http://127.0.0.1:1108")
         self.assertEqual(providers.provider_value("go-b", "tz"), "Europe/Belgrade")
-        self.assertFalse(os.path.exists(os.path.join(folder, "key")))
+        key_file = os.path.join(folder, "key")
+        self.assertTrue(os.path.isfile(key_file))
+        self.assertEqual(os.path.getsize(key_file), 0)
+        self.assertEqual(stat.S_IMODE(os.stat(key_file).st_mode), 0o600)
+        self.assertEqual(providers.provider_value("go-b", "key"), "")
+        with open(key_file, "w") as f:
+            f.write("sk-test-key\n")
+        self.assertEqual(cli_providers.main(["init", "go-b"]), 0)
+        self.assertEqual(providers.provider_value("go-b", "key"), "sk-test-key")  # an existing key is kept
         with open(os.path.join(claude, "settings.json")) as f:
             s = json.load(f)
-        self.assertEqual(s, {"env": {"KEEP": "1"}, "model": "m"})
+        self.assertEqual(s, {"env": {"DISABLE_TELEMETRY": "1"}, "model": "m"})
         with open(os.path.join(claude, ".claude.json")) as f:
             seed = json.load(f)
         self.assertEqual(seed, {"hasCompletedOnboarding": True, "lastOnboardingVersion": "2.1.329",

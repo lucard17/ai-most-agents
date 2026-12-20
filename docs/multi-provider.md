@@ -19,7 +19,8 @@ Values are read in the order: environment `<PROVIDER>_PROXY` / `<PROVIDER>_TZ` /
 `claude_dir`. The key comes from the folder's `key`; otherwise `<PROVIDER>_API_KEY` → `key_env` → `key_file` with
 `key_var_template` (one key per agent) → `key_file` with `key_var` → a `key_file` with neither (`key_var_template` nor
 `key_var`): the whole file is the key. `aia providers init <provider> [--proxy URL] [--tz ZONE]` creates the folder
-with `claude/` and the optional files; an existing file is kept and the key is never written or read there.
+with `claude/`, the optional files and an empty `key` stub (mode 600; paste the key there — unused for an OAuth
+subscription); an existing file is kept and no key value is written or read by `init`.
 `claude-<provider> --aia-show` prints `proxy=`, `tz=`, `claude_dir=` and only `key=found(source)|missing`.
 `Test: tests/test_claude_compat.py::ProviderFolder`,
 `tests/test_claude_compat.py::ProxyAndSettings::test_proxy_and_tz_go_to_the_settings_file_and_exported_env`,
@@ -47,17 +48,24 @@ When the provider folder has `claude/` (or the config object names `claude_dir`)
 init` calls the same preparation). The dir starts fresh for a new account — nothing of another account is carried in:
 shared pieces of the main `~/.claude` that exist there are symlinked (`CLAUDE.md`, `plugins`, `agents`, `commands`,
 `skills`, `agent-memory`, `flow`, `providers`, `statusline-command.sh`, `report-profiles`), never overwriting an existing
-entry; `settings.json` is a sanitized copy of the main one — top-level credential helpers (`apiKeyHelper`, auth
-refreshers), sensitive env names (tokens, keys, auth, OAuth, cookies, headers), `ANTHROPIC_*`, proxies and `TZ` are
-removed, the rest (hooks, permissions, plugins, model, settings) stays; our copy follows the main file while untouched
-(a `.aia-settings.sha256` sidecar) and an edited or own file is left alone; an old symlink to the main settings.json is
-replaced by the copy; `.claude.json` is seeded when none exists (`hasCompletedOnboarding`, `lastOnboardingVersion`, and
-`projects` copied from the main `~/.claude.json` only for directories with `hasTrustDialogAccepted`, plus
-`hasClaudeMdExternalIncludesApproved` when present) — no `userID`, `machineID`, `oauthAccount`, caches or statistics, so
-Claude Code generates new ones for this dir. The launcher also drops the caller's session/identity variables
-(`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_SESSION`, …), `ANTHROPIC_CUSTOM_HEADERS`
-and an inherited window before starting; without `claude/` and no `claude_dir` `CLAUDE_CONFIG_DIR` is unset (the main
-`~/.claude`).
+entry; `settings.json` is built from the main one through a strict allow-list of checked top-level fields, each with
+its type (`cleanupPeriodDays`, `crossSessionInbound`, `effortLevel`, `enabledPlugins`, `extraKnownMarketplaces`, `hooks`,
+`idleCompaction`, `model`, `modelSettings`, `permissions`, `preferredNotifChannel`, `skipAutoPermissionPrompt`,
+`skipDangerousModePermissionPrompt`, `skipWorkflowUsageWarning`, `statusLine`, `tui`) and a short allow-list of safe env
+names (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY`, `DISABLE_AUTOUPDATER`,
+`DISABLE_ERROR_REPORTING`, `DISABLE_TELEMETRY`, `FORCE_HYPERLINK`, `PLAN_DB`, `PLAN_ENV_FILE`) — every other top-level
+key or env name (tokens, keys, OAuth, headers, `ANTHROPIC_*`, proxies, TZ, unknown settings) is dropped and named in
+`{state}/provider-dir.log` (names only). Writes are atomic with `fsync` (tmp + rename, mode 600); our copy follows the
+main file while untouched (a `.aia-settings.sha256` sidecar) and an edited or own valid file is left alone; a corrupted
+generated copy is backed up as `settings.json.corrupt-<ts>` and rebuilt; an old symlink to the main settings.json is
+replaced by the copy; a missing or invalid main settings.json never breaks the launch (it is logged and not carried);
+the main config dir itself is never prepared as a provider dir. `.claude.json` is seeded when none exists
+(`hasCompletedOnboarding`, `lastOnboardingVersion`, and `projects` copied from the main `~/.claude.json` only for
+directories with `hasTrustDialogAccepted`, plus `hasClaudeMdExternalIncludesApproved` when present) — no `userID`,
+`machineID`, `oauthAccount`, caches or statistics, so Claude Code generates new ones for this dir. The launcher also
+drops the caller's session/identity variables (`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`,
+`CLAUDE_CODE_CHILD_SESSION`, …), `ANTHROPIC_CUSTOM_HEADERS` and an inherited window before starting; without `claude/`
+and no `claude_dir` `CLAUDE_CONFIG_DIR` is unset (the main `~/.claude`).
 `Test: tests/test_claude_compat.py::ClaudeConfigDir`,
 `tests/test_claude_compat.py::ProxyAndSettings::test_the_calling_sessions_identity_does_not_leak`,
 `tests/test_providers_dirs.py::ProvidersInit`.

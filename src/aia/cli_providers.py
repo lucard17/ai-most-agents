@@ -41,13 +41,19 @@ def init(provider: str, proxy: str = "", tz: str = "") -> int:
             if not os.path.exists(p):
                 with open(p, "w", encoding="utf-8") as f:
                     f.write(value.strip() + "\n")
+        key_file = os.path.join(folder, "key")
+        if not os.path.exists(key_file):
+            fd = os.open(key_file, os.O_WRONLY | os.O_CREAT, 0o600)
+            os.close(fd)
+        os.chmod(key_file, 0o600)
         provider_dir.prepare(claude_dir)
     except OSError as e:
         print("aia providers: %s: %s" % (folder, e.strerror or e), file=sys.stderr)
         return 1
     print("provider %s: %s" % (provider, folder))
     print("  claude/  %s (own fresh CLAUDE_CONFIG_DIR: shared links, sanitized settings, fresh .claude.json)" % claude_dir)
-    print("  key      put the key in %s (the whole file, chmod 600)" % os.path.join(folder, "key"))
+    print("  key      %s (empty stub, mode 600; paste the key as the whole file; unused for an OAuth subscription)"
+          % os.path.join(folder, "key"))
     print("  proxy    %s" % (providers.provider_value(provider, "proxy") or "not set"))
     print("  tz       %s" % (providers.provider_value(provider, "tz") or "not set"))
     return 0

@@ -3,52 +3,116 @@
 Run: python3 provider_dir.py <claude_dir>   (main dirs: $HOME/.claude, $HOME/.claude.json — or AIA_MAIN_CLAUDE_DIR /
 AIA_MAIN_CLAUDE_JSON in tests).
 
-The dir never inherits anything that identifies the person's other account:
+The dir never inherits anything that identifies another account, and is built only from checked settings:
   * shared pieces of the main `~/.claude` are symlinked (never copied): CLAUDE.md, plugins, agents, commands, skills,
     agent-memory, flow, providers, statusline-command.sh, report-profiles;
-  * `settings.json` is a sanitized copy of the main one: credentials, tokens, provider env (`ANTHROPIC_*`), proxies and
-    TZ are removed, the rest (hooks, permissions, plugins, model, ...) stays; an existing edited file is left alone, an
-    untouched generated copy follows the main file, a symlink to the main file is replaced by the copy;
+  * `settings.json` is built from the main file through a strict allow-list of checked top-level fields (each with its
+    type) and a short allow-list of safe env names; everything else is dropped and named in the log
+    (`{state}/provider-dir.log`, names only) — tokens, keys, OAuth, headers, `ANTHROPIC_*`, proxies, TZ and unknown
+    settings never reach the provider dir. An existing own/edited file is left alone; an untouched generated copy
+    follows the main file; a corrupted generated copy is backed up (`.corrupt-<ts>`) and rebuilt; an old symlink to the
+    main file is replaced by the copy; all writes are atomic (tmp + fsync + rename, mode 600);
   * `.claude.json` is seeded fresh when absent: onboarding done and trusted project entries (only
     `hasTrustDialogAccepted` and `hasClaudeMdExternalIncludesApproved`) — no userID, machineID, oauthAccount, caches or
     statistics, so Claude Code generates new ones for this dir.
+The main config dir itself is never prepared (refused and logged).
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import os
-import re
 import sys
 
 SHARED = ("CLAUDE.md", "plugins", "agents", "commands", "skills", "agent-memory", "flow", "providers",
           "statusline-command.sh", "report-profiles")
-TOP_SECRET = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper")
-_ENV_SECRET = re.compile(r"(^|_)(TOKEN|TOKENS|SECRET|PASSWORD|PASSWD|API_?KEY|AUTH|AUTHORIZATION|OAUTH|COOKIE|"
-                         r"CREDENTIALS?|HEADERS)(_|$)", re.I)
-_PROXY_NAMES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "TZ", "CLAUDE_CONFIG_DIR")
+# checked top-level fields of the main settings.json -> accepted Python type (bool is not int)
+TOP_TYPES = {
+    "cleanupPeriodDays": int,
+    "crossSessionInbound": str,
+    "effortLevel": str,
+    "enabledPlugins": dict,
+    "env": dict,
+    "extraKnownMarketplaces": dict,
+    "hooks": dict,
+    "idleCompaction": bool,
+    "model": str,
+    "modelSettings": dict,
+    "permissions": dict,
+    "preferredNotifChannel": str,
+    "skipAutoPermissionPrompt": bool,
+    "skipDangerousModePermissionPrompt": bool,
+    "skipWorkflowUsageWarning": bool,
+    "statusLine": dict,
+    "tui": str,
+}
+# safe env names shared by every provider; credentials/providers/proxies are never here
+ALLOWED_ENV = frozenset((
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
+    "DISABLE_AUTOUPDATER",
+    "DISABLE_ERROR_REPORTING",
+    "DISABLE_TELEMETRY",
+    "FORCE_HYPERLINK",
+    "PLAN_DB",
+    "PLAN_ENV_FILE",
+))
+LOG_MAX = 512 * 1024
+
+
+def _log(msg: str) -> None:
+    try:
+        root = os.environ.get("AIA_STATE_DIR") or os.path.expanduser("~/.local/state/ai-most-agents")
+        os.makedirs(root, exist_ok=True)
+        path = os.path.join(root, "provider-dir.log")
+        try:
+            if os.path.getsize(path) > LOG_MAX:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("%s %s\n" % (datetime.datetime.now().isoformat(timespec="seconds"), msg))
+    except OSError:
+        pass
+
+
+def _typed(value, want) -> bool:
+    if want is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, want)
+
+
+def sanitize_report(data: dict) -> tuple:
+    """(clean settings, {"top": [dropped top-level], "env": [dropped env names]}) — allow-list only, types checked."""
+    dropped = {"top": [], "env": []}
+    if not isinstance(data, dict):
+        return {}, dropped
+    out = {}
+    for key, value in data.items():
+        want = TOP_TYPES.get(key)
+        if want is None or not _typed(value, want):
+            dropped["top"].append(str(key))
+            continue
+        out[key] = value
+    env = out.get("env") if isinstance(out.get("env"), dict) else None
+    if env is not None:
+        clean_env = {}
+        for k, v in env.items():
+            if k in ALLOWED_ENV and isinstance(v, str):
+                clean_env[k] = v
+            else:
+                dropped["env"].append(str(k))
+        if clean_env:
+            out["env"] = clean_env
+        else:
+            out.pop("env", None)
+    return out, dropped
 
 
 def sanitize_settings(data: dict) -> dict:
-    """A copy of the main settings without anything of the old account/provider: top-level credential helpers and
-    sensitive env names (tokens, keys, auth, OAuth, cookies, headers), `ANTHROPIC_*`, proxies and TZ."""
-    out = json.loads(json.dumps(data)) if isinstance(data, dict) else {}
-    for k in TOP_SECRET:
-        out.pop(k, None)
-    env = out.get("env")
-    if isinstance(env, dict):
-        clean = {k: v for k, v in env.items() if not _strip_env(str(k))}
-        if clean:
-            out["env"] = clean
-        else:
-            out.pop("env", None)
-    return out
-
-
-def _strip_env(name: str) -> bool:
-    up = name.upper()
-    return (up.startswith("ANTHROPIC_") or up in _PROXY_NAMES or up.endswith("_PROXY")
-            or bool(_ENV_SECRET.search(name)))
+    """Only the checked fields of the main settings (allow-list + types); nothing else."""
+    return sanitize_report(data)[0]
 
 
 def _sha(text: str) -> str:
@@ -61,6 +125,8 @@ def _atomic_write(path: str, text: str, mode: int = 0o600) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except OSError:
@@ -71,14 +137,32 @@ def _atomic_write(path: str, text: str, mode: int = 0o600) -> None:
         raise
 
 
+def _valid_json(text: str) -> bool:
+    try:
+        json.loads(text)
+        return True
+    except ValueError:
+        return False
+
+
 def prepare_settings(claude_dir: str, main_claude: str) -> None:
     main = os.path.join(main_claude, "settings.json")
     try:
         with open(main, encoding="utf-8") as f:
             raw = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return
-    text = json.dumps(sanitize_settings(raw), indent=2, ensure_ascii=False) + "\n"
+    except (OSError, ValueError) as e:
+        _log("%s: main settings unreadable (%s) — not carried" % (main, type(e).__name__))
+        return
+    if not isinstance(raw, dict):
+        _log("%s: main settings is not an object — not carried" % main)
+        return
+    clean, dropped = sanitize_report(raw)
+    if dropped["top"] or dropped["env"]:
+        _log("%s: dropped settings keys [%s] env [%s]" % (claude_dir, ", ".join(sorted(dropped["top"])),
+                                                          ", ".join(sorted(dropped["env"]))))
+    text = json.dumps(clean, indent=2, ensure_ascii=False) + "\n"
     target = os.path.join(claude_dir, "settings.json")
     sidecar = os.path.join(claude_dir, ".aia-settings.sha256")
     want = _sha(text)
@@ -95,17 +179,50 @@ def prepare_settings(claude_dir: str, main_claude: str) -> None:
         try:
             with open(target, encoding="utf-8") as f:
                 cur = f.read()
+        except OSError:
+            return
+        cur_hash = _sha(cur)
+        if cur_hash == want:
+            try:
+                if open(sidecar, encoding="utf-8").read().strip() != want:
+                    _atomic_write(sidecar, want + "\n", 0o600)
+            except OSError:
+                _atomic_write(sidecar, want + "\n", 0o600)
+            return
+        try:
             with open(sidecar, encoding="utf-8") as f:
                 prev = f.read().strip()
         except OSError:
-            return  # a file of the person: never touched
-        if _sha(cur) != prev or _sha(cur) == want:
-            return  # edited, or our copy is already current
+            prev = ""
+        if not prev:
+            if not _valid_json(cur):
+                _log("%s: existing own settings.json is not valid JSON — left alone" % target)
+            return  # an own file without our mark: never touched
+        if cur_hash == prev:
+            try:  # our untouched copy, the main file changed
+                _atomic_write(target, text, 0o600)
+                _atomic_write(sidecar, want + "\n", 0o600)
+            except OSError as e:
+                _log("%s: cannot refresh settings (%s)" % (target, type(e).__name__))
+            return
+        if not _valid_json(cur):  # our managed file got corrupted: keep it aside and rebuild
+            try:
+                os.replace(target, "%s.corrupt-%d" % (target, int(datetime.datetime.now().timestamp())))
+            except OSError:
+                pass
+            _log("%s: generated settings was not valid JSON — backed up and rebuilt" % target)
+            try:
+                _atomic_write(target, text, 0o600)
+                _atomic_write(sidecar, want + "\n", 0o600)
+            except OSError:
+                pass
+            return
+        return  # edited by the person (valid JSON): left alone
     try:
         _atomic_write(target, text, 0o600)
         _atomic_write(sidecar, want + "\n", 0o600)
-    except OSError:
-        pass
+    except OSError as e:
+        _log("%s: cannot write settings.json (%s)" % (target, type(e).__name__))
 
 
 def seed_claude_json(claude_dir: str, main_json: str) -> None:
@@ -129,8 +246,8 @@ def seed_claude_json(claude_dir: str, main_json: str) -> None:
     data["projects"] = projects
     try:
         _atomic_write(out, json.dumps(data, ensure_ascii=False), 0o600)
-    except OSError:
-        pass
+    except OSError as e:
+        _log("%s: cannot seed .claude.json (%s)" % (out, type(e).__name__))
 
 
 def main_claude_dir() -> str:
@@ -142,13 +259,18 @@ def main_claude_json() -> str:
 
 
 def prepare(claude_dir: str, main_claude: str = "", main_json: str = "") -> None:
-    """Prepare `claude_dir` idempotently: shared symlinks, sanitized settings, fresh `.claude.json`."""
+    """Prepare `claude_dir` idempotently: shared symlinks, allow-listed settings, fresh `.claude.json`."""
     main_claude = main_claude or main_claude_dir()
     main_json = main_json or main_claude_json()
+    real_dir, real_main = os.path.realpath(claude_dir), os.path.realpath(main_claude)
+    if real_dir == real_main or real_main == os.path.commonpath([real_dir, real_main]):
+        _log("%s: refusing to prepare the main config dir as a provider dir" % claude_dir)
+        return
     try:
         os.makedirs(claude_dir, mode=0o700, exist_ok=True)
         os.chmod(claude_dir, 0o700)
-    except OSError:
+    except OSError as e:
+        _log("%s: cannot prepare dir (%s)" % (claude_dir, type(e).__name__))
         return
     for name in SHARED:
         src = os.path.join(main_claude, name)
