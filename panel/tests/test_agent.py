@@ -28,6 +28,18 @@ class T(unittest.TestCase):
         agent.INBOX = tempfile.mkdtemp()
         self.assertEqual(agent.inbox_events("none"), {"events": [], "total": 0, "unread": 0})
 
+    def test_card_carries_the_inbox_mode(self):
+        import unittest.mock as mock
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "inbox"))
+        env = {"AIMOST_INBOX_DIR": os.path.join(d, "inbox"), "AIMOST_WAKE_LIST": os.path.join(d, "wake.list")}
+        open(env["AIMOST_WAKE_LIST"], "w").write('version = 1\n\n[[entry]]\nname = "a"\n')
+        with mock.patch.dict(os.environ, env), mock.patch.object(agent, "session_json", return_value=None), \
+             mock.patch.object(agent, "_params", return_value={"groups": []}), \
+             mock.patch.object(agent, "_identity", return_value=None), mock.patch.object(agent, "_focus", return_value=None):
+            r = agent.card("a", {"name": "a", "mux": "tmux"})
+        self.assertEqual(r["inbox_mode"], {"mode": "chat", "value": "auto", "source": "wake list", "global": "off"})
+
     def test_focus_reads_the_home_focus_md_bounded(self):
         import unittest.mock as mock
         src = os.path.join(os.path.dirname(__file__), "..", "..", "src")

@@ -288,9 +288,30 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_session_mode.py::Routes::test_post_bad_value_is_400_and_does_not_reach_aimost`,
   `panel/tests/test_web_static.py::Static::test_the_global_inbox_mode_switch_is_in_the_sessions_sidebar`.
 
+- **Метка режима ящика у сессии** (the same section and the agent card): every local role's effective inbox mode —
+  `chat` or `cli` — is a small badge next to the context in the tree row, the slot tab and the card; its tooltip names
+  the personal value (`auto`/`chat`/`cli`) and the source. The tree item carries `inbox_mode` (effective),
+  `inbox_mode_value` (the role's own value) and `inbox_mode_src` (`global` | `label` | `background` | `wake list` |
+  `own bot` | `default`); `/api/agent` carries `inbox_mode` as `{"mode", "value", "source", "global"}`, `/api/agents`
+  a flat `inbox_mode`. Read-only from the bridge's files (`collectors/inbox_mode.py`): `.global-mode`, `<role>.mode`,
+  `wake.list`, the bot cache `.modes/<role>` and `bots/*/<role>` — the same rules as `aimost inbox mode` (global
+  `chat`/`cli` wins, under `cli` a live background session stays in `chat`; a session started with `--agent` — the
+  bridge's `role_session`, marked `role_session: true` on the tree item — counts as background too; personal
+  `chat`/`cli`; `auto` derives: background → `chat`, wake list → `chat`, own bot → `chat`, else `cli`). A missing inbox
+  dir (no bridge) — no badge; remote nodes have none. The card's «Ящик» block prints «режим ящика: chat (auto → chat) ·
+  wake list».
+  `Test: panel/tests/test_inbox_mode.py::T::test_no_inbox_dir_means_no_bridge_and_no_fields`,
+  `panel/tests/test_inbox_mode.py::T::test_auto_defaults_to_cli_and_global_or_personal_wins`,
+  `panel/tests/test_inbox_mode.py::T::test_global_cli_keeps_a_live_background_session_in_chat`,
+  `panel/tests/test_inbox_mode.py::T::test_auto_derives_from_background_wake_list_bot_or_default`,
+  `panel/tests/test_inbox_mode.py::T::test_bad_files_and_names_are_ignored`,
+  `panel/tests/test_inbox_mode.py::T::test_attach_fills_the_tree_item_and_flat_carries_the_mode`,
+  `panel/tests/test_agent.py::T::test_card_carries_the_inbox_mode`,
+  `panel/tests/test_web_static.py::Static::test_the_inbox_mode_badge_sits_on_every_session_row_and_card`.
+
 ### Panel API (agents use only the read-only GETs)
 
-GET: `/api/agents` (live agents), `/api/agent?name=<name>` (card: session, inbox, params), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
+GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?name=<name>` (card: session, inbox, params, `inbox_mode`), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
 (`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/usage-compare?days=N` (priced models by subscription with the limit-percent yield), `/api/attention`,
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the

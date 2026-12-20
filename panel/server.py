@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_compare as cusagecmp, session_mode as csessionmode
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_compare as cusagecmp, session_mode as csessionmode, inbox_mode as cinboxmode
 import store
 import urllib.request
 
@@ -106,7 +106,8 @@ def sess_index():
             continue
         pid = j.get("pid")
         if j.get("name") and j.get("nameSource") != "derived" and pid and os.path.exists(f"/proc/{pid}"):
-            out[j["name"]] = {"status": j.get("status"), "updated": j.get("statusUpdatedAt") or j.get("updatedAt"), "pid": pid, "sid": j.get("sessionId")}
+            out[j["name"]] = {"status": j.get("status"), "updated": j.get("statusUpdatedAt") or j.get("updatedAt"), "pid": pid, "sid": j.get("sessionId"),
+                              "agent": bool(j.get("agent"))}
     return out
 
 
@@ -305,6 +306,13 @@ def build_tree():
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "launcher": "codex",
                           "model": r.get("model") or ""})
     items += remote
+    for it in items:                                      # режим ящика ai-most у каждой локальной роли (вкл. не запущенные)
+        if not it.get("remote"):
+            si = idx.get(it.get("name"))
+            bg = it.get("mux") == "bg" or bool(si and si.get("agent"))
+            if si and si.get("agent"):
+                it["role_session"] = True                 # started with --agent: the bridge counts it as background
+            cinboxmode.attach(it, background=bg)
     d = {"order": d["order"], "assign": d["assign"], "rank": d.get("rank", [])}
     return {"groups": groups.arrange(items, d), "nodes": node_state, "ts": time.time()}
 

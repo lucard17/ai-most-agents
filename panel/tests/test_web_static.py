@@ -196,6 +196,18 @@ class Static(unittest.TestCase):
         for sel in ("#lim{", ".lim-l{", ".lim-i{", ".lp.w{", ".lp.c{"):
             self.assertIn(sel, css, sel)
 
+    def test_the_inbox_mode_badge_sits_on_every_session_row_and_card(self):
+        js = read("views/sessions.js")
+        self.assertIn("const InboxMode", js)
+        self.assertIn("inbox_mode_src", js)
+        self.assertIn("InboxMode({ i })", js)
+        card = read("views/agent.js")
+        self.assertIn("a.inbox_mode", card)
+        self.assertIn("режим ящика: ", card)
+        css = read("style.css")
+        for sel in (".ibm{", ".ibm.cli{", ".ibm.auto{"):
+            self.assertIn(sel, css, sel)
+
     def test_the_global_inbox_mode_switch_is_in_the_sessions_sidebar(self):
         js = read("views/sessions.js")
         self.assertIn("const GM_VALUES = ['off', 'cli', 'auto', 'chat'];", js)

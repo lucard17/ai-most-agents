@@ -181,7 +181,7 @@ export function Agent({ name, onClose }) {
           : html`<button id="mcode-restart" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); hdrRun('restart'); }}>↻ Перезапустить</button>
                  <button id="mcode-close" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); hdrRun('close'); }}>✕ Закрыть сессию</button>`}
         ${hdrBusy ? html`<span class="dim">выполняется…</span>` : null}</div></div>` : html`<${Controls} provider=${ctl.provider} model=${ctl.model} setProvider=${p => setCtl(c => ({ ...c, provider: p }))} setModel=${m => setCtl(c => ({ ...c, model: m }))} />`}
-      <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div></div>
+      <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div>${a.inbox_mode ? html`<div id="ct-inbox-mode">режим ящика: ${a.inbox_mode.mode}${a.inbox_mode.value === 'auto' ? ' (auto → ' + a.inbox_mode.mode + ')' : ' (личный ' + a.inbox_mode.value + ')'} · ${a.inbox_mode.source}</div>` : null}</div>
       ${canCfg ? null : html`<${Params} p=${a.params} />`}   // no configuration tab (remote, mcode): the block stays in the overview
     </div>
     <div class="seg">${[1, 3, 7, 14].map(d => html`<span class=${'chip' + (d === days ? ' on' : '')} onClick=${() => setDays(d)}>${d} д</span>`)}</div>

@@ -71,7 +71,8 @@ of git.
   `aia pack <agent>`.
 - **Panel** (`docs/node-and-panel.md`, `panel/CLAUDE.md`): services `agents-web` (127.0.0.1:8767, `agents.localhost` via
   nginx), `ttyd-agents` (7682, terminals), `aia-dashboard` (8765, spend), tmux session `agents`; sections Sessions
-  (role/category tree, cards, session settings, Providers/limits, inbox mode), Attention, Spend; API `/api/…`,
+  (role/category tree, cards, session settings, Providers/limits, inbox mode — the global switch and each session's
+  effective cli/chat badge), Attention, Spend; API `/api/…`,
   collectors `panel/collectors/`; `aia node tree --json` — the remote-node contract.
 
 ## Config (personal, outside git)

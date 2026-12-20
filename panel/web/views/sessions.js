@@ -69,11 +69,15 @@ const provOf = i => !i || i.launcher === undefined ? '' : ['mcode', 'codex'].inc
 const isExt = i => !!i && ['mcode', 'codex'].includes(i.launcher);
 // ctx — отдельно: у вкладки он второй строкой под названием, в списке слева — в общем ряду
 const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста, %">${i.ctx}%</span>` : null;
+// режим ящика ai-most: эффективный cli|chat (inbox_mode), личный значение роли (auto/chat/cli) и источник
+const inboxModeTip = i => 'режим ящика ai-most: ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' (auto → ' + i.inbox_mode + ')' : ' (личный ' + i.inbox_mode_value + ')') + ' · ' + (i.inbox_mode_src || '');
+const InboxMode = ({ i }) => i && i.inbox_mode ? html`<span class=${'ibm ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' auto' : '')} title=${inboxModeTip(i)}>${i.inbox_mode}</span>` : null;
 function Meta({ i, show = {} }) {                                 // порядок бейджей: провайдер -> модель -> контекст -> прочее
   if (!i) return null;
   return html`${show.provider !== false && provOf(i) && html`<span class="lc" title="провайдер">${provOf(i)}</span>`}
     ${show.model !== false && i.model && html`<span class="ml" title="модель">${i.model}</span>`}
     ${Ctx({ i, show })}
+    ${InboxMode({ i })}
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
 
@@ -129,7 +133,7 @@ function Term({ item, onEnter, active }) {
 
 // Меню «⋯» у агента: действия зависят от состояния (не запущен / жив, )
 // подсказка по агенту: всё, что раньше занимало вторую строку
-const tip = i => [i.status, i.detail, i.model, i.launcher && i.launcher.replace('claude-', ''), i.idle != null ? 'в этом статусе ' + fmtIdle(i.idle) : ''].filter(Boolean).join(' · ');
+const tip = i => [i.status, i.detail, i.model, i.launcher && i.launcher.replace('claude-', ''), i.inbox_mode ? 'ящик: ' + i.inbox_mode : '', i.idle != null ? 'в этом статусе ' + fmtIdle(i.idle) : ''].filter(Boolean).join(' · ');
 
 function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
   const [open, setOpen] = useState(false);

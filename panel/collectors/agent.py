@@ -1,6 +1,6 @@
 """Карточка одного агента: сессия (pid, версия, когда запущена, статус), лента ящика (от кого, когда, непрочитанное).
 Расход и пробуждения — не здесь: их даёт дашборд aia (server.py, /api/role)."""
-from collectors import window, params
+from collectors import window, params, inbox_mode
 import glob, json, os, sys, time
 
 _SRC = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src")
@@ -121,6 +121,7 @@ def card(name, item=None, mcode=None):
     out["params"] = _params(name, item, sess, mcode, out.get("window"))
     out["identity"] = _identity(name)
     out["focus"] = _focus(name, out.get("sid"))
+    out["inbox_mode"] = inbox_mode.state(name, background=bool(item and (item.get("mux") == "bg" or item.get("role_session"))))
     return out
 
 
@@ -132,5 +133,5 @@ def remote_card(it):
 
 def flat(tree):
     """Плоский список для API агентов: имя, группа, где живёт (mux), статус, ctx %, модель, непрочитанное, простой (с) — без путей и панелей."""
-    keys = ("name", "status", "mux", "ctx", "model", "launcher", "unread", "idle", "node", "remote")
+    keys = ("name", "status", "mux", "ctx", "model", "launcher", "unread", "idle", "node", "remote", "inbox_mode")
     return [dict({k: i.get(k) for k in keys}, group=g["name"]) for g in tree["groups"] for i in g["items"]]
