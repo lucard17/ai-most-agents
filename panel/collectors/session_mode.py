@@ -35,6 +35,8 @@ def _run(argv):
         return None, "aimost не ответил за %d с" % TIMEOUT
     if r.returncode != 0:
         why = " ".join((r.stderr or r.stdout or "").split())[:200]
+        if "invalid choice: 'global-mode'" in why:
+            why = "aimost не знает команду global-mode — нужна версия моста ai-most с ней"
         return None, why or ("aimost вернул код %d" % r.returncode)
     return r.stdout or "", ""
 

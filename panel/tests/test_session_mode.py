@@ -47,7 +47,7 @@ class Collector(unittest.TestCase):
         S._run = lambda argv: (None, "error: invalid choice: 'global-mode'")
         v = S.state()
         self.assertEqual((v["ok"], v["value"]), (False, None))
-        self.assertIn("invalid choice", v["error"])
+        self.assertIn("не знает команду global-mode", v["error"])
         for bad in ("not json", json.dumps({"value": "on", "at": None}), json.dumps({"value": "chat", "at": "x"}), "[]"):
             S._run = lambda argv, b=bad: (b, "")
             self.assertFalse(S.state()["ok"], bad)
