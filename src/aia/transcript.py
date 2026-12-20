@@ -16,6 +16,11 @@ after the old process is gone: a transcript whose prefix before the last boundar
 Only a session that is not live is archived: the transcript of a running session may be appended at any moment. The
 dry run shows what would be cut and where the archive would go, changing nothing.
 
+Codex rollouts are recognised too (a Codex role name or session id, a top-level `compacted` record as the boundary) —
+but `archive` refuses to cut them: codex 0.174 keeps the paginated thread history in `$CODEX_HOME/thread_history_*.sqlite`
+with byte offsets into the rollout, so rewriting it makes them stale. `--dry` still shows the plan, changing nothing;
+`trim` is Claude-only for the same reason.
+
   aia transcript archive <name|sid> [--dry]
   aia transcript ls [--json]                 the archives under {data}/transcripts: per session its files and sizes
 
@@ -34,9 +39,13 @@ import subprocess
 import sys
 import time
 
-from . import claude, recipe, state
+from . import claude, codex, config, recipe, state
 
 DEFAULT_OVER_MB = 16
+CODEX_NOTE = ("Codex rollouts are not trimmed: codex 0.174 keeps the paginated thread history in "
+              "`$CODEX_HOME/thread_history_*.sqlite` with byte offsets into the rollout "
+              "(thread_turns.rollout_byte_offset / rollout_end_byte_offset), so rewriting the rollout makes them stale. "
+              "Nothing cut.")
 
 
 def boundary(path: str):
@@ -57,6 +66,75 @@ def boundary(path: str):
     return found, off
 
 
+def codex_boundary(path: str):
+    """(offset, line_no, record) of the last top-level `compacted` record of a Codex rollout, and the size read; None —
+    no compaction. A `compacted` line carries the replacement history (hundreds of KB); the substring alone is not
+    trusted (text/tool output mention it)."""
+    off = 0
+    found = None
+    with open(path, "rb") as f:
+        for n, raw in enumerate(f, 1):
+            if b'"compacted"' in raw and b'"type"' in raw:
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    rec = None
+                if isinstance(rec, dict) and rec.get("type") == "compacted":
+                    found = (off, n, rec)
+            off += len(raw)
+    return found, off
+
+
+def _target(arg: str):
+    """(harness, sid, path) for a transcript argument: a Codex role name or session id, else a Claude recipe / id."""
+    if claude.UUID.match(arg):
+        sid = arg
+        role = codex.role_of_session(sid)
+        cp = claude.transcript(sid)
+        if role or (not cp and codex.find_rollout(sid)):
+            return "codex", sid, codex.find_rollout(sid)
+        return "claude", sid, cp
+    cfg = config.load()
+    if codex.role(cfg, arg) is not None:
+        sid = codex.session_id(arg) or ""
+        return "codex", sid, (codex.find_rollout(sid) if sid else None)
+    rec = recipe.read(arg) or {}
+    sid = rec.get("session_id") if isinstance(rec.get("session_id"), str) else ""
+    return "claude", sid, (claude.transcript(sid) if sid else None)
+
+
+def _codex_archive(arg: str, sid: str, path: str, dry: bool, out=None) -> int:
+    out = out or sys.stdout
+    role = codex.role_of_session(sid)
+    if role:
+        cfg = config.load()
+        if codex.windows(cfg, role):
+            print("aia transcript: %s is live (codex) — close it first" % sid, file=sys.stderr)
+            return 1
+    if not path:
+        print("aia transcript: no Codex rollout for %s" % sid, file=sys.stderr)
+        return 1
+    st = os.stat(path)
+    found, total = codex_boundary(path)
+    st2 = os.stat(path)
+    if (st.st_size, st.st_mtime_ns) != (st2.st_size, st2.st_mtime_ns) or total != st.st_size:
+        print("aia transcript: the rollout changed while reading — try again", file=sys.stderr)
+        return 1
+    if found is None:
+        print("aia transcript: no compacted record in the Codex rollout — nothing to cut", file=sys.stderr)
+        return 1
+    off, n, rec = found
+    if off == 0:
+        print("aia transcript: the rollout already starts at a compaction — nothing to cut")
+        return 0
+    if dry:
+        base = os.path.join(state.data_dir("transcripts", sid), "prefix-%s-to-line%d"
+                            % (_stamp(rec, st.st_mtime), n - 1))
+        print("(dry) would cut lines 1..%d (%d bytes) of %s into %s.jsonl.zst or .gz; tail %d bytes from line %d — %s"
+              % (n - 1, off, path, base, st.st_size - off, n, CODEX_NOTE))
+        return 0
+    print("aia transcript: %s (%s): %s" % (sid, arg, CODEX_NOTE), file=sys.stderr)
+    return 1
 def _stamp(rec: dict, fallback: float) -> str:
     ts = rec.get("timestamp") if isinstance(rec, dict) else None
     if isinstance(ts, str) and len(ts) >= 16:
@@ -154,15 +232,15 @@ def _cut(path: str, sid: str, st, off: int, n: int, rec: dict) -> str:
 
 def archive(arg: str, dry: bool = False, out=None) -> int:
     out = out or sys.stdout
-    if claude.UUID.match(arg):
-        sid = arg
-    else:
-        rec = recipe.read(arg) or {}
-        sid = rec.get("session_id") if isinstance(rec.get("session_id"), str) else ""
+    harness, sid, path = _target(arg)
+    if harness == "codex":
         if not sid:
-            print("aia transcript: no recipe with a session id for %r (give the transcript id)" % arg, file=sys.stderr)
+            print("aia transcript: no Codex session mapped for %r" % arg, file=sys.stderr)
             return 1
-    path = claude.transcript(sid)
+        return _codex_archive(arg, sid, path, dry, out)
+    if not sid:
+        print("aia transcript: no recipe with a session id for %r (give the transcript id)" % arg, file=sys.stderr)
+        return 1
     if not path:
         print("aia transcript: no transcript for %s" % sid, file=sys.stderr)
         return 1
@@ -267,6 +345,7 @@ def ls(as_json: bool = False, out=None) -> int:
         if not files:
             continue
         title = claude.session_title(sid) if claude.UUID.match(sid) else ""
+        title = title or codex.role_of_session(sid)
         rows.append({"sid": sid, "title": title, "files": files, "bytes": sum(f["bytes"] for f in files)})
     if as_json:
         print(json.dumps(rows, ensure_ascii=False))

@@ -11,7 +11,9 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import Isolated
 
-from aia import claude, recipe, tab, transcript
+from unittest import mock
+
+from aia import claude, codex, recipe, tab, transcript
 
 SID = "11111111-2222-3333-4444-555555555555"
 
@@ -181,3 +183,85 @@ class Ls(Base):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["sid"], rows[0]["title"], len(rows[0]["files"])), (SID, "deployer", 1))
         self.assertGreater(rows[0]["bytes"], 0)
+
+
+class CodexRollout(Isolated):
+    SID = "01a29240-fbb2-7dc1-b45a-c47407c84c82"
+
+    def setUp(self):
+        super().setUp()
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "cx-role"\nadapter = "codex"\nargs = ["-C", "%s"]\n' % self.project)
+        self.write(os.environ["AIA_CODEX_SESSIONS"], json.dumps({"cx-role": self.SID}))
+        d = os.path.join(os.environ["AIA_CODEX_ROOT"], "2026", "12", "20")
+        os.makedirs(d, exist_ok=True)
+        self.path = os.path.join(d, "rollout-2026-12-20T10-00-00-%s.jsonl" % self.SID)
+        self.rows = [
+            {"type": "session_meta", "payload": {"session_id": self.SID}},
+            {"type": "event_msg", "payload": {"type": "task_started"}},
+            {"type": "response_item", "payload": {"type": "message", "text": "x"}},
+            {"type": "compacted", "timestamp": "2026-12-20T14:57:58.978Z", "payload": {"message": ""}},
+            {"type": "response_item", "payload": {"type": "message", "text": "tail"}},
+        ]
+        self.rewrite(self.rows)
+        with open(self.path, "rb") as f:
+            self.orig = f.read()
+
+    def rewrite(self, rows):
+        with open(self.path, "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+
+    def archives(self):
+        d = os.path.join(self.tmp, "data", "transcripts", self.SID)
+        return os.listdir(d) if os.path.isdir(d) else []
+
+    def test_archive_refuses_to_cut_a_codex_rollout(self):
+        with mock.patch.object(codex, "windows", return_value=[]):
+            rc, out, err = run(["archive", "cx-role"])
+        self.assertEqual(rc, 1)
+        self.assertIn("thread_history", err)
+        self.assertIn("rollout_byte_offset", err)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)
+        self.assertEqual(self.archives(), [])
+
+    def test_dry_run_shows_the_codex_boundary_and_changes_nothing(self):
+        with mock.patch.object(codex, "windows", return_value=[]):
+            rc, out, err = run(["archive", self.SID, "--dry"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("(dry)", out)
+        self.assertIn("cut lines 1..3", out)
+        self.assertIn("20261220T1457", out)
+        self.assertIn("thread_history", out)
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)
+
+    def test_a_live_codex_role_is_refused(self):
+        with mock.patch.object(codex, "windows", return_value=[{"pane": "%1"}]):
+            rc, out, err = run(["archive", "cx-role"])
+        self.assertEqual(rc, 1)
+        self.assertIn("live (codex)", err)
+
+    def test_no_compacted_record_is_an_error(self):
+        self.rewrite([{"type": "session_meta", "payload": {"session_id": self.SID}},
+                      {"type": "response_item", "payload": {"type": "message",
+                                                            "text": "mentions compacted and context_compacted"}}])
+        with mock.patch.object(codex, "windows", return_value=[]):
+            rc, out, err = run(["archive", self.SID])
+        self.assertEqual(rc, 1)
+        self.assertIn("no compacted record", err)
+
+    def test_ls_shows_the_codex_role_name_as_the_title(self):
+        d = os.path.join(self.tmp, "data", "transcripts", self.SID)
+        os.makedirs(d)
+        self.write(os.path.join(d, "prefix-x.jsonl.gz"), "x")
+        rc, out, err = run(["ls"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("cx-role", out)
+
+    def test_trim_is_claude_only(self):
+        self.config({"transcript": {"archive_over_mb": 0.000001}}, user=True)
+        self.assertIsNone(transcript.trim(self.SID, known_dead=True))
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), self.orig)

@@ -22,7 +22,7 @@ import subprocess
 import sys
 from typing import Optional
 
-from . import claude, config, deliver, procs, session_settings, state, tiers
+from . import claude, codex, config, deliver, procs, session_settings, state, tiers
 
 KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV)
 FROM_PROCESS, FROM_TABLE, FROM_NONE = "process", "table", "none"
@@ -115,6 +115,102 @@ def mode_of(bridge: str, name: str) -> str:
         return "?"
 
 
+def scan_codex(path: str, since: float) -> dict:
+    """A Codex rollout: the last `token_count` (`total_tokens`, else input + output — input includes cached), its
+    `model_context_window`, the model of the last `turn_context`/`token_usage_record`, and top-level `compacted`
+    records. A compaction of a manual `/compact` turn follows a `task_started` without `turn_attribution`; Codex's own
+    automatic compaction happens inside a turn that has one — the event itself carries no trigger."""
+    r = {"tokens": None, "model": "", "window": None, "today": {"auto": 0, "manual": 0},
+         "total": {"auto": 0, "manual": 0}, "last": None}
+    compact_turn = False
+    with open(path, "rb") as f:
+        for raw in f:
+            if b'"token_count"' in raw:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict) or d.get("type") != "event_msg":
+                    continue
+                p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+                if p.get("type") != "token_count":
+                    continue
+                info = p.get("info") if isinstance(p.get("info"), dict) else {}
+                w = info.get("model_context_window")
+                if isinstance(w, (int, float)) and not isinstance(w, bool) and w > 0:
+                    r["window"] = int(w)
+                u = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else {}
+                tot = u.get("total_tokens")
+                if isinstance(tot, (int, float)) and not isinstance(tot, bool) and tot >= 0:
+                    r["tokens"] = int(tot)
+                else:
+                    nums = [u.get(k) for k in ("input_tokens", "output_tokens")]
+                    nums = [v for v in nums if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                    if nums:
+                        r["tokens"] = int(sum(nums))
+            elif b'"task_started"' in raw:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+                if isinstance(d, dict) and d.get("type") == "event_msg" and p.get("type") == "task_started":
+                    compact_turn = "turn_attribution" not in p
+            elif b'"compacted"' in raw:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict) or d.get("type") != "compacted":
+                    continue
+                trig = "manual" if compact_turn else "auto"
+                compact_turn = False
+                r["total"][trig] += 1
+                t = _ts(d.get("timestamp") or "")
+                if t is not None and t >= since:
+                    r["today"][trig] += 1
+                r["last"] = d.get("timestamp") or r["last"]
+            elif b'"turn_context"' in raw or b'"token_usage_record"' in raw:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("type") in ("turn_context", "token_usage_record"):
+                    p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+                    m = p.get("model")
+                    if isinstance(m, str) and m:
+                        r["model"] = m
+    return r
+
+
+def _codex_rows(cfg: dict, since: float, show_all: bool, bridge: Optional[str], seen: set) -> list:
+    rows = []
+    for name in codex.roles(cfg):
+        sid = codex.session_id(name)
+        if not sid or sid in seen:
+            continue
+        path = codex.find_rollout(sid)
+        if not path:
+            continue
+        live = bool(codex.windows(cfg, name))
+        if not live and not (show_all and os.path.getmtime(path) >= since):
+            continue
+        seen.add(sid)
+        r = scan_codex(path, since)
+        t = session_settings.tiers_in(session_settings.codex_of(name)) or tiers.get(cfg, name)
+        tok, window = r["tokens"], r["window"]
+        pct = round(100 * tok / window) if tok is not None and window else None
+        row = {"name": name, "harness": "codex", "session_id": sid, "alive": live, "autocompact_pct": None,
+               "tiers": " ".join(str(x) for x in t[:2]) if t else None, "thresholds_from": FROM_NONE,
+               "tokens": tok, "window": window, "window_source": "rollout", "pct": pct,
+               "threshold_tokens": None, "compacts_today": r["today"], "compacts_total": r["total"],
+               "last_compact": r["last"], "warn": False}
+        if bridge:
+            row["mode"] = mode_of(bridge, name)
+        rows.append(row)
+    return rows
+
+
 def collect(cfg: dict, since: float, show_all: bool) -> list:
     bridge = deliver.aimost()
     rows, seen = [], set()
@@ -151,6 +247,7 @@ def collect(cfg: dict, since: float, show_all: bool) -> list:
         if bridge:
             row["mode"] = mode_of(bridge, name)
         rows.append(row)
+    rows += _codex_rows(cfg, since, show_all, bridge, seen)
     rows.sort(key=lambda x: -(x["tokens"] or 0))
     return rows
 

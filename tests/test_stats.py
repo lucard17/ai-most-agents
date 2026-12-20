@@ -11,7 +11,9 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import Isolated
 
-from aia import stats
+from unittest import mock
+
+from aia import codex, stats
 
 SINCE = "2026-11-27"
 S0 = datetime.datetime(2026, 11, 27).timestamp()
@@ -293,3 +295,96 @@ class SlotWindow(Base):
         out = self.run_stats()
         self.assertIn("165k 67%", out)  # of 245760, not 82 % of 200k
         self.assertNotIn("165k 82%", out)
+
+
+class CodexStats(Base):
+    """Codex roles in the same table: the rollout's last token_count / model_context_window and compacted records."""
+
+    SID = "01a29240-fbb2-7dc1-b45a-c47407c84c82"
+
+    def setUp(self):
+        super().setUp()
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "cx-role"\nadapter = "codex"\nargs = ["-C", "%s"]\n' % self.project)
+        self.write(os.environ["AIA_CODEX_SESSIONS"], json.dumps({"cx-role": self.SID}))
+        d = os.path.join(os.environ["AIA_CODEX_ROOT"], "2026", "11", "27")
+        os.makedirs(d, exist_ok=True)
+        self.path = os.path.join(d, "rollout-2026-11-27T10-00-00-" + self.SID + ".jsonl")
+
+    def events(self, rows):
+        with open(self.path, "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        os.utime(self.path, (S0 + 3600, S0 + 3600))
+
+    def tc(self, t, tokens, window=100000):
+        return {"timestamp": iso(t), "type": "event_msg", "payload": {
+            "type": "token_count", "info": {"model_context_window": window,
+                                             "last_token_usage": {"input_tokens": tokens - 9, "output_tokens": 9,
+                                                                  "total_tokens": tokens}}}}
+
+    def start(self, t, attr=True):
+        p = {"type": "task_started"}
+        if attr:
+            p["turn_attribution"] = {"turn_trigger": "user"}
+        return {"timestamp": iso(t), "type": "event_msg", "payload": p}
+
+    def compacted(self, t):
+        return {"timestamp": iso(t), "type": "compacted", "payload": {"message": ""}}
+
+    def run(self, live=True, *args):
+        wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}] if live else []
+        with mock.patch.object(codex, "windows", return_value=wins):
+            return self.rows(*args)
+
+    def test_tokens_window_compactions_and_model_come_from_the_rollout(self):
+        self.bridge()
+        self.events([
+            {"timestamp": iso(S0 + 3600), "type": "turn_context", "payload": {"model": "gpt-6.3-astra"}},
+            self.start(S0 + 3600),
+            self.tc(S0 + 3610, 25000),
+            {"timestamp": iso(S0 + 3611), "type": "event_msg", "payload": {"type": "task_complete"}},
+            self.compacted(S0 + 3620),                      # auto: inside a turn with turn_attribution
+            self.start(S0 + 3630, attr=False),              # manual /compact: a turn without turn_attribution
+            self.compacted(S0 + 3640),
+            self.start(S0 + 3650),
+            self.tc(S0 + 3660, 40000),
+            {"timestamp": iso(S0 + 3661), "type": "response_item", "payload": {
+                "type": "message", "role": "assistant", "content": [
+                    {"type": "output_text", "text": "the compacted event is called context_compacted"}]}},
+        ])
+        x = self.run(True)["cx-role"]
+        self.assertEqual((x["harness"], x["alive"], x["tokens"], x["window"], x["pct"]), ("codex", True, 40000, 100000, 40))
+        self.assertEqual(x["window_source"], "rollout")
+        self.assertEqual(stats.scan_codex(self.path, S0)["model"], "gpt-6.3-astra")
+        self.assertEqual((x["compacts_today"], x["compacts_total"]),
+                         ({"auto": 1, "manual": 1}, {"auto": 1, "manual": 1}))
+        self.assertEqual(x["last_compact"], iso(S0 + 3640))
+        self.assertEqual(x["mode"], "cli")
+        self.assertIsNone(x["autocompact_pct"])
+        self.assertEqual((x["thresholds_from"], x["warn"]), ("none", False))
+
+    def test_codex_tiers_from_session_settings_are_shown(self):
+        from aia import session_settings
+        session_settings.codex_set_value("cx-role", "tiers", [20, 35, 50])
+        self.events([self.tc(S0 + 3600, 10000)])
+        x = self.run()["cx-role"]
+        self.assertEqual(x["tiers"], "20 35")
+
+    def test_a_closed_role_is_listed_only_with_all_and_a_fresh_rollout(self):
+        self.events([self.tc(S0 + 3600, 10000)])
+        self.assertNotIn("cx-role", self.run(False))
+        self.assertIn("cx-role", self.run(False, "--all"))
+        old = S0 - 9 * 86400
+        os.utime(self.path, (old, old))
+        self.assertNotIn("cx-role", self.run(False, "--all"))
+
+    def test_text_row_and_summary_count_codex_compactions(self):
+        self.events([self.start(S0 + 3600, attr=False), self.compacted(S0 + 3610),
+                     self.start(S0 + 3620), self.tc(S0 + 3630, 30000)])
+        with mock.patch.object(codex, "windows", return_value=[{"pane": "%1"}]):
+            out = self.run_stats()
+        self.assertIn("cx-role", out)
+        self.assertIn("30k 30%", out)
+        self.assertIn("rollout", out)
+        self.assertIn("compactions today: auto 0, manual 1", out)

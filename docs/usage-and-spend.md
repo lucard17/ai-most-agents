@@ -135,6 +135,19 @@ transcript as the tail from the boundary record on. The session resumes from it;
 tail (a `compact_boundary` record carries `cwd`); the archived prefix is the raw JSON lines, nothing changed.
 `aia transcript ls [--json]` lists the archives: session id, its name, files, sizes.
 
+A Codex rollout is recognised too (a role name from the wake list / session map, or a session id; the boundary is the
+last top-level `{"type":"compacted",…}` record, not the word in tool output). `aia transcript archive` refuses to cut
+it: codex 0.174 keeps the paginated thread history in `$CODEX_HOME/thread_history_*.sqlite` with byte offsets into the
+rollout (`thread_turns.rollout_byte_offset` / `rollout_end_byte_offset`), so rewriting the file makes them stale;
+`--dry` prints the plan and the reason, changing nothing, and `transcript.trim` is Claude-only. `ls` shows a Codex
+session's role name as its title.
+`Test: tests/test_transcript.py::CodexRollout::test_archive_refuses_to_cut_a_codex_rollout`,
+`tests/test_transcript.py::CodexRollout::test_dry_run_shows_the_codex_boundary_and_changes_nothing`,
+`tests/test_transcript.py::CodexRollout::test_a_live_codex_role_is_refused`,
+`tests/test_transcript.py::CodexRollout::test_no_compacted_record_is_an_error`,
+`tests/test_transcript.py::CodexRollout::test_ls_shows_the_codex_role_name_as_the_title`,
+`tests/test_transcript.py::CodexRollout::test_trim_is_claude_only`.
+
 The lifecycle paths trim by themselves: `aia up` / `aia tab open` (a resume), `aia restart run`, `aia close` and the
 background relaunch call `transcript.trim(sid)` right after the old process is gone (the live list is not asked again).
 The prefix must be at least `transcript.archive_over_mb` MB big (default 16; 0 turns it off); the archive and the new
@@ -215,7 +228,19 @@ time of the last one, and ⚠ when an answer above the autocompact threshold was
 compaction. The threshold comes from the process first (an interactive session: only from its process, absent there —
 absent); for a background session whose process and its direct children do not confirm it, from the session's own recipe
 tiers (`session_settings.tiers_of`), then the tiers table, marked `50~`.
-`Test: tests/test_stats.py::Oracle`, `tests/test_stats.py::Thresholds`, `tests/test_stats.py::SlotWindow`.
+
+Codex roles (`adapter = "codex"`, live when their tmux window exists; `--all` adds a closed one with a rollout changed
+since `--since`) are rows in the same table: tokens and window from the rollout's last `event_msg/token_count`
+(`total_tokens`, else input + output; `model_context_window`), `window_source` `rollout`, the model from the last
+`turn_context` / `token_usage_record`; compactions from top-level `compacted` records (a manual `/compact` turn is a
+`task_started` without `turn_attribution` right before the record, an automatic compaction happens inside a turn that
+has one — the record carries no trigger); `auto%` is `-` and there is no ⚠ because Codex's own automatic threshold is
+not exposed; the tiers column shows the session's Codex `tiers` or the role row (`session`/table).
+`Test: tests/test_stats.py::Oracle`, `tests/test_stats.py::Thresholds`, `tests/test_stats.py::SlotWindow`,
+`tests/test_stats.py::CodexStats::test_tokens_window_compactions_and_model_come_from_the_rollout`,
+`tests/test_stats.py::CodexStats::test_codex_tiers_from_session_settings_are_shown`,
+`tests/test_stats.py::CodexStats::test_a_closed_role_is_listed_only_with_all_and_a_fresh_rollout`,
+`tests/test_stats.py::CodexStats::test_text_row_and_summary_count_codex_compactions`.
 
 ## Subscription limits (`aia limits`)
 
