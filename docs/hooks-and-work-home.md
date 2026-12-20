@@ -155,10 +155,14 @@ and `-C <dir>` (`codex resume -C <dir> … <id>` when the bridge maps a session 
 the wake list already names it), so the TUI does not attach to the shared app-server daemon, whose environment would
 run the turn and its hooks without `AIMOST_ROLE` and the window's proxy; `aia close` stops it, `aia restart run` stops
 and opens it again.
-The turn state (busy/idle), model and tokens come from the session rollout under `~/.codex/sessions/…/rollout-*<id>.jsonl`
-(`event_msg` `task_started` / `task_complete` / `turn_aborted`). The panel shows stopped Codex roles as stand-ins and
-live ones with their status; `aia home show|set` works in a Codex session shell through `AIMOST_ROLE` and the session
-map. `Test: tests/test_codex.py`, `panel/tests/test_codex.py`.
+The turn state (busy/idle), model, tokens and context window come from the session rollout under
+`~/.codex/sessions/…/rollout-*<id>.jsonl`: the nearest `event_msg` `task_started` / `task_complete` / `turn_aborted`
+is searched for backwards from the end of the file (a long turn may put it megabytes behind the tail), model from the
+last `turn_context` / `token_usage_record`, tokens from the last `token_count` (`last_token_usage.total_tokens`, else
+input + output — `input_tokens` already includes the cached part) and the window from its `model_context_window`;
+the panel shows the share as the context percent (tokens / window). The panel shows stopped Codex roles as stand-ins
+and live ones with their status; `aia home show|set` works in a Codex session shell through `AIMOST_ROLE` and the
+session map. `Test: tests/test_codex.py`, `panel/tests/test_codex.py`.
 
 ### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
 

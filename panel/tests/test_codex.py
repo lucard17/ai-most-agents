@@ -39,9 +39,16 @@ class Collector(unittest.TestCase):
 
     def test_busy_and_idle_come_from_the_rollout(self):
         self.write([{"type": "turn_context", "payload": {"model": "gpt-6"}},
+                    {"type": "event_msg", "payload": {"type": "token_count", "info": {
+                        "model_context_window": 258400, "last_token_usage": {
+                            "input_tokens": 210710, "cached_input_tokens": 210132, "output_tokens": 129,
+                            "total_tokens": 210839}}}},
                     {"type": "event_msg", "payload": {"type": "task_started"}}])
         d = ccodex.info("cx")
-        self.assertEqual((d["status"], d["model"]), ("работает", "gpt-6"))
+        self.assertEqual((d["status"], d["model"], d["ctx"], d["tokens"]), ("работает", "gpt-6", 82, 210839))
+        it = {}
+        ccodex.apply(it, d)
+        self.assertEqual((it["ctx"], it["tokens"]), (82, 210839))
         self.write([{"type": "event_msg", "payload": {"type": "task_complete"}}])
         self.assertEqual(ccodex.info("cx")["status"], "простой")
 
@@ -49,6 +56,15 @@ class Collector(unittest.TestCase):
         self.assertEqual(ccodex.info("nobody")["status"], None)
         os.unlink(os.environ["AIA_CODEX_SESSIONS"])
         self.assertEqual(ccodex.info("cx")["status"], None)
+
+
+class Params(unittest.TestCase):
+    def test_codex_card_shows_the_context_percent(self):
+        from collectors import params
+        p = params._codex("cx", {"model": "gpt-6", "status": "работает", "ctx": 82, "tokens": 210839})
+        rows = {r["label"]: r["value"] for r in p["groups"][0]["rows"]}
+        self.assertEqual(rows["Контекст занят, %"], "82")
+        self.assertEqual(rows["Токенов в контексте"], 210839)
 
 
 class Tree(unittest.TestCase):

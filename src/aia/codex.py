@@ -274,51 +274,92 @@ def _parse(ln: str):
         return None
 
 
+def _rev_lines(path: str, chunk: int = TAIL):
+    """Lines of a file from last to first, read backwards in chunks (the file is never read whole)."""
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        pos = f.tell()
+        tail = b""
+        while pos > 0:
+            n = min(chunk, pos)
+            pos -= n
+            f.seek(pos)
+            parts = (f.read(n) + tail).split(b"\n")
+            tail = parts[0]
+            for ln in reversed(parts[1:]):
+                if ln:
+                    yield ln
+        if tail:
+            yield tail
+
+
+STATUS_MARKERS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"token_count"',
+                  b'"turn_context"', b'"token_usage_record"')
+
+
 def rollout_status(path: Optional[str], now: Optional[float] = None) -> dict:
-    """{status, idle, model, tokens} from the tail of a rollout: task_started → busy (while the file is fresh),
-    task_complete/turn_aborted → idle; model from the last turn_context / token_usage_record; tokens — the last
-    token_count's total context (input + cached + output of the last usage)."""
-    none = {"status": None, "idle": None, "model": None, "tokens": None}
+    """{status, idle, model, tokens, window} from a rollout, scanning backwards until the facts are found: the
+    nearest turn event (task_started → busy while the file is fresh; task_complete/turn_aborted → idle; it may be
+    megabytes behind the end in a long turn), model from the last turn_context / token_usage_record, tokens — the
+    context of the last token_count (`last_token_usage.total_tokens`, else input + output: input already includes
+    cached), window — its `model_context_window`."""
+    none = {"status": None, "idle": None, "model": None, "tokens": None, "window": None}
     if not path:
         return none
     try:
-        lines, mtime = _tail_lines(path)
+        mtime = os.path.getmtime(path)
+        age = max(0, int((now if now is not None else time.time()) - mtime))
+        out = dict(none)
+        seen_status = False
+        for raw in _rev_lines(path):
+            if not any(m in raw for m in STATUS_MARKERS):
+                continue
+            d = _parse(raw.decode("utf-8", "replace"))
+            if not d:
+                continue
+            typ = d.get("type")
+            p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+            if typ == "turn_context" and out["model"] is None:
+                m = p.get("model")
+                if isinstance(m, str) and m:
+                    out["model"] = m
+            elif typ == "token_usage_record" and out["model"] is None:
+                m = p.get("model")
+                if isinstance(m, str) and m:
+                    out["model"] = m
+            elif typ == "event_msg":
+                pt = p.get("type")
+                if pt == "token_count":
+                    info = p.get("info") if isinstance(p.get("info"), dict) else {}
+                    if out["window"] is None:
+                        w = info.get("model_context_window")
+                        if not isinstance(w, (int, float)) or isinstance(w, bool) or w <= 0:
+                            w = p.get("model_context_window")
+                        if isinstance(w, (int, float)) and not isinstance(w, bool) and w > 0:
+                            out["window"] = int(w)
+                    if out["tokens"] is None:
+                        u = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else {}
+                        tot = u.get("total_tokens")
+                        if isinstance(tot, (int, float)) and not isinstance(tot, bool) and tot >= 0:
+                            out["tokens"] = int(tot)
+                        else:
+                            nums = [u.get(k) for k in ("input_tokens", "output_tokens")]
+                            nums = [v for v in nums if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                            if nums:
+                                out["tokens"] = int(sum(nums))
+                elif not seen_status and pt == "task_started":
+                    seen_status = True
+                    out["status"] = "busy" if age <= STALE else None
+                    out["idle"] = None
+                elif not seen_status and pt in ("task_complete", "turn_aborted"):
+                    seen_status = True
+                    out["status"] = "idle"
+                    out["idle"] = age
+            if seen_status and out["model"] is not None and out["tokens"] is not None:
+                break
+        return out
     except OSError:
         return none
-    age = max(0, int((now if now is not None else time.time()) - mtime))
-    out = dict(none)
-    for ln in reversed(lines):
-        d = _parse(ln)
-        if not d:
-            continue
-        typ = d.get("type")
-        p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
-        if typ == "turn_context" and out["model"] is None:
-            m = p.get("model")
-            if isinstance(m, str) and m:
-                out["model"] = m
-        elif typ == "token_usage_record" and out["model"] is None:
-            m = p.get("model")
-            if isinstance(m, str) and m:
-                out["model"] = m
-        elif typ == "event_msg":
-            pt = p.get("type")
-            if pt == "token_count" and out["tokens"] is None:
-                info = p.get("info") if isinstance(p.get("info"), dict) else {}
-                u = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else {}
-                vals = [u.get("input_tokens"), u.get("cached_input_tokens"), u.get("output_tokens")]
-                nums = [v for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool)]
-                if nums:
-                    out["tokens"] = int(sum(nums))
-            elif pt == "task_started" and out["status"] is None:
-                out["status"] = "busy" if age <= STALE else None
-                out["idle"] = None
-            elif pt in ("task_complete", "turn_aborted") and out["status"] is None:
-                out["status"] = "idle"
-                out["idle"] = age
-        if out["status"] is not None and out["model"] is not None and out["tokens"] is not None:
-            break
-    return out
 
 
 def _event_ts(v) -> Optional[int]:
@@ -382,6 +423,7 @@ def session_info(name: str, now: Optional[float] = None) -> dict:
     """Status, model and tokens of the role's mapped session (for the panel); {status: None} without data."""
     sid = session_id(name)
     p = find_rollout(sid) if sid else None
-    info = rollout_status(p, now) if p else {"status": None, "idle": None, "model": None, "tokens": None}
+    info = rollout_status(p, now) if p else {"status": None, "idle": None, "model": None, "tokens": None,
+                                             "window": None}
     info["sid"] = sid
     return info

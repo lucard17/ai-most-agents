@@ -50,6 +50,9 @@ def info(name, map_path_arg=None, root=None, now=None):
         st = acodex.rollout_status(p, now)
         out["model"] = st.get("model")
         out["tokens"] = st.get("tokens")
+        tok, win = st.get("tokens"), st.get("window")
+        if isinstance(tok, (int, float)) and isinstance(win, (int, float)) and win > 0:
+            out["ctx"] = round(100 * tok / win)
         if st.get("status") == "busy":
             out["status"] = "работает"
         elif st.get("status") == "idle":

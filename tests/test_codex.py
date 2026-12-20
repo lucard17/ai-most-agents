@@ -90,19 +90,39 @@ class Status(Base):
     def test_busy_while_a_turn_runs_and_idle_after_it_completes(self):
         self.rollout(events=[
             {"type": "turn_context", "payload": {"model": "gpt-6"}},
-            {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {
-                "input_tokens": 100, "cached_input_tokens": 50, "output_tokens": 7}}}},
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {
+                "model_context_window": 258400, "last_token_usage": {
+                    "input_tokens": 210710, "cached_input_tokens": 210132, "output_tokens": 129,
+                    "total_tokens": 210839}}}},
             {"type": "event_msg", "payload": {"type": "task_started"}},
         ])
         self.assertEqual(codex.status("cx-role")[0], "busy")
         info = codex.session_info("cx-role")
-        self.assertEqual((info["model"], info["tokens"]), ("gpt-6", 157))
+        self.assertEqual((info["model"], info["tokens"], info["window"]), ("gpt-6", 210839, 258400))
         self.rollout(name="rollout-2026-12-19T23-00-00-" + SID + ".jsonl", events=[
-            {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {
-                "input_tokens": 100, "cached_input_tokens": 50, "output_tokens": 7}}}},
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {
+                "model_context_window": 258400, "last_token_usage": {
+                    "input_tokens": 210710, "cached_input_tokens": 210132, "output_tokens": 129,
+                    "total_tokens": 210839}}}},
             {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "ok"}},
         ])
         self.assertEqual(codex.status("cx-role")[0], "idle")
+
+    def test_cached_input_is_not_counted_twice_without_total_tokens(self):
+        self.rollout(events=[
+            {"type": "event_msg", "payload": {"type": "token_count", "info": {
+                "model_context_window": 258400, "last_token_usage": {
+                    "input_tokens": 100, "cached_input_tokens": 50, "output_tokens": 7}}}},
+        ])
+        self.assertEqual(codex.session_info("cx-role")["tokens"], 107)
+
+    def test_the_nearest_turn_event_is_found_far_behind_a_long_turn(self):
+        filler = {"type": "response_item", "payload": {"type": "message", "text": "x" * 2000}}
+        self.rollout(events=[{"type": "event_msg", "payload": {"type": "task_started"}}]
+                     + [filler] * 50
+                     + [{"type": "event_msg", "payload": {"type": "token_count", "info": {
+                         "model_context_window": 258400, "last_token_usage": {"total_tokens": 100}}}}])
+        self.assertEqual(codex.status("cx-role")[0], "busy")
 
     def test_no_map_or_rollout_is_unknown(self):
         self.assertEqual(codex.status("nobody")[0], "unknown")

@@ -350,7 +350,8 @@ def _mcode(name, item, mc):
 
 
 def _codex(name, item):
-    rows = [("Модель", item.get("model")), ("Статус", item.get("status")), ("Простой", ago(item.get("idle"))),
+    rows = [("Модель", item.get("model")), ("Контекст занят, %", None if item.get("ctx") is None else str(item["ctx"])),
+            ("Статус", item.get("status")), ("Простой", ago(item.get("idle"))),
             ("Токенов в контексте", item.get("tokens")), ("Программа", "codex"),
             ("tmux", f"{item['tsession']}:{name}" if item.get("tsession") else None)]
     return {"source": "codex", "by_recipe": False, "groups": [_grp("Codex", rows)]}
