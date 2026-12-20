@@ -16,4 +16,5 @@ change, change the rule and its test together.
 | [`node-and-panel.md`](node-and-panel.md) | The remote-node contract (`aia node tree --json`), polling and remote cards, optional attach/actions, the local panel (sections, actions, API, serving) |
 
 Related: [`panel/docs/design.md`](../panel/docs/design.md) — the panel's own design notes;
-[`deploy/container/README.md`](../deploy/container/README.md) — running a role in a Docker container.
+[`deploy/container/README.md`](../deploy/container/README.md) — running a role in a Docker container;
+[`adding-a-harness.md`](adding-a-harness.md) — checklist for bringing a new harness into the system.
