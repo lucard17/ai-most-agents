@@ -40,7 +40,9 @@ of git.
   `claude --settings <profile>` or env.
 - **Providers**: `providers` (alias → launcher), `protected_launcher_prefixes`, `identities`, `agents.<name>.<provider>`,
   `aia provider <name>`; mcode and codex roles — wake.list entries with `adapter = mcode|codex` (their `aia up|close`
-  raise and close them in their own windows; `codex.launch_argv` adds `--no-daemon`).
+  raise and close them in their own windows; `codex.launch_argv` adds `--no-daemon`); `aia codex-hooks
+  install|remove|status|check` — the engine's Codex hooks (Stop self-compact, PostToolUse budget) in
+  `~/.codex/hooks.json` and whether Codex trusts them.
 - **Idle compaction** (`aia idle set|unset|ls|once|check`, `aia-idle.timer` every 5 min): triggers — the cache window
   (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`
   (default `idle.compact_tokens` = 100000); not again until the context grew by `ping.growth` (50000); modes

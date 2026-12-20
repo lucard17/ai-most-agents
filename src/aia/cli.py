@@ -29,7 +29,8 @@
   aia session copy <from> <to>         a new named session from a recipe (role, identity, provider, flags, settings)
   aia recipe show|set|off [...]        the return recipe of a named session
   aia node tree --json                 this machine's agents as JSON for a panel that polls it over ssh (read-only)
-  aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin)
+  aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin); Codex roles use `stop` and `budget` too
+  aia codex-hooks install|remove|status|check   the engine's hooks in Codex's hooks.json (Stop self-compact, PostToolUse budget) and their trust
 
 `aia playbook` / `aia plan` moved to ai-playbooks (`aipb playbook …`); here they only print a notice (one release).
 """
@@ -44,7 +45,7 @@ from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "sleep": "sleep", "restart": "restart",
            "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node", "transcript": "transcript", "limits": "limits",
-           "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check"}
+           "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check", "codex-hooks": "codex_hooks"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")
 

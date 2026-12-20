@@ -78,7 +78,9 @@ Record the answers in a probe note next to the design; a claim without a command
         the harness branch (do not run Claude-only guards on it).
   - [ ] `PostToolUse` budget: `aia hook budget` takes the context share from the harness's state and emits the
         tier advice/require message; thresholds from `context.tiers` matching the role, else env/default.
-  - [ ] Install both in the harness's hooks file as the owner's group and tell the person to trust them.
+  - [ ] Install both in the harness's hooks file as the owner's group and tell the person to trust them
+        (`aia codex-hooks install|remove|status|check` for Codex: appends after the bridge's groups, backs up, refuses
+        invalid JSON or inline hooks, reports trust from `[hooks.state]`).
 - [ ] Self-compaction: `aia compact request` resolves the role's session id, checks the home's `context.md`
       freshness, finds the pane unambiguously by role name and writes `{sid, focus, wake, harness, adapter, session,
       pane, ...}` (`exit 3` manual lines when no pane/trust; manual wake line uses the harness's real skill

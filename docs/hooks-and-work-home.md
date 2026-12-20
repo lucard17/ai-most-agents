@@ -170,21 +170,32 @@ status]` symlinks the shared `home`, `pre-compact`, `sleep` and `wake-up` skills
 that is not our link. Codex invokes a skill by a `$` mention (`$ai-most-agents:wake-up`) or `/skills`, not as a slash
 command; it has its own built-in `/compact` (with an optional focus in 0.174+) and auto-compaction.
 
+`aia codex-hooks install|remove|status|check` manages the engine's groups in `$CODEX_HOME/hooks.json` (default
+`~/.codex/hooks.json`): `Stop` — `<aia> hook stop` (timeout 30, statusMessage `aia: self-compact`) and `PostToolUse`
+matcher `.*` — `<aia> hook budget` (timeout 10, `aia: context budget`). It appends them after the owner's and the
+bridge's groups (never moving existing groups — Codex keys trust by position), writes nothing when current, keeps a
+`hooks.json.aia-<UTC>.bak` copy before every write, refuses a file that is not valid hooks JSON or a `config.toml`
+that declares hooks inline (prints the block as `[[hooks.<Event>]]` TOML instead), and never writes trust: the person
+trusts the groups in `/hooks` (CLI) or Settings → Hooks (desktop app); `check` exits 1 while a group is missing, stale
+or untrusted (`[hooks.state]` of `config.toml`, keys `<hooks file>:<event>:<group>:<handler>`), `status` prints the
+same read-only.
+`Test: tests/test_codex_hooks.py`.
+
 `self-compact` on a Codex role works like on Claude Code: `aia compact request "<focus>"` in the role's shell resolves
 the session by `AIMOST_ROLE` and the session map, checks the home, and writes the request; a Codex `Stop` hook running
-`aia hook stop` (a trusted group in `~/.codex/hooks.json`; its payload carries `turn_id`) fires the request after the
-turn and `type` waits for Codex's composer (`›`, empty while it shows `Ask Codex to do anything`), submits with the
-keymap's `tui.keymap.composer.submit` key (`enter`, or `ESC[13;5u` for `ctrl-enter`), types `/compact <focus>`, waits
-for the compaction event (`"type":"compacted"` record) in the session rollout (`compact.codex_compact_timeout`,
-default 600 s), then types
-the wake-up skill mention `$ai-most-agents:wake-up <focus>`. Without the hook trust, outside tmux or an ambiguous pane
-`aia compact request` prints the manual lines (`/compact <focus>`, then the mention) and exits 3; a `--no-wake`
-request types only `/compact`. A Codex `PostToolUse` hook `aia hook budget` (another trusted group in
-`~/.codex/hooks.json`; its payload also carries `turn_id`) reads the context share from the rollout and emits the
-tier advice / requirement message, with thresholds from `context.tiers` matching the role, else `AIA_CONTEXT_TIERS` /
-`context.default_tiers`; the crossing is remembered per session in the budget state dir.
+`aia hook stop` (installed by `aia codex-hooks install`, trusted in `/hooks`; its payload carries `turn_id`) fires the
+request after the turn and `type` waits for Codex's composer (`›`, empty while it shows `Ask Codex to do anything`),
+submits with the keymap's `tui.keymap.composer.submit` key (`enter`, or `ESC[13;5u` for `ctrl-enter`), types
+`/compact <focus>`, waits for the compaction event (`"type":"compacted"` record) in the session rollout
+(`compact.codex_compact_timeout`, default 600 s), then types the wake-up skill mention `$ai-most-agents:wake-up <focus>`.
+Without the hook trust, outside tmux or an ambiguous pane `aia compact request` prints the manual lines
+(`/compact <focus>`, then the mention) and exits 3; a `--no-wake` request types only `/compact`. A Codex `PostToolUse`
+hook `aia hook budget` (installed by `aia codex-hooks install`, trusted in `/hooks`; its payload also carries
+`turn_id`) reads the context share from the rollout and emits the tier advice / requirement message, with thresholds
+from `context.tiers` matching the role, else `AIA_CONTEXT_TIERS` / `context.default_tiers`; the crossing is remembered
+per session in the budget state dir.
 `Test: tests/test_codex.py`, `tests/test_codex.py::Budget`, `tests/test_compact.py::CodexCompact`,
-`tests/test_compact.py::CodexScreen`, `tests/test_codex_skills.py`.
+`tests/test_compact.py::CodexScreen`, `tests/test_codex_skills.py`, `tests/test_codex_hooks.py`.
 
 ### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
 
