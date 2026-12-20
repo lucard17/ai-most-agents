@@ -138,7 +138,7 @@ class Isolated(unittest.TestCase):
                 "AIA_CODEX_WAKE_LIST", "AIA_CODEX_SESSIONS", "AIA_CODEX_ROOT",
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
                 "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME",
-                "AIA_SYSTEMCTL", "AIA_HOME_PIN",
+                "AIA_SYSTEMCTL", "AIA_HOME_PIN", "AIA_MAIN_CLAUDE_DIR", "AIA_MAIN_CLAUDE_JSON",
                 # the provider of the session running the tests must not decide what a return does
                 "AIA_LAUNCHER", "ANTHROPIC_BASE_URL",
                 # never the machine's own provider profiles
@@ -167,6 +167,8 @@ class Isolated(unittest.TestCase):
             "AIA_PROC": os.path.join(self.tmp, "proc"),
             "AIA_CLAUDE_CONFIG_DIRS": os.path.expanduser("~/.claude"),  # no provider dirs of the machine leak into tests
             "AIA_PROVIDERS_DIR": os.path.join(self.tmp, "providers-dir"),
+            "AIA_MAIN_CLAUDE_DIR": os.path.join(self.tmp, "main-claude"),
+            "AIA_MAIN_CLAUDE_JSON": os.path.join(self.tmp, "main-claude.json"),
             "CLAUDE_PROJECT_DIR": self.project,
             "AIA_SYNC": "1",
             "AIA_SPAWN_TRIES": "1",

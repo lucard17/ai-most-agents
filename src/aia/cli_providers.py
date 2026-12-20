@@ -18,7 +18,7 @@ import sys
 import urllib.request
 from typing import Callable, Optional, Tuple
 
-from . import config, launch, providers, tiers
+from . import config, launch, provider_dir, providers, tiers
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -29,8 +29,9 @@ def init(provider: str, proxy: str = "", tz: str = "") -> int:
         print("aia providers: provider %r: letters, digits, dots, dashes and underscores only" % provider, file=sys.stderr)
         return 2
     folder = providers.provider_folder(provider)
+    claude_dir = os.path.join(folder, "claude")
     try:
-        for d in (folder, os.path.join(folder, "claude")):
+        for d in (folder, claude_dir):
             os.makedirs(d, mode=0o700, exist_ok=True)
             os.chmod(d, 0o700)
         for name, value in (("proxy", proxy), ("tz", tz)):
@@ -40,11 +41,12 @@ def init(provider: str, proxy: str = "", tz: str = "") -> int:
             if not os.path.exists(p):
                 with open(p, "w", encoding="utf-8") as f:
                     f.write(value.strip() + "\n")
+        provider_dir.prepare(claude_dir)
     except OSError as e:
         print("aia providers: %s: %s" % (folder, e.strerror or e), file=sys.stderr)
         return 1
     print("provider %s: %s" % (provider, folder))
-    print("  claude/  %s (own CLAUDE_CONFIG_DIR, prepared by claude-compat on first launch)" % os.path.join(folder, "claude"))
+    print("  claude/  %s (own fresh CLAUDE_CONFIG_DIR: shared links, sanitized settings, fresh .claude.json)" % claude_dir)
     print("  key      put the key in %s (the whole file, chmod 600)" % os.path.join(folder, "key"))
     print("  proxy    %s" % (providers.provider_value(provider, "proxy") or "not set"))
     print("  tz       %s" % (providers.provider_value(provider, "tz") or "not set"))

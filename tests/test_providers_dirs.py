@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import unittest
@@ -107,6 +108,16 @@ class CompatProfile(Isolated):
 class ProvidersInit(Isolated):
     def test_init_creates_the_folder_claude_dir_and_values_and_keeps_existing_files(self):
         from aia import cli_providers
+        main = os.environ["AIA_MAIN_CLAUDE_DIR"]
+        os.makedirs(main)
+        with open(os.path.join(main, "CLAUDE.md"), "w") as f:
+            f.write("rules\n")
+        with open(os.path.join(main, "settings.json"), "w") as f:
+            json.dump({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-old-secret", "KEEP": "1"}, "model": "m"}, f)
+        with open(os.environ["AIA_MAIN_CLAUDE_JSON"], "w") as f:
+            json.dump({"userID": "old-user-id", "machineID": "old-machine-id",
+                       "oauthAccount": {"accountUuid": "old-account"},
+                       "projects": {"/p": {"hasTrustDialogAccepted": True}}}, f)
         rc = cli_providers.main(["init", "go-b", "--proxy", "http://127.0.0.1:1108", "--tz", "Europe/Belgrade"])
         self.assertEqual(rc, 0)
         folder = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "go-b")
@@ -116,6 +127,16 @@ class ProvidersInit(Isolated):
         self.assertEqual(providers.provider_value("go-b", "proxy"), "http://127.0.0.1:1108")
         self.assertEqual(providers.provider_value("go-b", "tz"), "Europe/Belgrade")
         self.assertFalse(os.path.exists(os.path.join(folder, "key")))
+        with open(os.path.join(claude, "settings.json")) as f:
+            s = json.load(f)
+        self.assertEqual(s, {"env": {"KEEP": "1"}, "model": "m"})
+        with open(os.path.join(claude, ".claude.json")) as f:
+            seed = json.load(f)
+        self.assertEqual(seed, {"hasCompletedOnboarding": True, "lastOnboardingVersion": "2.1.329",
+                                "projects": {"/p": {"hasTrustDialogAccepted": True}}})
+        for k in ("userID", "machineID", "oauthAccount"):
+            self.assertNotIn(k, seed)
+        self.assertTrue(os.path.islink(os.path.join(claude, "CLAUDE.md")))
         with open(os.path.join(folder, "proxy"), "w") as f:
             f.write("http://127.0.0.1:9999\n")
         self.assertEqual(cli_providers.main(["init", "go-b", "--proxy", "http://127.0.0.1:1108"]), 0)

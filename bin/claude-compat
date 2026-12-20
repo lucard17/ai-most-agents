@@ -177,49 +177,26 @@ for a in "$@"; do
   case "$a" in --settings|--settings=*) has_settings=1 ;; esac
 done
 
-# CLAUDE_CONFIG_DIR: the account's own .claude (provider folder's claude/ or the config's claude_dir). Prepared
-# idempotently before export: symlinks to the main ~/.claude's shared pieces (only what exists there and is absent
-# here), and a seeded .claude.json (onboarding done + the trusted projects of the main one; no account/statistics) so a
-# fresh dir starts without the onboarding/trust screens (T0/P2, T0/P3).
+# CLAUDE_CONFIG_DIR: the account's own .claude (provider folder's claude/ or the config's claude_dir). Prepared by
+# src/aia/provider_dir.py: shared symlinks, a sanitized copy of the main settings.json (no tokens/credentials/provider
+# env/proxy/TZ) and a fresh .claude.json (no userID/machineID/oauthAccount) — nothing of an old account leaks in.
 if [ -n "$CDIR" ]; then
-  mkdir -p "$CDIR"
-  chmod 700 "$CDIR" 2>/dev/null || true
-  main="${HOME}/.claude"
-  for n in settings.json CLAUDE.md plugins agents commands skills agent-memory flow providers statusline-command.sh report-profiles; do
-    if [ -e "$main/$n" ] && [ ! -e "$CDIR/$n" ] && [ ! -L "$CDIR/$n" ]; then
-      ln -s "$main/$n" "$CDIR/$n" 2>/dev/null || true
-    fi
-  done
-  if [ ! -e "$CDIR/.claude.json" ] && command -v python3 >/dev/null; then
-    python3 -I - "$CDIR/.claude.json" "$HOME/.claude.json" <<'PY'
-import json, os, sys
-out, main = sys.argv[1], sys.argv[2]
-d = {"hasCompletedOnboarding": True, "lastOnboardingVersion": "2.1.329"}
-projects = {}
-try:
-    with open(main) as f:
-        m = json.load(f)
-    for cwd, p in (m.get("projects") or {}).items():
-        if not isinstance(p, dict) or not p.get("hasTrustDialogAccepted"):
-            continue
-        e = {"hasTrustDialogAccepted": True}
-        if "hasClaudeMdExternalIncludesApproved" in p:
-            e["hasClaudeMdExternalIncludesApproved"] = p["hasClaudeMdExternalIncludesApproved"]
-        projects[cwd] = e
-except (OSError, ValueError):
-    pass
-d["projects"] = projects
-tmp = out + ".tmp"
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-with os.fdopen(fd, "w") as f:
-    json.dump(d, f)
-os.chmod(tmp, 0o600)
-os.replace(tmp, out)
-PY
+  self_dir="$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")"
+  helper="$self_dir/../src/aia/provider_dir.py"
+  if [ -f "$helper" ] && command -v python3 >/dev/null; then
+    python3 -I "$helper" "$CDIR" || true
+  else
+    mkdir -p "$CDIR"
+    chmod 700 "$CDIR" 2>/dev/null || true
   fi
   export CLAUDE_CONFIG_DIR="$CDIR"
+else
+  unset CLAUDE_CONFIG_DIR
 fi
 
+# fresh account: nothing of the calling session or another account leaks into this Claude Code
+unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_PROJECT_DIR
+unset ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_MAX_CONTEXT_TOKENS
 export ANTHROPIC_BASE_URL="$BASE"
 # a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
 export ANTHROPIC_AUTH_TOKEN="$key"
@@ -238,7 +215,7 @@ if [ -n "$TZVAL" ]; then export TZ="$TZVAL"; fi
 # An OpenCode Go endpoint refuses a request without a session header (400 MissingSessionID): one id per launch.
 case "$BASE" in
   https://opencode.ai/inference/go/*)
-    [ -n "${ANTHROPIC_CUSTOM_HEADERS:-}" ] || export ANTHROPIC_CUSTOM_HEADERS="x-opencode-session: ${role:-agent}-$(cat /proc/sys/kernel/random/uuid)" ;;
+    export ANTHROPIC_CUSTOM_HEADERS="x-opencode-session: ${role:-agent}-$(cat /proc/sys/kernel/random/uuid)" ;;
 esac
 export AIA_LAUNCHER="$NAME"
 # the sessions this launcher replaces ran in bypass mode (the guards are hooks): keep that unless told otherwise

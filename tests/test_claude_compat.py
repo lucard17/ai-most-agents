@@ -34,7 +34,8 @@ class Base(unittest.TestCase):
                     'echo "ARGS: $*"\n'
                     'echo "ENV: HTTPS_PROXY=${HTTPS_PROXY:-none} HTTP_PROXY=${HTTP_PROXY:-none} ALL_PROXY=${ALL_PROXY:-none} '
                     'NO_PROXY=${NO_PROXY:-none} TZ=${TZ:-none} CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-none} '
-                    'AUTHORITY=${ANTHROPIC_AUTH_TOKEN:+yes} L=${AIA_LAUNCHER:-none} "\n')
+                    'AUTHORITY=${ANTHROPIC_AUTH_TOKEN:+yes} L=${AIA_LAUNCHER:-none} '
+                    'OAUTH=${CLAUDE_CODE_OAUTH_TOKEN:-none} SESS=${CLAUDECODE:-none} SID=${CLAUDE_CODE_SESSION_ID:-none} "\n')
         os.chmod(self.stub, 0o755)
         self.launcher = os.path.join(self.bin, "claude-" + self.PROVIDER)
         os.symlink(LAUNCHER, self.launcher)
@@ -163,6 +164,14 @@ class ProxyAndSettings(Base):
         _, out, _ = self.run_launcher("-n", "alice", NO_PROXY="10.0.0.0/8")
         self.assertIn("NO_PROXY=10.0.0.0/8 TZ=none", out)
 
+    def test_the_calling_sessions_identity_does_not_leak(self):
+        self.put("key", "sk-go-b-secret\n")
+        rc, out, _ = self.run_launcher("-n", "alice", CLAUDE_CODE_OAUTH_TOKEN="old-oauth-token",
+                                       CLAUDECODE="1", CLAUDE_CODE_SESSION_ID="old-session")
+        self.assertEqual(rc, 0)
+        self.assertIn("OAUTH=none SESS=none SID=none", out)
+        self.assertNotIn("old-oauth-token", out)
+
     def test_opencode_endpoint_gets_a_session_header_and_bypass_once(self):
         self.put("key", "sk-go-b-secret\n")
         self.put("proxy", "http://127.0.0.1:1108")
@@ -179,7 +188,14 @@ class ClaudeConfigDir(Base):
         self.put("key", "sk-go-b-secret\n")
         self.cdir = os.path.join(self.pdir, "claude")
         self.main = os.path.join(self.home, ".claude")
-        for n in ("settings.json", "CLAUDE.md", "plugins", "agents", "flow"):
+        self.main_settings = {
+            "env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-old-oauth-secret", "HTTPS_PROXY": "http://127.0.0.1:1108",
+                    "HTTP_PROXY": "http://127.0.0.1:1108", "NO_PROXY": "localhost", "TZ": "Europe/Amsterdam",
+                    "ANTHROPIC_API_KEY": "sk-old-api", "ANTHROPIC_BASE_URL": "https://old.example",
+                    "KEEP_ME": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+            "apiKeyHelper": "/old/helper", "permissions": {"allow": ["Bash(ls)"]}, "hooks": {"PreToolUse": []},
+            "model": "old-model"}
+        for n in ("CLAUDE.md", "plugins", "agents", "flow"):
             p = os.path.join(self.main, n)
             if n in ("plugins", "agents", "flow"):
                 os.makedirs(p)
@@ -187,10 +203,15 @@ class ClaudeConfigDir(Base):
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(p, "w") as f:
                     f.write("main\n")
+        with open(os.path.join(self.main, "settings.json"), "w") as f:
+            json.dump(self.main_settings, f)
         with open(os.path.join(self.home, ".claude.json"), "w") as f:
-            json.dump({"oauthAccount": {"x": 1}, "userID": "u", "projects": {
-                "/trusted": {"hasTrustDialogAccepted": True, "allowedTools": ["Bash"], "hasClaudeMdExternalIncludesApproved": True},
-                "/untrusted": {"hasTrustDialogAccepted": False}}}, f)
+            json.dump({"oauthAccount": {"accountUuid": "old-account", "emailAddress": "old@example"},
+                       "userID": "old-user-id", "machineID": "old-machine-id", "cachedFeatureFlags": {"x": 1},
+                       "projects": {
+                           "/trusted": {"hasTrustDialogAccepted": True, "allowedTools": ["Bash"],
+                                        "hasClaudeMdExternalIncludesApproved": True},
+                           "/untrusted": {"hasTrustDialogAccepted": False}}}, f)
 
     def test_no_claude_folder_means_no_config_dir(self):
         _, out, _ = self.run_launcher("-n", "alice")
@@ -201,18 +222,60 @@ class ClaudeConfigDir(Base):
         rc, out, err = self.run_launcher("-n", "alice")
         self.assertEqual(rc, 0, err)
         self.assertIn("CLAUDE_CONFIG_DIR=%s" % self.cdir, out)
+        self.assertNotIn("old-oauth-secret", out)
         self.assertEqual(stat.S_IMODE(os.stat(self.cdir).st_mode), 0o700)
-        for n in ("settings.json", "CLAUDE.md", "plugins", "agents", "flow"):
+        for n in ("CLAUDE.md", "plugins", "agents", "flow"):
             link = os.path.join(self.cdir, n)
             self.assertTrue(os.path.islink(link), n)
             self.assertEqual(os.readlink(link), os.path.join(self.main, n))
+        settings = os.path.join(self.cdir, "settings.json")
+        self.assertFalse(os.path.islink(settings))
+        self.assertEqual(stat.S_IMODE(os.stat(settings).st_mode), 0o600)
+        with open(settings) as f:
+            raw = f.read()
+        self.assertNotIn("old-oauth-secret", raw)
+        self.assertNotIn("old-api", raw)
+        self.assertNotIn("/old/helper", raw)
+        s = json.loads(raw)
+        self.assertEqual(s, {"env": {"KEEP_ME": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+                             "permissions": {"allow": ["Bash(ls)"]}, "hooks": {"PreToolUse": []}, "model": "old-model"})
         self.assertFalse(os.path.lexists(os.path.join(self.cdir, "providers")))  # absent in main: not created
         with open(os.path.join(self.cdir, ".claude.json")) as f:
             seed = json.load(f)
         self.assertEqual(seed, {"hasCompletedOnboarding": True, "lastOnboardingVersion": "2.1.329",
                                 "projects": {"/trusted": {"hasTrustDialogAccepted": True,
                                                           "hasClaudeMdExternalIncludesApproved": True}}})
+        for k in ("userID", "machineID", "oauthAccount", "cachedFeatureFlags"):
+            self.assertNotIn(k, seed)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.cdir, ".claude.json")).st_mode), 0o600)
+
+    def test_the_sanitized_settings_follow_the_main_until_edited(self):
+        os.makedirs(self.cdir)
+        self.run_launcher("-n", "alice")
+        self.main_settings["model"] = "new-model"
+        with open(os.path.join(self.main, "settings.json"), "w") as f:
+            json.dump(self.main_settings, f)
+        self.run_launcher("-n", "alice")
+        target = os.path.join(self.cdir, "settings.json")
+        with open(target) as f:
+            self.assertEqual(json.load(f)["model"], "new-model")
+        with open(target, "w") as f:
+            f.write('{"mine": true}\n')                 # the person edited the provider's copy: left alone
+        self.main_settings["model"] = "third-model"
+        with open(os.path.join(self.main, "settings.json"), "w") as f:
+            json.dump(self.main_settings, f)
+        self.run_launcher("-n", "alice")
+        with open(target) as f:
+            self.assertEqual(f.read(), '{"mine": true}\n')
+
+    def test_an_old_symlink_to_the_main_settings_is_replaced_by_the_sanitized_copy(self):
+        os.makedirs(self.cdir)
+        os.symlink(os.path.join(self.main, "settings.json"), os.path.join(self.cdir, "settings.json"))
+        self.run_launcher("-n", "alice")
+        target = os.path.join(self.cdir, "settings.json")
+        self.assertFalse(os.path.islink(target))
+        with open(target) as f:
+            self.assertNotIn("sk-old-oauth-secret", f.read())
 
     def test_prepare_is_idempotent_and_keeps_existing_entries(self):
         os.makedirs(self.cdir)
@@ -239,7 +302,9 @@ class ClaudeConfigDir(Base):
                      "go-b": {"preset": "go", "claude_dir": c}})
         _, out, _ = self.run_launcher("-n", "alice")
         self.assertIn("CLAUDE_CONFIG_DIR=%s" % c, out)
-        self.assertTrue(os.path.islink(os.path.join(c, "settings.json")))
+        self.assertTrue(os.path.isfile(os.path.join(c, "settings.json")))
+        self.assertFalse(os.path.islink(os.path.join(c, "settings.json")))
+        self.assertTrue(os.path.islink(os.path.join(c, "CLAUDE.md")))
 
 
 if __name__ == "__main__":
