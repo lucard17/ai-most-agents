@@ -19,6 +19,8 @@ export function Attention({ onClose }) {
     <div class="list">${d.waiting.map(i => html`<${Row} i=${i} />`)}${!d.waiting.length && html`<div class="dim">никто не ждёт</div>`}</div>
     <h3>✉ Непрочитанное в ящиках <small class="dim">${d.unread.length}</small></h3>
     <div class="list">${d.unread.map(i => html`<${Row} i=${i} />`)}${!d.unread.length && html`<div class="dim">всё прочитано</div>`}</div>
+    ${d.limits && d.limits.length ? html`<h3>Лимиты: сбой источника <small class="dim">${d.limits.length}</small></h3>
+      <div class="feed">${d.limits.map(l => html`<div class="ev"><span class="dim">${at(l.error_since)}</span> <b>${l.alias}</b> <span class="bad">${l.error}</span> <small class="dim">×${l.error_count}${l.last_ok ? ' · последний успех ' + at(l.last_ok) : ''}</small></div>`)}</div>` : null}
     <h3>Уведомления рабочего стола</h3>
     <div class="feed">${d.notifications.map(n => html`<div class="ev"><span class="dim">${at(n.t)}</span> <b>${n.title}</b> <small class="dim">${n.app}${n.count > 1 ? ' ×' + n.count : ''}</small><div>${n.body}</div></div>`)}
       ${!d.notifications.length && html`<div class="dim">уведомлений нет</div>`}</div></div>`;

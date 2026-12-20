@@ -31,6 +31,6 @@ export function LimitRow({ r, name = true }) {
     ${bal.length ? html`<div class="lim-b">${bal.map(b => html`<span>${curSign(b.currency)}${fmtMoney(b.amount)}</span>`)}</div>` : null}
     ${sp ? html`<div class="lim-b" title=${'за месяц: ' + sp.month.requests + ' запр., ' + sp.month_errors + ' ошибок'}>сегодня ${sp.today.requests} запр. · ${curSign(sp.currency)}${fmtMoney(sp.today.amount)} · месяц ${curSign(sp.currency)}${fmtMoney(sp.month.amount)}</div>` : null}
     ${cap ? html`<div class="lim-b">слоты ${cap.used}/${cap.total}${cap.free ? ' · свободно ' + cap.free : ''}</div>` : null}
-    ${r.status === 'error' && r.error ? html`<div class="lim-b bad">${r.error}</div>` : null}
+    ${r.status === 'error' ? html`<div class="lim-b bad">${r.error || 'ошибка'}${r.error_count > 1 ? ' ×' + r.error_count : ''}${r.last_ok ? html`<span class="dim"> · последний успех ${fmtAnchor(r.last_ok)}</span>` : null}</div>` : null}
     ${r.status === 'unknown' && (r.notes || []).length ? html`<div class="lim-b">${r.notes.join(' · ')}</div>` : null}</div>`;
 }

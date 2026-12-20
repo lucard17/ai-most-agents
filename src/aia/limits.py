@@ -65,6 +65,9 @@ HISTORY_NAME = "limits-history.jsonl"
 GO_WINDOWS = (("5h", "rolling"), ("week", "weekly"), ("month", "monthly"))
 UA = "aia-limits"
 TIMEOUT = 20
+RETRY_ATTEMPTS = 3     # a transient network failure of one poll is retried with a doubling pause
+RETRY_PAUSE = 0.4      # seconds before the second attempt (0.4, 0.8, ...)
+ALERT_AFTER = 3        # consecutive failed polls of one subscription before Attention shows it (limits.alert_after)
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -200,36 +203,57 @@ def subscriptions(cfg: dict) -> list:
 
 # ── HTTP and keys ────────────────────────────────────────────────────────────
 
-def _get_json(url: str, key: str = "", timeout: float = TIMEOUT, direct: bool = False, proxy: str = ""):
+def _get_json(url: str, key: str = "", timeout: float = TIMEOUT, direct: bool = False, proxy: str = "",
+              attempts: Optional[int] = None, pause: Optional[float] = None):
     """(parsed JSON, "") or (None, one-line reason). The key is only in the Authorization header; the error names the
     HTTP code or the exception type, never the request. `proxy` — go through this HTTP proxy (a provider's own
-    `proxy`); `direct` — bypass any environment proxy."""
+    `proxy`); `direct` — bypass any environment proxy. A transient network failure (URLError, OSError/TimeoutError,
+    HTTP 429 or 5xx) is retried `attempts` times (default RETRY_ATTEMPTS) with a doubling pause (RETRY_PAUSE); a
+    client error or a bad JSON answer is returned at once."""
     headers = {"Accept": "application/json", "User-Agent": UA}
     if key:
         headers["Authorization"] = "Bearer " + key
-    try:
-        req = urllib.request.Request(url, headers=headers)
-        if proxy:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-        elif direct:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        else:
-            opener = urllib.request.build_opener()
-        with opener.open(req, timeout=timeout) as r:
-            raw = r.read(400_000)
-        data = json.loads(raw.decode("utf-8", "replace") or "{}")
-        return data, ""
-    except urllib.error.HTTPError as e:
+    tries = max(1, int(RETRY_ATTEMPTS if attempts is None else attempts))
+    nap = RETRY_PAUSE if pause is None else float(pause)
+    err = ""
+    for i in range(tries):
+        if i:
+            time.sleep(nap * (2 ** (i - 1)))
         try:
-            e.close()
-        except Exception:
-            pass
-        return None, "HTTP %d" % e.code
-    except urllib.error.URLError as e:
-        reason = getattr(e, "reason", None)
-        return None, type(reason).__name__ if isinstance(reason, BaseException) else type(e).__name__
-    except (OSError, ValueError) as e:
-        return None, type(e).__name__
+            req = urllib.request.Request(url, headers=headers)
+            if proxy:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+            elif direct:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            else:
+                opener = urllib.request.build_opener()
+            with opener.open(req, timeout=timeout) as r:
+                raw = r.read(400_000)
+            data = json.loads(raw.decode("utf-8", "replace") or "{}")
+            return data, ""
+        except urllib.error.HTTPError as e:
+            try:
+                e.close()
+            except Exception:
+                pass
+            err = "HTTP %d" % e.code
+            if e.code in (429, 500, 502, 503, 504) and i + 1 < tries:
+                continue
+            return None, err
+        except urllib.error.URLError as e:
+            reason = getattr(e, "reason", None)
+            err = type(reason).__name__ if isinstance(reason, BaseException) else type(e).__name__
+            if i + 1 < tries:
+                continue
+            return None, err
+        except ValueError as e:                   # a broken JSON answer is not a network blip
+            return None, type(e).__name__
+        except OSError as e:
+            err = type(e).__name__
+            if i + 1 < tries:
+                continue
+            return None, err
+    return None, err or "error"
 
 
 def _config_key(cfg: dict, sub: dict, env=None) -> str:
@@ -583,6 +607,12 @@ def history_days(cfg: dict) -> int:
     return int(v) if v is not None and v >= 0 else 30
 
 
+def alert_after(cfg: dict) -> int:
+    """Consecutive failed polls of one subscription before the panel's Attention shows it (`limits.alert_after`)."""
+    v = _num(_limits_cfg(cfg).get("alert_after", ALERT_AFTER))
+    return int(v) if v is not None and v >= 1 else ALERT_AFTER
+
+
 def _anchor_ts(v):
     """The anchor date of a subscription (`limits.providers.<alias>.anchor`): a unix second, an ISO date/time
     ("2026-12-16T04:44:19Z", a naive one is this machine's local time) or a date ("2026-12-16", local midnight);
@@ -683,6 +713,13 @@ def costs(cfg: dict) -> dict:
 
 def _hist_line(row: dict, now: float) -> str:
     h = {"at": int(now), "alias": row["alias"], "family": row["family"], "status": row["status"]}
+    if row.get("status") == "error":
+        if row.get("error"):
+            h["e"] = str(row["error"])[:120]
+        if row.get("error_count"):
+            h["ec"] = int(row["error_count"])
+        if row.get("last_ok"):
+            h["lo"] = int(row["last_ok"])
     if row.get("windows"):
         h["w"] = {w["key"]: w["used_percent"] for w in row["windows"]}
         wr = {w["key"]: int(w["resets_at"]) for w in row["windows"] if _num(w.get("resets_at")) is not None}
@@ -774,18 +811,86 @@ def _append_history(rows: list, now: float, days: int) -> None:
         pass
 
 
+def _history_status() -> dict:
+    """{alias: {"last_ok", "errors", "error_since"}} from the history, scanned newest first: the trailing run of
+    `error` lines and the last `ok` time of each subscription."""
+    out = {}
+    try:
+        with open(history_path(), encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except OSError:
+        return out
+    for raw in reversed(lines):
+        try:
+            h = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(h, dict):
+            continue
+        a, st, at = h.get("alias"), h.get("status"), _num(h.get("at"))
+        if not isinstance(a, str) or at is None:
+            continue
+        cur = out.setdefault(a, {"last_ok": None, "errors": 0, "error_since": None, "open": True})
+        if st == "ok":
+            if cur["last_ok"] is None:
+                cur["last_ok"] = int(at)
+            cur["open"] = False
+        elif st == "error":
+            if cur["open"]:
+                cur["errors"] += 1
+                cur["error_since"] = int(at)
+        else:
+            cur["open"] = False
+    return out
+
+
+def _track_state(row: dict, prior: dict, hist: dict, now: float, alert_after_n: int) -> None:
+    """`last_ok` / `error_count` / `error_since` of one collect row from the previous cache row and the history;
+    a failure is logged on its first poll, at the alert threshold, and a recovery after a failure."""
+    a = row.get("alias")
+    p = prior.get(a) or {}
+    h = hist.get(a) or {}
+    if row.get("status") == "ok":
+        row["last_ok"] = int(now)
+        if p.get("status") == "error":
+            n = int(p.get("error_count") or 1)
+            state.log("limits", "%s: ok after %d failed poll(s) (%s)" % (a, n, p.get("error") or "?"))
+    elif row.get("status") == "error":
+        if p:
+            if p.get("status") == "error":
+                n = int(p.get("error_count") or 1) + 1
+                since = p.get("error_since") or int(now)
+            else:
+                n = 1
+                since = int(now)
+        else:
+            n = int(h.get("errors") or 0) + 1
+            since = (h.get("error_since") if h.get("errors") else None) or int(now)
+        lo = (p.get("last_ok") if p.get("status") == "ok" else p.get("last_ok")) or \
+             (p.get("fetched_at") if p.get("status") == "ok" else None) or h.get("last_ok")
+        row["error_count"] = n
+        row["error_since"] = int(since)
+        if lo:
+            row["last_ok"] = int(lo)
+        if n == 1 or n == max(2, alert_after_n):
+            state.log("limits", "%s: %s error %s x%d%s" % (
+                a, row.get("source") or "", row.get("error") or "?", n,
+                (" (last ok %s)" % _fmt_ts(lo, now)) if lo else ""))
+
+
 def collect(cfg: dict, refresh: bool = False, now: Optional[float] = None) -> list:
     """The rows of all subscriptions; a result younger than limits.max_age and for the same aliases comes from the
-    cache. One adapter's failure is its row's error, never the others'."""
+    cache. One adapter's failure is its row's error, never the others'. A failed row carries `error_count` (consecutive
+    failed polls), `error_since` and `last_ok` (the last successful poll of that subscription); a successful row carries
+    `last_ok`."""
     now = time.time() if now is None else now
     subs = subscriptions(cfg)
     keys = [(s["alias"], s["family"], s["launcher"]) for s in subs]
-    if not refresh:
-        cached = _read_cache()
-        if cached is not None and now - cached["at"] <= max_age(cfg):
-            rows = cached["subscriptions"]
-            if [(r.get("alias"), r.get("family"), r.get("launcher")) for r in rows if isinstance(r, dict)] == keys:
-                return rows
+    prev_cache = _read_cache()
+    if not refresh and prev_cache is not None and now - prev_cache["at"] <= max_age(cfg):
+        rows = prev_cache["subscriptions"]
+        if [(r.get("alias"), r.get("family"), r.get("launcher")) for r in rows if isinstance(r, dict)] == keys:
+            return rows
     rows = []
     for sub in subs:
         fn = ADAPTERS.get(sub["family"])
@@ -797,6 +902,11 @@ def collect(cfg: dict, refresh: bool = False, now: Optional[float] = None) -> li
             except Exception as e:      # an adapter's surprise never hides the other subscriptions
                 part = _fail("", "adapter failed: " + type(e).__name__)
         rows.append(_finish(sub, part, now))
+    prior = {r["alias"]: r for r in (prev_cache or {}).get("subscriptions", []) if isinstance(r, dict) and r.get("alias")}
+    hist = _history_status()
+    after = alert_after(cfg)
+    for row in rows:
+        _track_state(row, prior, hist, now, after)
     _write_cache(rows, now)
     _append_history(rows, now, history_days(cfg))
     return rows
@@ -1017,7 +1127,12 @@ def text(rows: list, now: Optional[float] = None) -> str:
     for r in rows:
         parts = []
         if r["status"] == "error":
-            parts.append("error: " + (r.get("error") or "?"))
+            e = "error: " + (r.get("error") or "?")
+            if (r.get("error_count") or 0) > 1:
+                e += " x%d" % r["error_count"]
+            if r.get("last_ok"):
+                e += " (last ok %s)" % _fmt_ts(r["last_ok"], now)
+            parts.append(e)
         else:
             for win in r.get("windows") or []:
                 s = "%s %s%%" % (win["key"], _pct(win["used_percent"]))

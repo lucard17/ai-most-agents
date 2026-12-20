@@ -294,7 +294,7 @@ class Go(Case):
             opener = mock.Mock()
             opener.open.side_effect = OSError("boom")
             bo.return_value = opener
-            data, err = limits._get_json("http://example.invalid/u", "k", proxy="http://127.0.0.1:1108")
+            data, err = limits._get_json("http://example.invalid/u", "k", proxy="http://127.0.0.1:1108", attempts=1)
         self.assertEqual((data, err), (None, "OSError"))
         handler = bo.call_args[0][0]
         self.assertEqual((handler.proxies["http"], handler.proxies["https"]),
@@ -587,6 +587,132 @@ class CacheAndHistory(Case):
             kept = [json.loads(x) for x in f if x.strip()]
         self.assertTrue(all(r["at"] >= NOW - 86400 for r in kept))
         self.assertNotIn(old, [r["at"] for r in kept])
+
+
+class RetryAndErrors(Case):
+    def cfg(self):
+        keys = self.write("keys.env", "DEEPSEEK_KEY_X=%s\n" % KEY)
+        return {"providers": {"deepseek": "claude-deepseek"},
+                "deepseek": {"key_file": keys, "key_var_template": "DEEPSEEK_KEY_{AGENT}"},
+                "agents": {"x": {"deepseek": {"key_var": "DEEPSEEK_KEY_X"}}},
+                "limits": {"max_age": 120, "deepseek": {"url": self.base + "/user/balance"}}}
+
+    def test_a_transient_network_error_is_retried_with_a_doubling_pause(self):
+        from unittest import mock
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                return b'{"ok": 1}'
+
+        sleeps = []
+        opener = mock.Mock()
+        opener.open.side_effect = [ConnectionResetError("reset"), OSError("blip"), Resp()]
+        with mock.patch.object(limits.urllib.request, "build_opener", return_value=opener), \
+             mock.patch.object(limits.time, "sleep", side_effect=sleeps.append):
+            data, err = limits._get_json("http://example.invalid/u", "k", pause=0.1)
+        self.assertEqual((data, err), ({"ok": 1}, ""))
+        self.assertEqual(sleeps, [0.1, 0.2])
+        self.assertEqual(opener.open.call_count, 3)
+
+    def test_a_client_error_and_a_bad_answer_are_not_retried(self):
+        from unittest import mock
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                return b"not json"
+
+        opener = mock.Mock()
+        opener.open.return_value = Resp()
+        with mock.patch.object(limits.urllib.request, "build_opener", return_value=opener), \
+             mock.patch.object(limits.time, "sleep") as sl:
+            self.assertEqual(limits._get_json("http://example.invalid/u", attempts=3), (None, "JSONDecodeError"))
+        self.assertEqual(opener.open.call_count, 1)
+        sl.assert_not_called()
+        opener2 = mock.Mock()
+        opener2.open.side_effect = limits.urllib.error.HTTPError("http://example.invalid/u", 404, "no", {}, None)
+        with mock.patch.object(limits.urllib.request, "build_opener", return_value=opener2), \
+             mock.patch.object(limits.time, "sleep") as sl:
+            self.assertEqual(limits._get_json("http://example.invalid/u", attempts=3), (None, "HTTP 404"))
+        self.assertEqual(opener2.open.call_count, 1)
+        sl.assert_not_called()
+
+    def test_persistent_failure_gives_the_last_error_name_once_after_all_attempts(self):
+        from unittest import mock
+        opener = mock.Mock()
+        opener.open.side_effect = ConnectionResetError("reset")
+        with mock.patch.object(limits.urllib.request, "build_opener", return_value=opener), \
+             mock.patch.object(limits.time, "sleep"):
+            self.assertEqual(limits._get_json("http://example.invalid/u", attempts=3, pause=0), (None, "ConnectionResetError"))
+        self.assertEqual(opener.open.call_count, 3)
+
+    def test_failed_polls_keep_last_ok_count_the_streak_and_are_logged(self):
+        from unittest import mock
+        cfg = self.cfg()
+        ok_body = {"balance_infos": [{"currency": "USD", "total_balance": "1.50"}]}
+        Fake.routes["/user/balance"] = (200, ok_body)
+        with mock.patch.object(limits, "RETRY_PAUSE", 0):
+            ok = limits.collect(cfg, refresh=True, now=NOW)[0]
+            self.assertEqual((ok["status"], ok["last_ok"]), ("ok", int(NOW)))
+            self.assertNotIn("error_count", ok)
+            Fake.routes["/user/balance"] = (503, {})
+            r1 = limits.collect(cfg, refresh=True, now=NOW + 60)[0]
+            self.assertEqual((r1["status"], r1["error"], r1["error_count"], r1["error_since"], r1["last_ok"]),
+                             ("error", "HTTP 503", 1, int(NOW + 60), int(NOW)))
+            r2 = limits.collect(cfg, refresh=True, now=NOW + 120)[0]
+            self.assertEqual((r2["error_count"], r2["error_since"], r2["last_ok"]), (2, int(NOW + 60), int(NOW)))
+            r3 = limits.collect(cfg, refresh=True, now=NOW + 180)[0]
+            self.assertEqual(r3["error_count"], 3)
+            with open(limits.history_path()) as f:
+                h = [json.loads(x) for x in f if x.strip()][-1]
+            self.assertEqual((h["status"], h["e"], h["ec"], h["lo"]), ("error", "HTTP 503", 3, int(NOW)))
+            lg = self.log("limits")
+            self.assertIn("deepseek: balance error HTTP 503 x1", lg)
+            self.assertIn("x3", lg)
+            self.assertNotIn("x2", lg)                              # only the first failure and the alert threshold
+            txt = limits.text([r3], NOW + 180)
+            self.assertIn("error: HTTP 503 x3", txt)
+            self.assertIn("last ok", txt)
+            Fake.routes["/user/balance"] = (200, ok_body)
+            r4 = limits.collect(cfg, refresh=True, now=NOW + 240)[0]
+            self.assertEqual((r4["status"], r4["last_ok"]), ("ok", int(NOW + 240)))
+            self.assertNotIn("error_count", r4)
+            self.assertIn("ok after 3 failed poll(s)", self.log("limits"))
+            self.assertNotIn(KEY, self.log("limits"))
+
+    def test_the_history_recovers_the_streak_when_the_cache_is_gone(self):
+        from unittest import mock
+        cfg = self.cfg()
+        ok_body = {"balance_infos": [{"currency": "USD", "total_balance": "1.50"}]}
+        Fake.routes["/user/balance"] = (200, ok_body)
+        with mock.patch.object(limits, "RETRY_PAUSE", 0):
+            limits.collect(cfg, refresh=True, now=NOW)
+            Fake.routes["/user/balance"] = (503, {})
+            limits.collect(cfg, refresh=True, now=NOW + 60)
+            limits.collect(cfg, refresh=True, now=NOW + 120)
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(limits.cache_path() + suffix)
+                except OSError:
+                    pass
+            r = limits.collect(cfg, refresh=True, now=NOW + 180)[0]
+        self.assertEqual((r["error_count"], r["error_since"], r["last_ok"]), (3, int(NOW + 60), int(NOW)))
+
+    def test_the_alert_threshold_is_configurable(self):
+        self.assertEqual(limits.alert_after({"limits": {}}), 3)
+        self.assertEqual(limits.alert_after({"limits": {"alert_after": 5}}), 5)
+        self.assertEqual(limits.alert_after({"limits": {"alert_after": 0}}), 3)
 
 
 class Cli(Case):

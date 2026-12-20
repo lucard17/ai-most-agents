@@ -437,7 +437,10 @@ class H(BaseHTTPRequestHandler):
                 cached("tree", 2, build_tree)                 # первый запуск заводит файл групп
                 return self._send(200, json.dumps(registry.get_groups(DB), ensure_ascii=False))
             if path == "/api/attention":
-                return self._send(200, json.dumps(attention.build(cached("tree", 2, build_tree)), ensure_ascii=False))
+                lim = cached("limits", 30, climits.data)
+                return self._send(200, json.dumps(attention.build(cached("tree", 2, build_tree),
+                                                                  limits=lim.get("subscriptions") or [],
+                                                                  alert_after=climits.alert_after()), ensure_ascii=False))
             if path == "/api/agent":
                 name = unquote(q.get("name", ""))
                 known = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}

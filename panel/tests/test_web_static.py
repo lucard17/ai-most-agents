@@ -196,6 +196,15 @@ class Static(unittest.TestCase):
         for sel in ("#lim{", ".lim-l{", ".lim-i{", ".lp.w{", ".lp.c{"):
             self.assertIn(sel, css, sel)
 
+    def test_limit_errors_show_the_streak_last_ok_and_attention_section(self):
+        lim = read("ui/limits.js")
+        self.assertIn("error_count", lim)
+        self.assertIn("последний успех", lim)
+        att = read("views/attention.js")
+        self.assertIn("Лимиты: сбой источника", att)
+        self.assertIn("d.limits.map", att)
+        self.assertIn("last_ok", att)
+
     def test_the_inbox_mode_badge_sits_on_every_session_row_and_card(self):
         js = read("views/sessions.js")
         self.assertIn("const InboxMode", js)

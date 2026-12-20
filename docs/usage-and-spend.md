@@ -303,7 +303,11 @@ alias whose config object has `"preset": "<family>"` or `"family": "<family>"` (
 
 A row: `alias`, `family`, `launcher`, `source`, `status` (`ok` | `error` | `unknown`), `error`, `at` (when the source
 observed, unix), `fetched_at`, `windows` (`key` — `5h` | `week` | `month` — `used_percent`, `resets_at`), `balances`
-(`currency`, `amount`), `notes`; optional `spend`, `capacity`, `stale`. A key goes only into a request header — never
+(`currency`, `amount`), `notes`; optional `spend`, `capacity`, `stale`, `last_ok` (the last successful poll of that
+subscription, unix), and on a failed row `error_count` (consecutive failed polls) and `error_since` (when the streak
+began). A transient network failure of an HTTP poll (`URLError`, `OSError`/`TimeoutError`, HTTP 429 or 5xx) is retried
+up to 3 attempts (`RETRY_ATTEMPTS`) with a doubling pause (0.4 s, 0.8 s — `RETRY_PAUSE`); a client HTTP error or a
+broken JSON answer is returned at once. A key goes only into a request header — never
 into a row, an error text or a log; an adapter's failure is its row's error and never hides the other rows.
 `Test: tests/test_limits.py::Minimax::test_windows_are_used_percent_and_resets_from_ms`,
 `tests/test_limits.py::Minimax::test_a_second_subscription_uses_its_own_key_and_preset`,
@@ -326,12 +330,21 @@ into a row, an error text or a log; an adapter's failure is its row's error and 
 `aia limits` serves a result younger than `limits.max_age` seconds (120) for the same aliases from
 `{data}/limits-cache.json`; `--refresh` or a changed alias list polls again. Every poll appends one compact line per
 subscription to `{data}/limits-history.jsonl` (`at`, `alias`, `family`, `status`, `w`/`b`/`c` when present; `wr` —
-the reset time of each window when the source reported one); lines older than `limits.history_days` (30) are dropped
-when the file passes `HISTORY_MAX_BYTES` (4 MB). `--json` prints `{at, subscriptions: [...]}`; bad arguments exit 2.
-`contrib/systemd/aia-limits.{service,timer}` samples the limits every 5 minutes so the history is dense.
+the reset time of each window when the source reported one; on a failed row `e` — the error text, `ec` — the streak
+count, `lo` — `last_ok`); lines older than `limits.history_days` (30) are dropped
+when the file passes `HISTORY_MAX_BYTES` (4 MB). A failure writes `{state}/limits.log` on its first poll and at the
+alert threshold, and a recovery logs how many polls failed (`limits.alert_after`, default 3 — consecutive failed polls
+of one subscription before the panel's «Внимание» shows it). `--json` prints `{at, subscriptions: [...]}`; bad arguments
+exit 2. `contrib/systemd/aia-limits.{service,timer}` samples the limits every 5 minutes so the history is dense.
 `Test: tests/test_limits.py::CacheAndHistory::test_a_fresh_cache_is_served_and_refresh_polls_again`,
 `tests/test_limits.py::CacheAndHistory::test_a_changed_subscription_list_bypasses_the_cache`,
 `tests/test_limits.py::CacheAndHistory::test_every_poll_appends_history_and_old_lines_are_trimmed`,
+`tests/test_limits.py::RetryAndErrors::test_a_transient_network_error_is_retried_with_a_doubling_pause`,
+`tests/test_limits.py::RetryAndErrors::test_a_client_error_and_a_bad_answer_are_not_retried`,
+`tests/test_limits.py::RetryAndErrors::test_persistent_failure_gives_the_last_error_name_once_after_all_attempts`,
+`tests/test_limits.py::RetryAndErrors::test_failed_polls_keep_last_ok_count_the_streak_and_are_logged`,
+`tests/test_limits.py::RetryAndErrors::test_the_history_recovers_the_streak_when_the_cache_is_gone`,
+`tests/test_limits.py::RetryAndErrors::test_the_alert_threshold_is_configurable`,
 `tests/test_limits.py::Cli::test_json_holds_the_rows_and_no_key`,
 `tests/test_limits.py::Cli::test_a_bad_argument_exits_2`,
 `tests/test_limits.py::Correlate::test_history_line_carries_reset_times_only_when_known`.

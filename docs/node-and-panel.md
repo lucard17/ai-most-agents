@@ -259,7 +259,9 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   subscriptions' limits from `aia limits` — a row per subscription (alias, family, status) with its windows
   (`5h` | `week` | `month`: used %, nearest reset), balances, the journal spend (today / month requests and money)
   and slots capacity; a window at 80 % or more is highlighted (amber, red at 95 %); a failed or unknown source is a
-  note on its row and never hides the other rows. The open state is in the address (`l=1`, kept by every state
+  note on its row and never hides the other rows — a failed source shows `ошибка ×N` (consecutive failed polls) and
+  «последний успех <date>» when known, and after `limits.alert_after` (default 3) failed polls the subscription appears
+  in the «Внимание» window («Лимиты: сбой источника»). The open state is in the address (`l=1`, kept by every state
   write); the block asks `GET /api/limits` while open (at most once a minute). The collector (`collectors/limits.py`)
   calls `aia.limits.collect` with the config, so it shares `{data}/limits-cache.json` (`limits.max_age`) with the
   CLI and does not poll the sources twice; the server keeps the answer 30 s; an unexpected failure of the layer is
@@ -268,6 +270,8 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_limits.py::Collector::test_a_failing_layer_is_an_error_name_and_an_empty_list`,
   `panel/tests/test_limits.py::Route::test_limits_route_answers_the_layer_rows`,
   `panel/tests/test_limits.py::Route::test_a_failing_collector_is_still_a_json_answer`,
+  `panel/tests/test_attention.py::T::test_a_limit_source_failing_for_a_series_appears_in_attention`,
+  `panel/tests/test_web_static.py::Static::test_limit_errors_show_the_streak_last_ok_and_attention_section`,
   `panel/tests/test_web_static.py::Static::test_the_limits_block_sits_under_the_layouts_and_its_open_state_is_in_the_address`.
 
 - **«Режим ящика»** in «Сессии» (left column, `web/views/sessions.js`): the global inbox mode of ai-most — one value
@@ -313,7 +317,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 
 GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?name=<name>` (card: session, inbox, params, `inbox_mode`), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
-(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/usage-compare?days=N` (priced models by subscription with the limit-percent yield), `/api/attention`,
+(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/usage-compare?days=N` (priced models by subscription with the limit-percent yield), `/api/attention` (waiting, unread, desktop notifications, and `limits` — subscriptions failing for `limits.alert_after` consecutive polls),
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
 allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/session-mode` (`{"value": "auto"|"chat"|"cli"}`, a bad value is a 400), `/api/groups`, `/api/layouts` (the
 page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
