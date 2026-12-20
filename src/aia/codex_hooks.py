@@ -1,10 +1,14 @@
 """The engine's own hooks in Codex's user hooks file (`$CODEX_HOME/hooks.json`, default `~/.codex/hooks.json`).
 
-The bridge (`ai-most`) owns the inbox and guard groups in the same file; this module installs the engine's two:
-  Stop        — `<aia> hook stop` (`statusMessage` "aia: self-compact", timeout 30): after a turn fires its pending
-                self-compaction request (`aia compact fire`; the payload carries `turn_id`);
-  PostToolUse — matcher `.*`, `<aia> hook budget` (`statusMessage` "aia: context budget", timeout 10): the context
-                share of the session rollout against the session's tiers.
+The bridge (`ai-most`) owns the inbox and guard groups in the same file; this module installs the engine's four:
+  Stop           — `<aia> hook stop` (`statusMessage` "aia: self-compact", timeout 30): the answer-shape and question
+                   checks (Codex's `turn_id` payload), then a pending self-compaction / self-restart request;
+  PostToolUse    — matcher `.*`, `<aia> hook budget` (`statusMessage` "aia: context budget", timeout 10): the context
+                   share of the session rollout against the session's tiers;
+  PreToolUse     — matcher `^Bash$`, `<aia> hook bash-lint` (`statusMessage` "aia: bash-lint", timeout 10): refuse a
+                   Bash command with `${` inside double quotes (Codex normalises its shell tool to `Bash`);
+  UserPromptSubmit — `<aia> hook prompt` (`statusMessage` "aia: reply-shape", timeout 10): the one-line reminder
+                   after a wall of text in `remind` mode.
 Groups are appended after the owner's and the bridge's: Codex keys a hook's trust by its position in the file and by
 its handler, so existing groups are never moved or changed. `install` writes nothing when the groups are current;
 every write keeps a `hooks.json.aia-<UTC>.bak` copy and replaces the file atomically. Trust is never written: the
@@ -26,8 +30,8 @@ from typing import Dict, List, Optional, Tuple
 
 from . import codex
 
-EVENTS = ("Stop", "PostToolUse")
-KIND = {"Stop": "stop", "PostToolUse": "budget"}
+EVENTS = ("Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit")
+KIND = {"Stop": "stop", "PostToolUse": "budget", "PreToolUse": "bash-lint", "UserPromptSubmit": "prompt"}
 TRUST_STEP = ("trust them in Codex: `/hooks` in the CLI (or Settings → Hooks → Trust all in the desktop app) — an "
               "untrusted hook is skipped without a word, and any edit of a handler needs trusting again")
 
@@ -100,8 +104,14 @@ def _handler(ev: str) -> dict:
     if ev == "Stop":
         return {"type": "command", "command": "%s hook stop" % shlex.quote(aia_bin()), "timeout": 30,
                 "statusMessage": "aia: self-compact"}
-    return {"type": "command", "command": "%s hook budget" % shlex.quote(aia_bin()), "timeout": 10,
-            "statusMessage": "aia: context budget"}
+    if ev == "PostToolUse":
+        return {"type": "command", "command": "%s hook budget" % shlex.quote(aia_bin()), "timeout": 10,
+                "statusMessage": "aia: context budget"}
+    if ev == "PreToolUse":
+        return {"type": "command", "command": "%s hook bash-lint" % shlex.quote(aia_bin()), "timeout": 10,
+                "statusMessage": "aia: bash-lint"}
+    return {"type": "command", "command": "%s hook prompt" % shlex.quote(aia_bin()), "timeout": 10,
+            "statusMessage": "aia: reply-shape"}
 
 
 def block() -> Dict[str, List[dict]]:
@@ -109,6 +119,8 @@ def block() -> Dict[str, List[dict]]:
     return {
         "Stop": [{"hooks": [_handler("Stop")]}],
         "PostToolUse": [{"matcher": ".*", "hooks": [_handler("PostToolUse")]}],
+        "PreToolUse": [{"matcher": "^Bash$", "hooks": [_handler("PreToolUse")]}],
+        "UserPromptSubmit": [{"hooks": [_handler("UserPromptSubmit")]}],
     }
 
 
@@ -123,7 +135,7 @@ def _words(h: object) -> List[str]:
 
 
 def is_ours(h: object, ev: str) -> bool:
-    """The engine's handler for `ev`: runs an `aia` entry with `hook stop` / `hook budget`."""
+    """The engine's handler for `ev`: runs an `aia` entry with `hook stop` / `hook budget` / `hook bash-lint` / `hook prompt`."""
     kind = KIND.get(ev)
     w = _words(h)
     if not kind or len(w) < 3 or w[1] != "hook" or w[2] != kind:
@@ -303,7 +315,7 @@ def _trust(doc: dict) -> Tuple[Optional[int], int]:
 
 
 def trusted(doc: Optional[dict] = None) -> Optional[bool]:
-    """True when the engine's groups are current and both handlers carry a `trusted_hash`; False when they are
+    """True when the engine's groups are current and all handlers carry a `trusted_hash`; False when they are
     missing/stale or untrusted; None when the hooks file or TOML cannot be read."""
     try:
         d = read() if doc is None else doc
@@ -334,7 +346,8 @@ def install(out=print) -> int:
         out("✓ %s: the engine's hooks are current — nothing written" % hooks_file())
     else:
         bak = _write(new)
-        out("+ %s: the engine's hooks (Stop self-compact, PostToolUse context budget)%s"
+        out("+ %s: the engine's hooks (Stop self-compact and checks, PostToolUse context budget, PreToolUse bash-lint, "
+            "UserPromptSubmit reply-shape)%s"
             % (hooks_file(), (" (the old file kept as %s)" % os.path.basename(bak)) if bak else ""))
         notes = _shift_warning(doc, new)
         if notes:
@@ -429,7 +442,7 @@ def check(out=print) -> int:
     if st == "current":
         out("✓ %s: the engine's hooks are current" % f)
     elif st == "missing":
-        out("✗ %s: no engine hooks (Stop self-compact, PostToolUse context budget) — `aia codex-hooks install`" % f)
+        out("✗ %s: no engine hooks (Stop, PostToolUse, PreToolUse, UserPromptSubmit) — `aia codex-hooks install`" % f)
         bad = 1
     else:
         what = "partly there (missing or changed: %s)" % ", ".join(evs) if st == "partly" else \

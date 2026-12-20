@@ -64,6 +64,9 @@ stdout; an exception is logged (`state.log("hooks", …)`) and never breaks the 
 2. Applies `/session-config …` by the session id (`session_config.handle`) and emits its one-line answer.
 3. Else, if the reply-shape mode is `remind` and the previous answer was a wall of text, emits the one-line reminder.
    `Test: tests/test_reply_shape.py::Guard::test_remind_does_not_block_and_the_next_prompt_carries_one_line`.
+   A Codex payload (`turn_id`) skips steps 1–2 (a Codex role has no slash-command hook and its config is the
+   `aia session-config` skill/CLI) and only emits the reply-shape reminder.
+   `Test: tests/test_reply_shape.py::CodexGuard::test_remind_mode_and_the_next_codex_prompt_carries_the_line`.
 
 ### `Stop` — `stop`
 
@@ -73,16 +76,31 @@ The guard runs first; a blocked stop does not start anything that waits for the 
    this turn, the stop is blocked (`decision: block`) with a reminder to ask with buttons. Never for a session without
    a person (background, `-p`), never on the repeated stop (`stop_hook_active`); a rhetorical question mid-text is not
    a question to the person; `ask_guard.enabled: false` switches it off.
+   On a Codex payload (`turn_id`, `last_assistant_message`, `transcript_path` = the rollout) the buttons are
+   `request_user_input` (a `function_call`/`custom_tool_call` named `request_user_input*` or a `RequestUserInput`
+   item in the last turn of the rollout), the reason names that tool, and `codex exec`/`codex review` sessions have
+   no person (`procs.codex_exec_ancestor`).
    `Test: tests/test_ask_guard.py::Guard::test_text_question_blocks`,
    `tests/test_ask_guard.py::Guard::test_buttons_in_this_turn_pass`,
-   `tests/test_ask_guard.py::Guard::test_a_blocked_stop_does_not_fire_the_compaction`.
+   `tests/test_ask_guard.py::Guard::test_a_blocked_stop_does_not_fire_the_compaction`,
+   `tests/test_ask_guard.py::CodexGuard::test_text_question_blocks_and_names_request_user_input`,
+   `tests/test_ask_guard.py::CodexGuard::test_request_user_input_in_this_turn_passes`,
+   `tests/test_ask_guard.py::CodexGuard::test_request_user_input_item_completed_counts_too`,
+   `tests/test_ask_guard.py::CodexGuard::test_a_call_in_an_earlier_turn_does_not_count`,
+   `tests/test_ask_guard.py::CodexGuard::test_codex_exec_has_no_person`,
+   `tests/test_ask_guard.py::CodexGuard::test_a_blocked_stop_does_not_fire_the_compaction`.
 2. `reply_shape`: a wall-of-text answer (after cutting code and quotes: longer than `short` chars and no markup, or a
    paragraph longer than `paragraph_chars` / `paragraph_lines`) is handled by the mode — `off`, `remind` (a mark, no
    block, the next prompt carries the reminder) or `block` (the stop is blocked once per turn). The mode is the
    session's `/session-config reply-shape …`, else `reply_shape.mode`. A session without a person is never judged;
-   every judged answer is logged and `aia stats` counts the firings.
+   every judged answer is logged and `aia stats` counts the firings. The same runs for a Codex Stop payload (text
+   from `last_assistant_message`).
    `Test: tests/test_reply_shape.py::Guard::test_block_mode_blocks_a_wall_once`,
-   `tests/test_reply_shape.py::Guard::test_the_question_check_comes_first`.
+   `tests/test_reply_shape.py::Guard::test_the_question_check_comes_first`,
+   `tests/test_reply_shape.py::CodexGuard::test_block_mode_blocks_a_codex_wall_once`,
+   `tests/test_reply_shape.py::CodexGuard::test_a_codex_exec_session_is_not_judged`,
+   `tests/test_reply_shape.py::CodexGuard::test_question_check_comes_first_for_codex`,
+   `tests/test_reply_shape.py::CodexGuard::test_codex_session_config_sets_the_reply_shape_mode`.
 3. `compact.fire <sid>` — executes a pending self-compaction request, if any
    ([`idle-compaction.md`](idle-compaction.md)); `restart.fire_self <sid>` — a pending `/self-restart` request
    ([`recipes-and-restart.md`](recipes-and-restart.md)).
@@ -112,8 +130,11 @@ Tells the session its real context size at its thresholds.
 - `rm-home` — see "Work home" above.
 - `bash-lint` — refuses a Bash command with `${` inside double quotes (Claude Code would stop for a permission prompt
   on it), with a hint how to rewrite it; single quotes, backslash escapes and the body of `$( … )` are not flagged.
+  Codex normalises its shell tool to `tool_name: "Bash"` with `tool_input.command`, so the same hook and deny answer
+  (`hookSpecificOutput.permissionDecision: "deny"`, `permissionDecisionReason`) work on its `PreToolUse` payload.
   `Test: tests/test_bash_lint.py::BashLint::test_brace_in_double_quotes_is_denied_with_a_hint`,
-  `tests/test_bash_lint.py::BashLint::test_safe_shapes_pass_silently`.
+  `tests/test_bash_lint.py::BashLint::test_safe_shapes_pass_silently`,
+  `tests/test_bash_lint.py::BashLint::test_codex_pre_tool_use_payload_uses_the_same_normalised_tool_name`.
 
 ## Skills and project extra steps
 
@@ -171,16 +192,19 @@ that is not our link. Codex invokes a skill by a `$` mention (`$ai-most-agents:w
 command; it has its own built-in `/compact` (with an optional focus in 0.174+) and auto-compaction.
 
 `aia codex-hooks install|remove|status|check` manages the engine's groups in `$CODEX_HOME/hooks.json` (default
-`~/.codex/hooks.json`): `Stop` — `<aia> hook stop` (timeout 30, statusMessage `aia: self-compact`) and `PostToolUse`
-matcher `.*` — `<aia> hook budget` (timeout 10, `aia: context budget`). It appends them after the owner's and the
-bridge's groups (never moving existing groups — Codex keys trust by position), writes nothing when current, keeps a
-`hooks.json.aia-<UTC>.bak` copy before every write, refuses a file that is not valid hooks JSON or a `config.toml`
-that declares hooks inline (prints the block as `[[hooks.<Event>]]` TOML instead), and never writes trust: the person
-trusts the groups in `/hooks` (CLI) or Settings → Hooks (desktop app); `check` exits 1 while a group is missing, stale
-or untrusted (`[hooks.state]` of `config.toml`, keys `<hooks file>:<event>:<group>:<handler>`), `status` prints the
-same read-only. A running Codex process reads `hooks.json` at start, so new groups appear only after a restart; that
-start shows `Hooks need review` — pick `Trust all and continue` (or review in `/hooks`), then `aia codex-hooks check`
-exits 0. `Test: tests/test_codex_hooks.py`.
+`~/.codex/hooks.json`): `Stop` — `<aia> hook stop` (timeout 30, statusMessage `aia: self-compact`): the quality checks
+(ask-guard, reply-shape) first, then a pending self-compaction / self-restart; `PostToolUse` matcher `.*` — `<aia>
+hook budget` (timeout 10, `aia: context budget`); `PreToolUse` matcher `^Bash$` — `<aia> hook bash-lint` (timeout 10,
+`aia: bash-lint`); `UserPromptSubmit` — `<aia> hook prompt` (timeout 10, `aia: reply-shape`): the reply-shape
+reminder. It appends them after the owner's and the bridge's groups (never moving existing groups — Codex keys trust
+by position), writes nothing when current, keeps a `hooks.json.aia-<UTC>.bak` copy before every write, refuses a file
+that is not valid hooks JSON or a `config.toml` that declares hooks inline (prints the block as
+`[[hooks.<Event>]]` TOML instead), and never writes trust: the person trusts the groups in `/hooks` (CLI) or
+Settings → Hooks (desktop app); `check` exits 1 while a group is missing, stale or untrusted (`[hooks.state]` of
+`config.toml`, keys `<hooks file>:<event>:<group>:<handler>`), `status` prints the same read-only. A running Codex
+process reads `hooks.json` at start, so new groups appear only after a restart; that start shows `Hooks need review` —
+pick `Trust all and continue` (or review in `/hooks`), then `aia codex-hooks check` exits 0.
+`Test: tests/test_codex_hooks.py`.
 
 `self-compact` on a Codex role works like on Claude Code: `aia compact request "<focus>"` in the role's shell resolves
 the session by `AIMOST_ROLE` and the session map, checks the home, and writes the request; a Codex `Stop` hook running
@@ -208,7 +232,8 @@ and mapped session id; the Codex `Stop` hook (`aia hook stop`, `turn_id` payload
 refuses and names `aia restart run <role>`. `Test: tests/test_codex.py::SelfRestart`, `tests/test_codex_skills.py`.
 
 `/session-config` on a Codex role is `aia session-config [args…]` (skill `$ai-most-agents:session-config`): show,
-`mode`, `pin`, `compact`, `ping`, `tiers`, `window` and `model`, stored in `{data}/codex-settings/<role>.json`;
+`mode`, `pin`, `compact`, `ping`, `tiers`, `window`, `model` and `reply-shape`, stored in
+`{data}/codex-settings/<role>.json` (reply-shape: the per-session mode file keyed by the session id);
 `codex.launch_argv` applies the session model and window at the next start, `aia hook budget` reads the tiers and
 `aia idle` the ping settings. `Test: tests/test_session_config.py::CodexConfig`.
 

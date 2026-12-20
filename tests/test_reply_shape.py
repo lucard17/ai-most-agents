@@ -137,3 +137,78 @@ class Guard(Isolated):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodexGuard(Isolated):
+    """The same checks for a Codex Stop / UserPromptSubmit payload (`turn_id`): the rollout and last_assistant_message."""
+
+    def setUp(self):
+        super().setUp()
+        self.sid = "01a29240-fbb2-7dc1-b45a-c47407c84c82"
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "cx-role"\nadapter = "codex"\nargs = ["-C", "%s"]\n' % self.project)
+        self.write(os.environ["AIA_CODEX_SESSIONS"], json.dumps({"cx-role": self.sid}))
+
+    def run_stop(self, text, **extra):
+        path = os.path.join(self.tmp, "rollout.jsonl")
+        with open(path, "w") as f:
+            for r in [{"type": "event_msg", "payload": {"type": "task_started"}},
+                      {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                                                            "content": [{"type": "output_text", "text": text}]}}]:
+                f.write(json.dumps(r) + "\n")
+        data = dict({"session_id": self.sid, "turn_id": "t1", "hook_event_name": "Stop", "cwd": self.project,
+                     "transcript_path": path, "last_assistant_message": text}, **extra)
+        old, out = sys.stdin, io.StringIO()
+        sys.stdin = io.StringIO(json.dumps(data))
+        try:
+            with redirect_stdout(out):
+                hooks.main(["stop"])
+        finally:
+            sys.stdin = old
+        return json.loads(out.getvalue()) if out.getvalue().strip() else None
+
+    def prompt_hook(self, text="next"):
+        data = {"session_id": self.sid, "turn_id": "t2", "hook_event_name": "UserPromptSubmit", "cwd": self.project,
+                "prompt": text}
+        old, out = sys.stdin, io.StringIO()
+        sys.stdin = io.StringIO(json.dumps(data))
+        try:
+            with redirect_stdout(out):
+                hooks.main(["prompt"])
+        finally:
+            sys.stdin = old
+        return out.getvalue()
+
+    def test_block_mode_blocks_a_codex_wall_once(self):
+        self.config({"reply_shape": {"mode": "block"}})
+        got = self.run_stop(WALL)
+        self.assertEqual(got["decision"], "block")
+        self.assertIn("structure", got["reason"])
+        self.assertIsNone(self.run_stop(WALL, stop_hook_active=True))
+
+    def test_remind_mode_and_the_next_codex_prompt_carries_the_line(self):
+        self.assertIsNone(self.run_stop(WALL))
+        out = self.prompt_hook()
+        self.assertIn("wall of text", out)
+        self.assertIn("UserPromptSubmit", out)
+        self.assertEqual(self.prompt_hook(), "")
+
+    def test_a_codex_exec_session_is_not_judged(self):
+        self.config({"reply_shape": {"mode": "block"}})
+        self.proc(os.getpid(), 900, ["python3"])
+        self.proc(900, 1, ["/usr/bin/codex", "exec", "resume", self.sid])
+        self.assertIsNone(self.run_stop(WALL))
+
+    def test_question_check_comes_first_for_codex(self):
+        self.config({"reply_shape": {"mode": "block"}})
+        got = self.run_stop(WALL + "\n\nAgree?")
+        self.assertIn("request_user_input", got["reason"])
+
+    def test_codex_session_config_sets_the_reply_shape_mode(self):
+        out = session_config.handle({"session_id": self.sid, "prompt": "/session-config reply-shape block",
+                                     "cwd": self.project})
+        self.assertIn("reply shape: block", out)
+        self.assertEqual(self.run_stop(WALL)["decision"], "block")
+        session_config.handle({"session_id": self.sid, "prompt": "/session-config reply-shape default",
+                               "cwd": self.project})
+        self.assertIsNone(self.run_stop(WALL))

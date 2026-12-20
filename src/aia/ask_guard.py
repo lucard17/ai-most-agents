@@ -19,6 +19,11 @@ REASON = ("Your answer ends with a question to the person, asked in text — wit
           "with AskUserQuestion (1–4 questions, the recommended option first with \"(Recommended)\", the consequences in "
           "the option descriptions); keep the answer itself as it is. If it was not a question to the person, end the "
           "turn again without it.")
+CODEX_REASON = ("Your answer ends with a question to the person, asked in text — with many tabs open it is not seen. Ask it "
+                "with the request_user_input tool (questions with options; the recommended option first) when it is "
+                "available; keep the answer itself as it is. If it was not a question to the person or the tool is not "
+                "available in this mode, end the turn again as it is.")
+BUTTON_TOOLS = ("AskUserQuestion", "request_user_input", "request_user_input_async")
 FENCE = re.compile(r"^\s*(```|~~~)")
 # "…?" at the end of a line, optionally followed by a short parenthetical and closing marks
 QUESTION = re.compile(r"[?？]\s*(\([^()]{0,120}\))?\s*[*_)\]»\"'`]*\s*$")
@@ -56,7 +61,7 @@ def asked_with_buttons(records: List[dict]) -> bool:
     for r in records:
         c = (r.get("message") or {}).get("content")
         if r.get("type") == "assistant" and isinstance(c, list):
-            if any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" for b in c):
+            if any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in BUTTON_TOOLS for b in c):
                 return True
     return False
 
@@ -91,15 +96,22 @@ def _no_person(data: dict) -> bool:
     from . import procs
     if os.environ.get("CLAUDE_CODE_SESSION_KIND") == "bg" or procs.in_background():
         return True
+    if "turn_id" in data and procs.codex_exec_ancestor():
+        return True
     pid = procs.claude_ancestor()
     args = procs.cmdline(pid) if pid else []
     return any(a in ("-p", "--print") for a in args[1:])
 
 
 def turn_text(data: dict) -> tuple:
-    """(records of the turn, the last text answer): from the hook input and the transcript."""
-    records: List[dict] = []
+    """(records of the turn, the last text answer): from the hook input and the transcript (a Codex Stop payload
+    names its rollout; `turn_id` marks it)."""
     path = data.get("transcript_path") or ""
+    if "turn_id" in data:
+        from . import codex
+        cur = codex.turn_records(path)
+        return cur, (data.get("last_assistant_message") or "") or last_text(cur)
+    records: List[dict] = []
     if path:
         try:
             with open(path, encoding="utf-8") as f:
@@ -125,4 +137,6 @@ def check(cfg: dict, data: dict) -> Optional[str]:
     cur, text = turn_text(data)
     if asked_with_buttons(cur):
         return None
-    return REASON if text and ends_with_question(text) else None
+    if not (text and ends_with_question(text)):
+        return None
+    return CODEX_REASON if "turn_id" in data else REASON

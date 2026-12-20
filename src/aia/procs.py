@@ -101,6 +101,37 @@ def claude_ancestor(pid: Optional[int] = None, need_env: Optional[Dict[str, str]
     return None
 
 
+CODEX_VALUE_FLAGS = {"-c", "--config", "-C", "--cd", "-m", "--model", "-s", "--sandbox",
+                     "-a", "--ask-for-approval", "-p", "--profile", "--enable", "--disable", "--image", "-i",
+                     "--add-dir", "--color", "-o", "--output-last-message", "--output-schema", "--remote"}
+
+
+def codex_subcommand(argv: List[str]) -> str:
+    """The subcommand of a `codex` argv (`exec`, `resume`, …; flag values skipped), "" when there is none."""
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            return argv[i + 1] if i + 1 < len(argv) else ""
+        if a in CODEX_VALUE_FLAGS:
+            i += 2
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        return a
+    return ""
+
+
+def codex_exec_ancestor(pid: Optional[int] = None) -> Optional[int]:
+    """Nearest ancestor that is a non-interactive `codex exec` (or `codex review`): a turn without a person."""
+    for p in ancestors(pid or os.getpid()):
+        args = cmdline(p)
+        if args and os.path.basename(args[0]) in ("codex", "codex.exe") and codex_subcommand(args) in ("exec", "e", "review"):
+            return p
+    return None
+
+
 def is_bg_daemon(pid: int) -> bool:
     """`claude bg-spare` or the background daemon (`… daemon run`): `claude agents` may name it as a session's pid, but
     its environment is the daemon's, not the session's."""

@@ -692,9 +692,9 @@ def _self_request_codex(cfg: dict, role: str, sid: str, argv: list) -> int:
         return _fail("no live tmux window for the Codex role %r — nothing to restart" % role, 1)
     trusted = codex_hooks.trusted()
     if trusted is False:
-        return _fail("the engine's Codex hooks are not trusted — trust Stop `aia: self-compact` and PostToolUse "
-                     "`aia: context budget` in `/hooks` (`aia codex-hooks check`), or run `aia restart run %s` from "
-                     "outside" % role, 1)
+        return _fail("the engine's Codex hooks are not trusted — trust them in `/hooks` (Stop self-compact/checks, "
+                     "PostToolUse context budget, PreToolUse bash-lint, UserPromptSubmit reply-shape; "
+                     "`aia codex-hooks check`), or run `aia restart run %s` from outside" % role, 1)
     if trusted is None:
         print("aia restart: cannot read [hooks.state] of %s on this Python — the Stop hook may not fire"
               % codex.config_path(), file=sys.stderr)

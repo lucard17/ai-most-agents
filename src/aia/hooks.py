@@ -1,7 +1,8 @@
 """Claude Code hooks: `aia hook stop|session-start|budget|rm-home` with the hook JSON on stdin.
 
 stop          — compact spec: execute this session's self-compaction request, if any. A payload with `turn_id` is a
-                Codex Stop hook (only `compact.fire` of the mapped session).
+                Codex Stop hook: the ask-guard and reply-shape checks first (block), then `compact.fire` and
+                `restart.fire_self` of the mapped session.
 session-start — home spec: tell the session its pinned home.
 budget        — context spec: real context size; advice / require /self-compact at the session's thresholds.
 bash-lint     — refuse a Bash command with `${` inside double quotes (it would stop for a permission prompt).
@@ -23,7 +24,15 @@ def _emit(event: str, text: str) -> None:
 
 
 def stop(data: dict) -> None:
-    if "turn_id" in data:  # Codex Stop hook: the session's self-compaction and self-restart requests
+    if "turn_id" in data:  # Codex Stop hook: the checks, then the self-compaction and self-restart requests
+        from . import ask_guard, reply_shape
+        cfg = config.load(data.get("cwd") or None)
+        reason = ask_guard.check(cfg, data)
+        if not reason:
+            reason = reply_shape.check(cfg, data, ask_guard.turn_text(data)[1])
+        if reason:
+            print(json.dumps({"decision": "block", "reason": reason}))
+            return
         sid = data.get("session_id") or ""
         compact.fire(sid)
         from . import restart
@@ -78,7 +87,14 @@ def session_start(data: dict) -> None:
 
 
 def prompt(data: dict) -> None:
-    """UserPromptSubmit: `/session-config …` is applied here, by the session id of the hook input."""
+    """UserPromptSubmit: `/session-config …` is applied here, by the session id of the hook input. A Codex payload
+    (`turn_id`) only carries the reply-shape reminder (its config is a skill and a CLI, not a slash command)."""
+    if "turn_id" in data:
+        from . import reply_shape
+        text = reply_shape.reminder(data)
+        if text:
+            _emit("UserPromptSubmit", text)
+        return
     from . import session_config
     try:  # the recipe of an older version, or one that disagrees with the environment: rewritten from the session itself
         if data.get("session_id"):

@@ -350,6 +350,53 @@ def _rev_lines(path: str, chunk: int = TAIL):
             yield tail
 
 
+def _turn_record(d: dict) -> Optional[dict]:
+    """A rollout record as a Claude-like record for the Stop-hook checks (assistant text, tool calls, a question)."""
+    typ = d.get("type")
+    p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+    if typ == "response_item":
+        pt = p.get("type")
+        if pt == "message" and p.get("role") == "assistant":
+            content = p.get("content")
+            blocks = [{"type": "text", "text": b.get("text")} for b in content
+                      if isinstance(b, dict) and isinstance(b.get("text"), str)] if isinstance(content, list) else []
+            if blocks:
+                return {"type": "assistant", "message": {"content": blocks}}
+        if pt in ("function_call", "custom_tool_call"):
+            name = p.get("name")
+            if isinstance(name, str) and name:
+                return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name}]}}
+    if typ == "event_msg" and p.get("type") == "item_completed":
+        it = p.get("item") if isinstance(p.get("item"), dict) else {}
+        itype = str(it.get("type") or "").lower()
+        if "requestuserinput" in itype or "request_user_input" in itype:
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "request_user_input"}]}}
+    return None
+
+
+def turn_records(path: Optional[str]) -> List[dict]:
+    """Claude-like records of the last Codex turn (from the last `event_msg/task_started` on), read backwards from
+    the end of the rollout: assistant messages, tool calls, a `request_user_input` question."""
+    if not path:
+        return []
+    out: List[dict] = []
+    try:
+        for raw in _rev_lines(path):
+            d = _parse(raw.decode("utf-8", "replace"))
+            if not d:
+                continue
+            p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+            if d.get("type") == "event_msg" and p.get("type") == "task_started":
+                break
+            rec = _turn_record(d)
+            if rec:
+                out.append(rec)
+    except OSError:
+        return []
+    out.reverse()
+    return out
+
+
 STATUS_MARKERS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"token_count"',
                   b'"turn_context"', b'"token_usage_record"')
 

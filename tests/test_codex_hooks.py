@@ -65,7 +65,7 @@ class CodexHooks(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("trust them in Codex", out)
         d = self.doc()
-        self.assertEqual(list(d["hooks"]), ["Stop", "PostToolUse"])
+        self.assertEqual(list(d["hooks"]), ["Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit"])
         stop = d["hooks"]["Stop"][0]["hooks"][0]
         self.assertEqual(stop, {"type": "command", "command": "/opt/aia/bin/aia hook stop", "timeout": 30,
                                 "statusMessage": "aia: self-compact"})
@@ -73,6 +73,13 @@ class CodexHooks(unittest.TestCase):
         self.assertEqual(post["matcher"], ".*")
         self.assertEqual(post["hooks"][0], {"type": "command", "command": "/opt/aia/bin/aia hook budget",
                                             "timeout": 10, "statusMessage": "aia: context budget"})
+        pre = d["hooks"]["PreToolUse"][0]
+        self.assertEqual(pre["matcher"], "^Bash$")
+        self.assertEqual(pre["hooks"][0], {"type": "command", "command": "/opt/aia/bin/aia hook bash-lint",
+                                          "timeout": 10, "statusMessage": "aia: bash-lint"})
+        prompt = d["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+        self.assertEqual(prompt, {"type": "command", "command": "/opt/aia/bin/aia hook prompt",
+                                  "timeout": 10, "statusMessage": "aia: reply-shape"})
         self.assertEqual(self.backups(), [])
         before = self.read_text(self.hooks)
         rc, out = self.call(codex_hooks.install)
@@ -82,27 +89,29 @@ class CodexHooks(unittest.TestCase):
         self.assertEqual(self.backups(), [])
 
     def test_existing_groups_stay_before_the_engine_groups(self):
+        bridge_pre = {"matcher": "^Bash$", "hooks": [
+            {"type": "command", "command": "/bridge/codex/aimost-hook confirm-guard --harness codex",
+             "timeout": 30, "statusMessage": "aimost: confirmation guard"}]}
         doc = {"hooks": {"Stop": [self.bridge_group("Stop")],
                          "PostToolUse": [self.bridge_group("PostToolUse")],
+                         "PreToolUse": [bridge_pre],
                          "UserPromptSubmit": [self.bridge_group("UserPromptSubmit")]}}
         self.write(self.hooks, json.dumps(doc))
         rc, out = self.call(codex_hooks.install)
         self.assertEqual(rc, 0, out)
         d = self.doc()
-        self.assertEqual(d["hooks"]["Stop"][0], doc["hooks"]["Stop"][0])
-        self.assertTrue(codex_hooks.is_ours(d["hooks"]["Stop"][1]["hooks"][0], "Stop"))
-        self.assertEqual(d["hooks"]["PostToolUse"][0], doc["hooks"]["PostToolUse"][0])
-        self.assertTrue(codex_hooks.is_ours(d["hooks"]["PostToolUse"][1]["hooks"][0], "PostToolUse"))
-        self.assertEqual(d["hooks"]["UserPromptSubmit"], doc["hooks"]["UserPromptSubmit"])
+        for ev in ("Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit"):
+            self.assertEqual(d["hooks"][ev][0], doc["hooks"][ev][0], ev)
+            self.assertTrue(codex_hooks.is_ours(d["hooks"][ev][1]["hooks"][0], ev), ev)
         self.assertEqual(len(self.backups()), 1)
         self.assertEqual(json.loads(self.read_text(self.backups()[0])), doc)
         # trust keys are the positions after the existing groups
-        self.write(self.cfg, '[hooks.state."%s:stop:1:0"]\ntrusted_hash = "h1"\n'
-                             '[hooks.state."%s:post_tool_use:1:0"]\ntrusted_hash = "h2"\n'
-                 % (self.hooks, self.hooks))
+        self.write(self.cfg, ''.join('[hooks.state."%s:%s:1:0"]\ntrusted_hash = "h%d"\n'
+                                     % (self.hooks, ev, i) for i, ev in enumerate(
+                                         ("stop", "post_tool_use", "pre_tool_use", "user_prompt_submit"))))
         rc, out = self.call(codex_hooks.check)
         self.assertEqual(rc, 0, out)
-        self.assertIn("trusted (2 of 2)", out)
+        self.assertIn("trusted (4 of 4)", out)
 
     def test_stale_engine_group_is_rewritten_in_place(self):
         stale = {"hooks": [{"type": "command", "command": "/opt/aia/bin/aia hook stop", "timeout": 99,
@@ -165,23 +174,24 @@ class CodexHooks(unittest.TestCase):
         self.assertEqual(self.call(codex_hooks.install)[0], 0)
         rc, out = self.call(codex_hooks.check)
         self.assertEqual(rc, 1)
-        self.assertIn("2 of 2 engine handlers are not trusted", out)
-        self.write(self.cfg, '[hooks.state."%s:stop:0:0"]\ntrusted_hash = "h1"\n'
-                             '[hooks.state."%s:post_tool_use:0:0"]\ntrusted_hash = "h2"\n'
-                 % (self.hooks, self.hooks))
+        self.assertIn("4 of 4 engine handlers are not trusted", out)
+        self.write(self.cfg, ''.join('[hooks.state."%s:%s:0:0"]\ntrusted_hash = "h%d"\n'
+                                     % (self.hooks, ev, i) for i, ev in enumerate(
+                                         ("stop", "post_tool_use", "pre_tool_use", "user_prompt_submit"))))
         rc, out = self.call(codex_hooks.check)
         self.assertEqual(rc, 0, out)
-        self.assertIn("trusted (2 of 2)", out)
+        self.assertIn("trusted (4 of 4)", out)
         rc, out = self.call(codex_hooks.status)
         self.assertEqual(rc, 0)
-        self.assertIn("Stop         current", out)
-        self.assertIn("PostToolUse  current", out)
-        self.assertIn("2 of 2 trusted", out)
+        for ev in ("Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit"):
+            self.assertIn(ev, out)
+            self.assertIn("current", out)
+        self.assertIn("4 of 4 trusted", out)
         # no hash — not trusted
         self.write(self.cfg, '[hooks.state."%s:stop:0:0"]\ntrusted_hash = "h1"\n' % self.hooks)
         rc, out = self.call(codex_hooks.check)
         self.assertEqual(rc, 1)
-        self.assertIn("1 of 2 engine handlers are not trusted", out)
+        self.assertIn("3 of 4 engine handlers are not trusted", out)
         # only trust state in config is not inline hooks
         self.assertFalse(codex_hooks.inline_hooks())
 

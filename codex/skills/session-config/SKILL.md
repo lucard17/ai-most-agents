@@ -1,6 +1,6 @@
 ---
 name: session-config
-description: This Codex role's settings in one command — show them, or change one (inbox mode cli|chat|auto, work home pin, idle compaction ping, context thresholds, context window). Runs `aia session-config ...` and relays its answer. Use on "/session-config", "show this session's settings", or when asked to set the mode, pin, compact/ping, tiers or window of this role.
+description: This Codex role's settings in one command — show them, or change one (inbox mode cli|chat|auto, work home pin, idle compaction ping, context thresholds, context window, reply shape). Runs `aia session-config ...` and relays its answer. Use on "/session-config", "show this session's settings", or when asked to set the mode, pin, compact/ping, tiers, window or reply-shape of this role.
 ---
 
 # /session-config on Codex — this role's settings
@@ -23,6 +23,8 @@ description: This Codex role's settings in one command — show them, or change 
    - `window <N>|default` — context window override in tokens; affects the next start
      (`codex.launch_argv` adds `-c model_context_window=<N>`); restart with `$ai-most-agents:self-restart` to apply.
    - `model <M>|default` — model override for the role's launch line (`-m`); affects the next start.
+   - `reply-shape off|remind|block|default` — the Stop-hook answer-shape check of this session (a wall of text:
+     remind marks it and the next prompt carries a line; block stops the turn once).
 2. **Relay the command's answer to the person in one or two lines**; do not change settings yourself (the command
    validates and writes `{data}/codex-settings/<role>.json`; nothing else does).
-3. `reply-shape`, `/rename`-based recipe errors and Claude-only fields do not apply to a Codex role; the command says so.
+3. `/rename`-based recipe errors and Claude-only fields do not apply to a Codex role; the command says so.

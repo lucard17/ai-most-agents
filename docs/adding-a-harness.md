@@ -75,10 +75,17 @@ Record the answers in a probe note next to the design; a claim without a command
       the personal config (`limits.providers`, `usage.model_providers`). Never print keys.
 - [ ] Hooks the engine owns (separate from the bridge's):
   - [ ] `Stop`: `aia hook stop` executes the pending self-compaction request; a harness payload with `turn_id` takes
-        the harness branch (do not run Claude-only guards on it).
+        the harness branch: the quality checks first (ask-guard/reply-shape; a blocked stop does not fire the
+        request), then the pending self-compaction / self-restart request.
   - [ ] `PostToolUse` budget: `aia hook budget` takes the context share from the harness's state and emits the
         tier advice/require message; thresholds from `context.tiers` matching the role, else env/default.
-  - [ ] Install both in the harness's hooks file as the owner's group and tell the person to trust them
+  - [ ] Quality hooks: `PreToolUse` bash-lint (`aia hook bash-lint` — the harness must pass the shell tool's command;
+        Codex normalises its shell tool to `tool_name: "Bash"`, `tool_input.command`), the Stop-hook ask-guard and
+        reply-shape checks (the harness payload needs `session_id`, `stop_hook_active`, `last_assistant_message`, and
+        a transcript/rollout that names its question tool — Claude `AskUserQuestion`, Codex `request_user_input`), and
+        `UserPromptSubmit` (`aia hook prompt`) for the reply-shape reminder; non-interactive runs (`codex exec`) have
+        no person and are never judged.
+  - [ ] Install all engine groups in the harness's hooks file after the owner's ones and tell the person to trust them
         (`aia codex-hooks install|remove|status|check` for Codex: appends after the bridge's groups, backs up, refuses
         invalid JSON or inline hooks, reports trust from `[hooks.state]`).
 - [ ] Self-compaction: `aia compact request` resolves the role's session id, checks the home's `context.md`
@@ -101,8 +108,11 @@ Record the answers in a probe note next to the design; a claim without a command
 - [ ] Sleep: either wire the night pass (a live idle role is nudged with the harness's sleep invocation, a closed one
       is raised with it when `relaunch = "on"` — e.g. Codex: inbox `$ai-most-agents:sleep`, closed
       `codex exec resume <id> $ai-most-agents:sleep`) or document why it is skipped yet.
-- [ ] Stats / transcripts / archives: teach `aia stats` and `aia transcript archive` the harness format if the
-      system claims them; otherwise say so in docs.
+- [ ] Stats / transcripts / archives: teach `aia stats` (context tokens/window, model, compactions from the
+      harness's own event format — Codex `token_count`, top-level `compacted`, manual `/compact` inferred from a
+      `task_started` without `turn_attribution`) and `aia transcript archive` the harness format if the system claims
+      them; otherwise say so in docs (Codex rollouts are recognised but not trimmed: codex 0.174 keeps paginated
+      history in `thread_history_*.sqlite` with byte offsets into the rollout).
 - [ ] Docs: extend `docs/hooks-and-work-home.md`, `docs/idle-compaction.md`, `docs/usage-and-spend.md` (with `Test:`
       lines), and keep `CLAUDE.md`'s map current.
 
@@ -191,3 +201,17 @@ Record the answers in a probe note next to the design; a claim without a command
   (type bare `/compact`, pick with a Ctrl+Enter key event via `send-keys … C-Enter`); `/compact <focus>` is sent as an
   ordinary user message, raw `\n` inserts a newline and raw CSI-u does nothing on the popup. Carry the focus in the
   wake-up skill mention.
+- Codex 0.174 stores paginated thread history in `$CODEX_HOME/thread_history_*.sqlite` (`thread_turns.rollout_byte_offset`
+  / `rollout_end_byte_offset`) in addition to the rollout JSONL: never rewrite or trim a Codex rollout (resume and the
+  history projection rely on its byte offsets) — `aia transcript archive` refuses and explains, `aia transcript ls`
+  still lists archives.
+- Codex hook payloads: `PreToolUse` gives `tool_name: "Bash"` / `tool_input.command` (its shell tool is normalised to
+  Claude's name); `Stop` gives `last_assistant_message`, `stop_hook_active`, `transcript_path` (the rollout), and
+  `decision: block` + `reason` is accepted; `UserPromptSubmit` gives the prompt; every payload carries `turn_id`;
+  `session_id` is the rollout session. A `codex exec`/`codex review` ancestor means no person (skip interactive
+  guards) — the question tool is `request_user_input` (a `function_call` named `request_user_input*` or a
+  `RequestUserInput` item in the rollout), and in Default mode Codex's own prompt tells the model to ask a plain-text
+  question when explicit input is needed, so the guard blocks once and the repeated stop passes (`stop_hook_active`).
+- Codex rollout compaction records carry no trigger: a manual `/compact` appears as a `task_started` without
+  `turn_attribution` immediately before `{"type":"compacted"}`, while automatic compaction happens inside a turn that
+  has `turn_attribution` (observed 20.12 on the `infra` rollout; `aia stats` uses this to split auto/manual).

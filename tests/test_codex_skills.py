@@ -35,7 +35,7 @@ class Texts(unittest.TestCase):
         with open(os.path.join(ROOT, "codex", "skills", "session-config", "SKILL.md"), encoding="utf-8") as f:
             text = f.read()
         self.assertTrue(text.startswith("---\nname: session-config\ndescription: "))
-        for needed in ("aia session-config", "AIMOST_ROLE", "tiers", "window", "self-restart",
+        for needed in ("aia session-config", "AIMOST_ROLE", "tiers", "window", "self-restart", "reply-shape",
                        "codex-settings", "Relay the command's answer"):
             self.assertIn(needed, text)
 

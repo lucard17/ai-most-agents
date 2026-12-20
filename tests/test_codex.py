@@ -244,7 +244,9 @@ class SelfRestart(Base):
             p = os.environ["AIA_CODEX_HOOKS"]
             self.write(os.environ["AIA_CODEX_CONFIG"],
                        '[hooks.state."%s:stop:0:0"]\ntrusted_hash = "h1"\n'
-                       '[hooks.state."%s:post_tool_use:0:0"]\ntrusted_hash = "h2"\n' % (p, p))
+                       '[hooks.state."%s:post_tool_use:0:0"]\ntrusted_hash = "h2"\n'
+                       '[hooks.state."%s:pre_tool_use:0:0"]\ntrusted_hash = "h3"\n'
+                       '[hooks.state."%s:user_prompt_submit:0:0"]\ntrusted_hash = "h4"\n' % (p, p, p, p))
 
     def run_self(self, *args):
         from aia import restart

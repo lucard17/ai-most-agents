@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 
 from helpers import Isolated, SID
 
-from aia import codex, config, home, hooks, idle, session_config, session_settings
+from aia import codex, config, home, hooks, idle, reply_shape, session_config, session_settings
 
 FAKE_TOOL = '''#!/bin/sh
 echo "$@" >> "%(log)s"
@@ -397,9 +397,16 @@ class CodexConfig(Isolated):
         out = self.say("/session-config ping pct 0")
         self.assertIn("1 to 100", out)
 
-    def test_reply_shape_is_claude_only(self):
-        out = self.say("/session-config reply-shape off")
-        self.assertIn("Claude-only", out)
+    def test_reply_shape_is_per_session_for_codex_too(self):
+        out = self.say("/session-config reply-shape block")
+        self.assertIn("reply shape: block", out)
+        self.assertEqual(reply_shape.mode_of(config.load(), self.SID), "block")
+        self.assertIn("reply shape: block", self.say("/session-config"))
+        out = self.say("/session-config reply-shape bogus")
+        self.assertIn("off, remind, block or default", out)
+        out = self.say("/session-config reply-shape default")
+        self.assertIn("reply shape: remind", out)
+        self.assertEqual(reply_shape.mode_of(config.load(), self.SID), "remind")
 
     def test_cli_resolves_the_codex_role_and_prints_the_answer(self):
         out = io.StringIO()

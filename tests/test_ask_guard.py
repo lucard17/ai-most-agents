@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 
 from helpers import Isolated, SID
 
-from aia import ask_guard, hooks
+from aia import ask_guard, compact, hooks
 
 
 def prompt(text, kind="human"):
@@ -122,3 +122,83 @@ class Guard(Isolated):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodexGuard(Isolated):
+    """The Stop hook for a Codex payload (`turn_id`): the rollout is its transcript, `request_user_input` its buttons."""
+
+    def rollout(self, records):
+        path = os.path.join(self.tmp, "rollout.jsonl")
+        with open(path, "w") as f:
+            for r in records:
+                f.write(json.dumps(r) + "\n")
+        return path
+
+    def run_stop(self, path, text, **extra):
+        data = dict({"session_id": SID, "turn_id": "t1", "hook_event_name": "Stop", "cwd": self.project,
+                     "transcript_path": path, "last_assistant_message": text}, **extra)
+        old, out = sys.stdin, io.StringIO()
+        sys.stdin = io.StringIO(json.dumps(data))
+        try:
+            with redirect_stdout(out):
+                rc = hooks.main(["stop"])
+        finally:
+            sys.stdin = old
+        self.assertEqual(rc, 0)
+        return json.loads(out.getvalue()) if out.getvalue().strip() else None
+
+    def task_started(self):
+        return {"type": "event_msg", "payload": {"type": "task_started"}}
+
+    def test_text_question_blocks_and_names_request_user_input(self):
+        p = self.rollout([self.task_started()])
+        got = self.run_stop(p, "I can rename it to X.\n\nAgree?")
+        self.assertEqual(got["decision"], "block")
+        self.assertIn("request_user_input", got["reason"])
+        self.assertNotIn("AskUserQuestion", got["reason"])
+
+    def test_request_user_input_in_this_turn_passes(self):
+        p = self.rollout([
+            self.task_started(),
+            {"type": "response_item", "payload": {"type": "function_call", "name": "request_user_input"}},
+            {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                                                  "content": [{"type": "output_text", "text": "Doing A. Ok?"}]}},
+        ])
+        self.assertIsNone(self.run_stop(p, "Doing A. Ok?"))
+
+    def test_request_user_input_item_completed_counts_too(self):
+        p = self.rollout([
+            self.task_started(),
+            {"type": "event_msg", "payload": {"type": "item_completed",
+                                              "item": {"type": "RequestUserInput"}}},
+        ])
+        self.assertIsNone(self.run_stop(p, "Agree?"))
+
+    def test_a_call_in_an_earlier_turn_does_not_count(self):
+        p = self.rollout([
+            self.task_started(),
+            {"type": "response_item", "payload": {"type": "function_call", "name": "request_user_input"}},
+            self.task_started(),
+        ])
+        self.assertEqual(self.run_stop(p, "Shall I push?")["decision"], "block")
+
+    def test_no_question_passes(self):
+        p = self.rollout([self.task_started()])
+        self.assertIsNone(self.run_stop(p, "Done, committed."))
+
+    def test_repeated_stop_passes(self):
+        p = self.rollout([self.task_started()])
+        self.assertIsNone(self.run_stop(p, "Agree?", stop_hook_active=True))
+
+    def test_codex_exec_has_no_person(self):
+        self.proc(os.getpid(), 900, ["python3"])
+        self.proc(900, 1, ["/usr/bin/codex", "exec", "resume", SID])
+        p = self.rollout([self.task_started()])
+        self.assertIsNone(self.run_stop(p, "Agree?"))
+
+    def test_a_blocked_stop_does_not_fire_the_compaction(self):
+        req = os.path.join(compact._dir(), SID + ".json")
+        self.write(req, json.dumps({"sid": SID}))
+        p = self.rollout([self.task_started()])
+        self.run_stop(p, "Agree?")
+        self.assertTrue(os.path.exists(req))

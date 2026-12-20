@@ -12,7 +12,7 @@
 Codex roles (`codex.role_of_session(sid)`): the same answers through `aia session-config [args…]` (skill
 `ai-most-agents:session-config`); their settings live in `{data}/codex-settings/<role>.json` (window and model apply
 at the next start through `codex.launch_argv`, tiers in the budget hook, ping/mode in `aia idle`), not in a Claude
-recipe. `reply-shape` and `/rename`-based recipe errors do not apply.
+recipe. `reply-shape` is the same per-session file keyed by the session id; `/rename`-based recipe errors do not apply.
 
 Per-session overrides live in the session's recipe (`settings`); the hook applies it by the session id from its input
 (the model does not know the id, and parsing the phrase in a model turn is a chance to get it wrong) and returns one
@@ -270,6 +270,8 @@ def _show_codex(cfg: dict, sid: str, role: str) -> str:
         parts.append("mode: none (the ai-most bridge is not installed)")
     parts.append(_window_line_codex(cfg, sid, role))
     parts.append("context thresholds: " + _tiers_show_codex(cfg, role))
+    from . import reply_shape
+    parts.append("reply shape: " + reply_shape.mode_of(cfg, sid))
     return " · ".join(parts)
 
 
@@ -340,7 +342,12 @@ def _codex_answer(cfg: dict, sid: str, role: str, args: List[str], data: dict) -
         return say("ping is off, remind, force or default, or ping <pct|tokens|lead|growth|period> <N>|default: "
                    "/session-config ping. Now — %s." % _ping_show_codex(cfg, role))
     if what == "reply-shape":
-        return say("reply-shape is Claude-only (its Stop hook checks answers); nothing changed for a Codex role.")
+        from . import reply_shape
+        if len(rest) != 1 or rest[0] not in reply_shape.MODES + ("default",):
+            return say("reply-shape is off, remind, block or default: /session-config reply-shape <value>. Now: %s."
+                       % reply_shape.mode_of(cfg, sid))
+        reply_shape.set_mode(sid, rest[0])
+        return say("reply shape: %s." % reply_shape.mode_of(cfg, sid))
     if what == "tiers":
         if rest == ["default"]:
             session_settings.codex_set_value(role, "tiers", None)

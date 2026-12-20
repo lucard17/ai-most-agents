@@ -25,7 +25,8 @@ of git.
   `context.md` (pin `aia home set <dir>|show`, default `<repo>/.work/<name>/`); `/pre-compact` puts the state into
   files, `/self-compact` files a request (`aia compact request`) — the hooks type `/compact` and `/wake-up`; `/wake-up`
   checks the anchor against the world; `/self-restart` restarts the same session (`aia restart self [--no-wake]`);
-  `/session-config` from a shell is `aia session-config [args…]` (Codex roles: skill + `{data}/codex-settings/<role>.json`).
+  `/session-config` from a shell is `aia session-config [args…]` (Codex roles: skill + `{data}/codex-settings/<role>.json`,
+  reply-shape included); `/session-config reply-shape` also applies to Codex.
 - **Session settings** (`docs/session-settings.md`): `aia session show|set <name> key=value…` — keys `provider
   identity model window tiers ping.mode ping.pct ping.tokens ping.lead ping.growth ping.period inbox_mode home
   reply_shape cwd args`; "restart" keys act at the next start, the rest immediately; `/session-config` — the same from
@@ -42,8 +43,9 @@ of git.
 - **Providers**: `providers` (alias → launcher), `protected_launcher_prefixes`, `identities`, `agents.<name>.<provider>`,
   `aia provider <name>`; mcode and codex roles — wake.list entries with `adapter = mcode|codex` (their `aia up|close`
   raise and close them in their own windows; `codex.launch_argv` adds `--no-daemon`); `aia codex-hooks
-  install|remove|status|check` — the engine's Codex hooks (Stop self-compact, PostToolUse budget) in
-  `~/.codex/hooks.json` and whether Codex trusts them.
+  install|remove|status|check` — the engine's Codex hooks (Stop self-compact/ask-guard/reply-shape, PostToolUse
+  budget, PreToolUse bash-lint, UserPromptSubmit reply-shape reminder) in `~/.codex/hooks.json` and whether Codex
+  trusts them.
 - **Idle compaction** (`aia idle set|unset|ls|once|check`, `aia-idle.timer` every 5 min): triggers — the cache window
   (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`
   (default `idle.compact_tokens` = 100000); not again until the context grew by `ping.growth` (50000); modes
@@ -57,9 +59,11 @@ of git.
   subscriptions `limits.providers` (source adapters claude, minimax, go, deepseek, kodik, tesla, codex, local, jev;
   options url, launcher, provider, anchor, cost_usd_month…), history `limits-history.jsonl`; `aia usage
   update|rebuild|report|providers|provider|compare` — the event database (`provider`, `family`, `model`, tokens, money;
-  maps `usage.model_providers` and `price_aliases`), `aia stats` — context and compactions per session, `aia dashboard`
+  maps `usage.model_providers` and `price_aliases`), `aia stats` — context and compactions per session (Claude
+  transcripts and Codex rollouts), `aia dashboard`
   — the spend page; `aia transcript archive <name|sid> | ls` — archives the transcript prefix before the last
-  `compact_boundary`; `aia key set|rm|ls|path`, `aia pack <agent>`.
+  `compact_boundary` (Codex rollouts are recognised but never trimmed: SQLite history keeps byte offsets into them);
+  `aia key set|rm|ls|path`, `aia pack <agent>`.
 - **Panel** (`docs/node-and-panel.md`, `panel/CLAUDE.md`): services `agents-web` (127.0.0.1:8767, `agents.localhost` via
   nginx), `ttyd-agents` (7682, terminals), `aia-dashboard` (8765, spend), tmux session `agents`; sections Sessions
   (role/category tree, cards, session settings, Providers/limits, inbox mode), Attention, Spend; API `/api/…`,

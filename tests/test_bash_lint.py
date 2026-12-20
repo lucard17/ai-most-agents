@@ -50,6 +50,23 @@ class BashLint(unittest.TestCase):
         for cmd in PASS:
             self.assertIsNone(run(cmd), cmd)
 
+    def test_codex_pre_tool_use_payload_uses_the_same_normalised_tool_name(self):
+        old, out = sys.stdin, io.StringIO()
+        command = 'echo "$' + '{NAME}"'
+        data = {"session_id": "s", "turn_id": "t1", "hook_event_name": "PreToolUse", "cwd": "/tmp",
+                "tool_name": "Bash", "tool_use_id": "u1", "transcript_path": "/tmp/r.jsonl",
+                "tool_input": {"command": command}}
+        sys.stdin = io.StringIO(json.dumps(data))
+        try:
+            with redirect_stdout(out):
+                rc = hooks.main(["bash-lint"])
+        finally:
+            sys.stdin = old
+        self.assertEqual(rc, 0)
+        got = json.loads(out.getvalue())
+        self.assertEqual(got["hookSpecificOutput"]["hookEventName"], "PreToolUse")
+        self.assertEqual(got["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_other_tools_and_bad_input_are_silent(self):
         self.assertIsNone(run('echo "${X}"', tool="Read"))
         old = sys.stdin

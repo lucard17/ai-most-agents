@@ -124,10 +124,12 @@ explains and changes nothing.
 
 `aia session-config [args…]` (skill `$ai-most-agents:session-config`; the Codex role runs it in Bash and relays the
 answer) gives a Codex role the same answers: show (name, home, model, idle compaction, ping, inbox mode, context
-window from the current rollout plus any session override, thresholds), `mode`, `pin`, `compact`, `ping`, `tiers`,
-`window` and `model`; invalid values keep the setting and name the range; `window`/`model` apply at the next start
-(`$ai-most-agents:self-restart`). `reply-shape` is Claude-only and says so; settings stay in
-`{data}/codex-settings/<role>.json`. `Test: tests/test_session_config.py::CodexConfig`.
+window from the current rollout plus any session override, thresholds, reply shape), `mode`, `pin`, `compact`, `ping`,
+`tiers`, `window`, `model` and `reply-shape`; invalid values keep the setting and name the range; `window`/`model`
+apply at the next start (`$ai-most-agents:self-restart`). Settings stay in `{data}/codex-settings/<role>.json`;
+`reply-shape` uses the per-session mode file keyed by the session id (see
+[`hooks-and-work-home.md`](hooks-and-work-home.md) — the Codex Stop hook runs the same checks).
+`Test: tests/test_session_config.py::CodexConfig`.
 
 ## `aia session show|set` — the editor's engine
 
