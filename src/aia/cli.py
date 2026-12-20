@@ -16,6 +16,7 @@
   aia dashboard [--port N] [--tz Z] [--allow-host NAME]   the same as a local page on 127.0.0.1
   aia tiers settings|get|ls [<name>]   context thresholds per session
   aia launch show <name>               how the launch of a session is built: layers, warnings, errors
+  aia providers init <provider> [--proxy URL] [--tz ZONE]   create a provider folder (key, proxy, tz, own claude/)
   aia providers limits <provider>      a provider's reported context limits against the profile's ceilings (read-only)
   aia steps pre-compact|wake-up|sleep the project's extra steps for a skill, if any
   aia up <name> [--provider P] [--dry] [-- <tab args>]   start a named session in tmux (refuses a live one), check its wrapper

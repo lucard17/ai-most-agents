@@ -6,8 +6,10 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 
 ## The usage database (`aia usage`)
 
-`{data}/usage.db` (SQLite, schema version 3). It is read from the transcripts under Claude Code's `projects` directory
-(`<projects>/*/*.jsonl`, sub-agents in `<projects>/*/<session>/subagents/*.jsonl`), incrementally: every file keeps a
+`{data}/usage.db` (SQLite, schema version 3). It is read from the transcripts under every Claude Code config dir's
+`projects` directory (`<projects>/*/*.jsonl`, sub-agents in `<projects>/*/<session>/subagents/*.jsonl` — the main
+`~/.claude/projects` and each provider's own `claude/projects`, [`multi-provider.md`](multi-provider.md)), incrementally:
+every file keeps a
 byte offset and a hash of its head, so the next `update` reads only appended bytes. A rewritten or truncated file is
 read again; a transcript trimmed at a compaction boundary (`aia transcript archive`) is read again from its start
 while the events read before stay (`trimmed`); a file that is no longer there keeps what it held (history outlives the
@@ -36,16 +38,21 @@ An event carries `provider` (the subscription alias) and `family` — from the s
 parent session. A session with no recipe, a recipe marked `launcher_unknown`, or a launcher no provider names stays
 `(unknown)` (NULL). The recipe's launch flags do not change the attribution: the provider is decided by the launcher
 alone. An event already attributed keeps its provider; events read before the recipe existed are filled on the next
-update, never rewritten. The exception is the model-name pin `usage.model_providers`: a map `{<model-name prefix>:
+update, never rewritten. The exception is the model-name map `usage.model_providers`: `{<model-name prefix>:
 <subscription alias>}` naming the models a subscription serves (case-sensitive prefix, the longest wins — provider
-model names may differ only in case, `DeepSeek-Flash` vs `deepseek-flash`). Such an event is attributed to that alias
-and its family whatever the recipe says, on every update: the recipe is rewritten when a role restarts on another
-launcher and would otherwise relabel old events, while the model name is what the API answered.
+model names may differ only in case, `DeepSeek-Flash` vs `deepseek-flash`). The map fills in an event whose family is
+empty or differs from the alias's family (an old `minimax` event on a `go` model becomes `go`), on every update; an
+event whose family already equals the alias's family keeps the provider its launcher (recipe) gave it — a second
+subscription of the same family (`go-b`) stays itself. The recipe can lag behind: it is rewritten when a role restarts
+on another launcher, while the model name is what the API answered.
 `Test: tests/test_usage_provider.py::Attribution::test_the_recipe_launcher_names_the_provider_and_family`,
 `tests/test_usage_views.py::Attribution::test_model_providers_pin_the_subscription_over_the_recipe`,
 `tests/test_usage_views.py::Attribution::test_the_pin_outlives_a_later_recipe_change_and_update`,
 `tests/test_usage_views.py::Attribution::test_without_the_map_the_recipe_decides_as_before`,
 `tests/test_usage_provider.py::Attribution::test_a_preset_subscription_is_its_own_provider_of_the_family`,
+`tests/test_usage_provider.py::Attribution::test_a_second_subscription_of_the_same_family_stays_itself`,
+`tests/test_usage_provider.py::Attribution::test_an_old_event_of_another_family_on_the_go_model_moves_to_go`,
+`tests/test_usage_provider.py::Attribution::test_transcripts_of_every_provider_config_dir_are_scanned`,
 `tests/test_usage_provider.py::Attribution::test_no_recipe_and_an_unknown_launcher_stay_unknown`,
 `tests/test_usage_provider.py::Attribution::test_subagents_follow_the_parent_session`,
 `tests/test_usage_provider.py::Attribution::test_a_recipe_appearing_later_fills_earlier_events_but_never_rewrites_them`.
@@ -255,7 +262,7 @@ alias whose config object has `"preset": "<family>"` or `"family": "<family>"` (
 | `codex` | the newest rollout of the Codex roles mapped in the bridge's session map (`codex.sessions_root`, `codex.sessions_map`): the account's rate limits from its last `event_msg/token_count` (`rate_limits.primary` / `secondary`) | windows `week` (10080 min), `5h` (300), `month` (43200), otherwise `<N>m`; `used_percent` and `resets_at` as the event saw them; the plan type as a note; a snapshot older than 2 h is `stale` with a note |
 | `minimax` | `GET /v1/token_plan/remains`; the key of the provider object as `bin/claude-compat` finds it (`<PROVIDER>_API_KEY`, `key_env`, `key_file` + `key_var`) | windows `5h`, `week` — `used_percent = 100 − remaining`; `resets_at` from `remains_time` / `weekly_remains_time` (ms) |
 | `deepseek` | `GET /user/balance`; the key as the `deepseek` config finds it (per-agent template included) | balance `USD` |
-| `go` | `GET /inference/go/v1/usage`; the key from the profile's `apiKeyHelper` (cwd = the project root, else the repo root) | windows `5h`, `week`, `month` (`percent`, `resetsAt`); a status other than `ok` is a note |
+| `go` | `GET /inference/go/v1/usage` through the provider's proxy (options `proxy`, the profile env `HTTPS_PROXY`/`HTTP_PROXY`, or the provider folder's `proxy`); the key from the profile's `apiKeyHelper` (cwd = the project root, else the repo root; `claude-compat --aia-key` reads the provider folder's `key`) | windows `5h`, `week`, `month` (`percent`, `resetsAt`); a status other than `ok` is a note |
 | `kodik` | `GET /v1/me` (direct, no proxy); the key from the profile's `apiKeyHelper` | balance `RUB` (`org.credit_balance`) |
 | `tesla` | `tesla-slot status` | `capacity` (`total`/`used`/`free` slots) and the server line as a note |
 | `local` | `GET <limits.local.url>` | note `running`; `unknown` when no URL is configured |
@@ -272,6 +279,8 @@ into a row, an error text or a log; an adapter's failure is its row's error and 
 `tests/test_limits.py::Codex::test_the_newest_snapshot_across_roles_wins_and_an_old_one_is_stale`,
 `tests/test_limits.py::Codex::test_a_named_role_option_and_missing_sources_are_errors`,
 `tests/test_limits.py::Go::test_windows_come_from_the_profile_key`,
+`tests/test_limits.py::Go::test_a_providers_own_proxy_goes_with_its_own_key`,
+`tests/test_limits.py::Go::test_get_json_builds_an_opener_with_the_given_proxy`,
 `tests/test_limits.py::DeepSeek::test_the_balance_uses_the_per_agent_key`,
 `tests/test_limits.py::Kodik::test_unauthorized_is_reported`,
 `tests/test_limits.py::Tesla::test_slots_are_capacity`,

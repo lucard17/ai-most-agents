@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import unittest
 
 from helpers import Isolated
@@ -101,6 +102,30 @@ class CompatProfile(Isolated):
                "go-b": {"preset": "go", "proxy": "http://127.0.0.1:1108", "tz": "Europe/Belgrade"}}
         env = providers.compat_profile(cfg, "go-b")["env"]
         self.assertEqual((env["HTTPS_PROXY"], env["TZ"]), ("http://127.0.0.1:1108", "Europe/Belgrade"))
+
+
+class ProvidersInit(Isolated):
+    def test_init_creates_the_folder_claude_dir_and_values_and_keeps_existing_files(self):
+        from aia import cli_providers
+        rc = cli_providers.main(["init", "go-b", "--proxy", "http://127.0.0.1:1108", "--tz", "Europe/Belgrade"])
+        self.assertEqual(rc, 0)
+        folder = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "go-b")
+        claude = os.path.join(folder, "claude")
+        self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(claude).st_mode), 0o700)
+        self.assertEqual(providers.provider_value("go-b", "proxy"), "http://127.0.0.1:1108")
+        self.assertEqual(providers.provider_value("go-b", "tz"), "Europe/Belgrade")
+        self.assertFalse(os.path.exists(os.path.join(folder, "key")))
+        with open(os.path.join(folder, "proxy"), "w") as f:
+            f.write("http://127.0.0.1:9999\n")
+        self.assertEqual(cli_providers.main(["init", "go-b", "--proxy", "http://127.0.0.1:1108"]), 0)
+        self.assertEqual(providers.provider_value("go-b", "proxy"), "http://127.0.0.1:9999")
+
+    def test_bad_provider_name_and_usage_are_refused(self):
+        from aia import cli_providers
+        self.assertEqual(cli_providers.main(["init", "../evil"]), 2)
+        self.assertEqual(cli_providers.main(["init"]), 2)
+        self.assertEqual(cli_providers.main(["what", "go"]), 2)
 
 
 if __name__ == "__main__":

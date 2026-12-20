@@ -1,0 +1,92 @@
+# Provider folders and several Claude config dirs — behaviour canon
+
+A provider is a folder and its own launcher (`claude-<provider>` → `bin/claude-compat`): a subscription can have its own
+key, proxy, time zone and Claude Code config dir, and its limits, spend and sessions are counted per provider.
+This file is the source of rules; `Test:` names the tests that keep them.
+
+## The provider folder
+
+`$XDG_CONFIG_HOME/providers/<provider>/` (default `~/.config/providers/<provider>/`, mode 700; `$AIA_PROVIDERS_DIR`
+replaces the root in tests) holds:
+
+- `key` — one key per file: the whole trimmed file is the key (`chmod 600`), never printed or put in argv/settings;
+- `proxy` — an HTTP proxy URL (`http://host:port`): the session and its limit request go through it;
+- `tz` — an IANA time zone name for `TZ`;
+- `claude/` — the provider's own Claude Code config dir (mode 700), its `CLAUDE_CONFIG_DIR`.
+
+Values are read in the order: environment `<PROVIDER>_PROXY` / `<PROVIDER>_TZ` / `<PROVIDER>_CLAUDE_CONFIG_DIR`
+(provider name upper-cased, `-` → `_`) → the folder's `proxy` / `tz` → the config object's `proxy` / `tz` /
+`claude_dir`. The key comes from the folder's `key`; otherwise `<PROVIDER>_API_KEY` → `key_env` → `key_file` with
+`key_var_template` (one key per agent) → `key_file` with `key_var` → a `key_file` with neither (`key_var_template` nor
+`key_var`): the whole file is the key. `aia providers init <provider> [--proxy URL] [--tz ZONE]` creates the folder
+with `claude/` and the optional files; an existing file is kept and the key is never written or read there.
+`claude-<provider> --aia-show` prints `proxy=`, `tz=`, `claude_dir=` and only `key=found(source)|missing`.
+`Test: tests/test_claude_compat.py::ProviderFolder`,
+`tests/test_claude_compat.py::ProxyAndSettings::test_proxy_and_tz_go_to_the_settings_file_and_exported_env`,
+`tests/test_providers_dirs.py::ProviderFolder`,
+`tests/test_providers_dirs.py::ProvidersInit`.
+
+## Proxy and TZ reach the session
+
+Claude Code's main `~/.claude/settings.json` overrides `HTTPS_PROXY` / `HTTP_PROXY` from the environment, while a
+`--settings` file overrides the main settings. So a launcher with a proxy or TZ writes
+`<provider folder>/claude-settings.json` (`{"env": {"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "TZ"}}`, mode 600) and
+passes it as `--settings <file>` unless the caller already passed `--settings` (the builder's `--settings` comes last
+and carries the same values through `compat_profile`). The launcher also exports `HTTPS_PROXY` / `HTTP_PROXY` /
+`ALL_PROXY` and `TZ`; `NO_PROXY` is left alone, or set to `localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8` when
+empty. `providers.compat_profile` adds the folder's proxy/TZ to the profile env (folder → config object), so a
+background session and an identity-wrapped launch get them in the one `--settings` as well.
+`Test: tests/test_claude_compat.py::ProxyAndSettings::test_existing_settings_arg_skips_the_provider_one`,
+`tests/test_claude_compat.py::ProxyAndSettings::test_no_proxy_keeps_a_given_no_proxy`,
+`tests/test_providers_dirs.py::CompatProfile`.
+
+## The provider's own Claude config dir
+
+When the provider folder has `claude/` (or the config object names `claude_dir`), `claude-compat` exports
+`CLAUDE_CONFIG_DIR` and prepares the dir before every launch, idempotently: symlinks from the main `~/.claude` for the
+shared pieces that exist there (`settings.json`, `CLAUDE.md`, `plugins`, `agents`, `commands`, `skills`,
+`agent-memory`, `flow`, `providers`, `statusline-command.sh`, `report-profiles`), never overwriting an existing entry;
+and a seeded `.claude.json` when none exists (`hasCompletedOnboarding`, `lastOnboardingVersion`, and `projects` copied
+from the main `~/.claude.json` only for directories with `hasTrustDialogAccepted`, plus
+`hasClaudeMdExternalIncludesApproved` when present) — no account, user id or statistics. Without `claude/` and no
+`claude_dir` the variable is not set (the main `~/.claude`).
+`Test: tests/test_claude_compat.py::ClaudeConfigDir`.
+
+## Engine: every config dir is read
+
+- `providers.claude_dirs(cfg)` — the main `~/.claude` first, then every existing `<providers root>/<provider>/claude`
+  and every `claude_dir` from the config objects, without duplicates (`$AIA_CLAUDE_CONFIG_DIRS`, os.pathsep, replaces
+  the list in tests); `providers.claude_dir_for(cfg, program)` — the dir of a `claude-<provider>` launcher, `""` for
+  the main one.
+- `claude.config_dirs()`, `claude.projects_dirs()` (each `<config dir>/projects`; `$AIA_PROJECTS` stays one dir),
+  `claude.transcripts(sid)` → `[(path, config_dir)]`; `claude.transcript(sid)`, `session_title` and `boundaries` find a
+  transcript in any of them.
+- `claude.agents()` runs `claude agents --json` once per config dir (with `CLAUDE_CONFIG_DIR`; the main dir drops it)
+  and merges the rows, each carrying `_dir`; `live`, `by_name`, `by_sid` work on the merged list. `claude.stop(row)`
+  runs `claude stop` in the row's config dir.
+- `tab.last_session(name, wd)` searches the project of `wd` in every config dir; `tab.cmd_bg` and
+  `compact.relaunch_bg` add `CLAUDE_CONFIG_DIR` to the launcher's env for a provider with its own dir.
+- `recipe.record` keeps the observed `claude_dir` (normalized `CLAUDE_CONFIG_DIR`, absent for the main one); it is not
+  an editable recipe field.
+`Test: tests/test_providers_dirs.py::ClaudeDirs`, `tests/test_claude_dirs.py::Dirs`,
+`tests/test_tab.py::Background::test_bg_of_a_provider_with_own_claude_dir_passes_it`,
+`tests/test_compact.py::Background::test_relaunch_bg_passes_the_provider_claude_dir`,
+`tests/test_recipe.py::Record::test_claude_dir_is_observed_from_the_hooks_environment`,
+`tests/test_recipe.py::Record::test_main_claude_dir_is_not_recorded`.
+
+## Limits, usage and the panel per provider
+
+- `aia limits`: the `go` adapter sends its request through the provider's proxy — options `proxy`, the profile env
+  `HTTPS_PROXY` / `HTTP_PROXY`, or the provider folder's `proxy`; the key comes from the launcher's `apiKeyHelper` (the
+  folder's `key` included). Two subscriptions are two rows with their own keys and proxies.
+- `aia usage update` scans every `projects` dir; an event whose family equals the family of the model-map alias keeps
+  the provider its launcher (recipe) gave it — a second subscription of the same family stays itself — while an event
+  of another or no family named by `usage.model_providers` is attributed to the map's alias.
+- The panel: `sess_index()` reads `sessions/*.json` of every config dir; `ctx_pct(sid)` and `log_model(sid)` look for
+  the transcript in every `projects` dir; `collectors.agent.session_json` searches every config dir's `sessions/`.
+`Test: tests/test_limits.py::Go::test_a_providers_own_proxy_goes_with_its_own_key`,
+`tests/test_limits.py::Go::test_get_json_builds_an_opener_with_the_given_proxy`,
+`tests/test_usage_provider.py::Attribution::test_a_second_subscription_of_the_same_family_stays_itself`,
+`tests/test_usage_provider.py::Attribution::test_an_old_event_of_another_family_on_the_go_model_moves_to_go`,
+`tests/test_usage_provider.py::Attribution::test_transcripts_of_every_provider_config_dir_are_scanned`,
+`panel/tests/test_sess_index.py::T::test_a_provider_claude_dir_session_and_transcript_are_seen`.

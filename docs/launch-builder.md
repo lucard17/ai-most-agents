@@ -101,6 +101,10 @@ hand-written one goes to the builder as the explicit layer (one merged `--settin
   session (`claude --bg`) — the gateway rides in the arguments: its spare process inherits the daemon's environment,
   not the wrapper's (without this: `No LLM gateway: session stopped`).
   `Test: tests/test_launch.py::CompatProvider`, `tests/test_claude_deepseek.py::Minimax::test_aia_key_prints_the_key_for_the_builders_api_key_helper`.
+  The provider folder (`~/.config/providers/<provider>/`: `key`, `proxy`, `tz`, `claude/`) adds its `proxy`/`tz` to that
+  `env` (folder → config object) and gives the session its own `CLAUDE_CONFIG_DIR`; see
+  [`multi-provider.md`](multi-provider.md).
+  `Test: tests/test_providers_dirs.py::CompatProfile`.
 - Window clamped, no known ceiling → warnings.
 - Unreadable explicit `--settings` → error.
 - Errors refuse the start in the callers that check (`aia up`, `tab open`, `compact`); `aia launch show` exits 1 on

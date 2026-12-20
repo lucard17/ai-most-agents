@@ -41,7 +41,9 @@ of git.
   contract (AIA_INNER / AIA_IDENTITY); external launcher wrappers are their own scripts that hand
   `claude --settings <profile>` or env.
 - **Providers**: `providers` (alias → launcher), `protected_launcher_prefixes`, `identities`, `agents.<name>.<provider>`,
-  `aia provider <name>`; mcode and codex roles — wake.list entries with `adapter = mcode|codex` (their `aia up|close`
+  `aia provider <name>`; a provider folder `~/.config/providers/<provider>/` (`key`, `proxy`, `tz`, `claude/` — its own
+  `CLAUDE_CONFIG_DIR`, see `docs/multi-provider.md`; `aia providers init <provider>`), limits/usage/panel per provider;
+  mcode and codex roles — wake.list entries with `adapter = mcode|codex` (their `aia up|close`
   raise and close them in their own windows; `codex.launch_argv` adds `--no-daemon`); `aia codex-hooks
   install|remove|status|check` — the engine's Codex hooks (Stop self-compact/ask-guard/reply-shape, PostToolUse
   budget, PreToolUse bash-lint, UserPromptSubmit reply-shape reminder) in `~/.codex/hooks.json` and whether Codex

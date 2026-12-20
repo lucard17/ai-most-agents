@@ -1,15 +1,54 @@
-"""aia providers limits <provider> — the context limits a provider reports (`<base>/v1/models`, `limit.context`) next to
-the hand-written ceilings of its profile (`aia.max_context`). Read-only: nothing is written, the profile is edited by hand."""
+"""aia providers — the provider folder and its reported limits.
+
+  aia providers init <provider> [--proxy URL] [--tz ZONE]   create the provider folder
+      (`~/.config/providers/<provider>/`, 700) with its own `claude/` (CLAUDE_CONFIG_DIR, 700) and optional `proxy`
+      and `tz` files; an existing folder is kept, the key file is never written or read here (put the key in `key`)
+  aia providers limits <provider>   the context limits a provider reports (`<base>/v1/models`, `limit.context`) next to
+      the hand-written ceilings of its profile (`aia.max_context`). Read-only: nothing is written, the profile is edited
+      by hand.
+"""
 
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 import sys
 import urllib.request
 from typing import Callable, Optional, Tuple
 
 from . import config, launch, providers, tiers
+
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def init(provider: str, proxy: str = "", tz: str = "") -> int:
+    """Create the provider folder (700) with its own `claude/` dir and optional `proxy`/`tz` files; existing files stay."""
+    if not _NAME.match(provider or ""):
+        print("aia providers: provider %r: letters, digits, dots, dashes and underscores only" % provider, file=sys.stderr)
+        return 2
+    folder = providers.provider_folder(provider)
+    try:
+        for d in (folder, os.path.join(folder, "claude")):
+            os.makedirs(d, mode=0o700, exist_ok=True)
+            os.chmod(d, 0o700)
+        for name, value in (("proxy", proxy), ("tz", tz)):
+            if not value:
+                continue
+            p = os.path.join(folder, name)
+            if not os.path.exists(p):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(value.strip() + "\n")
+    except OSError as e:
+        print("aia providers: %s: %s" % (folder, e.strerror or e), file=sys.stderr)
+        return 1
+    print("provider %s: %s" % (provider, folder))
+    print("  claude/  %s (own CLAUDE_CONFIG_DIR, prepared by claude-compat on first launch)" % os.path.join(folder, "claude"))
+    print("  key      put the key in %s (the whole file, chmod 600)" % os.path.join(folder, "key"))
+    print("  proxy    %s" % (providers.provider_value(provider, "proxy") or "not set"))
+    print("  tz       %s" % (providers.provider_value(provider, "tz") or "not set"))
+    return 0
 
 
 def models_url(program: str, profile: dict) -> str:
@@ -44,6 +83,30 @@ def fetch(url: str, key: str) -> Tuple[Optional[dict], Optional[str]]:
 
 
 def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int:
+    if argv[:1] == ["init"]:
+        provider, proxy, tz = "", "", ""
+        i = 1
+        while i < len(argv):
+            a = argv[i]
+            if a in ("--proxy", "--tz"):
+                if i + 1 >= len(argv):
+                    print(__doc__, file=sys.stderr)
+                    return 2
+                if a == "--proxy":
+                    proxy = argv[i + 1]
+                else:
+                    tz = argv[i + 1]
+                i += 2
+            elif a.startswith("-") or provider:
+                print(__doc__, file=sys.stderr)
+                return 2
+            else:
+                provider = a
+                i += 1
+        if not provider:
+            print(__doc__, file=sys.stderr)
+            return 2
+        return init(provider, proxy, tz)
     if len(argv) != 2 or argv[0] != "limits":
         print(__doc__, file=sys.stderr)
         return 2

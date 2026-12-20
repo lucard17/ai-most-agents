@@ -15,7 +15,8 @@ Declared state of a session, in this order of strength (a stronger one wins):
 2. the **session recipe** — `{data}/recipes/<name>.json`: `settings` (model, window, tiers, ping), `launcher` (provider),
    `identity` (account wrapper), `cwd`, `agent`, `args` the person set;
 3. the **role file** — its `model:`, `launch:` line, thresholds;
-4. the **provider profile** — `~/.claude/providers/<p>.json` and its ceilings;
+4. the **provider profile** — `~/.claude/providers/<p>.json` and its ceilings; and the provider folder
+   `~/.config/providers/<p>/` (`key`, `proxy`, `tz`, `claude/` — its own `CLAUDE_CONFIG_DIR`, [`multi-provider.md`](multi-provider.md));
 5. the **config** — defaults.
 
 Not a source: the **command line of the process that is running now**. It records the launch that was. It carries leftovers
@@ -31,7 +32,7 @@ hand-written `--settings`, flags this plugin does not know) and sets the mark. A
 a later process's line already carries what the builder merged (thresholds, window, profile) and reading it back would freeze
 those values as if the person had chosen them. The person sees and edits `args` with `aia recipe show` / `aia recipe set <name>
 args '<flags>'` (it also sets the mark and joins `user_set`); `aia session copy` marks the copy. The other observed fields
-(session id, environment mark, program, identity) keep being refreshed at every start. `agent` is still read from the process
+(session id, environment mark, program, identity, `claude_dir`) keep being refreshed at every start. `agent` is still read from the process
 at every start (`--agent r` or `--agent=r`) and is written into the recipe; a return takes it from the recipe — that is a
 deliberate change: before, the old line's `--agent` came back as it was, now a recipe whose `agent` the person set
 (`aia recipe set agent …`) wins.
@@ -48,6 +49,7 @@ Everything the builder (or a wrapper) generates — profile files, inline `--set
 | `--agent`, `-n` | recipe `agent`, name | the role is fixed by the transcript on resume |
 | `--model` | call → `settings.model` → role `model:` → provider default | one `--model`, aliases resolved through the profile |
 | `--settings` | the builder: provider profile + role tiers + `settings` (window, tiers) + the person's explicit one | exactly one, merged |
+| `CLAUDE_CONFIG_DIR` | provider folder's `claude/` (or the config object's `claude_dir`) | set by `claude-compat`; that dir has its own sessions, transcripts and `claude agents` rows, and the recipe keeps the observed `claude_dir` |
 | bypass flag | launcher/`tab.bg_args` | a provider has no permission classifier |
 | `--resume <id>` | recipe `session_id` | last |
 | person's extras | recipe `args` (taken from the first live line only, then edited by the person) | verbatim |
