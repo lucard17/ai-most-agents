@@ -100,6 +100,22 @@ class Record(Isolated):
         self.launched(["-n", "probe"], sid="22222222-0000-0000-0000-000000000000")
         self.assertEqual(recipe.read("probe")["session_id"], "22222222-0000-0000-0000-000000000000")
 
+    def test_a_second_session_under_a_live_name_does_not_steal_the_recipe(self):
+        self.launched(["-n", "probe"])
+        self.load_world()
+        self.world.setdefault("agents", []).append(
+            {"id": SID[:8], "sessionId": SID, "name": "probe", "status": "idle", "pid": 900, "kind": "interactive"})
+        self.save_world()
+        # a different session id starts with the same name while the owner is live: the recipe stays the owner's
+        self.launched(["-n", "probe"], sid="22222222-0000-0000-0000-000000000000")
+        self.assertEqual(recipe.read("probe")["session_id"], SID)
+        # once the owner is gone, the same name is refreshed as usual
+        self.load_world()
+        self.world["agents"] = []
+        self.save_world()
+        self.launched(["-n", "probe"], sid="22222222-0000-0000-0000-000000000000")
+        self.assertEqual(recipe.read("probe")["session_id"], "22222222-0000-0000-0000-000000000000")
+
     def test_a_corrected_field_survives_the_hook(self):
         self.launched(["--agent", "a", "-n", "probe"])
         other = os.path.join(self.tmp, "elsewhere")

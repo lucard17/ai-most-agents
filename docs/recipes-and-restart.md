@@ -20,7 +20,12 @@ names the tests that keep them.
 - Written by the `SessionStart` hook for every named session (a `-p`/`--print` run gets none). Name rules:
   `[A-Za-z0-9][A-Za-z0-9._-]*`. One recipe per session id: after a rename the stale file is removed and what the person
   set in it (`user_set` fields) and its `settings` move to the new recipe.
-  `Test: tests/test_recipe.py::test_rename_keeps_the_settings`.
+  A second session that starts under the name of a **live** one (a duplicate tab, a rogue background wake) does not
+  overwrite its recipe: the newcomer is not recorded while the owner's process is alive; once the owner is gone, a new
+  start refreshes the recipe as usual (live 2026-12-20: failed wake jobs with the same name rewrote the `session_id` of
+  live roles onto their dead attempts).
+  `Test: tests/test_recipe.py::test_rename_keeps_the_settings`,
+  `tests/test_recipe.py::test_a_second_session_under_a_live_name_does_not_steal_the_recipe`.
 - `user_set` — the fields corrected by hand with `aia recipe set` (`cwd`, `agent`, `launcher`, `identity`); the hook never
   overwrites them. Everything else is refreshed at session start (and by `UserPromptSubmit` when the recipe has no
   `env_read` mark or its launcher decision disagrees with the session's environment).

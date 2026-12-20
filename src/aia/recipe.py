@@ -211,6 +211,22 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
         return ""
     prev = old
     old = read(name) or {}
+    if old and old.get("session_id") and old.get("session_id") != sid:
+        # another session starts under the name of a LIVE one (a rogue background wake, a duplicate tab): the recipe
+        # belongs to the live owner and is not overwritten (live 2026-12-20: failed wake jobs rewrote the session_id
+        # of live roles onto their dead attempts). A dead owner's recipe is refreshed as usual.
+        try:
+            row = claude.by_sid(old["session_id"])
+        except Exception:
+            row = None
+        if row and row.get("pid") and procs.alive(int(row["pid"])):
+            try:
+                from . import state as _state
+                _state.log("recipe", "record %s: recipe belongs to live session %s — %s not recorded"
+                           % (name, old["session_id"][:8], sid[:8]))
+            except Exception:
+                pass
+            return path(name)
     if isinstance(prev.get("settings"), dict) and not isinstance(old.get("settings"), dict):
         old = dict(old, settings=prev["settings"])  # a renamed session keeps the settings of its recipe by sid
     user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
