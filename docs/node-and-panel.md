@@ -271,12 +271,13 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_web_static.py::Static::test_the_limits_block_sits_under_the_layouts_and_its_open_state_is_in_the_address`.
 
 - **«Режим ящика»** in «Сессии» (left column, `web/views/sessions.js`): the global inbox mode of ai-most — one value
-  for every role, `auto` | `chat` | `cli` — from `aimost inbox global-mode --json` (`GET /api/session-mode`, cached
-  5 s; the page polls it every 15 s). The current value is highlighted; a click sends `POST /api/session-mode
+  for every role, `off` | `cli` | `auto` | `chat` — from `aimost inbox global-mode --json` (`GET /api/session-mode`,
+  cached 5 s; the page polls it every 15 s). The current value is highlighted; a click sends `POST /api/session-mode
   {"value": …}` and the collector (`collectors/session_mode.py`) runs `aimost inbox global-mode <value>`; the switch
-  works over the personal mode files and `auto` returns every role to its own mode (`aimost` never rewrites a role's
-  file for it; under `cli` a live background session stays in `chat`). An old `aimost` without the command or a
-  missing one is `{"ok": false, "error": …}` — the block shows «недоступно», never a 500.
+  works over the personal mode files, `off` removes `.global-mode` (no global mode is set — also what a missing or
+  broken file reads as), and `off`/`auto` return every role to its own mode (`aimost` never rewrites a role's file
+  for it; under `cli` a live background session stays in `chat`). An old `aimost` without the command or a missing
+  one is `{"ok": false, "error": …}` — the block shows «недоступно», never a 500.
   `Test: panel/tests/test_session_mode.py::Collector::test_build_argv_needs_aimost`,
   `panel/tests/test_session_mode.py::Collector::test_state_reads_the_json_and_formats_since`,
   `panel/tests/test_session_mode.py::Collector::test_state_failures_are_ok_false_with_a_reason`,

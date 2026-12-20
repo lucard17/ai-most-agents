@@ -183,7 +183,7 @@ class Static(unittest.TestCase):
 
     def test_the_global_inbox_mode_switch_is_in_the_sessions_sidebar(self):
         js = read("views/sessions.js")
-        self.assertIn("const GM_VALUES = ['auto', 'chat', 'cli'];", js)
+        self.assertIn("const GM_VALUES = ['off', 'cli', 'auto', 'chat'];", js)
         self.assertIn('id="gm"', js)
         self.assertIn("fetch('/api/session-mode')", js)                                  # current value, polled every 15 s
         self.assertIn("post('/api/session-mode', { value: v })", js)

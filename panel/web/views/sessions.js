@@ -51,10 +51,11 @@ const PAD = 6, GAP = 6, HW = 8;                                 // как в #ma
 const layOf = v => Array.isArray(v) ? { scheme: v.length <= 1 ? '1' : v.length == 2 ? '2h' : v.length <= 4 ? '4' : '6', slots: v } : v;
 const pad = (a, n) => a.map(x => typeof x === 'object' ? showSlot(x) : x).concat(Array(12).fill('')).slice(0, n).join('\u0001');
 
-// Глобальный режим ящика ai-most (`/api/session-mode`): одно значение на все роли, личные режимы ролей не трогаются.
-const GM_VALUES = ['auto', 'chat', 'cli'];
-const GM_TEXT = { auto: 'у каждой роли свой режим', chat: 'все сессии в чате', cli: 'все в cli, живые фоновые остаются в чате' };
-const GM_TIP = { auto: 'каждая роль ведёт себя по своему файлу режима (как без рубильника)', chat: 'все роли в чате: ящик будит сессию и отдаёт события посреди хода, вопросы в чат', cli: 'все роли в cli: сессии ждут /inbox; живые фоновые сессии остаются в чате' };
+// Глобальный режим ящика ai-most (`/api/session-mode`): одно значение на все роли, личные режимы ролей не трогаются;
+// off — глобальный режим не установлен (файл .global-mode удаляется).
+const GM_VALUES = ['off', 'cli', 'auto', 'chat'];
+const GM_TEXT = { off: 'глобальный режим не установлен', cli: 'все в cli, живые фоновые остаются в чате', auto: 'у каждой роли свой режим', chat: 'все сессии в чате' };
+const GM_TIP = { off: 'не устанавливать глобальный режим: файл .global-mode удаляется, каждая роль ведёт себя по своему файлу режима', cli: 'все роли в cli: сессии ждут /inbox; живые фоновые сессии остаются в чате', auto: 'записать auto: каждая роль ведёт себя по своему файлу режима', chat: 'все роли в чате: ящик будит сессию и отдаёт события посреди хода, вопросы в чат' };
 
 // Что показывать на вкладке слота (хранится в браузере; по умолчанию всё). Меняется в меню правой кнопки по вкладке.
 const TAB_FIELDS = [['provider', 'провайдер'], ['model', 'модель'], ['ctx', 'контекст %'], ['idle', 'время в статусе'], ['unread', 'непрочитанное']];
@@ -269,7 +270,7 @@ export function Sessions({ route, onTitle }) {
       setToast({ text: 'Режим ящика не изменён: ' + ((!r.ok ? d.error : d.out) || r.status), bad: true });
     } else {
       const st = d.state || {};
-      setToast({ text: `Режим ящика: ${v} — ${GM_TEXT[v]}${v !== 'auto' && st.since ? ' (с ' + st.since + ')' : ''}` });
+      setToast({ text: `Режим ящика: ${v} — ${GM_TEXT[v]}${v !== 'auto' && v !== 'off' && st.since ? ' (с ' + st.since + ')' : ''}` });
     }
     setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
   };
@@ -419,10 +420,10 @@ export function Sessions({ route, onTitle }) {
         <div class="lay-h" id="lim-h" onClick=${toggleLimits} title="провайдеры: лимиты подписок (окна, сброс, баланс) — слой aia limits">${limOpen ? '▾' : '▸'} Провайдеры <small class="dim">${((limData && limData.subscriptions) || []).length || ''}</small></div>
         ${limOpen && html`<div class="lay-l lim-l">${!limData ? html`<div class="dim lay-e">загрузка…</div>` : limData.error ? html`<div class="dim lay-e">ошибка: ${limData.error}</div>` : !(limData.subscriptions || []).length ? html`<div class="dim lay-e">подписок нет</div>` : limData.subscriptions.map(r => html`<${LimitRow} key=${r.alias} r=${r} />`)}</div>`}
       </div>
-      <div id="gm" title="глобальный режим ящика ai-most: одно значение на все роли; личные режимы ролей не меняются и вернутся при auto">
+      <div id="gm" title="глобальный режим ящика ai-most: одно значение на все роли; личные режимы ролей не меняются; off снимает глобальный режим">
         <span class="gm-h">Режим ящика</span>
         ${GM_VALUES.map(v => html`<span key=${v} class=${'gm-v' + (gm && gm.value === v ? ' on' : '')} title=${GM_TIP[v]} onClick=${() => setGlobalMode(v)}>${v}</span>`)}
-        ${gm && gm.value && gm.value !== 'auto' && gm.since ? html`<small class="dim">с ${gm.since}</small>` : null}
+        ${gm && gm.value && gm.value !== 'auto' && gm.value !== 'off' && gm.since ? html`<small class="dim">с ${gm.since}</small>` : null}
         ${gm && gm.ok === false ? html`<small class="dim gm-err" title=${gm.error || ''}>недоступно</small>` : null}
       </div>
       ${(() => { const missing = all.filter(i => i.live === false && !isExt(i)); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}

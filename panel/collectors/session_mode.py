@@ -1,12 +1,13 @@
 """Глобальный режим ящика ai-most для панели — через CLI моста (`aimost inbox global-mode [value] --json`):
-одно значение auto|chat|cli на все роли; личные режимы ролей не трогаются (auto возвращает к ним). Мост постарее,
+одно значение off|cli|auto|chat на все роли; off не устанавливает глобальный режим (файл .global-mode удаляется),
+auto/chat/cli записывают его, личные режимы ролей не трогаются (off и auto возвращают к ним). Мост постарее,
 не знающий команды, — состояние ok=false с ошибкой, не исключение. Значение меняет только владелец из панели."""
 import datetime, json, os, shutil, subprocess
 
 from . import actions
 
 TIMEOUT = 20
-VALUES = ("auto", "chat", "cli")
+VALUES = ("off", "cli", "auto", "chat")
 
 
 def _path():
@@ -42,7 +43,7 @@ def _run(argv):
 
 
 def state():
-    """{"ok", "value": auto|chat|cli|null, "at": unix|null, "since": "дд.мм чч:мм"|"", "error"} — `inbox global-mode --json`."""
+    """{"ok", "value": off|cli|auto|chat|null, "at": unix|null, "since": "дд.мм чч:мм"|"", "error"} — `inbox global-mode --json`."""
     argv = build(json_out=True)
     if argv is None:
         return {"ok": False, "value": None, "at": None, "since": "", "error": "aimost не найден в PATH — мост ai-most не установлен"}
@@ -63,7 +64,7 @@ def state():
 def set_value(value):
     """Записать глобальный режим: {"rc", "out", "state"} (out — строка моста или причина ошибки)."""
     if value not in VALUES:
-        raise ValueError("режим: auto, chat или cli")
+        raise ValueError("режим: off, cli, auto или chat")
     argv = build(value)
     if argv is None:
         return {"rc": 1, "out": "aimost не найден в PATH — мост ai-most не установлен", "state": state()}

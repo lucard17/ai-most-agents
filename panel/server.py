@@ -443,7 +443,7 @@ class H(BaseHTTPRequestHandler):
                 b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4000)) or b"{}")
                 value = str(b.get("value") or "")
                 if value not in csessionmode.VALUES:
-                    return self._send(400, json.dumps({"error": "режим: auto, chat или cli"}, ensure_ascii=False))
+                    return self._send(400, json.dumps({"error": "режим: off, cli, auto или chat"}, ensure_ascii=False))
                 r = csessionmode.set_value(value)
                 _cache.pop("session-mode", None)
                 return self._send(200, json.dumps(r, ensure_ascii=False))

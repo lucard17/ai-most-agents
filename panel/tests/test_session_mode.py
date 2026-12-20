@@ -25,6 +25,7 @@ class Collector(unittest.TestCase):
         self.assertEqual(S.build("chat"), ["/x/aimost", "inbox", "global-mode", "chat"])
         self.assertEqual(S.build(json_out=True), ["/x/aimost", "inbox", "global-mode", "--json"])
         self.assertEqual(S.build("auto", True), ["/x/aimost", "inbox", "global-mode", "auto", "--json"])
+        self.assertEqual(S.build("off"), ["/x/aimost", "inbox", "global-mode", "off"])
 
     def test_state_reads_the_json_and_formats_since(self):
         seen = []
@@ -37,6 +38,9 @@ class Collector(unittest.TestCase):
         S._run = lambda argv: (json.dumps({"value": "auto", "at": None}), "")
         v = S.state()
         self.assertEqual((v["ok"], v["value"], v["since"], v["error"]), (True, "auto", "", ""))
+        S._run = lambda argv: (json.dumps({"value": "off", "at": None}), "")
+        v = S.state()
+        self.assertEqual((v["ok"], v["value"], v["since"], v["error"]), (True, "off", "", ""))
 
     def test_state_failures_are_ok_false_with_a_reason(self):
         S._aimost = lambda: ""
@@ -77,6 +81,15 @@ class Collector(unittest.TestCase):
         self.assertIn("every session in cli", r["out"])
         self.assertEqual(r["state"]["value"], "auto", "state is read back after the write")
         self.assertEqual(seen, [["/x/aimost", "inbox", "global-mode", "cli"], ["/x/aimost", "inbox", "global-mode", "--json"]])
+        S._run = lambda argv: (seen.append(argv), ((json.dumps({"value": "off", "at": None}), "")
+                                                   if argv[-1] == "--json"
+                                                   else ("off (no global mode — each role uses its own mode)", "")))[1]
+        r = S.set_value("off")
+        self.assertEqual(r["rc"], 0)
+        self.assertIn("no global mode", r["out"])
+        self.assertEqual((r["state"]["value"], r["state"]["at"]), ("off", None))
+        self.assertEqual(seen[-2:], [["/x/aimost", "inbox", "global-mode", "off"],
+                                     ["/x/aimost", "inbox", "global-mode", "--json"]])
         S._run = lambda argv: (None, "bad value")
         r = S.set_value("chat")
         self.assertEqual(r["rc"], 1)
@@ -92,7 +105,7 @@ class Routes(unittest.TestCase):
         self.saved = (server.cached, server.csessionmode.state, server.csessionmode.set_value)
         server.cached = lambda key, ttl, fn: fn()
         self.sets = []
-        self.state = {"ok": True, "value": "auto", "at": None, "since": "", "error": ""}
+        self.state = {"ok": True, "value": "off", "at": None, "since": "", "error": ""}
         server.csessionmode.state = lambda: dict(self.state)
         server.csessionmode.set_value = lambda v: (self.sets.append(v) or {
             "rc": 0, "out": "ok", "state": dict(self.state, value=v, at=T, since="20.12 10:05")})
@@ -127,7 +140,7 @@ class Routes(unittest.TestCase):
     def test_get_returns_the_global_mode(self):
         st, body = self.get()
         self.assertEqual(st, 200)
-        self.assertEqual(body, {"ok": True, "value": "auto", "at": None, "since": "", "error": ""})
+        self.assertEqual(body, {"ok": True, "value": "off", "at": None, "since": "", "error": ""})
         self.state = {"ok": False, "value": None, "at": None, "since": "", "error": "aimost не найден"}
         st, body = self.get()
         self.assertEqual((st, body["ok"], body["error"]), (200, False, "aimost не найден"))
@@ -138,6 +151,8 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.sets, ["chat"])
         self.assertEqual((body["rc"], body["state"]["value"]), (0, "chat"))
         self.assertEqual(body["state"]["since"], "20.12 10:05")
+        st, body = self.post({"value": "off"})
+        self.assertEqual((st, self.sets), (200, ["chat", "off"]))
 
     def test_post_bad_value_is_400_and_does_not_reach_aimost(self):
         for v in ("", "on", "chat cli", None):
