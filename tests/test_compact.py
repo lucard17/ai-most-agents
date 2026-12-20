@@ -463,7 +463,7 @@ def codex_stop(sid, turn_id="t1"):
 
 class CodexCompact(Isolated):
     """A Codex role: request by AIMOST_ROLE and the session map, the Stop hook (turn_id payload) types /compact in
-    Codex's composer, waits for `context_compacted` in its rollout, then types the wake-up skill mention."""
+    Codex's composer, waits for the `{"type":"compacted"}` event in its rollout, then types the wake-up skill mention."""
 
     def setUp(self):
         super().setUp()
@@ -513,7 +513,7 @@ class CodexCompact(Isolated):
                 time.sleep(0.01)
             time.sleep(after)
             with open(self.roll, "ab") as f:
-                f.write(b'{"type":"event_msg","payload":{"type":"context_compacted"}}\n')
+                f.write(b'{"type":"compacted","payload":{"message":""}}\n')
         t = threading.Thread(target=add)
         t.start()
         return t
@@ -559,7 +559,31 @@ class CodexCompact(Isolated):
         self.assertEqual(self.request("f")[0], 0)
         codex_stop(SID)
         self.assertEqual(self.typed(), ["/compact f", "<ENTER>"])
-        self.assertIn("context_compacted not seen", self.log())
+        self.assertIn("compacted event not seen", self.log())
+
+    def test_mentions_of_the_event_name_in_tool_output_do_not_count(self):
+        """A tool output that merely says `context_compacted` is not Codex's compaction event."""
+        self.config({"compact": {"codex_compact_timeout": 0.15}}, user=True)
+        self.assertEqual(self.request("f")[0], 0)
+
+        def add():
+            deadline = time.time() + 2
+            while time.time() < deadline:
+                try:
+                    if self.load_world()["tmux"]["dev"]["panes"][0].get("typed"):
+                        break
+                except (OSError, ValueError, KeyError, IndexError):
+                    pass
+                time.sleep(0.01)
+            with open(self.roll, "ab") as f:
+                f.write(b'{"type":"event_msg","payload":{"type":"item_completed",'
+                        b'"text":"context_compacted"}}\n')
+        t = threading.Thread(target=add)
+        t.start()
+        codex_stop(SID)
+        t.join(1)
+        self.assertEqual(self.typed(), ["/compact f", "<ENTER>"])
+        self.assertIn("compacted event not seen", self.log())
 
     def test_no_wake_types_only_compact(self):
         self.assertEqual(self.request("--no-wake", "f")[0], 0)

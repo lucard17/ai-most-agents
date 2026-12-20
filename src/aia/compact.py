@@ -6,8 +6,8 @@ request — from the session (Bash): check the home's context.md, find the sessi
 fire    — from the Stop hook: the request of this session, once, not stale → a detached child runs `type` after a delay.
 type    — check the pane again, wait for an empty input, type `/compact <focus>`⏎ and `/wake-up <focus>`⏎; a background
           session is stopped and resumed with `/compact <focus>`, then with `/wake-up <focus>`. On a Codex role the
-          input is Codex's composer (its submit key from the keymap), and the wake-up waits for `context_compacted` in
-          the rollout before typing the wake-up skill mention. The focus of the last request is also kept in
+          input is Codex's composer (its submit key from the keymap), and the wake-up waits for Codex's compaction
+          event ({`"type":"compacted"`} in the rollout) before typing the wake-up skill mention. The focus of the last request is also kept in
           `compact/last-focus.json` — the brief for waking up must not live only in the summary.
 Exit codes of request: 0 accepted; 2 usage; 3 nothing can type — the `/compact …` line is printed; 4 stale context.md.
 """
@@ -186,8 +186,21 @@ def fire(sid: str) -> int:
     return 0
 
 
+def _is_compacted_line(line: bytes) -> bool:
+    """One rollout line: Codex 0.174 writes a top-level `{"type":"compacted",…}` record; an event_msg payload named
+    `context_compacted` (older harnesses/fakes) is accepted too."""
+    try:
+        o = json.loads(line)
+    except ValueError:
+        return False
+    t = o.get("type")
+    if t == "compacted":
+        return True
+    return t == "event_msg" and (o.get("payload") or {}).get("type") in ("compacted", "context_compacted")
+
+
 def _wait_compacted(sid: str, offset: int, cc: dict, log) -> bool:
-    """Wait for a `context_compacted` rollout event after `offset` (the size before /compact) or timeout."""
+    """Wait for Codex's compaction event after `offset` (the size before /compact) or timeout."""
     end = time.time() + float(cc.get("codex_compact_timeout", 600))
     poll = max(0.01, float(cc.get("poll") or 1))
     while True:
@@ -196,13 +209,13 @@ def _wait_compacted(sid: str, offset: int, cc: dict, log) -> bool:
             try:
                 with open(p, "rb") as f:
                     f.seek(offset)
-                    if b"context_compacted" in f.read():
+                    if any(_is_compacted_line(ln) for ln in f.read().splitlines()):
                         return True
             except OSError:
                 pass
         left = end - time.time()
         if left <= 0:
-            log("context_compacted not seen in %s s" % cc.get("codex_compact_timeout", 600))
+            log("compacted event not seen in %s s" % cc.get("codex_compact_timeout", 600))
             return False
         time.sleep(min(poll, left))
 

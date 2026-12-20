@@ -49,7 +49,8 @@ On a **Codex role** (`adapter = "codex"`) the same request is resolved by `AIMOS
 is found by its window name); a Codex `Stop` payload carries `turn_id`, so `aia hook stop` only calls `compact.fire`.
 The type step waits for Codex's composer (its placeholder is empty), submits with the key `tui.keymap.composer.submit`
 of `~/.codex/config.toml` (`enter`, or `ESC[13;5u` for `ctrl-enter`), types `/compact <focus>`, waits for a
-`context_compacted` event in the rollout (`compact.codex_compact_timeout`, 600 s) and then types the wake-up skill
+Codex's compaction event (`"type":"compacted"` record in the rollout; `compact.codex_compact_timeout`, 600 s) and
+then types the wake-up skill
 mention `$ai-most-agents:wake-up <focus>`. Without the Codex Stop hook, outside tmux or an ambiguous pane the command
 prints the manual lines (exit 3). `Test: tests/test_compact.py::CodexCompact`.
 
@@ -104,7 +105,8 @@ keys (`pct`, `tokens`, `lead`, `growth`, `period`) override them; `ping.tokens` 
 rollout: `token_count` gives the current context and window, so the pass acts when the context is at least `pct` % of
 that window (and grew by `growth`); the cache-window and token-threshold rules are Claude's. `remind` goes through the
 ai-most inbox (`codex queue` wakes an open idle role); `force` types `/compact <focus>` into Codex's composer, waits
-for `context_compacted` in the rollout and then types the wake-up skill mention (`$ai-most-agents:wake-up`); a busy
+for the compaction event (`"type":"compacted"`) in the rollout and then types the wake-up skill mention
+(`$ai-most-agents:wake-up`); a busy
 composer or no pane falls back to `remind`. `Test: tests/test_idle.py::CodexIdle`.
 
 ### How a reminder or a force reaches the session

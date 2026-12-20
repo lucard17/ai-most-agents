@@ -146,7 +146,7 @@ Record the answers in a probe note next to the design; a claim without a command
 - [ ] `PYTHONPATH=src python3 -m unittest discover -s tests -t tests` and panel suite green; denylist grep clean;
       Conventional Commit, push straight to `main`.
 - [ ] Live stand: a disposable session, not a working role: trust hooks, wake by inbox, check state and resume,
-      run `/self-compact` end-to-end (request → `/compact` typed → `context_compacted` → wake-up mention), check
+      run `/self-compact` end-to-end (request → `/compact` typed → `compacted` event → wake-up mention), check
       context % in `/api/agents`, check `aia limits` if the harness spends.
 - [ ] Update the Mattermost status/thread and the ai-plan stage with what was done and what remains.
 

@@ -175,7 +175,8 @@ the session by `AIMOST_ROLE` and the session map, checks the home, and writes th
 `aia hook stop` (a trusted group in `~/.codex/hooks.json`; its payload carries `turn_id`) fires the request after the
 turn and `type` waits for Codex's composer (`›`, empty while it shows `Ask Codex to do anything`), submits with the
 keymap's `tui.keymap.composer.submit` key (`enter`, or `ESC[13;5u` for `ctrl-enter`), types `/compact <focus>`, waits
-for a `context_compacted` event in the session rollout (`compact.codex_compact_timeout`, default 600 s), then types
+for the compaction event (`"type":"compacted"` record) in the session rollout (`compact.codex_compact_timeout`,
+default 600 s), then types
 the wake-up skill mention `$ai-most-agents:wake-up <focus>`. Without the hook trust, outside tmux or an ambiguous pane
 `aia compact request` prints the manual lines (`/compact <focus>`, then the mention) and exits 3; a `--no-wake`
 request types only `/compact`. A Codex `PostToolUse` hook `aia hook budget` (another trusted group in

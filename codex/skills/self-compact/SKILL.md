@@ -21,7 +21,8 @@ stays the same.
    Write it to `<home>/focus.txt` (so it outlives the conversation) and show it in your answer.
 3. **Request:** `aia compact request "<focus>"`
    - code 0 — after this turn ends Codex's Stop hook (`aia hook stop`, if trusted in `/hooks`) types `/compact <focus>`
-     into this pane through Codex's composer, waits for the `context_compacted` event in the session rollout, and then
+     into this pane through Codex's composer, waits for the compaction event (`"type":"compacted"`) in the session
+     rollout, and then
      types the wake-up skill mention `$ai-most-agents:wake-up <focus>`. Without the wake-up:
      `aia compact request --no-wake "<focus>"`.
    - code 4 — `context.md` is not fresh: rewrite it and repeat the request.

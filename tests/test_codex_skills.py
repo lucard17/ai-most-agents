@@ -19,7 +19,7 @@ class Texts(unittest.TestCase):
         with open(SKILL, encoding="utf-8") as f:
             text = f.read()
         self.assertTrue(text.startswith("---\nname: self-compact\ndescription: "))
-        for needed in ("context.md", "in place", "focus.txt", "aia compact request", "context_compacted",
+        for needed in ("context.md", "in place", "focus.txt", "aia compact request", '"type":"compacted"',
                        "$ai-most-agents:wake-up", "`aia` is on `PATH`", "End the turn", "No secrets"):
             self.assertIn(needed, text)
 
