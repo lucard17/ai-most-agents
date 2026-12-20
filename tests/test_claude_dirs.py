@@ -71,6 +71,23 @@ class Dirs(Isolated):
         self.assertEqual(calls[1]["dir"], None)
         self.assertEqual(calls[2]["dir"], None)
 
+    def test_transcript_picks_the_most_recent_copy_across_config_dirs(self):
+        os.environ.pop("AIA_PROJECTS", None)
+        old_dir = os.path.join(self.main, "projects", "slug")
+        new_dir = os.path.join(self.prov, "projects", "slug")
+        os.makedirs(old_dir); os.makedirs(new_dir)
+        old = os.path.join(old_dir, SID2 + ".jsonl")
+        new = os.path.join(new_dir, SID2 + ".jsonl")
+        with open(old, "w") as f:
+            f.write("{}\n")
+        with open(new, "w") as f:
+            f.write("{}\n")
+        os.utime(old, (1000, 1000))
+        os.utime(new, (2000, 2000))
+        self.assertEqual(claude.transcript(SID2), new)      # the copy the moved session keeps appending to
+        os.utime(old, (3000, 3000))
+        self.assertEqual(claude.transcript(SID2), old)
+
     def test_transcript_is_found_in_the_provider_dir(self):
         os.environ.pop("AIA_PROJECTS", None)
         pdir = os.path.join(self.prov, "projects", "slug")

@@ -166,8 +166,15 @@ def transcripts(sid: str, cfg=None) -> List[Tuple[str, str]]:
 
 
 def transcript(sid: str) -> Optional[str]:
+    """The transcript of a session id that is alive: the most recently modified one when a copy was left in another
+    config dir (a moved session: the old copy in ~/.claude stops growing, the provider dir's copy keeps appending)."""
     hits = transcripts(sid)
-    return hits[0][0] if hits else None
+    if not hits:
+        return None
+    try:
+        return max(hits, key=lambda p: os.path.getmtime(p[0]))[0]
+    except OSError:
+        return hits[0][0]
 
 
 def _lines(path: str, tail: int = 0):

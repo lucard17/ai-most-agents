@@ -136,7 +136,11 @@ def ctx_pct(sid, window=1_000_000):
         if not paths:
             return None
         try:
-            with open(paths[0], "rb") as fh:
+            path = max(paths, key=os.path.getmtime)
+        except OSError:
+            path = paths[0]
+        try:
+            with open(path, "rb") as fh:
                 fh.seek(0, 2)
                 fh.seek(max(0, fh.tell() - 400_000))
                 lines = fh.read().decode("utf-8", "replace").splitlines()
@@ -165,7 +169,11 @@ def log_model(sid):
         if not paths:
             return ""
         try:
-            with open(paths[0], "rb") as fh:
+            path = max(paths, key=os.path.getmtime)
+        except OSError:
+            path = paths[0]
+        try:
+            with open(path, "rb") as fh:
                 fh.seek(0, 2)
                 fh.seek(max(0, fh.tell() - 400_000))
                 lines = fh.read().decode("utf-8", "replace").splitlines()
