@@ -299,3 +299,47 @@ evidence is kept in ai-most's work home.
   once — a new harness must decide `waiting` explicitly and ship a guard-fact test plus a probe.
 - Packaging: a pip install without a checkout/plugin ships only `data/*/*` from the wheel — no `bin/aimost-hook`, no
   `mcode-skills`. Check the deployment path a new harness assumes before relying on `code-root`.
+
+### Audit of the existing harnesses (bridge side, ai-most 0.2.26) and the OpenCode probe
+
+The bridge checklist was walked over Codex and MiniMax (104 items each) on 0.2.26; the fixes below are the bridge's, the
+engine/panel side (§2–4) was not walked (an engine pass is the ai-plan stage `codex-mcode-engine-audit`; on our side
+`aia-mcode-skills status` links all 7 skills including `wake-up`/`self-compact`, and `aia codex-hooks check` reports the
+hooks current and trusted 4 of 4 — so the bridge's mcode `LIFECYCLE` names are supplied by the engine).
+
+- Codex — must-fix: `codex_setup.check` can say «current» when the shim or `code-root` is gone (hooks silently dead);
+  a pip install without the Claude Code plugin cannot install Codex hooks (the wheel has no `bin/aimost-hook`,
+  `firstrun` expects the plugin / `crossSessionInbound`); `codex` declares no `PROVIDER_ENV` although Codex reads
+  provider keys from env (`LLM_API_KEY` on the stand), so provider variables pass into a wake without a log. Should:
+  a single `$CODEX_HOME` is lost in `listed`; `settle` is not armed for `WAKE_DETACHED`; `request_user_input` is not
+  served by ask-guard; no Codex live integration test; the `/bin/sh -c` wake wrapper on Windows; the live/nudge facts
+  of 19.12 have no probe command. Docs: the Codex column in `docs/harnesses.md`, `README` without `--relaunch on`, the
+  delivery spec contradicts the code (`711-712`, `741-744`, `963-966`), stale line refs in `docs/adapters.md`, the
+  limits of `HANDS_OFF`/`DAEMON_UNIT`/`held` are not written.
+- MiniMax — must-fix: `mcode.live` returns `"none"` on a tmux error instead of `None` (a live role looks closed and an
+  ACP worker can start beside it); `mcode.live` / `inbox known` create `<state>/adapters/mcode-acp/<role>.lock` and the
+  dir on a read; `hint`/README/`docs/adapters.md` give `wake add` without `--relaunch on`; `setup --check` fails on a
+  mcode-only machine (demands the Claude plugin and `crossSessionInbound: accept`); the mcode `code-root` is not
+  refreshed by `--fix`/`units_hook` (a stale shim exits 0, hooks/guards dead). Should: stale block positions and a
+  backup suffix; `nudge` accepts `fallback` but ignores it; no `PROVIDER_ENV`; the detached branch does not write
+  `.settle`; guard facts; the wheel has no `bin/aimost-hook`/skills; `held` only for detached; `sessions()` default
+  only; `waiting`/approval card unverified; `turn_origin` duplicates Codex and ignores `since`; no probe/stand
+  (`tasks.md` says [x] falsely); an empty `hooks.json` is treated as invalid. Docs: the canon has no mcode,
+  `CODE_TOOLS` is not documented, stale line refs.
+- OpenCode — probe of 2026-12-20 (no live model run; the engine/panel stage is ai-plan `opencode-engine` and waits for
+  the owner's choice of line): locally V1 1.14.31 is installed, the current line is V2 2.6.6 (Rust core,
+  `@opencode/cli`, MIT); V1→V2 breaks the server API, plugin API and CLI config. V2 by default runs one shared
+  background server per user (port 49374, `opencode serve` foreground). Liveness `idle|retry|busy` (V1
+  `GET /session/status`; V2 `GET /api/session/active` + `session.status` events); «waits for a person» is a pending
+  permission (`/permission`, `/api/permission/request`), not a status. Nudge: V2 `POST /api/session/{id}/prompt`
+  (`text`, `metadata`, `delivery: steer|queue`); V1 `POST /session/{id}/prompt_async`. Wake a closed session: `opencode
+  run --session <id>` or an ACP worker `opencode acp` (V2 ACP v1 over stdio: `session/new|load|resume|fork|list|close|
+  delete`, `session/prompt`, `request_permission`, `usage_update`, `compaction_update`) — like `mcode-acp`. State: one
+  global home, SQLite `~/.local/share/opencode/opencode.db` (`session`, `message` with tokens/cost, `part`); config in
+  `~/.config/opencode` (`opencode.json(c)`, `agents/`, `commands/`, `skills/`, `plugins/`); V2 credentials in SQLite;
+  `OPENCODE_DB`/`XDG_*` select paths. Hooks are a TS plugin inside the server — V1 `tool.execute.before` (throw),
+  `permission.ask` (deny), `chat.message`; V2 `permission.hook("evaluate")`, `tool.hook("execute.before")`,
+  `session.hook("prompt"/"context")`; there is no Stop hook and no `turn_id` on tool hooks, and in V2 the shared service
+  does not get `AIMOST_ROLE` from the environment (the role comes from a map/title/metadata). Compaction: V1
+  `POST /session/{id}/summarize`, V2 `POST /api/session/{id}/compact` (`auto`, `keep.tokens`, `buffer`), events
+  `session.compacted` / `session.compaction.*`; usage is in the DB/API.
