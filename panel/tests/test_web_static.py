@@ -177,6 +177,13 @@ class Static(unittest.TestCase):
         self.assertIn("used_percent >= 80", lim)                                         # highlight from 80%
         for what in ("w.resets_at", "r.balances", "r.spend", "r.capacity", "r.status === 'error'", "r.anchor", "fmtAnchor", "r.cost_usd_month"):
             self.assertIn(what, lim, what)
+        fmt = lim[lim.index("export const fmtReset"):lim.index("export const fmtAnchor")]
+        self.assertIn("'сейчас'", fmt)                                                   # past reset -> now
+        for unit in ("'d'", "'h'", "'m'", "'<1m'"):
+            self.assertIn(unit, fmt, unit)                                               # relative units only
+        self.assertNotIn("toLocaleDateString", fmt)                                      # no calendar date inside fmtReset
+        self.assertNotIn("toLocaleTimeString", fmt)
+        self.assertIn("w.resets_at * 1000).toLocaleString('ru-RU')", lim)                # exact reset date stays in the tooltip
         css = read("style.css")
         for sel in ("#lim{", ".lim-l{", ".lim-i{", ".lp.w{", ".lp.c{"):
             self.assertIn(sel, css, sel)

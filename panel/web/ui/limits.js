@@ -3,10 +3,14 @@
 import { html } from '/ui/kit.js';
 
 export const fmtPct = v => Number.isInteger(v) ? v + '%' : (Math.round(v * 10) / 10) + '%';
-export const fmtReset = t => { if (!t) return ''; const d = new Date(t * 1000); const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  const day = d.toLocaleDateString('ru-RU', sameYear ? { day: '2-digit', month: '2-digit' } : { day: '2-digit', month: '2-digit', year: 'numeric' });
-  return t * 1000 - Date.now() > 86400000 ? day + ' ' + hm : hm; };
+export const fmtReset = t => { if (!t) return '';
+  const ms = t * 1000 - Date.now();
+  if (ms <= 0) return 'сейчас';
+  const d = Math.floor(ms / 86400000), h = Math.floor(ms % 86400000 / 3600000), m = Math.floor(ms % 3600000 / 60000);
+  if (d) return d + 'd' + (h ? ' ' + h + 'h' : '');
+  if (h) return h + 'h' + (m ? ' ' + m + 'm' : '');
+  if (m) return m + 'm';
+  return '<1m'; };
 export const fmtAnchor = t => { if (!t) return ''; const d = new Date(t * 1000);
   return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' '
     + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
