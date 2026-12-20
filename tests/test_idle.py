@@ -791,3 +791,22 @@ class CodexIdle(Base):
             run("once")
         self.assertEqual(seen, [["/compact " + ia.FOCUS], ["$ai-most-agents:wake-up"]])
         self.assertIn("force infra: /compact typed", self.log("idle"))
+
+    def test_codex_ping_settings_drive_the_idle_pass(self):
+        from unittest import mock
+        from aia import idle as ia, session_settings
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "infra"\nadapter = "codex"\nrelaunch = "on"\n'
+                   'args = ["-C", "%s"]\n' % self.project)
+        self.write_tokens(60000)  # 60 % of the window
+        session_settings.codex_set_value("infra", "ping.pct", 65)
+        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+            run("once")
+        self.assertEqual([c for c in self.calls() if c[0] == "aimost"], [])
+        session_settings.codex_set_value("infra", "ping.pct", 55)
+        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+            run("once")
+        self.assertEqual(len([c for c in self.calls() if c[0] == "aimost"]), 1)
+        ia.set_mode("infra", "off")
+        self.assertEqual(session_settings.codex_of("infra")["ping"]["mode"], "off")
+        self.assertEqual(ia._load("marks.json"), {})

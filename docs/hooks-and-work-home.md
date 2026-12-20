@@ -203,6 +203,11 @@ and mapped session id; the Codex `Stop` hook (`aia hook stop`, `turn_id` payload
 (`codex resume`) and types the wake-up skill mention into its composer. Without trusted engine hooks the command
 refuses and names `aia restart run <role>`. `Test: tests/test_codex.py::SelfRestart`, `tests/test_codex_skills.py`.
 
+`/session-config` on a Codex role is `aia session-config [args…]` (skill `$ai-most-agents:session-config`): show,
+`mode`, `pin`, `compact`, `ping`, `tiers`, `window` and `model`, stored in `{data}/codex-settings/<role>.json`;
+`codex.launch_argv` applies the session model and window at the next start, `aia hook budget` reads the tiers and
+`aia idle` the ping settings. `Test: tests/test_session_config.py::CodexConfig`.
+
 ### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
 
 Roles with a persistent work home (the session id has a pin — `aia home`; an mcode role may name it with `--home <dir>`

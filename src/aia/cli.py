@@ -27,6 +27,7 @@
   aia check                            live sessions started around their wrapper (exit 1 if any)
   aia session show|set <name> …        a session's whole configuration: read it, change it (model, provider, identity, window, ping…)
   aia session copy <from> <to>         a new named session from a recipe (role, identity, provider, flags, settings)
+  aia session-config [args…]           this session's settings in one command (the /session-config hook or a Codex role's skill)
   aia recipe show|set|off [...]        the return recipe of a named session
   aia node tree --json                 this machine's agents as JSON for a panel that polls it over ssh (read-only)
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin); Codex roles use `stop` and `budget` too
@@ -45,7 +46,7 @@ from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "tab": "tab", "idle": "idle", "sleep": "sleep", "restart": "restart",
            "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node", "transcript": "transcript", "limits": "limits",
-           "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check", "codex-hooks": "codex_hooks"}
+           "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check", "codex-hooks": "codex_hooks", "session-config": "session_config"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")
 

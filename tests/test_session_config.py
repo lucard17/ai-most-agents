@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 
 from helpers import Isolated, SID
 
-from aia import config, home, hooks, idle, session_config
+from aia import codex, config, home, hooks, idle, session_config, session_settings
 
 FAKE_TOOL = '''#!/bin/sh
 echo "$@" >> "%(log)s"
@@ -276,6 +276,146 @@ class SessionConfig(Isolated):
         self.assertEqual((rc, ctx["hookEventName"]), (0, "UserPromptSubmit"))
         self.assertIn("name: probe", ctx["additionalContext"])
         self.assertEqual(hook("just a question"), (0, ""))
+
+
+class CodexConfig(Isolated):
+    """`/session-config` for a Codex role: the role's settings live in `{data}/codex-settings/<role>.json` (not a
+    stale Claude recipe of the same name); `aia session-config [args]` is the shell entry (the skill calls it)."""
+
+    SID = "01a29240-fbb2-7dc1-b45a-c47407c84c82"
+
+    def setUp(self):
+        super().setUp()
+        self._saved = {k: os.environ.get(k) for k in
+                       ("AIA_CODEX_WAKE_LIST", "AIA_CODEX_SESSIONS", "AIA_CODEX_ROOT", "AIMOST_ROLE",
+                        "CLAUDE_CODE_SESSION_ID")}
+        self.write(os.environ["AIA_CODEX_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "infra"\nadapter = "codex"\nrelaunch = "on"\n'
+                   'args = ["-C", "%s", "--no-daemon", "-c", "model_context_window=872000"]\n' % self.project)
+        self.write(os.environ["AIA_CODEX_SESSIONS"], json.dumps({"infra": self.SID}))
+        os.environ["AIMOST_ROLE"] = "infra"
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        self._cwd = os.getcwd()
+
+    def tearDown(self):
+        os.chdir(self._cwd)
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        super().tearDown()
+
+    def tool(self, name):
+        log = os.path.join(self.tmp, name + ".log")
+        path = os.path.join(self.tmp, name)
+        with open(path, "w") as f:
+            f.write(FAKE_TOOL % {"log": log})
+        os.chmod(path, 0o755)
+        return path, log
+
+    def say(self, prompt, cwd=None):
+        return session_config.handle({"session_id": self.SID, "prompt": prompt, "cwd": cwd or self.project})
+
+    def test_show_reads_the_codex_role_not_a_stale_claude_recipe(self):
+        from aia import recipe
+        recipe._write({"name": "infra", "session_id": "ff71677e-650b-43ce-95c8-35e561229cf1",
+                       "cwd": self.project, "settings": {"model": "DeepSeek-Flash"}})
+        out = self.say("/session-config")
+        self.assertTrue(out.startswith("⚙️ /session-config: name: infra"), out)
+        self.assertIn("idle compaction: remind (default)", out)
+        self.assertIn("context window: unknown", out)
+        self.assertIn("context thresholds:", out)
+        self.assertNotIn("recipe:", out)
+
+    def test_tiers_window_ping_compact_write_the_codex_settings_file(self):
+        out = self.say("/session-config tiers 10 20 30")
+        self.assertIn("context thresholds: 10/20/30 % (session)", out)
+        self.assertEqual(session_settings.codex_of("infra")["tiers"], [10, 20, 30])
+        out = self.say("/session-config window 1000000")
+        self.assertIn("session override: 1000000 (restart to apply)", out)
+        self.assertEqual(session_settings.codex_of("infra")["window"], 1000000)
+        out = self.say("/session-config compact off")
+        self.assertIn("idle compaction: off (session)", out)
+        out = self.say("/session-config ping pct 60")
+        self.assertIn("pct=60 (session)", out)
+        self.assertEqual(session_settings.codex_of("infra")["ping"], {"mode": "off", "pct": 60})
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "data", "codex-settings", "infra.json")))
+        self.assertIn("name: infra", self.say("/session-config"))
+        self.assertIn("pct=60 (session)", self.say("/session-config"))
+
+    def test_launch_line_applies_the_session_model_and_window(self):
+        self.say("/session-config window 1000000")
+        out = self.say("/session-config model gpt-9")
+        self.assertIn("model: gpt-9 (session, restart to apply", out)
+        cfg = config.load()
+        argv = codex.launch_argv(cfg, "infra", codex.role(cfg, "infra"))
+        self.assertEqual(argv.count("model_context_window=872000"), 0)
+        self.assertEqual(argv.count("model_context_window=1000000"), 1)
+        i = argv.index("model_context_window=1000000")
+        self.assertEqual(argv[i - 1], "-c")
+        self.assertIn(["-m", "gpt-9"], [argv[j:j + 2] for j in range(len(argv) - 1)])
+        self.assertNotIn("gpt-6", argv)
+
+    def test_defaults_drop_the_overrides(self):
+        self.say("/session-config tiers 10 20 30")
+        self.say("/session-config window 1000000")
+        self.say("/session-config ping pct 60")
+        self.say("/session-config tiers default")
+        self.assertNotIn("tiers", session_settings.codex_of("infra"))
+        self.say("/session-config window default")
+        self.assertNotIn("window", session_settings.codex_of("infra"))
+        self.assertIn("pct=70 (config)", self.say("/session-config ping pct default"))
+        self.assertNotIn("ping", session_settings.codex_of("infra"))
+
+    def test_mode_through_the_bridge(self):
+        bridge, log = self.tool("aimost")
+        os.environ["AIA_AIMOST"] = bridge
+        out = self.say("/session-config mode cli")
+        self.assertIn("mode: cli", out)
+        self.assertIn("inbox mode infra cli", self.read(log))
+        self.assertIn("unread in the inbox: 3", self.say("/session-config"))
+
+    def test_pin_default_uses_the_role_name(self):
+        repo = os.path.realpath(os.path.join(self.tmp, "repo"))
+        os.makedirs(repo)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        out = self.say("/session-config pin", cwd=repo)
+        self.assertIn("home pinned: " + os.path.join(repo, ".work", "infra"), out)
+        self.assertEqual(home.home_of(config.load(), self.SID), os.path.join(repo, ".work", "infra"))
+        self.assertIn("pin removed", self.say("/session-config pin off"))
+        self.assertIsNone(home.home_of(config.load(), self.SID))
+
+    def test_invalid_values_keep_current(self):
+        self.say("/session-config tiers 10 20 30")
+        out = self.say("/session-config tiers 30 20 10")
+        self.assertIn("1 to 100", out)
+        self.assertEqual(session_settings.codex_of("infra")["tiers"], [10, 20, 30])
+        out = self.say("/session-config window 999")
+        self.assertIn("from 1000 to 10000000", out)
+        self.assertNotIn("window", session_settings.codex_of("infra"))
+        out = self.say("/session-config ping pct 0")
+        self.assertIn("1 to 100", out)
+
+    def test_reply_shape_is_claude_only(self):
+        out = self.say("/session-config reply-shape off")
+        self.assertIn("Claude-only", out)
+
+    def test_cli_resolves_the_codex_role_and_prints_the_answer(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = session_config.main(["tiers", "10", "20", "30"])
+        self.assertEqual(rc, 0)
+        text = out.getvalue()
+        self.assertIn("context thresholds: 10/20/30 % (session)", text)
+        self.assertNotIn("⚙️", text)
+        self.assertEqual(session_settings.codex_of("infra")["tiers"], [10, 20, 30])
+        os.environ.pop("AIMOST_ROLE", None)
+        err = io.StringIO()
+        from contextlib import redirect_stderr
+        with redirect_stderr(err):
+            self.assertEqual(session_config.main(["tiers"]), 2)
+        self.assertIn("not called from a session", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -9,6 +9,11 @@
   /session-config tiers <a> <r> <c>|default       context thresholds of this session (1..100 %, rising)
   /session-config window <N>|default              this session's context window in tokens (1000..10000000)
 
+Codex roles (`codex.role_of_session(sid)`): the same answers through `aia session-config [args…]` (skill
+`ai-most-agents:session-config`); their settings live in `{data}/codex-settings/<role>.json` (window and model apply
+at the next start through `codex.launch_argv`, tiers in the budget hook, ping/mode in `aia idle`), not in a Claude
+recipe. `reply-shape` and `/rename`-based recipe errors do not apply.
+
 Per-session overrides live in the session's recipe (`settings`); the hook applies it by the session id from its input
 (the model does not know the id, and parsing the phrase in a model turn is a chance to get it wrong) and returns one
 line as context; the model only relays it. A project that pins homes its own way sets `session_config.pin_handled_by`
@@ -21,9 +26,10 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from typing import List, Optional
 
-from . import claude, config, deliver, home, idle, recipe, session_settings, tiers
+from . import claude, codex, config, deliver, home, idle, recipe, session_settings, tiers
 
 COMMAND = re.compile(r"^\s*/(ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
 PREFIX = "⚙️ /session-config: "
@@ -196,6 +202,184 @@ def _show(cfg: dict, sid: str, name: str) -> str:
     return " · ".join(parts)
 
 
+def _codex_row(role: str) -> dict:
+    return {"name": role, "harness": "codex"}
+
+
+def _compact_show_codex(cfg: dict, role: str) -> str:
+    mode, source = idle.mode_of(cfg, _codex_row(role), idle._load("marks.json"))
+    return "%s (%s)" % (mode, source)
+
+
+def _tiers_show_codex(cfg: dict, role: str) -> str:
+    st = session_settings.tiers_in(session_settings.codex_of(role))
+    if st:
+        return "/".join(str(x) for x in st) + " % (session)"
+    t = tiers.get(cfg, role) if role else None
+    if t:
+        return "/".join(str(x) for x in t) + " %"
+    return os.environ.get(tiers.ENV) or "Claude Code's default"
+
+
+def _ping_show_codex(cfg: dict, role: str) -> str:
+    ic = cfg.get("idle") or {}
+    mode, source = idle.mode_of(cfg, _codex_row(role), idle._load("marks.json"))
+    p = session_settings.ping_in(session_settings.codex_of(role))
+    parts = ["mode=%s (%s)" % (mode, source)]
+    defaults = (("pct", ic.get("pct", 70)), ("tokens", ic.get("compact_tokens", 100000)),
+                ("lead", ic.get("lead", 600)), ("growth", ic.get("min_growth", 50000)), ("period", 0))
+    for k, v in defaults:
+        parts.append("%s=%s (%s)" % (k, p[k] if k in p else v, "session" if k in p else "config"))
+    return "ping: " + ", ".join(parts)
+
+
+def _window_line_codex(cfg: dict, sid: str, role: str) -> str:
+    st = codex.session_info(role)
+    win = st.get("window")
+    s = session_settings.codex_of(role)
+    out = "context window: " + (("%d (current rollout, effective)" % win) if win else "unknown")
+    if s.get("window"):
+        out += " · session override: %d (restart to apply)" % s["window"]
+    return out
+
+
+def _model_line_codex(cfg: dict, role: str) -> str:
+    s = session_settings.codex_of(role)
+    m = session_settings.model_in(s)
+    cur = codex.session_info(role).get("model") or "?"
+    if m:
+        return "model: %s (session, restart to apply; current %s)" % (m, cur)
+    return "model: %s (current)" % cur
+
+
+def _show_codex(cfg: dict, sid: str, role: str) -> str:
+    h = home.home_of(cfg, sid)
+    parts = ["name: " + role, "home: " + (home.describe(h) if h else "none")]
+    parts.append(_model_line_codex(cfg, role))
+    parts.append("idle compaction: " + _compact_show_codex(cfg, role))
+    p = session_settings.ping_in(session_settings.codex_of(role))
+    if p:
+        parts.append("ping: " + " ".join("%s=%s" % (k, p[k]) for k in session_settings.PING_KEYS if k in p)
+                     + " (session)")
+    bridge = deliver.aimost()
+    if bridge:
+        rc, mode = _call([bridge, "inbox", "mode", role])
+        rc2, count = _call([bridge, "inbox", "count", role])
+        parts.append("mode: %s · unread in the inbox: %s" % (mode or "?", count or "0"))
+    else:
+        parts.append("mode: none (the ai-most bridge is not installed)")
+    parts.append(_window_line_codex(cfg, sid, role))
+    parts.append("context thresholds: " + _tiers_show_codex(cfg, role))
+    return " · ".join(parts)
+
+
+def _codex_answer(cfg: dict, sid: str, role: str, args: List[str], data: dict) -> str:
+    if not args:
+        return _show_codex(cfg, sid, role)
+    what, rest = args[0], args[1:]
+    ignored = ""
+    if what in ("mode", "compact", "reply-shape", "window") and len(rest) > 1:
+        rest, ignored = rest[:1], " (ignored: %s)" % " ".join(rest[1:])
+
+    def say(text: str) -> str:
+        return text + ignored
+    if what == "mode":
+        bridge = deliver.aimost()
+        if not bridge:
+            return say("no mode to set: the ai-most bridge is not installed.")
+        if len(rest) != 1 or rest[0] not in INBOX_MODES:
+            return say("mode is cli, chat or auto: /session-config mode cli|chat|auto. Now: %s." % inbox_mode_of(role))
+        refusal = inbox_mode_refusal(role, rest[0], False)
+        if refusal:
+            return say(refusal)
+        rc, out = set_inbox_mode(role, rest[0])
+        return say("mode: %s" % out if rc == 0 else "mode not changed: %s" % out)
+    if what == "pin":
+        other = (cfg.get("session_config") or {}).get("pin_handled_by") or ""
+        if other:
+            return say("in this project the work home is pinned its own way: %s. Nothing changed." % other)
+        if rest == ["off"]:
+            p = unpin(cfg, sid)
+            return say("pin removed (%s); the home folder itself is kept." % p if p else "no pin to remove.")
+        if len(rest) > 1:
+            return say("pin — /session-config pin [<dir>] or pin off.")
+        target = rest[0] if rest else ""
+        if not target:
+            target, why = home.default_home(sid, data.get("cwd") or os.getcwd())
+            if not target:
+                return say("not pinned: " + why)
+        path, warn = pin(cfg, sid, target)
+        return say("home pinned: %s.%s" % (home.describe(path), (" " + warn) if warn else ""))
+    if what == "compact":
+        if len(rest) != 1 or rest[0] not in idle.MODES + ("default",):
+            return say("compaction is off, remind, force or default: /session-config compact <value>.")
+        idle.set_mode(role, None if rest[0] == "default" else rest[0])
+        return say("idle compaction: " + _compact_show_codex(cfg, role) + ".")
+    if what == "ping":
+        keys = tuple(session_settings.PING_RANGES)
+        if not rest:
+            return say(_ping_show_codex(cfg, role))
+        if len(rest) == 1 and rest[0] in idle.MODES + ("default",):
+            idle.set_mode(role, None if rest[0] == "default" else rest[0])
+            return say("idle compaction: " + _compact_show_codex(cfg, role) + ".")
+        if len(rest) == 2 and rest[0] in keys:
+            key, raw = rest
+            lo, hi = session_settings.PING_RANGES[key]
+            if raw == "default":
+                value = None
+            elif re.fullmatch(r"\d+", raw):
+                value = int(raw)
+            else:
+                return say("ping %s is a whole number from %d to %d, or default: /session-config ping %s <N>|default. "
+                           "Now — %s." % (key, lo, hi, key, _ping_show_codex(cfg, role)))
+            try:
+                session_settings.codex_set_value(role, "ping." + key, value)
+            except ValueError as e:
+                return say("%s. Now — %s." % (e, _ping_show_codex(cfg, role)))
+            return say(_ping_show_codex(cfg, role))
+        return say("ping is off, remind, force or default, or ping <pct|tokens|lead|growth|period> <N>|default: "
+                   "/session-config ping. Now — %s." % _ping_show_codex(cfg, role))
+    if what == "reply-shape":
+        return say("reply-shape is Claude-only (its Stop hook checks answers); nothing changed for a Codex role.")
+    if what == "tiers":
+        if rest == ["default"]:
+            session_settings.codex_set_value(role, "tiers", None)
+            return say("context thresholds: " + _tiers_show_codex(cfg, role) + ".")
+        vals = [int(x) if re.fullmatch(r"\d+", x) else None for x in rest]
+        if len(rest) != 3 or any(v is None for v in vals):
+            return say("tiers are three percentages from 1 to 100, rising (advice <= require <= autocompact) or default: "
+                       "/session-config tiers <a> <r> <c>|default. Now — %s." % _tiers_show_codex(cfg, role))
+        try:
+            session_settings.codex_set_value(role, "tiers", vals)
+        except ValueError as e:
+            return say("%s. Now — %s." % (e, _tiers_show_codex(cfg, role)))
+        return say("context thresholds: " + _tiers_show_codex(cfg, role) + ".")
+    if what == "window":
+        lo, hi = claude.WINDOW_MIN, claude.WINDOW_MAX
+        if rest == ["default"]:
+            session_settings.codex_set_value(role, "window", None)
+        else:
+            n = int(rest[0]) if len(rest) == 1 and re.fullmatch(r"\d+", rest[0]) else 0
+            if not lo <= n <= hi:
+                return say("window is a number of tokens from %d to %d, or default: /session-config window <N>|default. "
+                           "Now — %s." % (lo, hi, _window_line_codex(cfg, sid, role)))
+            session_settings.codex_set_value(role, "window", n)
+        return say(_window_line_codex(cfg, sid, role) + ".")
+    if what == "model":
+        if not rest or rest == ["default"]:
+            session_settings.codex_set_value(role, "model", None)
+            return say(_model_line_codex(cfg, role) + ".")
+        if len(rest) != 1:
+            return say("model is a model name or default: /session-config model <M>|default. Now — %s."
+                       % _model_line_codex(cfg, role))
+        try:
+            session_settings.codex_set_value(role, "model", rest[0])
+        except ValueError as e:
+            return say("%s. Now — %s." % (e, _model_line_codex(cfg, role)))
+        return say(_model_line_codex(cfg, role) + ".")
+    return say("unknown %r. There is: %s · model <M>|default (Codex)." % (what, USAGE))
+
+
 def handle(data: dict) -> Optional[str]:
     """The line to return as context, or None when the prompt is not /session-config."""
     if not COMMAND.match(data.get("prompt") or ""):
@@ -205,6 +389,9 @@ def handle(data: dict) -> Optional[str]:
     if args is None:
         return None
     sid = data.get("session_id") or ""
+    role = codex.role_of_session(sid) if sid else ""
+    if role:
+        return PREFIX + _codex_answer(cfg, sid, role, args, data) + RELAY
     name = (claude.session_title(sid) or (claude.by_sid(sid) or {}).get("name") or "") if sid else ""
     say = lambda text: PREFIX + text + RELAY
     if not args:
@@ -328,3 +515,25 @@ def handle(data: dict) -> Optional[str]:
             claude.set_session_setting(sid, None)
         return say(_window_line(cfg, sid) + ".")
     return say("unknown %r. There is: %s." % (what, USAGE))
+
+
+def main(argv: List[str]) -> int:
+    """`aia session-config [args…]` — the same answers from a shell (a Codex role has no UserPromptSubmit hook)."""
+    argv = list(argv)
+    cfg = config.load()
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        role = codex.calling_role(cfg)
+        sid = (codex.session_id(role) if role else "") or ""
+    if not sid:
+        print("aia session-config: not called from a session — no CLAUDE_CODE_SESSION_ID and no Codex role", file=sys.stderr)
+        return 2
+    prompt = "/ai-most-agents:session-config" + (" " + shlex.join(argv) if argv else "")
+    line = handle({"session_id": sid, "prompt": prompt, "cwd": os.getcwd()})
+    if line is None:
+        print("aia session-config: " + USAGE, file=sys.stderr)
+        return 2
+    if line.startswith(PREFIX) and line.endswith(RELAY):
+        line = line[len(PREFIX):-len(RELAY)]
+    print(line)
+    return 0

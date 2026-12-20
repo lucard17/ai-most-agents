@@ -118,7 +118,8 @@ def _budget_codex(cfg: dict, data: dict) -> None:
     if not tokens or not window:
         return
     role = codex.role_of_session(sid) or codex.calling_role(cfg)
-    t = tiers.get(cfg, role) or thresholds(cfg)
+    from . import session_settings
+    t = session_settings.tiers_in(session_settings.codex_of(role)) or tiers.get(cfg, role) or thresholds(cfg)
     if not t:
         return
     pct = 100 * tokens // window

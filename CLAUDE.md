@@ -24,7 +24,8 @@ of git.
 - **Home and compaction** (`docs/hooks-and-work-home.md`, `docs/idle-compaction.md`): a session has a home with
   `context.md` (pin `aia home set <dir>|show`, default `<repo>/.work/<name>/`); `/pre-compact` puts the state into
   files, `/self-compact` files a request (`aia compact request`) — the hooks type `/compact` and `/wake-up`; `/wake-up`
-  checks the anchor against the world; `/self-restart` restarts the same session (`aia restart self [--no-wake]`).
+  checks the anchor against the world; `/self-restart` restarts the same session (`aia restart self [--no-wake]`);
+  `/session-config` from a shell is `aia session-config [args…]` (Codex roles: skill + `{data}/codex-settings/<role>.json`).
 - **Session settings** (`docs/session-settings.md`): `aia session show|set <name> key=value…` — keys `provider
   identity model window tiers ping.mode ping.pct ping.tokens ping.lead ping.growth ping.period inbox_mode home
   reply_shape cwd args`; "restart" keys act at the next start, the rest immediately; `/session-config` — the same from

@@ -23,6 +23,13 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 - `settings` is not a `recipe set` field and never appears in `user_set`. Rewriting the recipe (`recipe.record`,
   `recipe.refresh`) and renaming the session keep it.
   `Test: test_recipe.py::test_rename_keeps_the_settings`, `tests/test_session_settings.py`.
+- A **Codex role** (`adapter = "codex"`) has no Claude recipe: its `settings` object lives in
+  `{data}/codex-settings/<role>.json` (a stale Claude recipe of the same name is not theirs; same keys and validation,
+  accessed by `session_settings.codex_of|codex_set_value`). `codex.launch_argv` applies `model` (`-m`) and `window`
+  (`-c model_context_window=<N>`, replacing a wake-list override) at the next start; `aia hook budget` reads `tiers`;
+  `aia idle` reads `ping` and `ping.mode`.
+  `Test: tests/test_session_config.py::CodexConfig`, `tests/test_codex.py::Budget`,
+  `tests/test_idle.py::CodexIdle::test_codex_ping_settings_drive_the_idle_pass`.
 
 ## Layers and precedence
 
@@ -112,6 +119,15 @@ explains and changes nothing.
 - Invalid values keep the current setting and the reply names the range.
 - `session_config.compact_tool` in the config is ignored: the recipe is the only storage of the ping mode.
   `Test: tests/test_session_config.py::test_compact_tool_is_ignored`.
+
+### Codex roles
+
+`aia session-config [args…]` (skill `$ai-most-agents:session-config`; the Codex role runs it in Bash and relays the
+answer) gives a Codex role the same answers: show (name, home, model, idle compaction, ping, inbox mode, context
+window from the current rollout plus any session override, thresholds), `mode`, `pin`, `compact`, `ping`, `tiers`,
+`window` and `model`; invalid values keep the setting and name the range; `window`/`model` apply at the next start
+(`$ai-most-agents:self-restart`). `reply-shape` is Claude-only and says so; settings stay in
+`{data}/codex-settings/<role>.json`. `Test: tests/test_session_config.py::CodexConfig`.
 
 ## `aia session show|set` — the editor's engine
 

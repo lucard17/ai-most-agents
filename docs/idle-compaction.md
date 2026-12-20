@@ -107,7 +107,9 @@ that window (and grew by `growth`); the cache-window and token-threshold rules a
 ai-most inbox (`codex queue` wakes an open idle role); `force` types `/compact <focus>` into Codex's composer, waits
 for the compaction event (`"type":"compacted"`) in the rollout and then types the wake-up skill mention
 (`$ai-most-agents:wake-up`); a busy
-composer or no pane falls back to `remind`. `Test: tests/test_idle.py::CodexIdle`.
+composer or no pane falls back to `remind`. The role's mode and ping settings (`pct`, `growth`, `period`, `ping.mode`)
+come from its codex-settings file (`session_settings.codex_of`; `/session-config` via `aia session-config`), not from a
+stale Claude recipe of the same name. `Test: tests/test_idle.py::CodexIdle`.
 
 ### How a reminder or a force reaches the session
 

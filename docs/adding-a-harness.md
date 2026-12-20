@@ -89,6 +89,9 @@ Record the answers in a probe note next to the design; a claim without a command
       `Ask Codex to do anything` = empty; no Claude `────` rules), the submit key from the harness's config keymap
       (`enter`; `ctrl-enter` as `ESC[13;5u`), and a wait for the harness's compaction completion event before the
       wake-up skill mention.
+- [ ] Per-session settings: `/session-config` hook or a CLI (`aia session-config`) + skill; store a harness role's
+      settings apart from Claude recipes (e.g. `{data}/codex-settings/<role>.json`) and apply them in the launch line
+      (`model`/`window` at the next start), the budget hook (`tiers`) and idle (`ping`/`ping.mode`).
 - [ ] Idle compaction: `aia idle ls/once/check` lists live harness roles, reads usage from its state, uses a trigger
       that exists for that harness (Codex has no cache kind in the rollout: share of window `pct` % plus growth);
       deliver via the bridge inbox; `force` types `/compact` and the wake-up skill after the compaction event.

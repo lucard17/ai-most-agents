@@ -6,6 +6,8 @@ optional; absent — the role/config default. This is the one place that reads a
 from __future__ import annotations
 
 import copy
+import json
+import os
 import re
 from typing import Optional, Tuple
 
@@ -61,6 +63,56 @@ def of(name: str) -> dict:
     rec = recipe.read(name or "")
     s = rec.get("settings") if rec else None
     return copy.deepcopy(s) if isinstance(s, dict) else {}
+
+
+# Codex roles have no Claude recipe (a stale recipe of the same name from an older Claude incarnation is not theirs):
+# their settings object lives in `{data}/codex-settings/<role>.json`, same keys and validation.
+def _codex_role(name: str) -> bool:
+    from . import codex, config as _config
+    try:
+        return bool(name) and codex.role(_config.load(), name) is not None
+    except Exception:
+        return False
+
+
+def codex_path(name: str) -> str:
+    from . import state
+    return os.path.join(state.data_dir("codex-settings"), name + ".json")
+
+
+def codex_of(name: str) -> dict:
+    """A copy of a Codex role's `settings` object ({} if none or not a Codex role)."""
+    if not _codex_role(name):
+        return {}
+    try:
+        with open(codex_path(name), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    s = d.get("settings") if isinstance(d, dict) else None
+    return copy.deepcopy(s) if isinstance(s, dict) else {}
+
+
+def _codex_write(name: str, s: dict) -> None:
+    p = codex_path(name)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"name": name, "settings": s}, f, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+
+
+def codex_set_values(name: str, items: dict) -> None:
+    """Set or remove (None) several settings keys of a Codex role in ONE write (KeyError if not a Codex role)."""
+    if not _codex_role(name):
+        raise KeyError(name)
+    s = codex_of(name)
+    for key, value in items.items():
+        _apply(s, key, value)
+    _codex_write(name, s)
+
+
+def codex_set_value(name: str, key: str, value_or_none) -> None:
+    codex_set_values(name, {key: value_or_none})
 
 
 def by_sid(sid: str) -> dict:

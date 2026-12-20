@@ -201,6 +201,17 @@ class Budget(Base):
         self.assertIn("40 %", msg)
         self.assertIn("run $ai-most-agents:self-compact now", msg)
 
+    def test_session_tiers_from_codex_settings_beat_the_role_tiers(self):
+        from aia import session_settings
+        self.config({"context": {"tiers": [["cx-*", 50, 60, 70]]}}, user=True)
+        session_settings.codex_set_value("cx-role", "tiers", [10, 20, 30])
+        p = self.rollout(events=[{"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "model_context_window": 100000, "last_token_usage": {"total_tokens": 25000}}}}])
+        msg = self.fire(p)
+        self.assertIn("25 %", msg)
+        self.assertIn("threshold 20 %", msg)
+        self.assertIn("run $ai-most-agents:self-compact now", msg)
+
 
 class SelfRestart(Base):
     """`aia restart self` from a Codex role: the Stop hook restarts the same mapped session and types the wake-up

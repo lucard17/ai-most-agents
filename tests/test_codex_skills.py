@@ -31,6 +31,14 @@ class Texts(unittest.TestCase):
                        "End the turn", "aia restart run"):
             self.assertIn(needed, text)
 
+    def test_session_config_skill_names_the_codex_flow(self):
+        with open(os.path.join(ROOT, "codex", "skills", "session-config", "SKILL.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertTrue(text.startswith("---\nname: session-config\ndescription: "))
+        for needed in ("aia session-config", "AIMOST_ROLE", "tiers", "window", "self-restart",
+                       "codex-settings", "Relay the command's answer"):
+            self.assertIn(needed, text)
+
 
 class Installer(unittest.TestCase):
     def setUp(self):
@@ -47,7 +55,8 @@ class Installer(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         for name, src in (("home", "mcode/skills/home"), ("pre-compact", "mcode/skills/pre-compact"),
                           ("sleep", "mcode/skills/sleep"), ("wake-up", "mcode/skills/wake-up"),
-                          ("self-compact", "codex/skills/self-compact"), ("self-restart", "codex/skills/self-restart")):
+                          ("self-compact", "codex/skills/self-compact"), ("self-restart", "codex/skills/self-restart"),
+                          ("session-config", "codex/skills/session-config")):
             p = os.path.join(self.dst, name)
             self.assertTrue(os.path.islink(p), name)
             self.assertEqual(os.path.realpath(p), os.path.realpath(os.path.join(ROOT, src)), name)

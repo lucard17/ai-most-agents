@@ -137,8 +137,13 @@ def clear_mark(name: str) -> None:
 
 
 def set_mode(name: str, mode: Optional[str]) -> None:
-    """Set (None — remove) the session's compaction mode: the recipe's ping.mode when the recipe exists, else a mark."""
+    """Set (None — remove) the session's compaction mode: a Codex role's `ping.mode` in its codex-settings file;
+    otherwise the recipe's ping.mode when the recipe exists, else a mark."""
     from . import recipe
+    if codex.role(config.load(), name) is not None:
+        session_settings.codex_set_value(name, "ping.mode", mode)
+        clear_mark(name)
+        return
     if recipe.read(name):
         session_settings.set_value(name, "ping.mode", mode)
         clear_mark(name)
@@ -152,8 +157,11 @@ def set_mode(name: str, mode: Optional[str]) -> None:
 
 
 def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
-    """(mode, source): the session's recipe ping mode wins, then a mark, then the role default, else remind."""
-    p = session_settings.ping_of(row.get("name") or "")
+    """(mode, source): the session's recipe (or Codex role) ping mode wins, then a mark, then the role default,
+    else remind."""
+    name = row.get("name") or ""
+    p = session_settings.ping_in(session_settings.codex_of(name)) if row.get("harness") == "codex" \
+        else session_settings.ping_of(name)
     if p.get("mode") in MODES:
         return p["mode"], "session"
     m = marks.get(row.get("name") or "")
@@ -322,7 +330,8 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         mode, _ = mode_of(cfg, row, marks)
         if mode == "off":
             continue
-        ping = session_settings.ping_of(name)
+        ping = session_settings.ping_in(session_settings.codex_of(name)) if is_codex \
+            else session_settings.ping_of(name)
         pct = ping.get("pct", ic.get("pct", 70))
         lead = ping.get("lead", ic.get("lead", 600))
         grow = ping.get("growth", ic.get("min_growth", 50000))

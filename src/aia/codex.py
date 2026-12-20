@@ -73,6 +73,25 @@ def sessions_root(cfg: Optional[dict] = None) -> str:
     return _expand(raw, c)
 
 
+def _without_window_override(flags: List[str]) -> List[str]:
+    """`flags` without a `-c/--config model_context_window=...` pair (a session window override replaces it)."""
+    out: List[str] = []
+    i = 0
+    while i < len(flags):
+        a = flags[i]
+        nxt = flags[i + 1] if i + 1 < len(flags) else None
+        if a in ("-c", "--config") and nxt is not None and str(nxt).startswith("model_context_window="):
+            i += 2
+            continue
+        if (a.startswith("--config=") and a.split("=", 1)[1].startswith("model_context_window=")) or \
+                (a.startswith("-c") and len(a) > 2 and a[2:].lstrip("=").startswith("model_context_window=")):
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
 def _split_args(args: List[str]) -> Tuple[str, str, List[str]]:
     """(cwd, model, TUI flags) of an entry's args: `-C`/`--cd` and `-m`/`--model` are read out, the rest kept."""
     cwd = model = ""
@@ -215,12 +234,17 @@ def launch_argv(cfg: Optional[dict], name: str, entry: Optional[dict] = None, mo
     turn and its hooks would run in that daemon's environment (no `AIMOST_ROLE`, another proxy) instead of the
     window's."""
     entry = entry if entry is not None else (role(cfg, name) or {})
+    from . import session_settings
+    settings = session_settings.codex_of(name)
     sid = session_id(name)
-    m = model or entry.get("model") or ""
+    m = model or session_settings.model_in(settings) or entry.get("model") or ""
     cwd = entry.get("cwd") or ""
     flags = [str(a) for a in (entry.get("tui") or [])] + list(extra or ())
     if "--no-daemon" not in flags:
         flags = ["--no-daemon"] + flags
+    w = session_settings.window_in(settings)
+    if w:
+        flags = _without_window_override(flags) + ["-c", "model_context_window=%d" % w]
     opts: List[str] = []
     if cwd:
         opts += ["-C", cwd]
