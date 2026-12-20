@@ -72,9 +72,19 @@ class Collector(unittest.TestCase):
         self.assertEqual(v["error"], "aimost не знает команду global-mode — нужна версия моста ai-most с ней")
 
     def test_an_old_aimost_without_off_gets_a_clear_error(self):
-        S._aimost = lambda: "/x/aimost"
-        S._run = lambda argv: (None, "usage: aimost inbox ... invalid choice: 'off' (choose from 'auto', 'chat', 'cli')")
-        r = S.set_value("off")
+        import subprocess, types
+        saved = S.subprocess
+        try:
+            S._aimost = lambda: "/x/aimost"
+            S.subprocess = types.SimpleNamespace(
+                TimeoutExpired=subprocess.TimeoutExpired,
+                run=lambda *a, **k: types.SimpleNamespace(
+                    returncode=2, stdout="",
+                    stderr="usage: aimost inbox ... error: argument value: invalid choice: 'off' "
+                           "(choose from 'auto', 'chat', 'cli')"))
+            r = S.set_value("off")
+        finally:
+            S.subprocess = saved
         self.assertEqual(r["rc"], 1)
         self.assertEqual(r["out"], "aimost не знает режим off — нужна версия моста ai-most с ним")
 
