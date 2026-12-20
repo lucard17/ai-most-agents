@@ -50,7 +50,8 @@ of git.
   trusts them.
 - **Idle compaction** (`aia idle set|unset|ls|once|check`, `aia-idle.timer` every 5 min): triggers — the cache window
   (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`
-  (default `idle.compact_tokens` = 100000); not again until the context grew by `ping.growth` (50000); modes
+  (default `idle.compact_pct` % of the session window — 50 %, so 500000 on 1M; `idle.compact_tokens` is an explicit
+  absolute override); not again until the context grew by `ping.growth` (50000); modes
   off|remind|force (`idle-compact:` in the role); state — marks/done/base/last in the state dir, log `idle.log`.
 - **Sleep** (`aia sleep once|ls [--dry-run]`, `aia-sleep.timer`): inside `sleep.window` (03:00–05:00) roles with a
   persistent home get `/sleep`: a live one is nudged, a closed Claude/mcode one is resumed in the background when

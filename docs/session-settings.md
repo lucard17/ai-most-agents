@@ -11,7 +11,7 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 
 ```json
 {"tiers": [advice, require, autocompact], "window": 1000000, "model": "<a --model value>",
- "ping": {"mode": "off|remind|force", "pct": 70, "tokens": 100000, "lead": 600, "growth": 50000, "period": 0}}
+ "ping": {"mode": "off|remind|force", "pct": 70, "tokens": 500000, "lead": 600, "growth": 50000, "period": 0}}
 ```
 
 - Every key is optional; absent — the role or config default answers. A stored value that does not validate is ignored
