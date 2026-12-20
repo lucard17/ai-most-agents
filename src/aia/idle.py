@@ -14,7 +14,9 @@ A pass acts on a session only when it is idle (interactive — status idle; back
 not handled before, and one trigger holds:
   * cache window — context >= idle.pct % of the window, the last answer's cache is the 1-hour kind, expires within
     idle.lead seconds and has not expired yet;
-  * token threshold — outside that window, the last answer's context >= idle.compact_tokens (100000; 0 turns it off).
+  * token threshold — outside that window, the last answer's context >= idle.compact_pct % of the session's window
+    (50; the old 100000 on a 200000 window). idle.compact_tokens is an explicit absolute threshold instead (0 turns
+    it off), and a session's own ping.tokens beats both.
   * growth — whatever the trigger, a session is not asked again until its context has grown idle.min_growth (50000) tokens past
     the smallest context seen since the last ask: a session that has just compacted sits at its baseline (instructions,
     memory, tools: often ~100k) and compacting there gains nothing.
@@ -301,8 +303,8 @@ def _force_codex(cfg: dict, row: dict, log) -> bool:
 
 
 def once(cfg: dict, dry: bool) -> int:
-    """The scheduled pass, the threshold from the config; a timer's exit code is 0."""
-    _pass(cfg, dry, cfg["idle"].get("compact_tokens") or None)
+    """The scheduled pass, the threshold from the config or the session; a timer's exit code is 0."""
+    _pass(cfg, dry, None)
     return 0
 
 
@@ -311,20 +313,49 @@ def _session_threshold(cfg: Optional[dict] = None) -> bool:
     return any(session_settings.ping_of(row.get("name") or "").get("tokens", 0) > 0 for row in _rows(cfg))
 
 
+def _token_threshold(ic: dict, ping: dict, window: int, override: Optional[int]) -> int:
+    """The session's token threshold: its own ping.tokens, else an explicit absolute threshold (CLI --tokens or config
+    idle.compact_tokens; 0 turns the trigger off), else idle.compact_pct % (50) of the session's window — the old 100000
+    on a 200000 window, now following 1M and 400k windows instead of firing at 10 % of them."""
+    if "tokens" in ping:
+        return ping["tokens"]  # the session's setting beats the CLI and the config
+    if override is not None:
+        return override
+    ct = ic.get("compact_tokens")
+    if ct is not None:
+        return int(ct)
+    try:
+        pct = int(ic.get("compact_pct", 50))
+    except (TypeError, ValueError):
+        pct = 50
+    return int(window) * pct // 100 if window and pct > 0 else 0
+
+
+def _threshold_available(cfg: dict) -> bool:
+    ic = cfg.get("idle") or {}
+    ct = ic.get("compact_tokens")
+    if ct is not None:
+        return int(ct) > 0 if isinstance(ct, (int, float)) else False
+    try:
+        return int(ic.get("compact_pct", 50)) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def check(cfg: dict, dry: bool, tokens: Optional[int]) -> int:
-    """The same pass for an external timer, with its own token threshold (default idle.compact_tokens;
-    0 — the cache window alone; a session's own ping.tokens is its threshold too). Exit: 0 — no session crossed it;
-    10 — at least one acted (dry-run: would); 2 — no threshold configured, given or set by a session."""
-    if tokens is None:
-        tokens = cfg["idle"].get("compact_tokens") or None
-    if tokens is None and not _session_threshold(cfg):
-        print("aia idle check: no threshold — pass --tokens <N> or set idle.compact_tokens", file=sys.stderr)
+    """The same pass for an external timer, with its own token threshold (default: the config — idle.compact_pct % of
+    the window, or idle.compact_tokens when set; --tokens 0 — the cache window alone; a session's own ping.tokens is its
+    threshold too). Exit: 0 — no session crossed it; 10 — at least one acted (dry-run: would); 2 — no threshold
+    configured, given or set by a session."""
+    if tokens is None and not _threshold_available(cfg) and not _session_threshold(cfg):
+        print("aia idle check: no threshold — pass --tokens <N> or set idle.compact_pct / idle.compact_tokens",
+              file=sys.stderr)
         return 2
     return 10 if _pass(cfg, dry, tokens) else 0
 
 
 def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
-    """One pass over the live sessions; thr — the token threshold, None — the cache window alone.
+    """One pass over the live sessions; thr — an explicit token threshold (CLI --tokens), None — the config's rule.
     Returns how many sessions were acted on (with dry: would be)."""
     ic = cfg["idle"]
     marks, done, base, last = (_load("marks.json"), _load("done.json"), _load("base.json"), _load("last.json"))
@@ -341,7 +372,6 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         pct = ping.get("pct", ic.get("pct", 70))
         lead = ping.get("lead", ic.get("lead", 600))
         grow = ping.get("growth", ic.get("min_growth", 50000))
-        tok = ping["tokens"] if "tokens" in ping else thr  # the session's setting beats the CLI and the config
         period = ping.get("period", 0)
         if period > 0 and name in last and now - last[name] < period:
             continue
@@ -349,6 +379,7 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         # first the triggers (silently: nearly every session, every pass), then busyness (logged)
         if not u:
             continue
+        tok = _token_threshold(ic, ping, u.get("window") or 0, thr)
         b = base.get(name)
         if b is not None and u["tokens"] < b:   # it compacted (or shrank): the new, smaller context is the floor
             b = base[name] = u["tokens"]

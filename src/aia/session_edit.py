@@ -30,7 +30,7 @@ KEYS = ("provider", "identity", "model", "window", "tiers", "ping.mode", "ping.p
 RESTART_KEYS = ("provider", "identity", "model", "window", "tiers", "cwd", "args")
 WHEN = {k: ("restart" if k in RESTART_KEYS else "now") for k in KEYS}
 # the config key behind each numeric ping default (`idle` section)
-PING_CONFIG = {"pct": ("pct", 70), "tokens": ("compact_tokens", 100000), "lead": ("lead", 600),
+PING_CONFIG = {"pct": ("pct", 70), "tokens": ("compact_tokens", None), "lead": ("lead", 600),
                "growth": ("min_growth", 50000), "period": (None, 0)}
 SETTINGS_KEYS = frozenset(session_settings.KEYS)
 
@@ -217,6 +217,8 @@ def show(name: str) -> dict:
                                "ping.mode", choices=list(session_settings.PING_MODES))
     for k, (ckey, default) in PING_CONFIG.items():
         v = ic.get(ckey, default) if ckey else default
+        if k == "tokens" and v is None:  # default: compact_pct % (50) of the session window
+            v = "%d%% window" % int(ic.get("compact_pct", 50))
         keys["ping." + k] = _entry(own_ping.get(k, v), own_ping.get(k),
                                    "session" if k in own_ping else ("config" if ckey else "default"), "ping." + k,
                                    rng=session_settings.PING_RANGES[k])

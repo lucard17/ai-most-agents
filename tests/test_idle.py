@@ -162,18 +162,18 @@ class Remind(Base):
         self.assertEqual(len(self.acted()), 1)
 
     def test_a_compacted_session_at_its_baseline_is_left_alone(self):  # 15.12: pings every hour at 10 %
-        self.tr(sid(1), 400000, 100, "5m")
+        self.tr(sid(1), 600000, 100, "5m")  # 60 % of the 1M window, over its 50 % default threshold
         self.agents(self.i("a1", "idle", sid(1)))
         run("once")
         self.assertEqual(len(self.acted()), 1)
         self.reset_calls()
-        self.tr(sid(1), 100000, 90, "5m")      # compacted: back at the 100k baseline, over the threshold
+        self.tr(sid(1), 500000, 90, "5m")      # compacted: back at the 500k baseline, at the threshold
         run("once")
         self.assertEqual(self.acted(), [], "the baseline is not worth a ping")
-        self.tr(sid(1), 140000, 80, "5m")      # +40k past the floor: still not
+        self.tr(sid(1), 540000, 80, "5m")      # +40k past the floor: still not
         run("once")
         self.assertEqual(self.acted(), [])
-        self.tr(sid(1), 150000, 70, "5m")      # +50k: asked again
+        self.tr(sid(1), 550000, 70, "5m")      # +50k: asked again
         run("once")
         self.assertEqual(len(self.acted()), 1)
 
@@ -368,6 +368,18 @@ class Threshold(Base):
         self.agents(self.i("below", "idle", sid(2)))
         run("once")
         self.assertEqual(self.acted(), [], "one token below the threshold stays untouched")
+
+    def test_default_threshold_is_half_of_the_window(self):
+        self.config({"context": {"windows": [["claude-big", 1000000]]}}, user=True)
+        self.tr(sid(11), 300000, 100, "5m", model="claude-big")  # 30 % of 1M
+        self.agents(self.i("big-low", "idle", sid(11)))
+        run("once")
+        self.assertEqual(self.acted(), [], "30 % of 1M is under the default 50 % token threshold")
+        self.tr(sid(12), 500000, 100, "5m", model="claude-big")  # 50 % of 1M
+        self.agents(self.i("big-at", "idle", sid(12)))
+        self.reset_calls()
+        run("once")
+        self.assertEqual(len(self.acted()), 1, "500k of 1M is the default 50 % threshold")
 
     def test_far_or_expired_cache_still_acts(self):  # spec "big and idle acts regardless of the cache window"
         for n, (tokens, ago, kind) in enumerate([(150000, 1800, "1h"), (150000, 3700, "1h"), (150000, 100, "5m")], 3):

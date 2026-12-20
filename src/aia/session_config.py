@@ -153,7 +153,9 @@ def _ping_show(cfg: dict, name: str, sid: str) -> str:
     mode, source = idle.mode_of(cfg, row, idle._load("marks.json"))
     p = session_settings.ping_of(name)
     parts = ["mode=%s (%s)" % (mode, source)]
-    defaults = (("pct", ic.get("pct", 70)), ("tokens", ic.get("compact_tokens", 100000)),
+    ct = ic.get("compact_tokens")
+    tok_default = ct if ct is not None else "%d%% window" % int(ic.get("compact_pct", 50))
+    defaults = (("pct", ic.get("pct", 70)), ("tokens", tok_default),
                 ("lead", ic.get("lead", 600)), ("growth", ic.get("min_growth", 50000)), ("period", 0))
     for k, v in defaults:
         parts.append("%s=%s (%s)" % (k, p[k] if k in p else v, "session" if k in p else "config"))
@@ -226,7 +228,9 @@ def _ping_show_codex(cfg: dict, role: str) -> str:
     mode, source = idle.mode_of(cfg, _codex_row(role), idle._load("marks.json"))
     p = session_settings.ping_in(session_settings.codex_of(role))
     parts = ["mode=%s (%s)" % (mode, source)]
-    defaults = (("pct", ic.get("pct", 70)), ("tokens", ic.get("compact_tokens", 100000)),
+    ct = ic.get("compact_tokens")
+    tok_default = ct if ct is not None else "%d%% window" % int(ic.get("compact_pct", 50))
+    defaults = (("pct", ic.get("pct", 70)), ("tokens", tok_default),
                 ("lead", ic.get("lead", 600)), ("growth", ic.get("min_growth", 50000)), ("period", 0))
     for k, v in defaults:
         parts.append("%s=%s (%s)" % (k, p[k] if k in p else v, "session" if k in p else "config"))

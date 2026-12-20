@@ -84,15 +84,15 @@ the model name rule (`model`). The budget hook, `aia idle` and `aia stats` all a
 
 ## Idle compaction ping
 
-Effective options of one session: config `idle` defaults (`pct` 70, `lead` 600, `compact_tokens` 100000,
-`min_growth` 50000, `period` 0) overridden by the session's `ping` keys (`tokens` over `compact_tokens`,
-`growth` over `min_growth`).
+Effective options of one session: config `idle` defaults (`pct` 70, `lead` 600, `compact_pct` 50,
+`min_growth` 50000, `period` 0; `compact_tokens` unset — an explicit absolute threshold) overridden by the session's
+`ping` keys (`tokens` over `compact_pct`/`compact_tokens`, `growth` over `min_growth`).
 
 - Mode: the session's `ping.mode` (source `session`) → `aia idle set` mark (`mark`) → role frontmatter
   `idle-compact:` → `remind` (default).
-- Token threshold: the session's `ping.tokens` wins over the CLI `--tokens` and the config `compact_tokens`; `0`
-  disables the token trigger. `aia idle check` exits 2 only when no layer has a threshold (config, CLI, or some live
-  session's `ping.tokens`).
+- Token threshold: the session's `ping.tokens` wins over the CLI `--tokens` and the config (`compact_pct` % of the
+  session window by default; `compact_tokens` an absolute threshold); `0` disables the token trigger. `aia idle check`
+  exits 2 only when no layer has a threshold (config, CLI, or some live session's `ping.tokens`).
 - `period`: minimum seconds between two actions on the same session; the last action time is kept in the idle state
   `last.json` and written only on a real action (dry-run writes nothing). `0` — no extra cooldown (every timer tick).
 - `aia idle set <name> <mode>` / `unset <name>` write the session's recipe `ping.mode` when its recipe exists (and clear

@@ -93,14 +93,18 @@ One of two triggers then holds:
   session is left alone even above the token threshold);
   `Test: tests/test_idle.py::Threshold::test_in_window_below_pct_untouched_even_over_threshold`.
 - **token threshold** — outside that window (a 5-minute cache, far from expiry or already expired), the last answer's
-  context is at least `tokens`; `0` disables the trigger.
+  context is at least the threshold: by default `compact_pct` % (50) of the session window — the old 100000 on a
+  200000 window, now 500000 on 1M and 200000 on 400k — or an explicit absolute `compact_tokens` when configured; `0`
+  disables the trigger.
   `Test: tests/test_idle.py::Threshold::test_far_or_expired_cache_still_acts`,
   `tests/test_idle.py::Threshold::test_zero_disables_the_threshold`,
-  `tests/test_idle.py::Threshold::test_boundary_is_the_threshold`.
+  `tests/test_idle.py::Threshold::test_boundary_is_the_threshold`,
+  `tests/test_idle.py::Threshold::test_default_threshold_is_half_of_the_window`.
 
-Defaults: `pct` 70, `lead` 600 s, `compact_tokens` 100000, `min_growth` 50000, `period` 0. The session's recipe `ping`
-keys (`pct`, `tokens`, `lead`, `growth`, `period`) override them; `ping.tokens` beats both the config and the CLI
-`--tokens`. The window comes from `claude.session_window` (see [`session-settings.md`](session-settings.md)).
+Defaults: `pct` 70, `lead` 600 s, `compact_pct` 50, `min_growth` 50000, `period` 0; `compact_tokens` is unset by
+default (absolute override; 0 turns the token trigger off). The session's recipe `ping` keys (`pct`, `tokens`, `lead`,
+`growth`, `period`) override them; `ping.tokens` beats both the config (including `compact_pct`) and the CLI `--tokens`.
+The window comes from `claude.session_window` (see [`session-settings.md`](session-settings.md)).
 
 **Codex roles** (`adapter = "codex"`, live when their tmux window exists) have no transcript and no cache kind in the
 rollout: `token_count` gives the current context and window, so the pass acts when the context is at least `pct` % of
@@ -134,7 +138,8 @@ stale Claude recipe of the same name. `Test: tests/test_idle.py::CodexIdle`.
 - `aia idle once [--dry-run]` — the scheduled pass with the config threshold; always 0.
 - `aia idle check [--tokens <N>] [--dry-run]` — the same pass for an external timer with its own threshold: exit 0 —
   no session crossed it; 10 — at least one acted (dry-run: would act); 2 — no threshold at all (no CLI `--tokens`,
-  no config `compact_tokens`, no live session's `ping.tokens`).
+  no config `compact_pct` / `compact_tokens` (an explicit `compact_tokens: 0` turns the token trigger off), no live
+  session's `ping.tokens`).
   `Test: tests/test_idle.py::Threshold::test_check_cli_threshold_overrides_the_config`,
   `tests/test_idle.py::Threshold::test_check_usage_errors`,
   `tests/test_idle.py::SessionSettings::test_check_uses_a_session_tokens_threshold_when_config_has_none`.
