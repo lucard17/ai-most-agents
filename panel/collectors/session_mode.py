@@ -38,6 +38,8 @@ def _run(argv):
         why = " ".join((r.stderr or r.stdout or "").split())[:200]
         if "invalid choice: 'global-mode'" in why:
             why = "aimost не знает команду global-mode — нужна версия моста ai-most с ней"
+        elif "invalid choice: 'off'" in why:
+            why = "aimost не знает режим off — нужна версия моста ai-most с ним"
         return None, why or ("aimost вернул код %d" % r.returncode)
     return r.stdout or "", ""
 

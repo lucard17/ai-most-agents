@@ -281,6 +281,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `Test: panel/tests/test_session_mode.py::Collector::test_build_argv_needs_aimost`,
   `panel/tests/test_session_mode.py::Collector::test_state_reads_the_json_and_formats_since`,
   `panel/tests/test_session_mode.py::Collector::test_state_failures_are_ok_false_with_a_reason`,
+  `panel/tests/test_session_mode.py::Collector::test_an_old_aimost_without_off_gets_a_clear_error`,
   `panel/tests/test_session_mode.py::Collector::test_set_value_runs_the_command_and_reads_the_state_back`,
   `panel/tests/test_session_mode.py::Routes::test_get_returns_the_global_mode`,
   `panel/tests/test_session_mode.py::Routes::test_post_sets_the_value_and_returns_the_new_state`,

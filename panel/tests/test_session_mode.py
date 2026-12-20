@@ -71,6 +71,13 @@ class Collector(unittest.TestCase):
         self.assertFalse(v["ok"])
         self.assertEqual(v["error"], "aimost не знает команду global-mode — нужна версия моста ai-most с ней")
 
+    def test_an_old_aimost_without_off_gets_a_clear_error(self):
+        S._aimost = lambda: "/x/aimost"
+        S._run = lambda argv: (None, "usage: aimost inbox ... invalid choice: 'off' (choose from 'auto', 'chat', 'cli')")
+        r = S.set_value("off")
+        self.assertEqual(r["rc"], 1)
+        self.assertEqual(r["out"], "aimost не знает режим off — нужна версия моста ai-most с ним")
+
     def test_set_value_runs_the_command_and_reads_the_state_back(self):
         seen = []
         S._aimost = lambda: "/x/aimost"
