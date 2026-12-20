@@ -8,7 +8,8 @@ of git.
 
 - `src/aia/` — the engine; `bin/aia` — the CLI; `bin/claude-compat` — the provider launcher `claude-<name>` (key, base
   URL, model, window from the provider object in the config); `bin/claude-deepseek`, `bin/claude-minimax` — its old
-  symlinks; `bin/aia-mcode-skills` — skills for mcode roles (`mcode/skills/`).
+  symlinks; `bin/aia-mcode-skills` — skills for mcode roles (`mcode/skills/`); `bin/aia-codex-skills` — skills for
+  Codex roles (`codex/skills/` plus the shared ones from `mcode/skills/`).
 - `panel/` — the panel at `http://agents.localhost` (port 8767): Sessions, Attention, Spend; server, collectors, `web/`,
   its own tests and `panel/CLAUDE.md`.
 - `deploy/` — panel systemd units, nginx, `install.sh`/`uninstall.sh`; `contrib/systemd/` — `aia-idle.timer`,

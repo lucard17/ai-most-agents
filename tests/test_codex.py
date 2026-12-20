@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import time
@@ -143,6 +145,18 @@ class Calling(Base):
         self.assertEqual(codex.calling_session_id(self.cfg), SID)
         os.environ["AIMOST_ROLE"] = "unknown-role"
         self.assertEqual(codex.calling_session_id(self.cfg), "")
+
+    def test_compact_request_from_codex_is_manual(self):
+        from aia import compact
+        os.environ["AIMOST_ROLE"] = "cx-role"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = compact.request(["follow", "the", "plan"])
+        self.assertEqual(rc, 3)
+        text = out.getvalue()
+        self.assertIn("codex: no compaction hook wired", text)
+        self.assertIn("/compact follow the plan", text)
+        self.assertIn("/wake-up follow the plan", text)
 
     def test_codex_open_tab_sets_the_role_in_the_environment(self):
         fake = mock.Mock()

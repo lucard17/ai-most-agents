@@ -1,0 +1,69 @@
+#!/bin/sh
+# Install the ai-most-agents skills for Codex roles into ~/.codex/skills (or AIA_CODEX_SKILLS_DIR; CODEX_HOME/skills):
+#   aia-codex-skills [install [--force] | remove | status]
+# install: symlinks <repo>/codex/skills/<name> -> <dst>/<name> for Codex-only skills and
+# <repo>/mcode/skills/<name> -> <dst>/<name> for the shared ones (home, pre-compact, sleep, wake-up).
+# It never touches a name that exists there and is not our link.
+self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+root=$(cd "$(dirname "$self")/.." && pwd)
+exec "${AIA_PYTHON:-python3}" - "$root" "$@" <<'PY'
+import os, sys, time
+root, args = sys.argv[1], sys.argv[2:]
+cmd = args[0] if args else "install"
+force = "--force" in args
+bad = [a for a in args[1:] if a != "--force"]
+SHARED = ("home", "pre-compact", "sleep", "wake-up")
+own = os.path.join(root, "codex", "skills")
+shared = os.path.join(root, "mcode", "skills")
+srcs = {}
+for n in SHARED:
+    srcs[n] = os.path.join(shared, n)
+if os.path.isdir(own):
+    for n in sorted(os.listdir(own)):
+        if os.path.isfile(os.path.join(own, n, "SKILL.md")):
+            srcs[n] = os.path.join(own, n)
+dst = os.path.expanduser(os.environ.get("AIA_CODEX_SKILLS_DIR")
+                         or os.path.join(os.environ.get("CODEX_HOME") or "~/.codex", "skills"))
+if cmd not in ("install", "remove", "status") or bad:
+    print("usage: aia-codex-skills [install [--force] | remove | status]", file=sys.stderr)
+    sys.exit(2)
+names = sorted(srcs)
+
+
+def ours(p, name):
+    return os.path.islink(p) and os.path.realpath(p) == os.path.realpath(srcs[name])
+
+
+if cmd == "status":
+    for n in names:
+        p = os.path.join(dst, n)
+        state = "linked" if ours(p, n) else ("stale link" if os.path.islink(p) else ("present (not ours)" if os.path.exists(p) else "missing"))
+        print("%-14s %s" % (n, state))
+    sys.exit(0)
+if cmd == "remove":
+    for n in names:
+        p = os.path.join(dst, n)
+        if ours(p, n):
+            os.unlink(p)
+            print("removed %s" % n)
+        elif os.path.lexists(p):
+            print("kept %s (not ours)" % n, file=sys.stderr)
+    sys.exit(0)
+os.makedirs(dst, exist_ok=True)
+rc = 0
+for n in names:
+    p = os.path.join(dst, n)
+    if ours(p, n):
+        continue
+    if os.path.lexists(p):
+        if not force:
+            print("skip %s: %s exists and is not our link (use --force)" % (n, p), file=sys.stderr)
+            rc = 1
+            continue
+        bak = "%s.bak-%s" % (p, time.strftime("%Y%m%d%H%M%S"))
+        os.rename(p, bak)
+        print("moved %s -> %s" % (p, bak))
+    os.symlink(srcs[n], p)
+    print("linked %s -> %s" % (p, srcs[n]))
+sys.exit(rc)
+PY

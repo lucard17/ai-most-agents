@@ -164,6 +164,16 @@ the panel shows the share as the context percent (tokens / window). The panel sh
 and live ones with their status; `aia home show|set` works in a Codex session shell through `AIMOST_ROLE` and the
 session map. `Test: tests/test_codex.py`, `panel/tests/test_codex.py`.
 
+Codex reads user skills from `~/.codex/skills/<name>/SKILL.md`; `bin/aia-codex-skills [install [--force] | remove |
+status]` symlinks the shared `home`, `pre-compact`, `sleep` and `wake-up` skills from `mcode/skills/` and the Codex-only
+`self-compact` from `codex/skills/` (env `AIA_CODEX_SKILLS_DIR`, default `~/.codex/skills`), never touching a name
+that is not our link. Codex has its own built-in `/compact` (with an optional focus in 0.174+) and auto-compaction;
+`self-compact` is manual like on mcode: the skill puts the state into files, ends the turn, and the person types
+`/compact` then `/wake-up` — there is no compaction hook wired into Codex's hooks. In a Codex shell `aia compact
+request` does not promise typing either: it prints the manual `/compact <focus>` and `/wake-up <focus>` lines (exit 3)
+for the role mapped in the session map (`aia.codex.calling_role`). `Test: tests/test_codex.py::Calling`,
+`tests/test_codex_skills.py`.
+
 ### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
 
 Roles with a persistent work home (the session id has a pin — `aia home`; an mcode role may name it with `--home <dir>`

@@ -1,0 +1,75 @@
+"""The Codex skills: the self-compact text and the installer of ~/.codex/skills."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from helpers import ROOT
+
+SKILL = os.path.join(ROOT, "codex", "skills", "self-compact", "SKILL.md")
+INSTALLER = os.path.join(ROOT, "bin", "aia-codex-skills")
+
+
+class Texts(unittest.TestCase):
+    def test_self_compact_skill_describes_the_manual_flow(self):
+        with open(SKILL, encoding="utf-8") as f:
+            text = f.read()
+        self.assertTrue(text.startswith("---\nname: self-compact\ndescription: "))
+        for needed in ("context.md", "in place", "focus.txt", "/compact", "/wake-up", "`aia` is on `PATH`",
+                       "End the turn", "No secrets"):
+            self.assertIn(needed, text)
+
+
+class Installer(unittest.TestCase):
+    def setUp(self):
+        self.dst = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dst, True)
+        self.env = dict(os.environ, AIA_CODEX_SKILLS_DIR=self.dst)
+        self.env.pop("CODEX_HOME", None)
+
+    def run_installer(self, *args):
+        return subprocess.run([INSTALLER] + list(args), capture_output=True, text=True, env=self.env)
+
+    def test_install_links_the_codex_skills(self):
+        r = self.run_installer("install")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for name, src in (("home", "mcode/skills/home"), ("pre-compact", "mcode/skills/pre-compact"),
+                          ("sleep", "mcode/skills/sleep"), ("wake-up", "mcode/skills/wake-up"),
+                          ("self-compact", "codex/skills/self-compact")):
+            p = os.path.join(self.dst, name)
+            self.assertTrue(os.path.islink(p), name)
+            self.assertEqual(os.path.realpath(p), os.path.realpath(os.path.join(ROOT, src)), name)
+        st = self.run_installer("status")
+        self.assertEqual(st.returncode, 0, st.stderr)
+        for name in ("home", "self-compact", "wake-up"):
+            line = next(l for l in st.stdout.splitlines() if l.startswith(name))
+            self.assertIn("linked", line)
+
+    def test_a_foreign_name_is_kept(self):
+        with open(os.path.join(self.dst, "wake-up"), "w") as f:
+            f.write("mine")
+        r = self.run_installer("install")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("skip wake-up", r.stderr)
+        self.assertFalse(os.path.islink(os.path.join(self.dst, "wake-up")))
+        self.assertTrue(os.path.islink(os.path.join(self.dst, "self-compact")))
+
+    def test_remove_unlinks_only_our_links(self):
+        self.assertEqual(self.run_installer("install").returncode, 0)
+        os.unlink(os.path.join(self.dst, "sleep"))
+        with open(os.path.join(self.dst, "sleep"), "w") as f:
+            f.write("mine")
+        r = self.run_installer("remove")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("kept sleep", r.stderr)
+        with open(os.path.join(self.dst, "sleep")) as f:
+            self.assertEqual(f.read(), "mine")
+        self.assertFalse(os.path.lexists(os.path.join(self.dst, "self-compact")))
+
+
+if __name__ == "__main__":
+    unittest.main()
