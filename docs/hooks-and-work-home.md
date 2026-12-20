@@ -197,6 +197,12 @@ per session in the budget state dir.
 `Test: tests/test_codex.py`, `tests/test_codex.py::Budget`, `tests/test_compact.py::CodexCompact`,
 `tests/test_compact.py::CodexScreen`, `tests/test_codex_skills.py`, `tests/test_codex_hooks.py`.
 
+`/self-restart` on a Codex role (skill `$ai-most-agents:self-restart`): `aia restart self` writes the request by role
+and mapped session id; the Codex `Stop` hook (`aia hook stop`, `turn_id` payload) fires it and `restart run <role>
+--force --then $ai-most-agents:wake-up` closes the tmux window, opens it again on the same mapped session
+(`codex resume`) and types the wake-up skill mention into its composer. Without trusted engine hooks the command
+refuses and names `aia restart run <role>`. `Test: tests/test_codex.py::SelfRestart`, `tests/test_codex_skills.py`.
+
 ### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
 
 Roles with a persistent work home (the session id has a pin — `aia home`; an mcode role may name it with `--home <dir>`

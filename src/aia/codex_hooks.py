@@ -302,6 +302,21 @@ def _trust(doc: dict) -> Tuple[Optional[int], int]:
     return n, len(pos)
 
 
+def trusted(doc: Optional[dict] = None) -> Optional[bool]:
+    """True when the engine's groups are current and both handlers carry a `trusted_hash`; False when they are
+    missing/stale or untrusted; None when the hooks file or TOML cannot be read."""
+    try:
+        d = read() if doc is None else doc
+    except Refused:
+        return False
+    if state(d)[0] != "current":
+        return False
+    n, total = _trust(d)
+    if n is None:
+        return None
+    return n >= total
+
+
 def install(out=print) -> int:
     """`aia codex-hooks install`: append/refresh the engine's groups; returns 1 when refused, nothing written."""
     if inline_hooks():

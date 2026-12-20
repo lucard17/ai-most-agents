@@ -681,11 +681,43 @@ def _self_path(sid: str) -> str:
     return os.path.join(state.state_dir(C), "self-%s.json" % sid)
 
 
+def _self_request_codex(cfg: dict, role: str, sid: str, argv: list) -> int:
+    """`aia restart self` from a Codex role: the request names the role; the Stop hook restarts its tmux window on the
+    same mapped session and types the wake-up skill mention."""
+    from . import codex, codex_hooks
+    if any(a not in ("--no-wake",) for a in argv):
+        print(__doc__)
+        return 2
+    if not codex.windows(cfg, role):
+        return _fail("no live tmux window for the Codex role %r — nothing to restart" % role, 1)
+    trusted = codex_hooks.trusted()
+    if trusted is False:
+        return _fail("the engine's Codex hooks are not trusted — trust Stop `aia: self-compact` and PostToolUse "
+                     "`aia: context budget` in `/hooks` (`aia codex-hooks check`), or run `aia restart run %s` from "
+                     "outside" % role, 1)
+    if trusted is None:
+        print("aia restart: cannot read [hooks.state] of %s on this Python — the Stop hook may not fire"
+              % codex.config_path(), file=sys.stderr)
+    then = "" if "--no-wake" in argv else codex.WAKE_SKILL
+    with open(_self_path(sid), "w", encoding="utf-8") as f:
+        json.dump({"sid": sid, "name": role, "then": then, "codex": True}, f)
+    _log("self %s (%s): requested (codex)" % (role, sid))
+    print("aia restart: request accepted — after this turn %r is restarted (same Codex session)%s. End the turn now."
+          % (role, (", then " + then) if then else ""))
+    return 0
+
+
 def self_request(argv: list) -> int:
     """`aia restart self [--no-wake]`: the calling session asks to be restarted after this turn (/self-restart)."""
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not sid:
-        return _fail("no CLAUDE_CODE_SESSION_ID — call it from a Claude Code session", 2)
+        from . import codex
+        cfg = config.load()
+        role = codex.calling_role(cfg)
+        csid = (codex.calling_session_id(cfg) if role else "") or ""
+        if role and csid:
+            return _self_request_codex(cfg, role, csid, argv)
+        return _fail("no CLAUDE_CODE_SESSION_ID — call it from a Claude Code or Codex session", 2)
     name = claude.session_title(sid) or ""
     if not name:
         return _fail("the session has no name — /rename it first (a restart finds the session by name)", 2)
@@ -729,7 +761,7 @@ def fire_self(sid: str) -> int:
     argv = ["restart", "run", req["name"], "--force", "--wait", "120"] + (["--then", req["then"]] if req.get("then")
                                                                          else [])
     if os.environ.get("AIA_SYNC") == "1":  # tests: in place
-        return run(req["name"], True, 120, req.get("then") or "")
+        return _run_with_provider(req["name"], True, 120, req.get("then") or "", None, False)
     cmd = [sys.executable, "-m", "aia"] + argv
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(x for x in sys.path if x))
     import shutil
@@ -804,8 +836,6 @@ def _codex_restart(cfg: dict, name: str, force: bool, wait: float, then: str, pr
     from . import codex, sessions
     if prov is not None:
         return _fail("--provider is for Claude sessions: a codex role takes its model from the wake list (--model overrides)", 2)
-    if then:
-        return _fail("--then is not supported for a codex role — type into its tab", 2)
     if wait and not force:
         end = time.time() + wait
         while codex.windows(cfg, name) and codex.status(name)[0] != "idle" and time.time() < end:
@@ -822,7 +852,14 @@ def _codex_restart(cfg: dict, name: str, force: bool, wait: float, then: str, pr
         return _fail("%r was not stopped — not restarted" % name)
     if sessions.codex_open(cfg, name, codex.role(cfg, name), None, model or None, False, []):
         return _fail("%r did not come back — see the log or `aia up %s`" % (name, name))
-    _log("run %s: codex, stop → open%s" % (name, ", --model " + model if model else ""))
+    if then:
+        typed = deliver.type_into(cfg, {"name": name, "harness": "codex"}, [then],
+                                  lambda m: _log("run %s: %s" % (name, m)))
+        if not typed:
+            _log("run %s: then not typed (codex): %r" % (name, then))
+            print("aia restart: %r restarted (codex), but %r was not typed — type it into its tab" % (name, then),
+                  file=sys.stderr)
+    _log("run %s: codex, stop → open%s%s" % (name, ", --model " + model if model else "", ", then " + then if then else ""))
     print("aia restart: %r restarted (codex)" % name)
     return 0
 

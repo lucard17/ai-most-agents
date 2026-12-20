@@ -200,3 +200,102 @@ class Budget(Base):
         msg = self.fire(p)
         self.assertIn("40 %", msg)
         self.assertIn("run $ai-most-agents:self-compact now", msg)
+
+
+class SelfRestart(Base):
+    """`aia restart self` from a Codex role: the Stop hook restarts the same mapped session and types the wake-up
+    skill mention; without trusted engine hooks it refuses and names `aia restart run <role>`."""
+
+    def setUp(self):
+        super().setUp()
+        self._saved2 = {k: os.environ.get(k) for k in
+                        ("AIA_CODEX_HOOKS", "AIA_CODEX_HOOK_BIN", "AIA_CODEX_CONFIG", "AIA_SYNC")}
+        os.environ["AIA_CODEX_HOOKS"] = os.path.join(self.tmp, "hooks.json")
+        os.environ["AIA_CODEX_HOOK_BIN"] = "/opt/aia/bin/aia"
+        os.environ["AIA_CODEX_CONFIG"] = os.path.join(self.tmp, "config.toml")
+        os.environ["AIMOST_ROLE"] = "cx-role"
+        os.environ["AIA_SYNC"] = "1"
+
+    def tearDown(self):
+        for k, v in self._saved2.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        super().tearDown()
+
+    def trust_hooks(self, trusted=True):
+        from aia import codex_hooks
+        self.write(os.environ["AIA_CODEX_HOOKS"], json.dumps({"hooks": codex_hooks.block()}))
+        if trusted:
+            p = os.environ["AIA_CODEX_HOOKS"]
+            self.write(os.environ["AIA_CODEX_CONFIG"],
+                       '[hooks.state."%s:stop:0:0"]\ntrusted_hash = "h1"\n'
+                       '[hooks.state."%s:post_tool_use:0:0"]\ntrusted_hash = "h2"\n' % (p, p))
+
+    def run_self(self, *args):
+        from aia import restart
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = restart.main(["self"] + list(args))
+        return rc, out.getvalue(), err.getvalue()
+
+    def stop(self):
+        from aia import hooks
+        with contextlib.redirect_stdout(io.StringIO()):
+            hooks.stop({"session_id": SID, "turn_id": "t1"})
+
+    def test_self_request_and_the_stop_hook_restart_with_the_wake_skill(self):
+        from aia import deliver, restart, sessions
+        self.trust_hooks()
+        wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]
+        typed = []
+        with mock.patch.object(codex, "windows", return_value=wins), \
+                mock.patch.object(sessions, "codex_close", return_value=0) as close, \
+                mock.patch.object(sessions, "codex_open", return_value=0) as open_, \
+                mock.patch.object(deliver, "type_into", side_effect=lambda cfg, row, lines, log: typed.append(
+                    (row, lines)) or True):
+            rc, out, err = self.run_self()
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("request accepted", out)
+            self.assertIn("End the turn", out)
+            self.assertEqual(close.call_count, 0)  # nothing during the turn
+            self.stop()
+        self.assertEqual(close.call_args[0][:2], (mock.ANY, "cx-role"))
+        self.assertEqual(open_.call_args[0][1], "cx-role")
+        self.assertEqual(typed, [({"name": "cx-role", "harness": "codex"}, ["$ai-most-agents:wake-up"])])
+
+    def test_no_wake_restarts_without_typing(self):
+        from aia import deliver, sessions
+        self.trust_hooks()
+        wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]
+        with mock.patch.object(codex, "windows", return_value=wins), \
+                mock.patch.object(sessions, "codex_close", return_value=0), \
+                mock.patch.object(sessions, "codex_open", return_value=0), \
+                mock.patch.object(deliver, "type_into", return_value=True) as typed:
+            self.assertEqual(self.run_self("--no-wake")[0], 0)
+            self.stop()
+        self.assertEqual(typed.call_count, 0)
+
+    def test_untrusted_hooks_refuse_and_name_the_outside_command(self):
+        self.trust_hooks(trusted=False)
+        wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]
+        with mock.patch.object(codex, "windows", return_value=wins):
+            rc, out, err = self.run_self()
+        self.assertEqual(rc, 1)
+        self.assertIn("not trusted", err)
+        self.assertIn("aia restart run cx-role", err)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "restart", "self-%s.json" % SID)))
+
+    def test_no_live_window_refuses(self):
+        self.trust_hooks()
+        with mock.patch.object(codex, "windows", return_value=[]):
+            rc, out, err = self.run_self()
+        self.assertEqual(rc, 1)
+        self.assertIn("no live tmux window", err)
+
+    def test_outside_a_codex_role_there_is_no_self(self):
+        os.environ.pop("AIMOST_ROLE", None)
+        rc, out, err = self.run_self()
+        self.assertEqual(rc, 2)
+        self.assertIn("no CLAUDE_CODE_SESSION_ID", err)

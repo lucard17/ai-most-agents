@@ -159,6 +159,13 @@ The session asks to be restarted after its current turn:
 A restart of a background session stops it and resumes the conversation in the background; the home pin follows the
 new session id.
 
+On a **Codex role** (`adapter = "codex"`, skill `$ai-most-agents:self-restart`) `aia restart self` resolves the role by
+`AIMOST_ROLE` and the session map, checks the role's tmux window and the trust of the engine's hooks
+(`aia codex-hooks check`; untrusted — refuses and names `aia restart run <role>`), and writes the same request; the
+Codex `Stop` hook (`turn_id` payload) fires it: the window is closed and opened again on the same mapped session
+(`codex resume`), then `--then` (the wake-up skill mention `$ai-most-agents:wake-up`, not `/wake-up`) is typed into
+its composer; `--no-wake` restarts without it. `Test: tests/test_codex.py::SelfRestart`.
+
 ## Wrapper contract — `aia identity`
 
 An identity wrapper must END with an `exec` of the program named by `AIA_INNER` (`"${AIA_INNER:-claude-capped}"`);

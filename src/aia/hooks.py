@@ -23,8 +23,11 @@ def _emit(event: str, text: str) -> None:
 
 
 def stop(data: dict) -> None:
-    if "turn_id" in data:  # Codex Stop hook: only the session's self-compaction request
-        compact.fire(data.get("session_id") or "")
+    if "turn_id" in data:  # Codex Stop hook: the session's self-compaction and self-restart requests
+        sid = data.get("session_id") or ""
+        compact.fire(sid)
+        from . import restart
+        restart.fire_self(sid)
         return
     # the question guard first: if the turn does not end, nothing that waits for its end may start
     from . import ask_guard

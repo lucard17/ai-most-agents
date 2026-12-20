@@ -23,6 +23,14 @@ class Texts(unittest.TestCase):
                        "$ai-most-agents:wake-up", "`aia` is on `PATH`", "End the turn", "No secrets"):
             self.assertIn(needed, text)
 
+    def test_self_restart_skill_names_the_codex_flow(self):
+        with open(os.path.join(ROOT, "codex", "skills", "self-restart", "SKILL.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertTrue(text.startswith("---\nname: self-restart\ndescription: "))
+        for needed in ("aia restart self", "AIMOST_ROLE", "aia codex-hooks check", "$ai-most-agents:wake-up",
+                       "End the turn", "aia restart run"):
+            self.assertIn(needed, text)
+
 
 class Installer(unittest.TestCase):
     def setUp(self):
@@ -39,7 +47,7 @@ class Installer(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         for name, src in (("home", "mcode/skills/home"), ("pre-compact", "mcode/skills/pre-compact"),
                           ("sleep", "mcode/skills/sleep"), ("wake-up", "mcode/skills/wake-up"),
-                          ("self-compact", "codex/skills/self-compact")):
+                          ("self-compact", "codex/skills/self-compact"), ("self-restart", "codex/skills/self-restart")):
             p = os.path.join(self.dst, name)
             self.assertTrue(os.path.islink(p), name)
             self.assertEqual(os.path.realpath(p), os.path.realpath(os.path.join(ROOT, src)), name)
