@@ -23,6 +23,8 @@ with byte offsets into the rollout, so rewriting it makes them stale. `--dry` st
 
   aia transcript archive <name|sid> [--dry]
   aia transcript ls [--json]                 the archives under {data}/transcripts: per session its files and sizes
+  aia transcript db archive|ls|verify|extract …   the SQLite archive of every projects-dir file (transcript_db)
+  aia transcript archive-db [--dry]          the same as `db archive`
 
 Exit codes: 0 done or nothing to do; 1 refused (live session, no transcript, no boundary, the file changed while read);
 2 usage.
@@ -380,6 +382,15 @@ def main(argv) -> int:
             print("usage: aia transcript ls [--json]", file=sys.stderr)
             return 2
         return ls("--json" in rest)
+    if argv[0] == "db":
+        from . import transcript_db
+        return transcript_db.main(argv[1:])
+    if argv[0] == "archive-db":
+        from . import transcript_db
+        if len(argv) > 1 and argv[1] in ("-h", "--help"):
+            print(transcript_db.__doc__.strip())
+            return 0
+        return transcript_db.main(["archive"] + argv[1:])
     if argv[0] != "archive":
         print("aia transcript: unknown subcommand %r\n\n%s" % (argv[0], __doc__.strip()), file=sys.stderr)
         return 2

@@ -164,6 +164,32 @@ being read or cut is left untouched; no boundary or a boundary already at line 1
 `tests/test_sessions.py::Close::test_close_archives_a_big_transcript_prefix_after_the_stop`,
 `tests/test_usage_role.py::Reader::test_a_transcript_trimmed_at_a_boundary_keeps_its_events`.
 
+### Transcript archive database (`aia transcript db`)
+
+A cold SQLite archive of **every file** under the Claude Code projects dirs (and the `{data}/transcripts` archives) —
+for keeping the old account's transcripts before a wipe and finding/verifying/restoring them later without unpacking
+everything: `{data}/transcript-archive.db` (config `transcript.archive_db` overrides the path). Schema: `blobs(sha256
+PK, codec, raw_size, data BLOB)` — every distinct file body stored once, compressed (zstd via Python 3.14's stdlib or
+the zstd binary; gzip when neither is available), so identical copies left in two config dirs share one blob;
+`files(root, rel_path PK, path, sid, kind, raw_size, mtime_ns, sha256, archived_at)` — the index, `sid` parsed from a
+`<sid>.jsonl` name or a sidecar path under `<sid>/`; `meta` (schema version 1).
+
+- `aia transcript db archive [--dry] [--level N] [--root DIR ...]` (`aia transcript archive-db` is the same) scans
+  every Claude config dir's projects dir plus `{data}/transcripts`: a file whose size and mtime did not change since
+  the last run is skipped, a changed one gets a new sha and its unreferenced old blob is dropped; a growing transcript
+  is archived as the snapshot read at that moment. `--dry` only counts.
+- `aia transcript db ls [--sid SID] [--limit N] [--json]` — totals (files, raw, blobs, stored, ratio) and recent rows.
+- `aia transcript db verify` — decompresses every blob, checks sha256 and raw_size, every file row references an
+  existing blob of the same size; exit 1 on any problem.
+- `aia transcript db extract <sid|path> [--to DIR] [--force] [--stdout]` — restores exact bytes under
+  `DIR/<rel_path>` (a sid restores its transcript and sidecar files, one copy per rel_path), verified against sha256;
+  an existing file is refused without `--force`; `--stdout` writes one file's bytes raw.
+`Test: tests/test_transcript_db.py::Archive::test_archives_all_files_dedupes_blobs_and_is_incremental`,
+`tests/test_transcript_db.py::Archive::test_verify_and_corruption`,
+`tests/test_transcript_db.py::Archive::test_extract_by_sid_and_by_path_roundtrips_exact_bytes`,
+`tests/test_transcript_db.py::Archive::test_cli_db_commands_and_archive_db_alias`,
+`tests/test_transcript_db.py::Archive::test_compression_roundtrip_for_every_codec`.
+
 ### What is counted
 
 - **Share against the limit** — an ESTIMATE, not a bill: token weights `usage.weights` in the config (defaults inp 1.0,

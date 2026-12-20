@@ -65,7 +65,9 @@ of git.
   transcripts and Codex rollouts), `aia dashboard`
   — the spend page; `aia transcript archive <name|sid> | ls` — archives the transcript prefix before the last
   `compact_boundary` (Codex rollouts are recognised but never trimmed: SQLite history keeps byte offsets into them);
-  `aia key set|rm|ls|path`, `aia pack <agent>`.
+  `aia transcript db archive|ls|verify|extract` (`archive-db`) — the cold SQLite archive of every projects-dir file
+  (zstd blobs deduplicated by sha256 + file index, `{data}/transcript-archive.db`); `aia key set|rm|ls|path`,
+  `aia pack <agent>`.
 - **Panel** (`docs/node-and-panel.md`, `panel/CLAUDE.md`): services `agents-web` (127.0.0.1:8767, `agents.localhost` via
   nginx), `ttyd-agents` (7682, terminals), `aia-dashboard` (8765, spend), tmux session `agents`; sections Sessions
   (role/category tree, cards, session settings, Providers/limits, inbox mode), Attention, Spend; API `/api/…`,
