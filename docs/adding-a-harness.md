@@ -13,6 +13,8 @@ skills). Do not start with code: first record what the harness can actually do.
       an open terminal/app hold a lock on a session?
 - [ ] Where is the harness's own state written (transcript / rollout / journal / SQLite), and what does a turn look
       like in it (`task_started`, `task_complete`, token usage, context window, compaction events)?
+- [ ] Config/account dirs: one home or several (provider/account folders)? Which variable selects the home, and does a
+      turn write there? (the `CLAUDE_CONFIG_DIR` multi-root lesson, §7 #290)
 - [ ] Context window: where the active window comes from, whether there is a config override, and what the model
       catalog's `context_window` / `max_context_window` / `effective_context_window_percent` mean.
 - [ ] Hooks: which events exist (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`,
@@ -35,25 +37,81 @@ Record the answers in a probe note next to the design; a claim without a command
 
 ## 1. Bridge layer (`ai-most`)
 
-- [ ] Adapter module under `aimost/adapters/<harness>.py` with the contract: `wake`, `live`, `nudge`,
-      `find`, `note_session`, `held`, guards' facts (`WRITE_TOOLS`, `READ_TOOLS`, `role_of`, `turn_origin`,
-      `refuse`), and `LIFECYCLE` (the session commands the harness's own tools print, which must not count as the
-      owner typing).
-- [ ] Session map: role → harness session id in the bridge state dir (`adapters/<harness>-sessions.json`), written
-      when the session's first hook speaks with `AIMOST_ROLE`; resume always uses that id, never "the latest".
-- [ ] Liveness: a reliable signal (process lock, `agents --json`, log tail); distinguish an open idle session from a
-      running turn, and never wake a session that is waiting for a person.
-- [ ] Nudge / wake: how an inbox event reaches a live idle session (queue command, typed window, API) and how a
-      closed session is resumed; know whether a wake runs detached (a whole turn outlives the launch).
-- [ ] Hook installation: `aimost setup --<harness>` writes the bridge's hook block into the harness's hooks file.
-      Keep the owner's hooks before the bridge's groups (trust may be keyed by position); write a backup; refuse to
-      rewrite invalid JSON; use a stable shim whose body never changes and a `code-root` pointer for updates.
-- [ ] Trust: document the exact trust step (`/hooks` or a settings screen). An untrusted hook is skipped without an
-      error in non-interactive modes — tests must trust it on the stand first.
-- [ ] Guard facts: which tools write (and how a patch's paths are read), which only read, and how a turn's origin
-      is labelled (owner / chat / peer / wake).
-- [ ] Docs: the harness column in `docs/harnesses.md`, its row in `docs/adapters.md`, a `docs/<harness>.md` how-to
-      (setup, trust, wake, resume, known limits) and a probe test (`tests/test_<harness>_probe.py`).
+Contract details live in ai-most: `docs/adapters.md` ("The bundled adapters, exactly"), `docs/harnesses.md`,
+`docs/<harness>.md`, the delivery spec (`openspec/specs/delivery/spec.md`); an extended working checklist with code
+evidence is kept in ai-most's work home.
+
+### 1a. Probe before code (facts with a version and a command)
+
+- [ ] Version and binary; launch in a terminal and non-interactively (`exec`/`resume`); binary override `AIMOST_<HARNESS>_BIN`.
+- [ ] Session: id, name (role), resume by id; rename; can two sessions share one name?
+- [ ] Liveness: `idle` (the inbox may be written to now) / `busy` / `waiting` (waits for a person — never wake) / `none`
+      (closed); a failed request is `None`, not `none`.
+- [ ] Nudge a live idle session: mechanism and verdicts `ok`/`target`/`fault`.
+- [ ] Wake a closed one: command + cwd + id; does a turn outlive the process (`WAKE_DETACHED`); is the session busy with
+      another writer (`held`).
+- [ ] Harness state: where the transcript/rollout/journal is and what a turn looks like; read by tail/offset, never whole.
+- [ ] Hooks: events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`), the exact JSON (`session_id`, `turn_id`,
+      `transcript_path`, `cwd`, `tool_name`/`tool_input`, `prompt`, `stop_hook_active`, `last_assistant_message`), reply
+      shapes (`additionalContext`, `block`, exit 2/`deny`), the question tool; how they are installed and trusted; whether
+      env is cleaned; a shared daemon/app-server (`--no-daemon` equivalent).
+- [ ] Config/account dirs: does the harness have one home; when providers give an account its own dir (the
+      `CLAUDE_CONFIG_DIR` lesson, §7 #290) — read every root.
+
+### 1b. Adapter (`src/aimost/adapters/<harness>.py`)
+
+- [ ] Duck-typed module, functions optional: `wake` (argv, cwd; `None` = nobody), `live`, `nudge`, `find`, `hint`,
+      `held`, `sessions`; constants `WAKE_DETACHED`, `HANDS_OFF`/`DAEMON_UNIT`, `PROVIDER_ENV`, `LIFECYCLE`,
+      `UNREAD_HINT`, `NAME`/`MODEL_FLAG`.
+- [ ] Without `live` — fire-and-forget; without `wake` a closed role = nobody; an exception/timeout is an `adapter` failure,
+      not `none`.
+- [ ] Role → id map in the bridge state (`adapters/<harness>-sessions.json`): the first hook with the role writes it, never
+      overwrites; resume only by the id from the map and from the pinned `cwd` (`-C`/`--cwd`), never "the last" / `--last`.
+- [ ] Role from a hook: `AIMOST_ROLE` or the harness's own rule; the name must pass `NAME_RE`; sub-agents are skipped; the
+      hook is silent without the bridge.
+- [ ] Guard facts (bundled; hooks read only them, ≤1 s): `WRITE_TOOLS`/`READ_TOOLS`, `role_of`, `turn_origin`, `refuse`;
+      for the Codex family `note_session`/`record_usage`/`CODE_TOOLS`.
+- [ ] `sessions()` rows: `name`, `status`, `waiting_for`, `cwd`, `background`, `role_session` (+ `session_id`,
+      `started_at`, `last_active_at`); today they are read only from the default adapter — a new harness must decide
+      (aggregate or default-only).
+
+### 1c. Install and wiring
+
+- [ ] `aimost setup --<harness>` (`--remove`, `--check`, `--fix`): a hook block into the harness's user hooks file,
+      backup, atomic write, foreign groups and key order kept, invalid JSON / wrong shape refused; a stable shim +
+      `code-root`, refreshed by `setup --fix`/`units_hook` and for a new harness too; the quiet gate `bin/aimost-hook`;
+      `firstrun.check` wired.
+- [ ] Trust: the trust step (or its absence) is printed by setup and described in `docs/<harness>.md`; the bridge never
+      writes trust itself.
+- [ ] Bridge skills (`inbox`/`remind`/`session-mode`) — where the harness supports them, an installer + docs.
+- [ ] Wake registry: `aimost wake add <role> --adapter <harness> --args … --relaunch on|off|warn`; `relaunch` is the
+      owner's policy (default `warn`).
+- [ ] Bots/connections: role = name; the role's bot, access in SESSIONS; `aimost inbox known <role> --json` answers
+      (`find`, `live`, `relaunch`, `wake_closed`).
+
+### 1d. Docs and tests
+
+- [ ] `docs/<harness>.md` (setup, trust, role/session map, wake/resume, nudge, limits, probe), a column in
+      `docs/harnesses.md`, a column and rows in `docs/adapters.md` ("exactly": methods = code, constants and guard facts
+      named), an OpenSpec change when behaviour changes.
+- [ ] Tests: the adapter with fakes (`wake`/`live`/`nudge`/`find`/`hint`/`held`/guard facts), `setup` install/remove/check,
+      `inbox known`; a probe script and a manual checklist under an env gate; a disposable live stand (not a working role).
+- [ ] Locally: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests` + shape/glossary/prose/packaging tests; CI:
+      unit 3.12 always, 3.13/3.8 and integration (Mattermost) when code changes.
+
+### 1e. Traps already paid for
+
+- [ ] Trust is tied to the handler/position — bridge groups after the owner's, an edited handler = new trust, an
+      unconfirmed hook is skipped silently.
+- [ ] A shared daemon/app-server loses `AIMOST_ROLE`/proxy — the `--no-daemon` equivalent.
+- [ ] A shadow adapter overrides a bundled one for the dispatcher, but hooks read guard facts only from bundled ones; a
+      shadow `claude` does not get `CLAUDE_CONFIG_DIR` of the Claude stores.
+- [ ] Never wake `waiting`; a detached wake is proven by the inbox cursor, not by the exit code; an adapter must not hang
+      the loop (timeouts).
+- [ ] Provider config dirs (#290, 0.2.26): `claude_store.roots()` = own + `~/.config/providers/*/claude` + `~/.claude`,
+      `AIMOST_CLAUDE_CONFIG_DIRS`; `claude agents --json` per root under one deadline; launch/nudge carry the session's
+      `CLAUDE_CONFIG_DIR` (live — from the registry `sessions/*.json`); design a new harness with several homes for the
+      same.
 
 ## 2. Engine layer (`aia`)
 
@@ -215,3 +273,29 @@ Record the answers in a probe note next to the design; a claim without a command
 - Codex rollout compaction records carry no trigger: a manual `/compact` appears as a `task_started` without
   `turn_attribution` immediately before `{"type":"compacted"}`, while automatic compaction happens inside a turn that
   has `turn_attribution` (observed 20.12 on the `infra` rollout; `aia stats` uses this to split auto/manual).
+- Provider config dirs (#290, bridge, 0.2.26): a harness whose accounts get their own config dir must read every root —
+  `claude_store.roots()` is the own dir + `~/.config/providers/*/claude` + `~/.claude` (`AIMOST_CLAUDE_CONFIG_DIRS`),
+  `agents --json` runs per root under one deadline, and a wake/nudge carries the session's `CLAUDE_CONFIG_DIR` (taken
+  for a live session from the registry `sessions/*.json`). Codex and MiniMax still have a single home each (`$CODEX_HOME`
+  / `~/.minimax`): if provider wrappers ever give accounts separate homes there, the same failure returns (a live session
+  looks closed, resume happens in the wrong home) — design roots from the start.
+- The bridge reads `sessions()` only from its default adapter (`dispatch._session_list`): a non-default harness that can
+  list sessions only through its adapter (an OpenCode server, say) misses bot status, waiting reminders, the chat-default
+  background flag, the `cli` refusal and the two-sessions check until that is aggregated or the spec says default-only.
+- `aimost firstrun --check` treats a third-party (shadow) adapter as guarded when it declares guard facts, but hooks read
+  guard facts only from bundled adapters — a new harness must put its guard facts in the bundled adapter (or expect
+  "unguarded").
+- A stale `code-root` fails silently: the shim exits 0 and the hooks are dead. Only the Codex shim's `code-root` is
+  refreshed by `firstrun.fix`/`units_hook`; the MiniMax one is not (`setup --check` catches it, `--fix` does not). A new
+  harness needs its shim refreshed in those places and a loud check.
+- `PROVIDER_ENV` is declared only for Claude: Codex/MiniMax wakes neither clear provider variables nor log the names at
+  start. If a harness's runtime reads provider env (keys, base URLs), declare `PROVIDER_ENV`; otherwise write down that
+  it does not.
+- `HANDS_OFF`/`DAEMON_UNIT` are honoured only in the synchronous wake branch, and `held` is asked only for detached
+  launches: a new adapter that sets `WAKE_DETACHED` together with them needs support in the detached branch (or the docs
+  must say it is not supported).
+- MiniMax (`mcode`, 0.2.26 audit): `live` has no `waiting` (an approval card in `smart` mode holds the ACP lock and looks
+  `busy`), there is no guard-fact test and no probe test, owner `flags` are dropped silently while Codex logs the drop
+  once — a new harness must decide `waiting` explicitly and ship a guard-fact test plus a probe.
+- Packaging: a pip install without a checkout/plugin ships only `data/*/*` from the wheel — no `bin/aimost-hook`, no
+  `mcode-skills`. Check the deployment path a new harness assumes before relying on `code-root`.
