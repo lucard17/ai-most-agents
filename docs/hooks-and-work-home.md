@@ -178,7 +178,11 @@ keymap's `tui.keymap.composer.submit` key (`enter`, or `ESC[13;5u` for `ctrl-ent
 for a `context_compacted` event in the session rollout (`compact.codex_compact_timeout`, default 600 s), then types
 the wake-up skill mention `$ai-most-agents:wake-up <focus>`. Without the hook trust, outside tmux or an ambiguous pane
 `aia compact request` prints the manual lines (`/compact <focus>`, then the mention) and exits 3; a `--no-wake`
-request types only `/compact`. `Test: tests/test_codex.py`, `tests/test_compact.py::CodexCompact`,
+request types only `/compact`. A Codex `PostToolUse` hook `aia hook budget` (another trusted group in
+`~/.codex/hooks.json`; its payload also carries `turn_id`) reads the context share from the rollout and emits the
+tier advice / requirement message, with thresholds from `context.tiers` matching the role, else `AIA_CONTEXT_TIERS` /
+`context.default_tiers`; the crossing is remembered per session in the budget state dir.
+`Test: tests/test_codex.py`, `tests/test_codex.py::Budget`, `tests/test_compact.py::CodexCompact`,
 `tests/test_compact.py::CodexScreen`, `tests/test_codex_skills.py`.
 
 ### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`

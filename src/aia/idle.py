@@ -38,7 +38,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, config, deliver, procs, session_settings, state
+from . import claude, codex, config, deliver, procs, session_settings, state
 
 C = "idle"
 MODES = ("off", "remind", "force")
@@ -167,8 +167,24 @@ def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
 
 # usage --------------------------------------------------------------------------------------------------------------
 
-def usage(cfg: dict, sid: str, pid=None) -> Optional[dict]:
-    """tokens, window, pct, ts (last answer), ttl, exp (cache expiry); None — no transcript or no usage."""
+def usage(cfg: dict, sid: str, pid=None, row: Optional[dict] = None) -> Optional[dict]:
+    """tokens, window, pct, ts (last answer), ttl, exp (cache expiry); None — no transcript or no usage.
+    A Codex role has no transcript: its last `token_count` in the session rollout gives tokens and window (the cache
+    kind is not in the rollout: ttl 0 means only the percentage-of-window trigger can fire)."""
+    if row and row.get("harness") == "codex":
+        p = codex.find_rollout(sid)
+        if not p:
+            return None
+        st = codex.rollout_status(p)
+        tok, win = st.get("tokens"), st.get("window")
+        if not isinstance(tok, int) or tok <= 0 or not isinstance(win, int) or win <= 0:
+            return None
+        try:
+            ts = int(os.path.getmtime(p))
+        except OSError:
+            ts = int(time.time())
+        return {"tokens": tok, "window": win, "window_source": "rollout", "pct": tok * 100 // win,
+                "ts": ts, "ttl": 0, "exp": 0, "model": st.get("model") or ""}
     path = claude.transcript(sid)
     if not path:
         return None
@@ -195,17 +211,38 @@ def remind_text(name: str, pct: int, until: str, tokens: int = 0) -> str:
 
 # commands -----------------------------------------------------------------------------------------------------------
 
-def _rows() -> list:
-    return [r for r in claude.live() if r.get("name") and r.get("sessionId")]
+def _codex_rows(cfg: dict) -> list:
+    """Live Codex roles (wake-list entries with adapter = codex) as idle rows."""
+    out = []
+    for name in sorted(codex.roles(cfg)):
+        sid = codex.session_id(name)
+        if not sid:
+            continue
+        wins = codex.windows(cfg, name)
+        if not wins:
+            continue
+        st, _ = codex.status(name)
+        out.append({"name": name, "sessionId": sid, "agent": name, "pid": wins[0].get("pid"),
+                    "kind": "codex", "status": st if st in ("idle", "busy") else "unknown", "harness": "codex"})
+    return out
+
+
+def _rows(cfg: Optional[dict] = None) -> list:
+    rows = [r for r in claude.live() if r.get("name") and r.get("sessionId")]
+    try:
+        rows += _codex_rows(cfg if cfg is not None else config.load())
+    except Exception:
+        pass
+    return rows
 
 
 def ls(cfg: dict) -> int:
     marks = _load("marks.json")
-    for row in _rows():
+    for row in _rows(cfg):
         mode, src = mode_of(cfg, row, marks)
-        u = usage(cfg, row["sessionId"], row.get("pid"))
+        u = usage(cfg, row["sessionId"], row.get("pid"), row)
         pct = "%3d" % u["pct"] if u else "  ?"  # ? — no transcript: the pass cannot see this session
-        until = hhmm(u["exp"]) if u else "—"
+        until = hhmm(u["exp"]) if u and u.get("exp") else "—"
         status = row.get("status") or ""
         if row.get("kind") == "background":
             status = "background %s/%s" % (status, row.get("state") or "?")
@@ -218,11 +255,34 @@ def ls(cfg: dict) -> int:
 
 def _force(cfg: dict, row: dict, log) -> bool:
     """/compact <focus> then /wake-up into the empty input line. False — no pane or busy input (nothing typed)."""
+    if row.get("harness") == "codex":
+        return _force_codex(cfg, row, log)
     if not deliver.type_into(cfg, row, ["/compact " + FOCUS], log):
         return False
     time.sleep(cfg["compact"]["wake_delay"])  # /compact must leave the input line first
     if not deliver.type_into(cfg, row, ["/wake-up"], log):
         log("/wake-up not typed")
+    return True
+
+
+def _force_codex(cfg: dict, row: dict, log) -> bool:
+    from . import compact
+    sid = row["sessionId"]
+    offset = 0
+    p = codex.find_rollout(sid)
+    if p:
+        try:
+            offset = os.path.getsize(p)
+        except OSError:
+            offset = 0
+    if not deliver.type_into(cfg, row, ["/compact " + FOCUS], log):
+        return False
+    if not compact._wait_compacted(sid, offset, cfg["compact"], log):
+        log("wake-up not typed (codex, no compaction event)")
+        return True
+    time.sleep(cfg["compact"]["wake_delay"])
+    if not deliver.type_into(cfg, row, [codex.WAKE_SKILL], log):
+        log("wake-up not typed (codex)")
     return True
 
 
@@ -232,9 +292,9 @@ def once(cfg: dict, dry: bool) -> int:
     return 0
 
 
-def _session_threshold() -> bool:
+def _session_threshold(cfg: Optional[dict] = None) -> bool:
     """Whether a live session's recipe sets a positive token threshold of its own."""
-    return any(session_settings.ping_of(row.get("name") or "").get("tokens", 0) > 0 for row in _rows())
+    return any(session_settings.ping_of(row.get("name") or "").get("tokens", 0) > 0 for row in _rows(cfg))
 
 
 def check(cfg: dict, dry: bool, tokens: Optional[int]) -> int:
@@ -243,7 +303,7 @@ def check(cfg: dict, dry: bool, tokens: Optional[int]) -> int:
     10 — at least one acted (dry-run: would); 2 — no threshold configured, given or set by a session."""
     if tokens is None:
         tokens = cfg["idle"].get("compact_tokens") or None
-    if tokens is None and not _session_threshold():
+    if tokens is None and not _session_threshold(cfg):
         print("aia idle check: no threshold — pass --tokens <N> or set idle.compact_tokens", file=sys.stderr)
         return 2
     return 10 if _pass(cfg, dry, tokens) else 0
@@ -256,8 +316,9 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
     marks, done, base, last = (_load("marks.json"), _load("done.json"), _load("base.json"), _load("last.json"))
     now = state.now()
     acted = 0
-    for row in _rows():
+    for row in _rows(cfg):
         name, sid = row["name"], row["sessionId"]
+        is_codex = row.get("harness") == "codex"
         mode, _ = mode_of(cfg, row, marks)
         if mode == "off":
             continue
@@ -269,7 +330,7 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         period = ping.get("period", 0)
         if period > 0 and name in last and now - last[name] < period:
             continue
-        u = usage(cfg, sid, row.get("pid"))
+        u = usage(cfg, sid, row.get("pid"), row)
         # first the triggers (silently: nearly every session, every pass), then busyness (logged)
         if not u:
             continue
@@ -280,17 +341,25 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
                 _save("base.json", base)
         if b is not None and u["tokens"] < b + grow:
             continue
-        in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= lead
-        if in_win:
+        if is_codex:  # no cache kind in a Codex rollout: trigger by the share of its context window
             if u["pct"] < pct:
                 continue
-        elif not (tok and u["tokens"] >= tok):
-            continue
+            in_win = False
+        else:
+            in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= lead
+            if in_win:
+                if u["pct"] < pct:
+                    continue
+            elif not (tok and u["tokens"] >= tok):
+                continue
         if done.get(name) == u["ts"]:
             continue
-        until = hhmm(u["exp"])
-        what = ("context %d %%, cache until %s" % (u["pct"], until)) if in_win else (
-            "context %d %%, %dk tokens over the threshold" % (u["pct"], u["tokens"] // 1000))
+        until = hhmm(u["exp"]) if u.get("exp") else "—"
+        if is_codex:
+            what = "context %d %% (window %d)" % (u["pct"], u["window"])
+        else:
+            what = ("context %d %%, cache until %s" % (u["pct"], until)) if in_win else (
+                "context %d %%, %dk tokens over the threshold" % (u["pct"], u["tokens"] // 1000))
         bg = row.get("kind") == "background"
         if not claude.is_idle(row):
             if not dry:

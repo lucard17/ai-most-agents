@@ -103,7 +103,47 @@ def thresholds(cfg: dict) -> tuple:
     return ()
 
 
+def _budget_codex(cfg: dict, data: dict) -> None:
+    """Codex PostToolUse hook payload: context share from its rollout; thresholds from the role's tiers or config."""
+    from . import codex
+    sid = data.get("session_id") or ""
+    if not sid:
+        return
+    path = data.get("transcript_path") or codex.find_rollout(sid)
+    st = codex.rollout_status(path) if isinstance(path, str) and path else {}
+    tokens, window = st.get("tokens"), st.get("window")
+    if not tokens or not window:
+        return
+    role = codex.role_of_session(sid) or codex.calling_role(cfg)
+    t = tiers.get(cfg, role) or thresholds(cfg)
+    if not t:
+        return
+    pct = 100 * tokens // window
+    level = 2 if pct >= t[1] else 1 if pct >= t[0] else 0
+    mark = os.path.join(state.state_dir("budget"), sid)
+    try:
+        with open(mark, encoding="utf-8") as f:
+            prev = int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        prev = 0
+    if level != prev:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(str(level))
+    if level <= prev:  # each threshold once per crossing; going below resets
+        return
+    if level == 2:
+        msg = ("Context %d %% (threshold %d %%): run $ai-most-agents:self-compact now, at this step boundary."
+               % (pct, t[1]))
+    else:
+        msg = ("Context %d %% (threshold %d %%): plan a $ai-most-agents:self-compact at the next step boundary."
+               % (pct, t[0]))
+    _emit(data.get("hook_event_name") or "PostToolUse", msg)
+
+
 def budget(data: dict) -> None:
+    if "turn_id" in data:  # Codex PostToolUse payload: its context share is in the rollout
+        _budget_codex(config.load(data.get("cwd") or None), data)
+        return
     sid = data.get("session_id") or ""
     path = data.get("transcript_path") or (claude.transcript(sid) if isinstance(sid, str) and sid else None)
     if not isinstance(sid, str) or not isinstance(path, str) or not sid or not path:  # an int path would be an fd

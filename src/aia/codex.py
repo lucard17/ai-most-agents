@@ -233,20 +233,20 @@ def launch_argv(cfg: Optional[dict], name: str, entry: Optional[dict] = None, mo
 
 
 def windows(cfg: dict, name: str) -> List[dict]:
-    """Live tmux windows named `name` whose pane runs `codex`: [{tsession, wid, pid}] (browser views skipped)."""
+    """Live tmux windows named `name` whose pane runs `codex`: [{tsession, wid, pid, pane}] (browser views skipped)."""
     adapter = terminal.get("tmux", cfg)
     out = adapter.run(["list-windows", "-a", "-F",
-                       "#{session_name}\t#{window_id}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}"]) or ""
+                       "#{session_name}\t#{window_id}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}\t#{pane_id}"]) or ""
     out_list = []
     for ln in out.splitlines():
-        p = (ln.split("\t") + ["", "", "", "", ""])[:5]
+        p = (ln.split("\t") + ["", "", "", "", "", ""])[:6]
         if p[0].startswith("view-") or p[2] != name or p[4] not in (COMMAND, "node"):
             continue
         try:
             pid = int(p[3])
         except ValueError:
             pid = 0
-        out_list.append({"tsession": p[0], "wid": p[1], "pid": pid})
+        out_list.append({"tsession": p[0], "wid": p[1], "pid": pid, "pane": p[5]})
     return out_list
 
 

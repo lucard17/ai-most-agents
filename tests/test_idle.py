@@ -730,3 +730,64 @@ class SlotWindow(Base):
         self.slot(env=False)
         rc, out, err = run("once", "--dry-run")
         self.assertIn("slot: remind", out + err)  # 75 % of the default 200k window
+
+
+class CodexIdle(Base):
+    """Codex roles in the idle pass: token share of the rollout window, remind through the bridge, force typing."""
+
+    def setUp(self):
+        super().setUp()
+        self.with_aimost()
+        self.config({"idle": {"pct": 50, "min_growth": 50000}}, user=True)
+        self.sid = sid(777)
+        d = os.path.join(os.environ["AIA_CODEX_ROOT"], "2026", "12", "20")
+        os.makedirs(d, exist_ok=True)
+        self.roll = os.path.join(d, "rollout-2026-12-20T10-00-00-%s.jsonl" % self.sid)
+        self.row = {"name": "infra", "sessionId": self.sid, "kind": "codex", "status": "idle",
+                    "harness": "codex", "agent": "infra"}
+
+    def write_tokens(self, tokens, window=100000):
+        self.write(self.roll, json.dumps({"type": "event_msg", "timestamp": "2026-12-20T10:00:00.000Z",
+                                          "payload": {"type": "token_count", "info": {
+                                              "model_context_window": window,
+                                              "last_token_usage": {"total_tokens": tokens}}}}) + "\n")
+
+    def test_codex_idle_reminds_by_context_share_once(self):
+        from unittest import mock
+        from aia import idle as ia
+        self.write_tokens(60000)
+        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+            rc, out, err = run("once")
+        self.assertEqual(rc, 0, err)
+        calls = [c for c in self.calls() if c[0] == "aimost"]
+        self.assertEqual(calls[0][:4], ["aimost", "inbox", "put", "infra"])
+        self.assertIn("remind infra via aimost (context 60 % (window 100000))", self.log("idle"))
+        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+            run("once")
+        self.assertEqual(len([c for c in self.calls() if c[0] == "aimost"]), 1)
+
+    def test_codex_below_the_share_is_left_alone(self):
+        from unittest import mock
+        from aia import idle as ia
+        self.write_tokens(40000)
+        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+            run("once")
+        self.assertEqual([c for c in self.calls() if c[0] == "aimost"], [])
+
+    def test_codex_force_types_compact_then_wake_skill(self):
+        from unittest import mock
+        from aia import idle as ia
+        self.write_tokens(60000)
+        ia.set_mode("infra", "force")
+        seen = []
+
+        def fake_type(cfg, row, lines, log):
+            seen.append(list(lines))
+            return True
+
+        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]), \
+                mock.patch.object(ia.deliver, "type_into", side_effect=fake_type), \
+                mock.patch("aia.compact._wait_compacted", return_value=True):
+            run("once")
+        self.assertEqual(seen, [["/compact " + ia.FOCUS], ["$ai-most-agents:wake-up"]])
+        self.assertIn("force infra: /compact typed", self.log("idle"))

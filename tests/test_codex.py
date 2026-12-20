@@ -173,3 +173,30 @@ class Calling(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Budget(Base):
+    """The Codex PostToolUse budget hook: the share of its rollout window against the role's tiers."""
+
+    def fire(self, path):
+        from aia import hooks
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            hooks.budget({"session_id": SID, "turn_id": "t1", "hook_event_name": "PostToolUse",
+                          "transcript_path": path})
+        raw = out.getvalue().strip()
+        return json.loads(raw).get("hookSpecificOutput", {}).get("additionalContext", "") if raw else ""
+
+    def test_codex_budget_advice_then_require_crossings(self):
+        self.config({"context": {"default_tiers": [20, 35]}}, user=True)
+        p = self.rollout(events=[{"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "model_context_window": 100000, "last_token_usage": {"total_tokens": 25000}}}}])
+        msg = self.fire(p)
+        self.assertIn("25 %", msg)
+        self.assertIn("plan a $ai-most-agents:self-compact", msg)
+        self.assertEqual(self.fire(p), "")  # same level is not repeated
+        self.rollout(events=[{"type": "event_msg", "payload": {"type": "token_count", "info": {
+            "model_context_window": 100000, "last_token_usage": {"total_tokens": 40000}}}}])
+        msg = self.fire(p)
+        self.assertIn("40 %", msg)
+        self.assertIn("run $ai-most-agents:self-compact now", msg)

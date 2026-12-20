@@ -23,6 +23,17 @@ def aimost() -> str:
 
 
 def locate(cfg: dict, row: dict) -> Optional[dict]:
+    if row.get("harness") == "codex":
+        from . import codex
+        wins = codex.windows(cfg, row.get("name") or "")
+        if not wins or not wins[0].get("pane"):
+            return None
+        w = wins[0]
+        addr = {"adapter": "tmux", "server": "", "session": w["tsession"], "pane": w["pane"],
+                "seen": row.get("name") or ""}
+        if w.get("pid"):
+            addr["pid"], addr["start"] = str(w["pid"]), procs.start(w["pid"])
+        return addr
     pid = row.get("pid")
     if not pid:
         return None
@@ -47,6 +58,17 @@ def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
     adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
     cc = cfg["compact"]
     import time
+    if row.get("harness") == "codex":
+        from . import codex
+        keys = codex.submit_keys(cfg)
+        for i, line in enumerate(lines):
+            if i:
+                time.sleep(cc["wake_delay"])
+            if not terminal.input_free_codex(adapter, addr, cc["busy_tries"], cc["busy_pause"], log):
+                return False
+            if not terminal.type_codex_line(adapter, addr, line, keys):
+                return False
+        return True
     for i, line in enumerate(lines):
         if i:
             time.sleep(cc["wake_delay"])
