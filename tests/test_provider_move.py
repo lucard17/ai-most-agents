@@ -109,6 +109,50 @@ class Move(Isolated):
         self.assertEqual(rc, 0, said)
         self.assertEqual(session_settings.model_of("s1"), "m-a")
 
+    def profile(self, name, data, aia=None):
+        d = os.environ["AI_DELEGATE_PROVIDERS_DIR"]
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name + ".json"), "w") as f:
+            json.dump(data, f)
+        if aia is not None:
+            with open(os.path.join(d, name + ".aia.json"), "w") as f:
+                json.dump(aia, f)
+
+    def session_window(self, window=None, model="m-a"):
+        s = {"model": model}
+        if window:
+            s["window"] = window
+        self.write(os.path.join(os.environ["AIA_DATA_DIR"], "recipes", "s1.json"), json.dumps({
+            "name": "s1", "session_id": SID, "cwd": CWD, "launcher": "claude-pa", "settings": s}))
+
+    def test_a_stale_profile_window_is_reported_before_the_switch(self):
+        self.profile("pb", {"model": "m-b", "env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"}},
+                     {"max_context": {"m-b": 1000000}})
+        rc, said = self.apply(dry=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("profile env CLAUDE_CODE_MAX_CONTEXT_TOKENS=200000 disagrees with the ceiling 1000000", said)
+        self.assertEqual(recipe.read("s1")["launcher"], "claude-pa")
+
+    def test_a_session_window_differs_or_exceeds_the_target_ceiling(self):
+        self.profile("pb", {"model": "m-b", "env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"}},
+                     {"max_context": {"m-b": 1000000}})
+        self.session_window(2000000)
+        rc, said = self.apply(dry=True)
+        self.assertEqual(rc, 0)
+        self.assertIn("window: claude-pb session window 2000000 (session) exceeds the ceiling 1000000 of m-b", said)
+        self.assertIn("clamp it to 1000000", said)
+        self.session_window(200000)
+        rc, said = self.apply(dry=True)
+        self.assertIn("window: claude-pb session window 200000 differs from the provider's 1000000", said)
+
+    def test_a_matching_window_is_quiet(self):
+        self.profile("pb", {"model": "m-b", "env": {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"}},
+                     {"max_context": {"m-b": 1000000}})
+        self.session_window(1000000)
+        rc, said = self.apply(dry=True)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("window:", said)
+
 
 if __name__ == "__main__":
     unittest.main()

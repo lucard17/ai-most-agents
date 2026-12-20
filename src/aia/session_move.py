@@ -185,6 +185,55 @@ def _model_plan(cfg: dict, name: str, launcher: str) -> Optional[tuple]:
     return model, default
 
 
+def _int(v) -> Optional[int]:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _window_warnings(cfg: dict, name: str, launcher: str, model: str) -> List[str]:
+    """Disagreements of the window before a switch (reported, never rewritten): the target profile's env and its
+    ceiling (`<provider>.aia.json` `max_context`, the config object's `window`), and the session's own window setting
+    or the role's tiers window against them. Every line starts with `window:`."""
+    from . import launch, tiers
+    base = os.path.basename(launcher or "")
+    if not base.startswith("claude-") or base == "claude-":
+        return []  # plain Claude Code: no provider window to agree with
+    out: List[str] = []
+    profile = providers.profile_for(launcher, cfg) or {}
+    if not profile:
+        return ["window: %s has no provider profile — the window and model of the target are not checked" % launcher]
+    model = launch.resolve_model(model, profile) if model else str(profile.get("model") or "")
+    ceil = launch.ceiling(launch.aia_of(launcher, profile), model) if model else None
+    own = _int((profile.get("env") or {}).get(launch.WINDOW))
+    preset = _int((providers.provider_object(cfg, base[len("claude-"):]) or {}).get("window"))
+    if model and not ceil:
+        out.append("window: %s has no known ceiling (aia.max_context) for model %s — the window is not checked"
+                   % (launcher, model))
+    if own and ceil and own != ceil:
+        out.append("window: %s profile env %s=%d disagrees with the ceiling %d of %s" % (launcher, launch.WINDOW, own, ceil, model))
+    if preset and own and preset != own:
+        out.append("window: %s config window %d disagrees with profile env %s=%d" % (launcher, preset, launch.WINDOW, own))
+    rec = recipe.read(name) or {}
+    sw = session_settings.window_in(rec.get("settings"))
+    rw = claude.session_setting(rec.get("session_id") or "")
+    tw = tiers.window(cfg, name)
+    want, layer = (sw, "session") if sw else (rw, "recipe") if rw else (tw, "tiers") if tw else (None, "")
+    ref = ceil or own
+    if want and ceil and want > ceil:
+        out.append("window: %s session window %d (%s) exceeds the ceiling %d of %s — the launch will clamp it to %d"
+                   % (launcher, want, layer, ceil, model, ceil))
+    elif want and own and not ceil and want > own:
+        out.append("window: %s session window %d (%s) exceeds profile env %s=%d and %s has no ceiling"
+                   % (launcher, want, layer, launch.WINDOW, own, model or "the model"))
+    elif sw and ref and sw != ref:
+        out.append("window: %s session window %d differs from the provider's %d — the launch will use %d"
+                   % (launcher, sw, ref, sw))
+    return out
+
+
 def move(cfg: dict, name: str, launcher: str, dry: bool, say: Callable[[str], None]) -> dict:
     """Prepare the files of `name` for `launcher`. Actual run returns a rollback record; raises MoveError on failure.
     dry — only report what would be done (nothing written)."""
@@ -194,6 +243,10 @@ def move(cfg: dict, name: str, launcher: str, dry: bool, say: Callable[[str], No
     target = providers.claude_dir_for(cfg, launcher) or provider_dir.main_claude_dir()
     src = _find_source(cfg, sid, target) if sid else None
     mplan = _model_plan(cfg, name, launcher)
+    wmodel = (mplan[1] if mplan else session_settings.model_of(name)) or ""
+    wwarn = _window_warnings(cfg, name, launcher, wmodel)
+    for w in wwarn:
+        say(("(dry) " + w) if dry else w)
     if dry:
         if src:
             rel = os.path.relpath(src[0], os.path.join(src[1], "projects"))

@@ -102,10 +102,17 @@ prepares the session's files before it records the new launcher in the recipe (`
   target provider from the recipe;
 - a session `model` setting that belongs to another family (`usage.model_providers`) is reset to the target provider's
   default model (a MiniMax model left in a Go session is a 400); a model of the same family stays;
-- `--dry` reports the planned move and model reset and writes nothing.
+- before the recipe changes, the target provider's window is checked against the session's (`window:` warnings, nothing
+  is rewritten): the profile env `CLAUDE_CODE_MAX_CONTEXT_TOKENS` against the ceiling of the model (`<provider>.aia.json`
+  `max_context`) and the config object's `window`; a session `window` setting above the ceiling (the launch clamps it) or
+  differing from the provider's window; a missing provider profile or a model without a ceiling is said so too;
+- `--dry` reports the planned move, model reset and window warnings and writes nothing.
 `Test: tests/test_provider_move.py::Move::test_transcript_sidecar_trust_usage_and_model_follow_the_provider`,
 `tests/test_provider_move.py::Move::test_dry_reports_the_move_and_changes_nothing`,
 `tests/test_provider_move.py::Move::test_a_same_family_model_stays`,
+`tests/test_provider_move.py::Move::test_a_stale_profile_window_is_reported_before_the_switch`,
+`tests/test_provider_move.py::Move::test_a_session_window_differs_or_exceeds_the_target_ceiling`,
+`tests/test_provider_move.py::Move::test_a_matching_window_is_quiet`,
 `tests/test_claude_dirs.py::Dirs::test_transcript_picks_the_most_recent_copy_across_config_dirs`.
 
 `Test: tests/test_providers_dirs.py::ClaudeDirs`, `tests/test_claude_dirs.py::Dirs`,
