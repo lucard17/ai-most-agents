@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 import time
 import unittest
 from unittest import mock
@@ -311,3 +312,33 @@ class SelfRestart(Base):
         rc, out, err = self.run_self()
         self.assertEqual(rc, 2)
         self.assertIn("no CLAUDE_CODE_SESSION_ID", err)
+
+    def test_detached_restart_unit_doubles_the_dollar_and_uses_a_dashdash(self):
+        """systemd-run parses --then itself without `--` and expands `$ai-most-agents…` in the unit's ExecStart."""
+        self.trust_hooks()
+        wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]
+        log = os.path.join(self.tmp, "systemd-run.log")
+        fake = os.path.join(self.tmp, "systemd-run")
+        self.write(fake, '#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "%s"\n' % log)
+        os.chmod(fake, 0o755)
+        os.environ["AIA_SYSTEMD_RUN"] = fake
+        os.environ.pop("AIA_SYNC", None)
+        try:
+            with mock.patch.object(codex, "windows", return_value=wins):
+                self.assertEqual(self.run_self()[0], 0)
+                self.stop()
+            end = time.time() + 2
+            args = []
+            while time.time() < end:
+                if os.path.exists(log):
+                    with open(log, encoding="utf-8") as f:
+                        args = f.read().splitlines()
+                    if args:
+                        break
+                time.sleep(0.02)
+        finally:
+            os.environ.pop("AIA_SYSTEMD_RUN", None)
+        i = args.index("--")
+        self.assertEqual(args[i + 1:i + 4], [sys.executable, "-m", "aia"])
+        self.assertIn("--then", args)
+        self.assertIn("$$ai-most-agents:wake-up", args)

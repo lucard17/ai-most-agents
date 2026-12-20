@@ -184,6 +184,9 @@ Record the answers in a probe note next to the design; a claim without a command
 - A running Codex process reads `hooks.json` at start: groups added while it runs are invisible to its `/hooks` until
   a restart. After the restart Codex shows `Hooks need review …` — pick `Trust all and continue` (or review in
   `/hooks`); then `aia codex-hooks check` exits 0 and the status line shows the new window.
+- A command started through `systemd-run`: put `--` before the command (otherwise systemd-run parses `--wait`/`--then`
+  as its own options) and double every `$` in command arguments (`$$`) — systemd expands `$VAR` in a unit's ExecStart,
+  so `--then $ai-most-agents:wake-up` loses its value and the unit runs with a mangled argv (live 2026-12-20).
 - A TUI slash command can have its own submission quirk: in Codex 0.174 `/compact` executes only from the slash popup
   (type bare `/compact`, pick with a Ctrl+Enter key event via `send-keys … C-Enter`); `/compact <focus>` is sent as an
   ordinary user message, raw `\n` inserts a newline and raw CSI-u does nothing on the popup. Carry the focus in the

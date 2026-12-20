@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import sys
 import unittest
 import json
 import time
@@ -618,6 +619,9 @@ class SelfRestart(RestartWorld):
         self.assertEqual(args[:3], ["--user", "--quiet", "--collect"])
         self.assertIn("--setenv=PATH=" + os.environ["PATH"], args)
         self.assertIn("--setenv=AIA_PROC=" + os.environ["AIA_PROC"], args)
+        # `--` keeps systemd-run from parsing the command's --wait/--then (live 2026-12-20)
+        i = args.index("--")
+        self.assertEqual(args[i:i + 3], ["--", sys.executable, "-m"])
         self.assertEqual(args[-9:], ["aia", "restart", "run", "probe", "--force", "--wait", "120", "--then", "/wake-up"])
 
     def test_waits_for_idle(self):

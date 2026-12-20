@@ -775,7 +775,11 @@ def fire_self(sid: str) -> int:
             unit = "aia-self-restart-%s-%d" % (sid[:8], int(time.time()))
             setenv = ["--setenv=%s=%s" % (k, v) for k, v in sorted(env.items())
                       if k in ("PATH", "PYTHONPATH", "HOME") or k.startswith(("AIA_", "XDG_"))]
-            subprocess.Popen([runner, "--user", "--quiet", "--collect", "--unit", unit] + setenv + cmd,
+            # `--` ends systemd-run's own options: without it systemd-run parses the command's `--wait`/`--then` as its
+            # own. systemd also expands `$VAR` in a unit's ExecStart, so double every `$` in command arguments (live
+            # 2026-12-20: `--then $ai-most-agents:wake-up` lost its value and the unit ran `aia restart` with usage).
+            unit_cmd = [a.replace("$", "$$") for a in cmd]
+            subprocess.Popen([runner, "--user", "--quiet", "--collect", "--unit", unit] + setenv + ["--"] + unit_cmd,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True, env=env)
         else:
