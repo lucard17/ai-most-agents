@@ -151,6 +151,29 @@ class Static(unittest.TestCase):
         self.assertIn("панель слева — свернуть", q)                       # the palette (Ctrl+Shift+P) can collapse it too
         self.assertIn("if (sb) delete p.sb; else p.sb = '1';", q)
 
+    def test_the_sidetop_module_collapses_to_a_compact_row_with_pinned_pieces(self):
+        js = read("views/sessions.js")
+        self.assertIn("topCollapsed: params.st === '1'", js)              # collapse state in the address, like z=1/sb=1/l=1
+        self.assertIn("st: p.st || ''", js)                                # kept by every state write
+        self.assertIn("const toggleTop = () =>", js)
+        self.assertIn("if (topCollapsed) delete p.st; else p.st = '1';", js)
+        self.assertIn("useLocal('ui.stPins', [])", js)                      # pins are a browser preference, like ui.sideW — a link does not carry the author's curation
+        self.assertIn("const ST_PIECES = [", js)
+        self.assertIn("const togglePin = id =>", js)
+        self.assertIn("class=${topCollapsed ? 'top-collapsed' : ''}", js)
+        self.assertIn('id="top-on"', js)                                    # the expand button on the compact row
+        self.assertIn('id="pins-btn"', js)                                  # the ⋯ pin menu in the module header
+        self.assertIn("stPins.includes('side')", js)                        # pinned pieces render as compact chips in the collapsed row
+        self.assertIn("stPins.includes('zen')", js)
+        self.assertIn("stPins.includes('schemes')", js)
+        self.assertIn("stPins.includes('lim')", js)
+        self.assertIn("stPins.includes('gm')", js)
+        self.assertIn("stPins.includes('up')", js)
+        self.assertIn("const pinMenu = pinsOpen && html", js)               # the ⋯ menu lists the pieces with ☑/☐
+        css = read("style.css")
+        for sel in ("#sidetop.top-collapsed{", ".menu.pinmenu{"):
+            self.assertIn(sel, css, sel)
+
     def test_the_session_parameters_are_a_folded_block(self):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it

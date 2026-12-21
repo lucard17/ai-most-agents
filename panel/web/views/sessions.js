@@ -21,7 +21,7 @@ function readState(params) {
   const collapsed = new Set(params.c ? params.c.split(',').filter(Boolean).map(dec) : []);
   const info = new Set((params.i || '').split('').filter(d => /[0-9]/.test(d)).map(Number));   // the slots whose info mode is on (`i=02`): every tab of such a slot shows its info
   const cards = new Set((params.f || '').split(',').filter(Boolean).map(dec));               // agents whose own tab shows its info window (`f=имя,имя`) — not the slot's mode
-  return { scheme, T, slots, collapsed, info, cards, limOpen: params.l === '1', zen: params.z === '1', sideCollapsed: params.sb === '1', card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info; `l=1` — the limits block is open; `z=1` — zen mode (only the slots); `sb=1` — the side panel is collapsed to a strip
+  return { scheme, T, slots, collapsed, info, cards, limOpen: params.l === '1', zen: params.z === '1', sideCollapsed: params.sb === '1', topCollapsed: params.st === '1', card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info; `l=1` — the limits block is open; `z=1` — zen mode (only the slots); `sb=1` — the side panel is collapsed to a strip; `st=1` — the sidetop module is collapsed to a compact row
 }
 // слот = вкладки «a+b+c», активная помечена «*» (имена агентов — только [A-Za-z0-9._-])
 const parseSlot = x => {
@@ -35,8 +35,8 @@ const writeState = (scheme, T, collapsed, info = new Set(), cards = new Set()) =
   const cd = [...cards].filter(n => T.some(S => S.tabs.includes(n)));
   navigate('/sessions', {
   s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), i: on.join(''),
-  f: cd.map(enc).join(','), a: '', l: p.l || '', z: p.z || '', sb: p.sb || '',
-  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open; `l=1` (limits open), `z=1` (zen mode) and `sb=1` (side panel collapsed) survive every state write
+  f: cd.map(enc).join(','), a: '', l: p.l || '', z: p.z || '', sb: p.sb || '', st: p.st || '',
+  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open; `l=1` (limits open), `z=1` (zen mode), `sb=1` (side panel collapsed) and `st=1` (sidetop collapsed) survive every state write
 
 // границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
 const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));
@@ -56,6 +56,9 @@ const pad = (a, n) => a.map(x => typeof x === 'object' ? showSlot(x) : x).concat
 const GM_VALUES = ['off', 'cli', 'auto', 'chat'];
 const GM_TEXT = { off: 'глобальный режим не установлен', cli: 'все в cli, живые фоновые остаются в чате', auto: 'у каждой роли свой режим', chat: 'все сессии в чате' };
 const GM_TIP = { off: 'не устанавливать глобальный режим: файл .global-mode удаляется, каждая роль ведёт себя по своему файлу режима', cli: 'все роли в cli: сессии ждут /inbox; живые фоновые сессии остаются в чате', auto: 'записать auto: каждая роль ведёт себя по своему файлу режима', chat: 'все роли в чате: ящик будит сессию и отдаёт события посреди хода, вопросы в чат' };
+
+// Кусочки шапки #sidetop, которые можно запинить: в свёрнутом виде (st=1) видны запиненные. Список — в localStorage ui.stPins (настройка браузера, как ui.sideW), не в адресе.
+const ST_PIECES = [['side', 'свернуть панель'], ['zen', 'zen-режим'], ['schemes', 'схемы слотов'], ['lim', 'Провайдеры'], ['gm', 'Режим ящика'], ['up', 'Поднять/Сжать всех']];
 
 // Что показывать на вкладке слота (хранится в браузере; по умолчанию всё). Меняется в меню правой кнопки по вкладке.
 const TAB_FIELDS = [['provider', 'провайдер'], ['model', 'модель'], ['ctx', 'контекст %'], ['idle', 'время в статусе'], ['unread', 'непрочитанное']];
@@ -281,9 +284,10 @@ const DROP_DELAY_MS = 200;
 const loadLast = () => { try { const v = JSON.parse(localStorage.getItem(LAST) || 'null'); return v && typeof v.o === 'string' && v.o ? v : null; } catch { return null; } };
 
 export function Sessions({ route, onTitle }) {
-  const { scheme, T, slots, collapsed, info, cards, limOpen, zen, sideCollapsed, card } = readState(route.params);
+  const { scheme, T, slots, collapsed, info, cards, limOpen, zen, sideCollapsed, topCollapsed, card } = readState(route.params);
   const toggleZen = () => { const p = { ...route.params }; if (zen) delete p.z; else p.z = '1'; navigate('/sessions', p); };
   const toggleSide = () => { const p = { ...route.params }; if (sideCollapsed) delete p.sb; else p.sb = '1'; navigate('/sessions', p); };   // состояние в адресе: ссылка/перезагрузка/F5/«назад» предсказуемы; ширина панели — в ui.sideW и не теряется
+  const toggleTop = () => { const p = { ...route.params }; if (topCollapsed) delete p.st; else p.st = '1'; navigate('/sessions', p); };   // свёрнутость шапки — в адресе, как z/sb/l; пины — в ui.stPins (настройка браузера)
   useEffect(() => {                                           // Esc выходит из zen; открытые меню/модалки/карточка/поле ввода забирают Esc первыми
     if (!zen) return;
     const h = e => {
@@ -298,7 +302,7 @@ export function Sessions({ route, onTitle }) {
   const { s: ps, o: po, c: pc } = route.params;
   useEffect(() => {
     if (po) { try { localStorage.setItem(LAST, JSON.stringify({ s: ps || '', o: po, c: pc || '' })); } catch { } return; }
-    if (!ps && !route.params.a) { const l = loadLast(); if (l) navigate('/sessions', { s: l.s, o: l.o, c: l.c, sb: route.params.sb || '' }); }   // чистый адрес — вернуть прошлое; осознанно пустое (есть s) не трогаем; свёрнутость (sb) сохраняем
+    if (!ps && !route.params.a) { const l = loadLast(); if (l) navigate('/sessions', { s: l.s, o: l.o, c: l.c, sb: route.params.sb || '', st: route.params.st || '' }); }   // чистый адрес — вернуть прошлое; осознанно пустое (есть s) не трогаем; свёрнутость (sb, st) сохраняем
   }, [ps, po, pc]);
   const allTabs = T.flatMap(S => S.tabs);
   const tree = usePoll('/api/tree', 3000, { groups: [] });
@@ -450,6 +454,26 @@ export function Sessions({ route, onTitle }) {
   const titleText = presetName || (slots.filter(x => x).length ? slots.filter(x => x).slice(0, 3).join(', ') : '');
   useEffect(() => { if (onTitle) onTitle(titleText); return () => onTitle && onTitle(''); }, [titleText]);
   const [layOpen, setLayOpen] = useLocal('ui.layOpen', false);
+  const [stPins, setStPins] = useLocal('ui.stPins', []);            // запиненные кусочки шапки: настройка браузера (как ui.sideW), не адрес — ссылка не несёт чужую кураторку
+  const togglePin = id => setStPins(a => a.includes(id) ? a.filter(x => x !== id) : [...a, id]);
+  const [pinsOpen, setPinsOpen] = useState(false);                  // меню ⋯: что видно в свёрнутом виде шапки
+  const pinsBtnRef = useRef(null), pinsMenuRef = useRef(null); const [pinsPos, setPinsPos] = useState(null);
+  useEffect(() => {
+    if (!pinsOpen) { setPinsPos(null); return; }
+    const f = () => setPinsOpen(false);
+    const out = e => { if ((pinsMenuRef.current && pinsMenuRef.current.contains(e.target)) || (pinsBtnRef.current && pinsBtnRef.current.contains(e.target))) return; setPinsOpen(false); };
+    const esc = e => { if (e.key === 'Escape') setPinsOpen(false); };
+    document.addEventListener('pointerdown', out, true); addEventListener('blur', f); addEventListener('resize', f); addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', out, true); removeEventListener('blur', f); removeEventListener('resize', f); removeEventListener('keydown', esc); };
+  }, [pinsOpen]);
+  useLayoutEffect(() => {
+    if (!pinsOpen || !pinsBtnRef.current || !pinsMenuRef.current) return;
+    const r = pinsBtnRef.current.getBoundingClientRect(), w = pinsMenuRef.current.offsetWidth, h = pinsMenuRef.current.offsetHeight, M = 8;
+    let top = r.bottom + 4; if (top + h > innerHeight - M) top = r.top - h - 4;
+    setPinsPos({ left: clamp(r.right - w, M, Math.max(M, innerWidth - w - M)), top: clamp(top, M, Math.max(M, innerHeight - h - M)) });
+  }, [pinsOpen]);
+  const openLim = () => { const p = { ...route.params, l: '1' }; delete p.st; navigate('/sessions', p); };   // запиненный «Провайдеры» в свёрнутом виде: раскрыть шапку и лимиты
+  const expandTop = () => { const p = { ...route.params }; delete p.st; navigate('/sessions', p); };
   const [sideW, setSideW] = useLocal('ui.sideW', 300); const [drawerW, setDrawerW] = useLocal('ui.drawerW', 560);
   const mainRef = useRef(null);
   const grid = gridOf(S.t), nC = grid[0].length, nR = grid.length, bd = boundaries(grid);
@@ -468,12 +492,20 @@ export function Sessions({ route, onTitle }) {
   const pos = (arr, k) => `(${sum(arr.slice(0, k + 1))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + k * GAP + GAP / 2 - HW / 2}px`;
   const span = (arr, a, b) => `(${sum(arr.slice(a, b))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${(b - a - 1) * GAP}px`;
   const off = (arr, a) => `(${sum(arr.slice(0, a))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + a * GAP}px`;
+  const missingAgents = all.filter(i => i.live === false && !isExt(i));
+  const liveAgents = all.filter(i => i.live !== false && !i.remote && !isExt(i) && /^[A-Za-z0-9._-]{1,60}$/.test(i.name));
+  const schemeChips = html`<div id="schemes">${Object.keys(SCHEMES).map(k => html`<span class=${'sc' + (k === scheme ? ' on' : '')} title=${'схема ' + k} onClick=${() => setScheme(k)}>${SCHEMES[k].l}</span>`)}</div>`;
+  const upRows = html`${missingAgents.length ? html`<div class="upall" onClick=${() => upAll(missingAgents)}>▶ Поднять всех (${missingAgents.length})</div>` : null}${liveAgents.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(liveAgents)}>⇣ Сжать всех (${liveAgents.length})</div>` : null}`;
+  const pinMenu = pinsOpen && html`<div class="menu pinmenu" ref=${pinsMenuRef} style=${pinsPos ? `left:${pinsPos.left}px;top:${pinsPos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
+    <div class="lbl">видно в свёрнутом виде</div>
+    ${ST_PIECES.map(([id, l]) => html`<div key=${id} onClick=${() => togglePin(id)}>${stPins.includes(id) ? '☑' : '☐'} ${l}</div>`)}</div>`;
   return html`<div id="side" class=${zen ? 'zen-hide' : sideCollapsed ? 'side-collapsed' : ''} style=${'width:' + sideW + 'px'}>
       ${sideCollapsed && html`<button id="side-on" class="sidetoggle" title="развернуть панель агентов (категории, схемы, раскладки, провайдеры)" onClick=${toggleSide}>»</button>`}
-      <div id="sidetop">
-      <button id="side-off" class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>
-      <button id="zen-on" class="zen-toggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶ zen</button>
-      <div id="schemes">${Object.keys(SCHEMES).map(k => html`<span class=${'sc' + (k === scheme ? ' on' : '')} title=${'схема ' + k} onClick=${() => setScheme(k)}>${SCHEMES[k].l}</span>`)}</div>
+      <div id="sidetop" class=${topCollapsed ? 'top-collapsed' : ''}>
+      ${topCollapsed ? html`<button id="top-on" class="sidetoggle" title="развернуть шапку панели — схемы, раскладки, провайдеры, режим ящика, поиск" onClick=${toggleTop}>⌄</button>` : html`<button id="side-off" class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}
+      <button id="pins-btn" class="sidetoggle" ref=${pinsBtnRef} title="что видно в свёрнутом виде шапки — закрепите нужные кусочки (сохраняется в браузере)" onClick=${e => { e.stopPropagation(); setPinsOpen(o => !o); }}>⋯</button>
+      ${topCollapsed ? html`${stPins.includes('side') && html`<button class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}${stPins.includes('zen') && html`<button class="sidetoggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶</button>`}${stPins.includes('schemes') && schemeChips}${stPins.includes('lim') && html`<button class="sidetoggle" title="провайдеры: лимиты подписок — раскрыть шапку с лимитами" onClick=${openLim}>▸ Провайдеры</button>`}${stPins.includes('gm') && html`<button class="sidetoggle" title="режим ящика — раскрыть шапку" onClick=${expandTop}>✉ Режим ящика</button>`}${stPins.includes('up') && upRows}` : html`<button id="zen-on" class="zen-toggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶ zen</button>
+      ${schemeChips}
       <div id="lay">
         <div class="lay-h" onClick=${() => setLayOpen(!layOpen)} title="сохранённые раскладки слотов">${layOpen ? '▾' : '▸'} Раскладки <small class="dim">${Object.keys(layouts).length}${Object.keys(layouts).find(same) ? ' · ' + Object.keys(layouts).find(same) : ''}</small></div>
         ${layOpen && html`<div class="lay-l">${Object.keys(layouts).map(n => { const v = layOf(layouts[n]); return html`<div class=${'lay-i' + (same(n) ? ' on' : '')} title=${v.scheme + ': ' + v.slots.filter(x => x).join(' | ')}
@@ -493,10 +525,10 @@ export function Sessions({ route, onTitle }) {
         ${gm && gm.value && gm.value !== 'auto' && gm.value !== 'off' && gm.since ? html`<small class="dim">с ${gm.since}</small>` : null}
         ${gm && gm.ok === false ? html`<small class="dim gm-err" title=${gm.error || ''}>недоступно</small>` : null}
       </div>
-      ${(() => { const missing = all.filter(i => i.live === false && !isExt(i)); return missing.length ? html`<div class="upall" onClick=${() => upAll(missing)}>▶ Поднять всех (${missing.length})</div>` : null; })()}
-      ${(() => { const live = all.filter(i => i.live !== false && !i.remote && !isExt(i) && /^[A-Za-z0-9._-]{1,60}$/.test(i.name)); return live.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(live)}>⇣ Сжать всех (${live.length})</div>` : null; })()}
-      ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}
+      ${upRows}
+      ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}`}
       <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
+      ${pinMenu}
       </div>
       <div id="tree">${(tree.nodes || []).filter(n => !n.ok || n.stale).map(n => html`<div class="nodebad" title=${n.error || ''}>⬡ узел ${n.name}: ${n.ok ? 'данные устарели (' + fmtIdle(n.age) + ')' : 'недоступен'}</div>`)}${tree.groups.map(g => {
         const real = g.name !== UNGROUPED;

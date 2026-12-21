@@ -190,6 +190,13 @@ body.dragging .dropz{display:flex}
 .sidetoggle:hover{background:#37373d}
 #side-on{width:100%;margin:0;padding:8px 0;background:var(--side);border:none;border-bottom:1px solid var(--line);font:14px system-ui,sans-serif}
 .side-hide{display:none !important}
+/* сворачивание шапки #sidetop (st=1 в адресе): компактная липкая строка — разворот ⌄, меню ⋯ (пины в ui.stPins), запиненные кусочки, поиск */
+#sidetop.top-collapsed{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:4px 6px}
+#sidetop.top-collapsed .sidetoggle{margin:0}
+#sidetop.top-collapsed #q{flex:1;width:auto;min-width:80px;margin:0}
+#sidetop.top-collapsed #schemes{padding:0}
+#sidetop.top-collapsed .upall{margin:0;padding:3px 7px;font-size:12px}
+.menu.pinmenu{min-width:180px}
 /* панель быстрого доступа (Ctrl+Shift+P): разделы, команды и агенты */
 #qa-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:2000;display:flex;justify-content:center;align-items:flex-start;padding:10vh 16px 16px}
 #qa{width:min(620px,100%);background:#252526;border:1px solid #454545;box-shadow:0 12px 40px #000a;display:flex;flex-direction:column;max-height:min(70vh,560px);min-height:0;color:var(--fg)}
