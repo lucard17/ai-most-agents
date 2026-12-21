@@ -80,3 +80,6 @@ Mattermost (ai-most), панель лишь показывает ящик. Ус�
 - Кнопки «перенести / сжать / закрыть» — только «поднять» и «перезапустить»; «кто кого ждёт»; фоновые сессии без вкладки в дереве не видны.
 - Все агенты в tmux (14.12); панель самодостаточна: `aia up|close|restart run|provider|check` — в `src/aia/sessions.py`.
 - Метки 🔨/✋/💤 в названии окна tmux не ставятся (хук меток окон только для tmux не написан); статус в панели — из журнала сессии. `/self-compact`, `agents-compact`, уведомления в tmux не проверены.
+
+## Окно приложения (Electron)
+`panel/electron/` — тонкая обёртка Electron вокруг той же страницы (`http://agents.localhost/`): своё окно с иконкой в доке и .desktop «Agents Panel / Панель агентов» (`StartupWMClass=ai-most-agents-panel`), трей (показать/скрыть, палитра, открыть в браузере, перезагрузить, выход), закрытие окна прячет в трей, один экземпляр, глобальный Ctrl+Alt+P (показать окно и нажать панельную палитру), границы окна в `<userData>/window.json`, `--hidden` — старт в трее. Ставит `deploy/install-panel-electron.sh` (`--autostart`, `--check`, `--remove`; обёртка `~/.local/bin/aia-panel`). Подробности и `Test:` — `docs/node-and-panel.md` («The desktop app (Electron)»), `panel/tests/test_electron.py`.

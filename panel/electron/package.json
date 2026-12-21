@@ -1,0 +1,13 @@
+{
+  "name": "ai-most-agents-panel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Workbench panel in its own window: a thin Electron shell around the local panel (http://agents.localhost/)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "electron": "^45.8.2"
+  }
+}

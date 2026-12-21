@@ -11,7 +11,8 @@ of git.
   symlinks; `bin/aia-mcode-skills` — skills for mcode roles (`mcode/skills/`); `bin/aia-codex-skills` — skills for
   Codex roles (`codex/skills/` plus the shared ones from `mcode/skills/`).
 - `panel/` — the panel at `http://agents.localhost` (port 8767): Sessions, Attention, Spend; server, collectors, `web/`,
-  its own tests and `panel/CLAUDE.md`.
+  its own tests and `panel/CLAUDE.md`; `panel/electron/` — the desktop app shell (Electron window, tray, global
+  Ctrl+Alt+P; `deploy/install-panel-electron.sh`).
 - `deploy/` — panel systemd units, nginx, `install.sh`/`uninstall.sh`; `contrib/systemd/` — `aia-idle.timer`,
   `aia-limits.timer`, `aia-sleep.timer`; `deploy/container/` — running a role in a container.
 - `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `self-clear`, `self-compact`,

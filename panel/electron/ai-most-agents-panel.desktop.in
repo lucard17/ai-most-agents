@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Agents Panel
+Name[ru]=Панель агентов
+Comment=Workbench panel in its own window (agent sessions, attention, spend)
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Development;Utility;
+StartupNotify=true
+StartupWMClass=ai-most-agents-panel

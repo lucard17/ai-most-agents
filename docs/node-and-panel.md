@@ -408,3 +408,24 @@ page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and
 `pid` — the page needs them), so the API is for the person's machine only.
 `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`,
 `panel/tests/test_builder_api.py::Api::test_provider_models_endpoint_answers_json`.
+
+### The desktop app (Electron)
+
+`panel/electron/` is a thin Electron shell around the same page: a window with its own dock icon and the .desktop
+entry «Agents Panel / Панель агентов» (`StartupWMClass=ai-most-agents-panel`), a tray icon (show/hide, palette, open in
+browser, reload, quit), close hides to the tray (`Выход` in the tray menu quits), one instance (a second launch
+reveals the window), window bounds in `<userData>/window.json`, and the global Ctrl+Alt+P — reveal the window and
+press the panel's own quick-access hotkey inside it (a `KeyboardEvent` on `window`; the page's `quick.js` listens in
+the capture phase). The shell loads only `http://agents.localhost/` (env `AIA_PANEL_URL`): `agents.localhost` and
+`usage.localhost` stay in the window (the dashboard iframe), any other link opens in the browser; notifications and
+clipboard are allowed; the page is sandboxed (`contextIsolation`, no node, `backgroundThrottling: false` — the panel
+polls). `--hidden` (or `AIA_PANEL_HIDDEN=1`) starts in the tray (the autostart entry).
+`deploy/install-panel-electron.sh` runs `npm install` + `node_modules/electron/install.js` (Electron 45 has no
+postinstall script), writes `~/.local/bin/aia-panel` and the .desktop entry, `--autostart` adds the hidden autostart
+entry, `--check` smoke-runs the shell (`AIA_PANEL_SMOKE=1` prints one JSON line: URL, title, the hotkey registration)
+and `--remove` takes the entries away. The wrapper passes `--no-sandbox` (Ubuntu's AppArmor restricts unprivileged user
+namespaces for apps outside the chrome-sandbox package; the page is local only) and `--ozone-platform=x11` when
+`DISPLAY` is set (XWayland gives a stable WM_CLASS and the X grab for the global hotkey; without X Electron picks its
+own platform). A Wayland-native start was tried first: no X window for the .desktop entry and the hotkey grab is
+unreliable.
+`Test: panel/tests/test_electron.py`.
