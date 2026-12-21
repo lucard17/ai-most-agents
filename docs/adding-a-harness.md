@@ -62,7 +62,10 @@ evidence is kept in ai-most's work home.
 
 - [ ] Duck-typed module, functions optional: `wake` (argv, cwd; `None` = nobody), `live`, `nudge`, `find`, `hint`,
       `held`, `sessions`; constants `WAKE_DETACHED`, `HANDS_OFF`/`DAEMON_UNIT`, `PROVIDER_ENV`, `LIFECYCLE`,
-      `UNREAD_HINT`, `NAME`/`MODEL_FLAG`.
+      `UNREAD_HINT`, `NAME`/`MODEL_FLAG`, and the optional `DROP_ENV` — names/prefixes of environment variables the
+      dispatcher does not pass to this adapter's role launches (wins over `AIMOST_LAUNCH_ENV` and the keep list; e.g.
+      bundled `claude` drops `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` because the dispatcher unit's proxy is
+      meant for `codex` and claude roles talk to their API directly).
 - [ ] Without `live` — fire-and-forget; without `wake` a closed role = nobody; an exception/timeout is an `adapter` failure,
       not `none`.
 - [ ] Role → id map in the bridge state (`adapters/<harness>-sessions.json`): the first hook with the role writes it, never
