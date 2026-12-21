@@ -35,7 +35,7 @@ const OTHER = '\u0000other';
 export function ProviderSelect({ id, value, onChange, empty = '', disabled = false, title = '', style = '' }) {
   useCatalog();
   const list = [...new Set([...(value ? [value] : []), ...PROVIDERS])];
-  return html`<select id=${id} value=${value} disabled=${disabled} title=${title} style=${style} onChange=${e => onChange(e.target.value)}>
+  return html`<select class="field" id=${id} value=${value} disabled=${disabled} title=${title} style=${style} onChange=${e => onChange(e.target.value)}>
     ${empty ? html`<option value="">${empty}</option>` : null}${list.map(p => html`<option value=${p}>${p}</option>`)}</select>`;
 }
 
@@ -43,7 +43,7 @@ export function ProviderSelect({ id, value, onChange, empty = '', disabled = fal
 export function IdentitySelect({ id, value, onChange, disabled = false, title = '', style = '', choices = null, empty = 'нет' }) {
   useCatalog();
   const list = [...new Set([...(value ? [value] : []), ...(choices || IDENTITIES)])];
-  return html`<select id=${id} value=${value || ''} disabled=${disabled} title=${title} style=${style} onChange=${e => onChange(e.target.value)}>
+  return html`<select class="field" id=${id} value=${value || ''} disabled=${disabled} title=${title} style=${style} onChange=${e => onChange(e.target.value)}>
     <option value="">${empty}</option>${list.map(p => html`<option value=${p}>${p}</option>`)}</select>`;
 }
 
@@ -54,13 +54,13 @@ function ModelSelect({ id, value, onInput, provider, extra, disabled, placeholde
   const mine = value && !list.includes(value);                    // значение не из списка провайдера — показываем его как есть
   const sel = other ? OTHER : value || '';
   return html`<span class="mf" style=${style}>
-    <select id=${id} value=${sel} disabled=${disabled} title=${title} style="width:100%"
+    <select class="field" id=${id} value=${sel} disabled=${disabled} title=${title} style="width:100%"
       onChange=${e => { const v = e.target.value; if (v === OTHER) { setOther(true); return; } setOther(false); if (v) rememberModel(provider, v); onInput(v); }}>
       <option value="">${placeholder || 'по умолчанию'}</option>
       ${mine && !other ? html`<option value=${value}>${value} · своя</option>` : null}
       ${list.map(m => html`<option value=${m}>${m}</option>`)}
       <option value=${OTHER}>другая модель…</option></select>
-    ${other ? html`<input id=${id + '-other'} type="text" value=${value} disabled=${disabled} placeholder="имя модели" autocomplete="off" autofocus
+    ${other ? html`<input class="field" id=${id + '-other'} type="text" value=${value} disabled=${disabled} placeholder="имя модели" autocomplete="off" autofocus
       style="width:100%;margin-top:4px" onInput=${e => onInput(e.target.value.trim())} />` : null}</span>`;
 }
 

@@ -71,7 +71,7 @@ function useTabPrefs() { const [, tick] = useState(0); useEffect(() => { const f
 const provOf = i => !i || i.launcher === undefined ? '' : ['mcode', 'codex'].includes(i.launcher) ? i.launcher : i.launcher ? i.launcher.replace('claude-', '') : 'claude';
 const isExt = i => !!i && ['mcode', 'codex'].includes(i.launcher);
 // ctx — отдельно: у вкладки он второй строкой под названием, в списке слева — в общем ряду
-const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста, %">${i.ctx}%</span>` : null;
+const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx badge' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста, %">${i.ctx}%</span>` : null;
 // режим ящика ai-most: эффективный cli|chat (inbox_mode), личный значение роли (auto/chat/cli) и источник
 const inboxModeTip = i => 'режим ящика ai-most: ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' (auto → ' + i.inbox_mode + ')' : ' (личный ' + i.inbox_mode_value + ')') + ' · ' + (i.inbox_mode_src || '');
 const InboxMode = ({ i, show = {} }) => i && i.inbox_mode ? html`<span class=${'ibm ic ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' auto' : '') + (show.unread !== false && i.unread ? ' hasub' : '')} title=${inboxModeTip(i)}>${i.inbox_mode === 'chat' ? '💬' : '⌨️'}${show.unread !== false && i.unread ? html`<span class="ubc" title=${'непрочитано в ящике: ' + i.unread}>${i.unread > 99 ? '99+' : i.unread}</span>` : null}</span>` : null;
@@ -169,22 +169,22 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
   const catItems = html`<hr /><div class="lbl">В категорию</div>${cats.filter(c => c !== cur).map(c => html`<div class="sub" onClick=${mv(c)}>→ ${c}</div>`)}${cur && html`<div class="sub" onClick=${mv('')}>→ Без категории</div>`}`;
   const go = (a, label, provider = '', ask = true) => e => { e.stopPropagation(); setOpen(false); onAct(a, item.name, label, provider, ask); };
   return html`<span class="rm" ref=${btn} onClick=${e => { e.stopPropagation(); setOpen(!open); }}>⋯${open && html`<div class="menu" ref=${menu} style=${pos ? `left:${pos.left}px;top:${pos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
-    ${remote ? html`<div class="lbl">узел ${item.node}${item.term || (item.ops || []).length ? '' : ': только чтение'}</div>${(item.ops || []).includes('restart') ? html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>` : null}${(item.ops || []).includes('close') ? html`<div onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>` : null}${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
+    ${remote ? html`<div class="lbl">узел ${item.node}${item.term || (item.ops || []).length ? '' : ': только чтение'}</div>${(item.ops || []).includes('restart') ? html`<div class="menu-it" onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>` : null}${(item.ops || []).includes('close') ? html`<div class="menu-it" onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>` : null}${catItems}<hr /><div class="menu-it" onClick=${copyRef}>⧉ Скопировать для вопроса</div><div class="menu-it" onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
       : isExt(item) ? (live
-        ? html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>
-        <div onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>
-        ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
-        : html`<div onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
-        ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`)
-      : !live ? html`<div onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
+        ? html`<div class="menu-it" onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>
+        <div class="menu-it" onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>
+        ${catItems}<hr /><div class="menu-it" onClick=${copyRef}>⧉ Скопировать для вопроса</div><div class="menu-it" onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`
+        : html`<div class="menu-it" onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
+        ${catItems}<hr /><div class="menu-it" onClick=${copyRef}>⧉ Скопировать для вопроса</div><div class="menu-it" onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`)
+      : !live ? html`<div class="menu-it" onClick=${go('up', 'Поднять', '', false)}>▶ Поднять</div>
         ${PROVIDERS.map(p => html`<div class="sub" onClick=${go('up', 'Поднять на ' + p, p)}>▶ на ${p}</div>`)}
-        ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${go('forget', 'Убрать из списка')}>Убрать из списка</div>`
-      : html`<div onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>
+        ${catItems}<hr /><div class="menu-it" onClick=${copyRef}>⧉ Скопировать для вопроса</div><div class="menu-it" onClick=${go('forget', 'Убрать из списка')}>Убрать из списка</div>`
+      : html`<div class="menu-it" onClick=${go('restart', 'Перезапустить')}>↻ Перезапустить</div>
         ${PROVIDERS.map(p => html`<div class="sub" onClick=${go('restart', 'Перезапустить на ' + p, p)}>↻ на ${p}</div>`)}
         
-        <div onClick=${go('compact', 'Попросить сжаться')}>Сжать контекст</div>
-        <div onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>
-        ${catItems}<hr /><div onClick=${copyRef}>⧉ Скопировать для вопроса</div><div onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`}
+        <div class="menu-it" onClick=${go('compact', 'Попросить сжаться')}>Сжать контекст</div>
+        <div class="menu-it" onClick=${go('close', 'Закрыть сессию')}>✕ Закрыть сессию</div>
+        ${catItems}<hr /><div class="menu-it" onClick=${copyRef}>⧉ Скопировать для вопроса</div><div class="menu-it" onClick=${e => { e.stopPropagation(); setOpen(false); onCard(); }}>ⓘ Карточка</div>`}
   </div>`}</span>`;
 }
 
@@ -267,13 +267,13 @@ ${addBtn}
 </div>
     ${addPop}
     ${menu && html`<div class="menu tabmenu" style=${'position:fixed;left:' + Math.min(menu.x, innerWidth - 230) + 'px;top:' + Math.min(menu.y, innerHeight - 220) + 'px'} onClick=${e => e.stopPropagation()}>
-      <div onClick=${() => { onPin(menu.n); setMenu(null); }}>${(S.p || []).includes(menu.n) ? '📌 Открепить' : '📌 Закрепить'}</div>
-      <div onClick=${() => { const k = menu.k; setMenu(null); onTabInfo(k); }}>ⓘ ${infoMode || (cards && cards.has(menu.n)) ? 'Скрыть информацию' : 'Информация'}</div>
-      ${!(S.p || []).includes(menu.n) && html`<div onClick=${() => { onCloseTab(menu.k); setMenu(null); }}>✕ Закрыть вкладку</div>`}
+      <div class="menu-it" onClick=${() => { onPin(menu.n); setMenu(null); }}>${(S.p || []).includes(menu.n) ? '📌 Открепить' : '📌 Закрепить'}</div>
+      <div class="menu-it" onClick=${() => { const k = menu.k; setMenu(null); onTabInfo(k); }}>ⓘ ${infoMode || (cards && cards.has(menu.n)) ? 'Скрыть информацию' : 'Информация'}</div>
+      ${!(S.p || []).includes(menu.n) && html`<div class="menu-it" onClick=${() => { onCloseTab(menu.k); setMenu(null); }}>✕ Закрыть вкладку</div>`}
       <hr /><div class="lbl">Показывать на вкладке</div>
-      ${TAB_FIELDS.map(([k, l]) => html`<div onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
+      ${TAB_FIELDS.map(([k, l]) => html`<div class="menu-it" onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}</div>`}
     ${infoOpen && html`<div class="slotcard" style=${'top:' + phH + 'px'} onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${() => onCloseInfo()} /></div>`}
-    ${item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item && item.mux === 'bg' ? html`<div class="pb">фоновая сессия (claude --bg) — вкладки tmux нет; <button class="ibtn" id="bg-to-tab" title="остановить фоновую и открыть её в tmux-вкладке (aia up <name>)" onClick=${e => { e.stopPropagation(); act('up', name, 'Во вкладку'); }}>Во вкладку</button> или <code>aia tab attach ${name}</code>; информация и настройки — в окне ⓘ вкладки</div>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active && !infoOpen} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    ${item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item && item.mux === 'bg' ? html`<div class="pb">фоновая сессия (claude --bg) — вкладки tmux нет; <button class="btn inline" id="bg-to-tab" title="остановить фоновую и открыть её в tmux-вкладке (aia up <name>)" onClick=${e => { e.stopPropagation(); act('up', name, 'Во вкладку'); }}>Во вкладку</button> или <code>aia tab attach ${name}</code>; информация и настройки — в окне ⓘ вкладки</div>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active && !infoOpen} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
 }
@@ -472,7 +472,7 @@ export function Sessions({ route, onTitle }) {
   const schemeChips = html`<div id="schemes">${Object.keys(SCHEMES).map(k => html`<span class=${'sc' + (k === scheme ? ' on' : '')} title=${'схема ' + k} onClick=${() => setScheme(k)}>${SCHEMES[k].l}</span>`)}</div>`;
   const pinMenu = pinsOpen && html`<div class="menu pinmenu" ref=${pinsMenuRef} style=${pinsPos ? `left:${pinsPos.left}px;top:${pinsPos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
     <div class="lbl">видно в свёрнутом виде</div>
-    ${ST_PIECES.map(([id, l]) => html`<div key=${id} onClick=${() => togglePin(id)}>${stPins.includes(id) ? '☑' : '☐'} ${l}</div>`)}</div>`;
+    ${ST_PIECES.map(([id, l]) => html`<div class="menu-it" key=${id} onClick=${() => togglePin(id)}>${stPins.includes(id) ? '☑' : '☐'} ${l}</div>`)}</div>`;
   return html`<div id="side" class=${zen ? 'zen-hide' : sideCollapsed ? 'side-collapsed' : ''} style=${'width:' + sideW + 'px'}>
       ${sideCollapsed && html`<button id="side-on" class="sidetoggle" title="развернуть панель агентов (категории, схемы, раскладки, провайдеры)" onClick=${toggleSide}>»</button>`}
       <div id="sidetop" class=${topCollapsed ? 'top-collapsed' : ''}>
@@ -501,7 +501,7 @@ export function Sessions({ route, onTitle }) {
         ${gm && gm.ok === false ? html`<small class="dim gm-err" title=${gm.error || ''}>недоступно</small>` : null}
       </div>
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}`}
-      <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
+      <input id="q" class="field" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
       ${pinMenu}
       </div>
       <div id="tree">${(tree.nodes || []).filter(n => !n.ok || n.stale).map(n => html`<div class="nodebad" title=${n.error || ''}>⬡ узел ${n.name}: ${n.ok ? 'данные устарели (' + fmtIdle(n.age) + ')' : 'недоступен'}</div>`)}${tree.groups.map(g => {
@@ -512,7 +512,7 @@ export function Sessions({ route, onTitle }) {
         return html`<div class=${'grp' + (dropOn === g.name ? ' over' : '')} onClick=${() => { const c = new Set(collapsed); c.has(g.name) ? c.delete(g.name) : c.add(g.name); go(scheme, T, c); }}
             onDragOver=${e => { if (gd) { e.preventDefault(); setDropOn(g.name); } }} onDragLeave=${() => setDropOn('')}
             onDrop=${e => { e.preventDefault(); setDropOn(''); setRowOver(null); const n = e.dataTransfer.getData('text/plain'); if (n && gd) moveAgent(n, real ? g.name : ''); }}><${Chev} open=${!col} /> ${g.name} · ${its.length}
-            ${col && wait ? html`<span class="bd s-ждёт-вас">✋${wait}</span>` : null}${col && work ? html`<span class="bd s-работает">🔨${work}</span>` : null}
+            ${col && wait ? html`<span class="bd badge s-ждёт-вас">✋${wait}</span>` : null}${col && work ? html`<span class="bd badge s-работает">🔨${work}</span>` : null}
             ${real && gd && html`<span class="gtools" onClick=${e => e.stopPropagation()}><span title="выше" onClick=${() => moveGroup(g.name, -1)}>↑</span><span title="ниже" onClick=${() => moveGroup(g.name, 1)}>↓</span><span title="переименовать" onClick=${() => renameGroup(g.name)}>✎</span><span title="удалить категорию" onClick=${() => deleteGroup(g.name)}>✕</span></span>`}</div>
           ${!col && its.map((i, ix) => html`<div class=${'it' + (allTabs.includes(i.name) ? ' open' : '') + (i.live === false ? ' off' : '') + (rowOver && rowOver.name === i.name ? (rowOver.after ? ' ins-after' : ' ins-before') : '')} draggable="true" onDragStart=${e => { e.dataTransfer.setData('text/plain', i.name); setTimeout(() => document.body.classList.add('dragging'), 0); }} onDragEnd=${() => { setRowOver(null); document.body.classList.remove('dragging'); }}
               onDragOver=${e => { if (!gd) return; e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientY > r.top + r.height / 2; if (!rowOver || rowOver.name !== i.name || rowOver.after !== after) setRowOver({ name: i.name, after }); }}
@@ -523,7 +523,7 @@ export function Sessions({ route, onTitle }) {
               ${i.live === false ? html`<span class="play" title="поднять в один клик (tmux)" onClick=${e => { e.stopPropagation(); act('up', i.name, 'Поднять', '', false); }}>▶</span>`  : null}
               <${RowMenu} item=${i} cats=${gd ? gd.order : []} cur=${real ? g.name : ''} onMove=${moveAgent} onAct=${act} onCard=${() => openCard(i.name)} />
 
-              <div class="mt">${i.live === false ? html`<span class="dim">не запущен${i.seen ? ' · был ' + fmtIdle(Math.round(Date.now() / 1000 - i.seen)) + ' назад' : ''}</span>` : html`${!i.remote && i.mux && i.mux !== 'tmux' ? html`<span class=${'mx ' + i.mux}>${i.mux}</span>` : null}${i.down ? html`<span class="mx stale" title="узел не отвечает; показан последний ответ">недоступен</span>` : null}${i.stale ? html`<span class="mx stale" title="узел давно не отвечал: данные устарели">устарело</span>` : null}<${Meta} i=${i} />${i.remote ? html`<span class="mx node" title=${'удалённый узел ' + i.node + (i.term || (i.ops || []).length ? '' : ', только чтение')}>⬡ ${i.node}</span>` : null}`}</div></div>`)}`;
+              <div class="mt">${i.live === false ? html`<span class="dim">не запущен${i.seen ? ' · был ' + fmtIdle(Math.round(Date.now() / 1000 - i.seen)) + ' назад' : ''}</span>` : html`${!i.remote && i.mux && i.mux !== 'tmux' ? html`<span class=${'mx badge ' + i.mux}>${i.mux}</span>` : null}${i.down ? html`<span class="mx stale badge" title="узел не отвечает; показан последний ответ">недоступен</span>` : null}${i.stale ? html`<span class="mx stale badge" title="узел давно не отвечал: данные устарели">устарело</span>` : null}<${Meta} i=${i} />${i.remote ? html`<span class="mx node" title=${'удалённый узел ' + i.node + (i.term || (i.ops || []).length ? '' : ', только чтение')}>⬡ ${i.node}</span>` : null}`}</div></div>`)}`;
       }) || null}${!tree.groups.length && html`<div class="grp">никого нет</div>`}
         <div class="grp addg" onClick=${addGroup}>+ новая категория</div></div></div>
     <div class=${'gutter' + (zen ? ' zen-hide' : '') + (sideCollapsed ? ' side-hide' : '')} title="потяните, чтобы изменить ширину списка" onPointerDown=${e => { const w0 = sideW; startDrag(e, dx => setSideW(clamp(w0 + dx, 200, 560))); }}></div>

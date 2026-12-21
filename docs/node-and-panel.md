@@ -93,6 +93,21 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   migrated into the database once and renamed `.migrated`).
 - The page is a no-build app (`panel/web/`: `index.html`, `app.js`, `views/*.js`, shared `ui/`, vendored preact, htm,
   uplot); the URL is the page state (`#/раздел?…` — layout, slots, tabs, card `&a=`, etc.).
+- **UI system** (`panel/web/style.css`, shared bricks in `panel/web/ui/kit.js`): one `:root` token block holds the
+  colours (`--bg`, `--side`, `--line`, `--line-strong`, `--fg`, `--dim`, `--hover`, `--hover-strong`, `--accent`,
+  `--accent-strong`, `--sel`, `--sel-border`, `--link`, statuses `--ok`/`--warn`/`--bad`/`--status-*`), spacing
+  `--sp-1…8`, radii `--r-0`/`--r-sm`/`--r-pill`, font sizes and families `--fs-*`/`--font-*`, and the control heights
+  `--ctl-h`/`--ctl-h-sm`; CSS rules use `var(--…)` and old hard-coded colours live only in that block. Shared
+  component classes: text button `.btn` (`.btn.inline`, `.btn.danger`), square icon button `.ibtn`/`.icon-btn` of
+  `var(--ctl-h)`, chip `.chip` (with `.sc`, `.gm-v`), badge `.badge` (with `.lp`, `.mx`, `.bd`, `.ub`, `.tag`), card
+  `.card`, input `.field`, menu item `.menu-it`; the card header's action icons are `.ibtn`. The slot header's `+`
+  and `ⓘ` are one `.k` square icon-button class of `var(--ctl-h)` (`.ph .k`; `.ph .k.add`/`.ph .k.info` only set
+  `flex:0 0 auto`, active `.on`), and the empty slot's `+` is the same `.panel.empty .k.add`. Every section
+  (`views/sessions.js`, `usage.js`, `agent.js`, `builder.js`, `attention.js`, `config.js`) and shared `ui/*.js` use
+  these classes; behaviour stays in the views.
+  `Test: panel/tests/test_web_static.py::Static::test_ui_system_tokens_live_in_the_root_and_rules_use_them`,
+  `panel/tests/test_web_static.py::Static::test_ui_kit_components_are_shared_classes_and_all_sections_use_them`,
+  `panel/tests/test_web_static.py::Static::test_the_slot_add_and_info_buttons_share_one_icon_button_class_and_height`.
 - Slot layout schemes in **Сессии** (`panel/web/views/sessions.js`, `SCHEMES`; the scheme key is the address `s=`):
   `1`, `2h`, `2v`, `3h`, `3v` (three slots stacked vertically, one column), `4`, `6`, `1+2`, `1+3`, `2+1`; each
   entry is `{n, t, a, l}` — slot capacity, `grid-template-areas`, the area of every slot, the `#schemes` button

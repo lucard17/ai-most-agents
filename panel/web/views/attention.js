@@ -7,8 +7,8 @@ const at = t => t ? new Date(t * 1000).toLocaleString('ru-RU', { day: '2-digit',
 function Row({ i }) {
   return html`<div class="it" onClick=${() => navigate('/sessions', { s: '2h', a: enc(i.name), m: '' })}>
     <span class=${'dot ' + statusClass(i.status)}></span><span class="nm">${i.mark || ''} ${i.name}</span>
-    ${i.unread ? html`<span class="ub">✉ ${i.unread}</span>` : null}<small>${i.group}${i.idle != null ? ' · ' + fmtIdle(i.idle) : ''}</small>
-    ${i.remote && !i.term ? null : html`<a class="k" href=${'#/sessions?s=1&o=' + enc(i.name)} onClick=${e => { e.stopPropagation(); navigate('/sessions', { s: '1', o: enc(i.name), m: '' }); e.preventDefault(); }} style="text-decoration:none">терминал</a>`}</div>`;
+    ${i.unread ? html`<span class="ub badge">✉ ${i.unread}</span>` : null}<small>${i.group}${i.idle != null ? ' · ' + fmtIdle(i.idle) : ''}</small>
+    ${i.remote && !i.term ? null : html`<a class="k" href=${'#/sessions?s=1&o=' + enc(i.name)} onClick=${e => { e.stopPropagation(); navigate('/sessions', { s: '1', o: enc(i.name), m: '' }); e.preventDefault(); }}>терминал</a>`}</div>`;
 }
 
 export function Attention({ onClose }) {
