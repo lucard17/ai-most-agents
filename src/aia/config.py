@@ -87,6 +87,13 @@ DEFAULTS = {
         "sessions_map": "~/.local/state/aimost/adapters/codex-sessions.json",  # role -> Codex session id (written by the bridge's hook)
         "sessions_root": "~/.codex/sessions",  # rollouts: status and tokens
     },
+    "opencode": {
+        "wake_list": "~/.config/aimost/wake.list",  # roles on OpenCode V2: entries with adapter = "opencode" (`--cwd <dir>`, `-m provider/model`, `--agent <id>`, flags)
+        "sessions_map": "",  # role -> `ses_...` (empty: <state>/adapters/opencode-sessions.json, the bridge's map)
+        "service_json": "",  # V2 background service discovery (empty: <state>/opencode/service.json: url, password)
+        "db": "",  # V2 SQLite database (empty: <data>/opencode/opencode.db)
+        "command": "opencode2",  # the V2 binary (`opencode` on PATH is V1); env AIMOST_OPENCODE_BIN overrides
+    },
     "protected_launcher_prefixes": [],  # executables on PATH with such a name prefix are identities (account wrappers); an old recipe launcher with one is read as `identity`
     "identities": [],  # more identity wrapper names (besides the PATH scan by the prefixes above)
     "close": {
