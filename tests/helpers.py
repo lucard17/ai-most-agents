@@ -58,6 +58,15 @@ FAKE_CLAUDE = textwrap.dedent('''\
             data = open(src).read() if os.path.exists(src) else ""
             open(dst, "w").write(data + json.dumps({"type": "system", "subtype": "compact_boundary"}) + "\\n")
         save(); sys.exit(0)
+    if "--bg" in args and "--resume" not in args:
+        if world.get("resume_fail"):
+            sys.exit(1)
+        name = args[args.index("-n") + 1] if "-n" in args else ""
+        n = world.get("next_id", 0) + 1; world["next_id"] = n
+        new = "%08x-0000-0000-0000-%012x" % (n, n)
+        rows.append({"id": new[:8], "sessionId": new, "name": name, "kind": "background",
+                     "status": "idle", "state": "done", "cwd": os.getcwd()})
+        save(); sys.exit(0)
     sys.exit(0)
 ''')
 

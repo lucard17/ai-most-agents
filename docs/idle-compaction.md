@@ -55,6 +55,30 @@ rollout; `compact.codex_compact_timeout`, 600 s) and types the wake-up skill men
 with the keymap's submit key. Without the Codex Stop hook, outside tmux or an ambiguous pane the command prints the
 manual lines (exit 3): bare `/compact`, then the wake-up mention. `Test: tests/test_compact.py::CodexCompact`.
 
+### Clear instead of compact (`action = clear`)
+
+A reset may start a **fresh conversation** instead of compacting: `/clear` costs no summarization tokens, and the state
+is already in the work home's files. The action is optional: config `compact.action` (`compact` by default; `clear`
+turns it on) or the session's `ping.action` (`compact|clear`, overrides the config; see
+[`session-settings.md`](session-settings.md)); `aia clear request [--no-wake] "<focus>"` makes the same request with
+`action=clear` (skill `/self-clear`). Codex roles stay on compact.
+
+- The request, fire and type pipeline is the same (`aia compact`); the request file carries `action: "clear"`. The
+  context.md freshness check (exit 4) and the manual lines (exit 3: `/clear`, then `/wake-up <focus>`) apply as for compact.
+- Interactive: `type` types `/clear`, waits for the recipe of the session's name to point at a NEW session id
+  (`compact.clear_timeout`, 60 s — the SessionStart hook re-records the recipe on `/clear`), then types
+  `/wake-up <focus>`; without a new id the wake-up is not sent.
+  `Test: tests/test_compact.py::ClearTmux::test_clear_request_types_clear_waits_for_new_id_then_wake_up`,
+  `tests/test_compact.py::ClearTmux::test_no_new_id_means_no_wake_up`,
+  `tests/test_compact.py::ClearTmux::test_the_config_action_clear_makes_a_plain_request_clear`,
+  `tests/test_compact.py::ClearTmux::test_default_request_stays_compact`.
+- Background: the old session is stopped and a FRESH one is started (no `--resume`) with `/wake-up <focus>`; the home
+  pin follows the new id.
+  `Test: tests/test_compact.py::ClearBackground::test_background_clear_starts_a_fresh_session_without_resume`.
+- Idle (`aia idle`) with the action `clear`: `remind` asks for `/self-clear`; `force` types `/clear`, waits for the new
+  session id and types `/wake-up`.
+  `Test: tests/test_compact.py::ClearSettings::test_remind_text_says_self_clear_in_clear_action`.
+
 ## Idle compaction (`aia idle`)
 
 Modes:

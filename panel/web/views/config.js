@@ -7,11 +7,11 @@ import { Modal } from '/ui/modal.js';
 import { ModelInput, MODEL_RE, MODEL_RULE, modelsOf, modelForProvider } from '/ui/modelfield.js';
 
 const SRC = { session: 'сессия', role: 'роль', provider: 'провайдер', config: 'конфиг', default: 'по умолчанию', recipe: 'рецепт' };
-const OPT = { off: 'выкл', remind: 'напомнить', force: 'принудительно', cli: 'терминал', chat: 'чат', auto: 'авто', block: 'блок', default: 'по умолчанию' };
+const OPT = { off: 'выкл', remind: 'напомнить', force: 'принудительно', compact: '/compact', clear: '/clear', cli: 'терминал', chat: 'чат', auto: 'авто', block: 'блок', default: 'по умолчанию' };
 const GROUPS = [
   ['Запуск', [['provider', 'Провайдер', 'select'], ['identity', 'Учётка', 'select'], ['model', 'Модель', 'model'], ['cwd', 'Каталог', 'text'], ['args', 'Доп. флаги (args)', 'text']]],
   ['Контекст', [['window', 'Окно контекста, токенов', 'num'], ['tiers', 'Пороги контекста, %', 'tiers']]],
-  ['Пинг по простою', [['ping.mode', 'Режим', 'select'], ['ping.pct', 'Порог заполнения, %', 'num'], ['ping.tokens', 'Порог, токенов', 'num'],
+  ['Пинг по простою', [['ping.mode', 'Режим', 'select'], ['ping.action', 'Действие сброса', 'select'], ['ping.pct', 'Порог заполнения, %', 'num'], ['ping.tokens', 'Порог, токенов', 'num'],
     ['ping.lead', 'Запас, с', 'num'], ['ping.growth', 'Минимальный прирост, токенов', 'num'], ['ping.period', 'Пауза между пингами, с', 'num']]],
   ['Прочее', [['inbox_mode', 'Режим ящика', 'select'], ['home', 'Дом сессии (каталог)', 'text'], ['reply_shape', 'Проверка формы ответа', 'select']]],
 ];

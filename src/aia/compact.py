@@ -11,7 +11,12 @@ type    — check the pane again, wait for an empty input, type `/compact <focus
           event (a trailing focus would be sent as an ordinary message), then the wake-up waits for Codex's compaction event
           (`{"type":"compacted"}` in the rollout) before typing the wake-up skill mention with the focus. The focus of the last request is also kept in
           `compact/last-focus.json` — the brief for waking up must not live only in the summary.
-Exit codes of request: 0 accepted; 2 usage; 3 nothing can type — the `/compact …` line is printed; 4 stale context.md.
+Exit codes of request: 0 accepted; 2 usage; 3 nothing can type — the `/compact …` (or `/clear`) line is printed;
+4 stale context.md.
+
+action=clear (`aia clear request`, config compact.action or a session's ping.action): the same pipeline, but type types
+`/clear`, waits for the new session id in the recipe (SessionStart:clear rewrites it and moves the home pin), then types
+`/wake-up <focus>`; a background session is stopped and started fresh (no --resume) with `/wake-up <focus>`.
 """
 
 from __future__ import annotations
@@ -35,9 +40,13 @@ def _log(msg: str) -> None:
     state.log(C, msg)
 
 
-def _manual(why: str, focus: str, wake: bool = True, wake_word: str = "/wake-up ") -> int:
+def _manual(why: str, focus: str, wake: bool = True, wake_word: str = "/wake-up ",
+            action: str = "compact") -> int:
     print("aia compact: %s — run it yourself:" % why)
-    print("/compact" if wake_word.startswith("$") else "/compact " + focus)  # Codex TUI: bare /compact, no inline focus
+    if action == "clear":
+        print("/clear")  # a fresh conversation; the focus goes on the wake-up line
+    else:
+        print("/compact" if wake_word.startswith("$") else "/compact " + focus)  # Codex TUI: bare /compact, no inline focus
     if wake:
         print(wake_word + focus)  # paste it after the compaction is done
     return 3
@@ -73,7 +82,7 @@ def _empty_focus() -> int:
     return 2
 
 
-def request(argv: list) -> int:
+def request(argv: list, action=None) -> int:
     wake = True
     if argv and argv[0] == "--no-wake":
         wake, argv = False, argv[1:]
@@ -99,7 +108,8 @@ def request(argv: list) -> int:
         else:
             if not focus:
                 return _empty_focus()
-            return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake)
+            return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake,
+                           action=action or "compact")
     if not focus:
         cfg = cfg or config.load()
         focus = _home_focus(cfg, sid)
@@ -109,11 +119,21 @@ def request(argv: list) -> int:
     wake_word = (codex.WAKE_SKILL + " ") if codex_harness else "/wake-up "
     cfg = cfg or config.load()
     cc = cfg["compact"]
+    if codex_harness:
+        action = "compact"                 # Codex has no /clear; its reset stays a compaction
+    else:
+        if not action:                     # a session's own ping.action wins over the config's compact.action
+            from . import session_settings
+            t0 = title or claude.session_title(sid)
+            action = session_settings.ping_of(t0).get("action") if t0 else None
+        action = action or cc.get("action") or "compact"
+        if action not in ("compact", "clear"):
+            action = "compact"
     bg = not codex_harness and (os.environ.get("AIA_FORCE_BG") == "1" or procs.in_background())
     cpid = procs.claude_ancestor()
     adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""), cpid or os.getpid())
     if not bg and not adapter_name:
-        return _manual("the session is not in tmux", focus, wake, wake_word)
+        return _manual("the session is not in tmux", focus, wake, wake_word, action)
     h = home.home_of(cfg, sid)
     if h:
         age = home.context_age(h)
@@ -128,7 +148,8 @@ def request(argv: list) -> int:
             return 4
     title = title or claude.session_title(sid)
     if not title:
-        return _manual("the session has no name (/rename) — its pane cannot be identified", focus, wake, wake_word)
+        return _manual("the session has no name (/rename) — its pane cannot be identified", focus, wake, wake_word,
+                       action)
     _keep_focus(sid, title, focus)
     if bg:
         from . import recipe, restart
@@ -140,10 +161,18 @@ def request(argv: list) -> int:
             return 1
         row = claude.by_sid(sid) or {}
         cwd = row.get("cwd") or cfg["_root"]
-        _write(sid, {"sid": sid, "bg": True, "cwd": cwd, "title": title, "focus": focus, "wake": wake})
-        _log("request %s bg cwd=%s title=%s wake=%s" % (sid, cwd, title, wake))
-        print("aia compact: request accepted — background session %r: after this turn it will be stopped and resumed "
-              "with /compact%s." % (title, ", then /wake-up" if wake else ""))
+        req_bg = {"sid": sid, "bg": True, "cwd": cwd, "title": title, "focus": focus, "wake": wake}
+        if action == "clear":
+            req_bg["action"] = "clear"
+        _write(sid, req_bg)
+        _log("request %s bg cwd=%s title=%s wake=%s%s" % (sid, cwd, title, wake,
+                                                          " action=clear" if action == "clear" else ""))
+        if action == "clear":
+            print("aia compact: request accepted — background session %r: after this turn it will be stopped and "
+                  "started fresh (new conversation), then /wake-up." % title)
+        else:
+            print("aia compact: request accepted — background session %r: after this turn it will be stopped and resumed "
+                  "with /compact%s." % (title, ", then /wake-up" if wake else ""))
         return 0
     adapter = terminal.get(adapter_name, cfg, terminal.server_of(adapter_name, dict(os.environ)))
     pane = terminal.pane_of(adapter_name, dict(os.environ))
@@ -156,18 +185,25 @@ def request(argv: list) -> int:
             if t is not None:
                 cand.append("%s: %r" % (s, t))
         return _manual("pane %s %r is not found unambiguously in any %s session (panes with this id: %s)"
-                       % (pane, title, adapter_name, "; ".join(cand) or "none"), focus, wake, wake_word)
+                       % (pane, title, adapter_name, "; ".join(cand) or "none"), focus, wake, wake_word, action)
     env_key = "TMUX_PANE"
     pid = procs.claude_ancestor(need_env={env_key: pane})
     req = dict(addr, sid=sid, title=title, focus=focus, wake=wake, pid=str(pid or ""),
                start=procs.start(pid) if pid else "")
     if codex_harness:
         req["harness"] = "codex"
+    if action == "clear":
+        req["action"] = "clear"
     _write(sid, req)
-    _log("request %s %s=%s pane=%s title=%s pid=%s wake=%s%s" % (sid, adapter_name, addr["session"], pane, title,
-                                                                  pid or "?", wake, " codex" if codex_harness else ""))
-    print("aia compact: request accepted — %s %s, pane %s %r; /compact will come by itself after this turn%s."
-          % (adapter_name, addr["session"], pane, title, (", then " + wake_word.strip()) if wake else ""))
+    _log("request %s %s=%s pane=%s title=%s pid=%s wake=%s%s%s" % (
+        sid, adapter_name, addr["session"], pane, title, pid or "?", wake, " codex" if codex_harness else "",
+        " action=clear" if action == "clear" else ""))
+    if action == "clear":
+        print("aia compact: request accepted — %s %s, pane %s %r; /clear will come by itself after this turn%s."
+              % (adapter_name, addr["session"], pane, title, (", then " + wake_word.strip()) if wake else ""))
+    else:
+        print("aia compact: request accepted — %s %s, pane %s %r; /compact will come by itself after this turn%s."
+              % (adapter_name, addr["session"], pane, title, (", then " + wake_word.strip()) if wake else ""))
     return 0
 
 
@@ -304,6 +340,8 @@ def type_(sid: str, delay: float = 0) -> int:
         return done("failed")
     if req.get("harness") == "codex":
         return done(_type_codex(cfg, req, adapter, sid, cc))
+    if (req.get("action") or "compact") == "clear":
+        return done(_type_clear(cfg, req, adapter, sid, cc))
     lg = lambda m: _log("type %s: %s (/compact)" % (sid, m))
     if not terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
         _log("type %s: input busy — /compact not typed" % sid)
@@ -321,6 +359,50 @@ def type_(sid: str, delay: float = 0) -> int:
         else:
             _log("type %s: /wake-up not typed" % sid)
     return done()
+
+
+def _wait_new_sid(name: str, old_sid: str, cc: dict, log) -> str:
+    """After `/clear` the SessionStart hook re-records the recipe of `name` with the NEW session id: wait for it."""
+    from . import recipe
+    end = time.time() + float(cc.get("clear_timeout", 60))
+    poll = max(0.05, float(cc.get("poll") or 1))
+    while True:
+        rec = recipe.read(name or "") or {}
+        new = rec.get("session_id") or ""
+        if new and new != old_sid:
+            return new
+        left = end - time.time()
+        if left <= 0:
+            log("new session id not seen in %s s" % cc.get("clear_timeout", 60))
+            return ""
+        time.sleep(min(poll, left))
+
+
+def _type_clear(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
+    """Type /clear into the pane, wait for the new session id (recipe rewritten by SessionStart:clear), type /wake-up."""
+    lg = lambda m: _log("type %s: %s (/clear)" % (sid, m))
+    if not terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
+        _log("type %s: input busy — /clear not typed" % sid)
+        return "busy"
+    if not terminal.type_line(adapter, req, "/clear"):
+        _log("type %s: %s did not type (/clear)" % (sid, req["adapter"]))
+        return "failed"
+    _log("type %s: typed /clear into %s %s" % (sid, req["session"], req["pane"]))
+    if not req.get("wake"):
+        return ""
+    new = _wait_new_sid(req.get("title") or "", sid, cc, lambda m: _log("type %s: %s" % (sid, m)))
+    if not new:
+        _log("type %s: /wake-up not typed (no new session id)" % sid)
+        return "failed"
+    _log("type %s: new session id %s" % (sid, new))
+    time.sleep(float(cc.get("wake_delay") or 0))
+    lg = lambda m: _log("type %s: %s (/wake-up)" % (sid, m))
+    if terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
+            terminal.type_line(adapter, req, "/wake-up " + req["focus"]):
+        _log("type %s: /wake-up queued" % sid)
+        return ""
+    _log("type %s: /wake-up not typed" % sid)
+    return "failed"
 
 
 def _bg_state(sid: str):
@@ -341,9 +423,11 @@ def _bg_wait(sid: str, want: str, seconds: float, poll: float) -> bool:
         time.sleep(poll)
 
 
-def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, model: str = "", force: bool = False) -> str:
+def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, model: str = "", force: bool = False,
+                fresh: bool = False) -> str:
     """Stop an idle background session after its turn and resume it with `prompt`. Returns the NEW session id ("" on
-    failure); the home pin follows it. `force`: do not wait for idle — stop it even mid-turn (blocked, working)."""
+    failure); the home pin follows it. `force`: do not wait for idle — stop it even mid-turn (blocked, working).
+    `fresh`: do not resume the conversation — start a new one with `prompt` (the /clear of a background session)."""
     cc = cfg["compact"]
     orig = sid
     from . import recipe, restart
@@ -380,7 +464,8 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
                              requested_window=claude.session_setting(sid), settings=session_settings.of(name), cwd=cwd,
                              extra_args=[x for v in vals for x in ("--settings", v)] + rest +
-                             (["--model", model] if model else []) + ["--resume", sid, prompt])
+                             (["--model", model] if model else []) +
+                             ([prompt] if fresh else ["--resume", sid, prompt]))
         if built.errors:
             log("launch refused: %s" % "; ".join(built.errors))
             return ""
@@ -408,13 +493,13 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
             ok = False
         if ok:
             new = home.wait_sid_by_name(name, int(os.environ.get("AIA_SPAWN_TRIES") or 20), cc["poll"])
-            if new:
+            if new and (not fresh or new != orig):
                 moved = home.rebind(cfg, orig, new)
                 log("id %s → %s%s" % (orig, new, ", pin: " + moved if moved else ""))
                 return new
-            log("after --resume %r there is no session %r" % (prompt.split(" ")[0], name))
+            log("after %s there is no session %r" % ("--resume" if not fresh else "fresh start", name))
             return ""
-        log("--resume %r refused (attempt %d)" % (prompt.split(" ")[0], attempt))
+        log("%s %r refused (attempt %d)" % ("fresh start" if fresh else "--resume", prompt.split(" ")[0], attempt))
         other = home.wait_sid_by_name(name, 1, 0)  # someone else resumed it meanwhile — continue with that one
         if other:
             sid = other
@@ -424,6 +509,11 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
 def _type_bg(cfg: dict, req: dict) -> str:
     sid, cc = req["sid"], cfg["compact"]
     log = lambda m: _log("type %s: %s" % (sid, m))
+    if (req.get("action") or "compact") == "clear":
+        log("background — clearing: stopping and starting a fresh session")
+        new = relaunch_bg(cfg, sid, req["cwd"], req["title"], "/wake-up " + req["focus"], log, fresh=True)
+        log("background — fresh session, id %s" % new if new else "background clear failed")
+        return "" if new else "failed"
     n0 = claude.boundaries(sid)
     cur = relaunch_bg(cfg, sid, req["cwd"], req["title"], "/compact " + req["focus"], log)
     if not cur:
@@ -440,6 +530,14 @@ def _type_bg(cfg: dict, req: dict) -> str:
         new = relaunch_bg(cfg, cur, req["cwd"], req["title"], "/wake-up " + req["focus"], log)
         log("/wake-up queued, id %s" % new if new else "/wake-up not sent")
     return ""
+
+
+def clear_main(argv: list) -> int:
+    """`aia clear request [...]` — a self-compaction request with action=clear (/clear instead of /compact)."""
+    if argv and argv[0] == "request":
+        return request(argv[1:], action="clear")
+    print(__doc__)
+    return 2
 
 
 def main(argv: list) -> int:

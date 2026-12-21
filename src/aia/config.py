@@ -30,6 +30,8 @@ DEFAULTS = {
         "bg_idle_timeout": 600,
         "bg_compact_timeout": 900,
         "poll": 3,
+        "action": "compact",      # compact | clear: /clear instead of /compact for the scheduled reset
+        "clear_timeout": 60,      # seconds to wait for the new session id after /clear
     },
     "terminal": {
         "adapter": "",

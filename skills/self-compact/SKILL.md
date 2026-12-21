@@ -1,13 +1,14 @@
 ---
 name: self-compact
-description: Compact this session's context by itself, without a manual /compact — move the state into files (/pre-compact), file a request, and "/compact <pointers-only focus>" is typed into this session's own tmux pane after the turn ends, followed by "/wake-up <the same focus>". The session id, alarms and background tasks survive (unlike /clear). Use on "/self-compact", "compact yourself", or when the context budget hook asks for it.
+description: Compact this session's context by itself, without a manual /compact — move the state into files (/pre-compact), file a request, and "/compact <pointers-only focus>" is typed into this session's own tmux pane after the turn ends, followed by "/wake-up <the same focus>". The session id stays the same. For a fresh conversation with no summarization cost use /self-clear instead. Use on "/self-compact", "compact yourself", or when the context budget hook asks for it.
 ---
 
 # /self-compact — compact yourself
 
-Why not `/clear` and not a bare `/compact`: `/clear` gives the session a new id (alarms, background tasks and its address
-are lost), and the summary of a bare `/compact` is whatever the model decides. Here the important part goes into files
-first, and the summary is pointers only.
+Why a compaction and not a bare `/compact`: the summary of a bare `/compact` is whatever the model decides; here the
+important part goes into files first, and the summary is pointers only. `/clear` would cost no summarization tokens but
+starts a new conversation with a NEW session id (the recipe and the home pin follow it, yet the thread of the
+conversation itself is gone) — that path is `/self-clear` (or the scheduled reset with `ping.action=clear`).
 
 `aia` below is this plugin's CLI (its `bin/` is on `PATH` while the plugin is enabled).
 

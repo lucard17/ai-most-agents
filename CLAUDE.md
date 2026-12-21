@@ -14,8 +14,8 @@ of git.
   its own tests and `panel/CLAUDE.md`.
 - `deploy/` — panel systemd units, nginx, `install.sh`/`uninstall.sh`; `contrib/systemd/` — `aia-idle.timer`,
   `aia-limits.timer`, `aia-sleep.timer`; `deploy/container/` — running a role in a container.
-- `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `self-compact`, `self-restart`,
-  `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint`.
+- `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `self-clear`, `self-compact`,
+  `self-restart`, `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint`.
 - `docs/` — **the behaviour canon**: each part is ruled by a document with `Test:` lines; when code and document
   disagree, check the test; when behaviour changes, change the rule and its test together. Index — `docs/README.md`.
 
@@ -23,12 +23,14 @@ of git.
 
 - **Home and compaction** (`docs/hooks-and-work-home.md`, `docs/idle-compaction.md`): a session has a home with
   `context.md` (pin `aia home set <dir>|show`, default `<repo>/.work/<name>/`); `/pre-compact` puts the state into
-  files, `/self-compact` files a request (`aia compact request`) — the hooks type `/compact` and `/wake-up`; `/wake-up`
+  files, `/self-compact` files a request (`aia compact request`) — the hooks type `/compact` and `/wake-up`; with
+  `compact.action=clear` (or a session's `ping.action=clear`) the same pipeline types `/clear` (fresh conversation, new
+  id: the recipe and the home pin follow it) then `/wake-up` — `/self-clear` files it (`aia clear request`); `/wake-up`
   checks the anchor against the world; `/self-restart` restarts the same session (`aia restart self [--no-wake]`);
   `/session-config` from a shell is `aia session-config [args…]` (Codex roles: skill + `{data}/codex-settings/<role>.json`,
   reply-shape included); `/session-config reply-shape` also applies to Codex.
 - **Session settings** (`docs/session-settings.md`): `aia session show|set <name> key=value…` — keys `provider
-  identity model window tiers ping.mode ping.pct ping.tokens ping.lead ping.growth ping.period inbox_mode home
+  identity model window tiers ping.mode ping.action ping.pct ping.tokens ping.lead ping.growth ping.period inbox_mode home
   reply_shape cwd args`; "restart" keys act at the next start, the rest immediately; `/session-config` — the same from
   inside a session; `tiers` = advice / require / autocompact in % of the window; the idle ping — `ping.tokens` (token
   threshold) and `ping.pct` (% of the window in the cache window).

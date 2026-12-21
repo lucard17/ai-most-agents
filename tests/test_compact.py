@@ -633,3 +633,128 @@ class CodexScreen(unittest.TestCase):
         self.assertEqual(terminal.codex_input_of_screen(CODEX_EMPTY), "")
         self.assertEqual(terminal.codex_input_of_screen(CODEX_TYPED), "something typed")
         self.assertIsNone(terminal.codex_input_of_screen("Session status\n  Model: gpt\n"))
+
+
+class ClearTmux(Isolated):
+    """Action clear: /clear instead of /compact, wait for the new session id, then /wake-up."""
+
+    def setUp(self):
+        super().setUp()
+        self.named(SID, "hash")
+        self.world["tmux"] = {"dev": {"panes": [{"id": "%11", "window": "hash", "title": "hash",
+                                                 "screen": SCREEN_EMPTY}]}}
+        self.save_world()
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%11"})
+        self.config({"compact": {"clear_timeout": 2, "poll": 0.01}})
+
+    def typed(self):
+        return self.load_world()["tmux"]["dev"]["panes"][0].get("typed", [])
+
+    def test_clear_request_types_clear_waits_for_new_id_then_wake_up(self):
+        rc, out, _ = run(compact.clear_main, ["request", "focus here"])
+        self.assertEqual(rc, 0, out)
+        req = json.loads(self.read(os.path.join(self.tmp, "state", "compact", SID + ".json")))
+        self.assertEqual(req.get("action"), "clear")
+        new = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+        def bump():  # the SessionStart:clear hook re-records the recipe with the new id
+            time.sleep(0.15)
+            self.write(os.path.join(self.tmp, "data", "recipes", "hash.json"),
+                       json.dumps({"name": "hash", "session_id": new, "cwd": self.project, "args": [],
+                                   "args_observed": True}))
+
+        th = threading.Thread(target=bump)
+        th.start()
+        stop_hook(SID)
+        th.join()
+        self.assertEqual(self.typed(), ["/clear", "<ENTER>", "/wake-up focus here", "<ENTER>"])
+        self.assertIn("new session id " + new, self.log())
+
+    def test_the_config_action_clear_makes_a_plain_request_clear(self):
+        self.config({"compact": {"action": "clear"}})
+        rc, out, _ = run(compact.request, ["focus"])
+        self.assertEqual(rc, 0, out)
+        req = json.loads(self.read(os.path.join(self.tmp, "state", "compact", SID + ".json")))
+        self.assertEqual(req.get("action"), "clear")
+
+    def test_default_request_stays_compact(self):
+        rc, _, _ = run(compact.request, ["focus"])
+        self.assertEqual(rc, 0)
+        req = json.loads(self.read(os.path.join(self.tmp, "state", "compact", SID + ".json")))
+        self.assertNotIn("action", req)
+
+    def test_no_new_id_means_no_wake_up(self):
+        self.config({"compact": {"clear_timeout": 0.2}})
+        run(compact.clear_main, ["request", "focus"])
+        stop_hook(SID)
+        self.assertEqual(self.typed(), ["/clear", "<ENTER>"])
+
+
+class ClearBackground(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.named(SID, "worker-2")
+        self.world["agents"] = [{"id": SID[:8], "sessionId": SID, "name": "worker-2", "kind": "background",
+                                 "status": "idle", "state": "done", "cwd": self.project}]
+        self.save_world()
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "AIA_FORCE_BG": "1"})
+        from aia import config as aia_config, recipe
+        recipe.record(aia_config.load(), SID, self.project, None, "background", {})
+        self.config({"compact": {"action": "clear", "poll": 0.01}})
+
+    def test_background_clear_starts_a_fresh_session_without_resume(self):
+        os.makedirs(self.pins())
+        self.write(self.pins(SID), "work/x\n")
+        os.makedirs(os.path.join(self.project, "work", "x"))
+        self.write(os.path.join(self.project, "work", "x", "context.md"), "s")
+        rc, out, _ = run(compact.request, ["the focus"])
+        self.assertEqual(rc, 0, out)
+        stop_hook(SID)
+        cl = self.calls("claude")
+        self.assertFalse(any("--resume" in c for c in cl))
+        fresh = [c for c in cl if "--bg" in c]
+        self.assertEqual(len(fresh), 1)
+        self.assertEqual(fresh[0][-1], "/wake-up the focus")
+        self.assertIn(["claude", "stop", SID[:8]], cl)
+        pins = os.listdir(self.pins())
+        self.assertEqual(len(pins), 1)
+        self.assertNotEqual(pins[0], SID)
+
+
+class ClearSessionStart(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.named(SID, "hash")
+        os.makedirs(self.pins())
+        self.write(self.pins(SID), "work/home\n")
+        self.write(os.path.join(self.tmp, "data", "recipes", "hash.json"),
+                   json.dumps({"name": "hash", "session_id": SID, "cwd": self.project, "args": [],
+                               "args_observed": True, "env_read": True, "launcher": "claude"}))
+
+    def test_session_start_on_clear_moves_the_home_pin_and_rerecords_the_recipe(self):
+        new = "abcabcab-1111-2222-3333-444444444444"
+        self.named(new, "hash")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            hooks.session_start({"session_id": new, "source": "clear", "cwd": self.project})
+        self.assertTrue(os.path.exists(self.pins(new)))
+        self.assertFalse(os.path.exists(self.pins(SID)))
+        self.assertIn("Work home", out.getvalue())
+        rec = json.loads(self.read(os.path.join(self.tmp, "data", "recipes", "hash.json")))
+        self.assertEqual(rec["session_id"], new)
+
+
+class ClearSettings(unittest.TestCase):
+    def test_remind_text_says_self_clear_in_clear_action(self):
+        from aia import idle as aia_idle
+        self.assertIn("/self-clear", aia_idle.remind_text("x", 50, "12:00", 0, "clear"))
+        self.assertIn("/self-compact", aia_idle.remind_text("x", 50, "12:00", 0))
+
+    def test_ping_action_setting_accepts_only_compact_or_clear(self):
+        from aia import session_settings
+        s = {}
+        session_settings._apply(s, "ping.action", "clear")
+        self.assertEqual(s, {"ping": {"action": "clear"}})
+        self.assertEqual(session_settings.ping_in(s).get("action"), "clear")
+        with self.assertRaises(ValueError):
+            session_settings._apply({}, "ping.action", "wipe")

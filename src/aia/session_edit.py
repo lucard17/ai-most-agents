@@ -2,7 +2,7 @@
 The CLI `aia session show|set` and the panel call these functions; nothing else validates or writes these values.
 
 Editable keys (`KEYS`) and when each acts (`WHEN`):
-  now      ping.mode ping.pct ping.tokens ping.lead ping.growth ping.period  inbox_mode  home  reply_shape
+  now      ping.mode ping.action ping.pct ping.tokens ping.lead ping.growth ping.period  inbox_mode  home  reply_shape
   restart  provider  identity  model  window  tiers  cwd  args      (read at the start of the process: `pending` says a live one runs on
                                                       something else)
 Not editable: the role (`--agent`, kept by Claude Code in the transcript), the bypass flag (the launcher / `tab.bg_args`).
@@ -25,7 +25,7 @@ from typing import Dict, List, Optional
 from . import claude, config, deliver, home, idle, launch, procs, providers, recipe, reply_shape, session_config, \
     session_settings, tiers
 
-KEYS = ("provider", "identity", "model", "window", "tiers", "ping.mode", "ping.pct", "ping.tokens", "ping.lead", "ping.growth",
+KEYS = ("provider", "identity", "model", "window", "tiers", "ping.mode", "ping.action", "ping.pct", "ping.tokens", "ping.lead", "ping.growth",
         "ping.period", "inbox_mode", "home", "reply_shape", "cwd", "args")
 RESTART_KEYS = ("provider", "identity", "model", "window", "tiers", "cwd", "args")
 WHEN = {k: ("restart" if k in RESTART_KEYS else "now") for k in KEYS}
@@ -215,6 +215,9 @@ def show(name: str) -> dict:
     keys["ping.mode"] = _entry(mode, own_ping.get("mode"),
                                "session" if msrc in ("session", "mark") else ("role" if msrc.startswith("role") else "default"),
                                "ping.mode", choices=list(session_settings.PING_MODES))
+    keys["ping.action"] = _entry(own_ping.get("action", (cfg.get("compact") or {}).get("action", "compact")),
+                                 own_ping.get("action"), "session" if "action" in own_ping else "default",
+                                 "ping.action", choices=list(session_settings.PING_ACTIONS))
     for k, (ckey, default) in PING_CONFIG.items():
         v = ic.get(ckey, default) if ckey else default
         if k == "tokens" and v is None:  # default: compact_pct % (50) of the session window
@@ -305,7 +308,7 @@ def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, change
             if key in SETTINGS_KEYS:
                 value = None if clear else raw
                 if value is not None:
-                    value = _tiers(value) if key == "tiers" else (value if key in ("model", "ping.mode") else _whole(value))
+                    value = _tiers(value) if key == "tiers" else (value if key in ("model", "ping.mode", "ping.action") else _whole(value))
                     if isinstance(value, bool):
                         raise ValueError("%s is not a boolean" % key)
                 plan[key] = ("settings", session_settings.check(key, value))

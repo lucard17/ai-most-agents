@@ -68,6 +68,10 @@ stdout; an exception is logged (`state.log("hooks", …)`) and never breaks the 
    `tests/test_tiers_budget.py::SessionStart::test_no_pin_hint`,
    `tests/test_tiers_budget.py::SessionStart::test_no_session_id_silent`.
 3. Records the session's return recipe (see [`recipes-and-restart.md`](recipes-and-restart.md)).
+4. On `source = "clear"` (`/clear` gives the same process a new session id): the home pin of the previous conversation
+   moves to the new id (`home.rebind`, before step 2 so the emitted line already names the home); the recipe is
+   re-recorded with the new id by step 3.
+   `Test: tests/test_compact.py::ClearSessionStart::test_session_start_on_clear_moves_the_home_pin_and_rerecords_the_recipe`.
 
 ### `UserPromptSubmit` — `prompt`
 

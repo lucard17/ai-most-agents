@@ -14,6 +14,7 @@ from typing import Optional, Tuple
 from . import claude, recipe
 
 PING_MODES = ("off", "remind", "force")
+PING_ACTIONS = ("compact", "clear")   # what the scheduled reset does: /compact (a summary) or /clear (a fresh conversation)
 PING_RANGES = {"pct": (1, 100), "tokens": (0, 10_000_000), "lead": (0, 86400),
                "growth": (0, 10_000_000), "period": (0, 86400)}
 PING_KEYS = ("mode", "pct", "tokens", "lead", "growth", "period")
@@ -51,6 +52,8 @@ def ping_in(settings: Optional[dict]) -> dict:
     out = {}
     if p.get("mode") in PING_MODES:
         out["mode"] = p["mode"]
+    if p.get("action") in PING_ACTIONS:
+        out["action"] = p["action"]
     for k, (lo, hi) in PING_RANGES.items():
         v = p.get(k)
         if _is_int(v) and lo <= v <= hi:
@@ -138,7 +141,7 @@ def model_of(name: str) -> Optional[str]:
     return model_in(of(name))
 
 
-KEYS = ("tiers", "window", "model", "ping.mode") + tuple("ping." + k for k in PING_RANGES)
+KEYS = ("tiers", "window", "model", "ping.mode", "ping.action") + tuple("ping." + k for k in PING_RANGES)
 
 
 def _apply(s: dict, key: str, value_or_none) -> None:
@@ -177,6 +180,13 @@ def _apply(s: dict, key: str, value_or_none) -> None:
                 p["mode"] = value_or_none
             else:
                 raise ValueError("ping mode is off, remind or force")
+        elif sub == "action":
+            if value_or_none is None:
+                p.pop("action", None)
+            elif isinstance(value_or_none, str) and value_or_none in PING_ACTIONS:
+                p["action"] = value_or_none
+            else:
+                raise ValueError("ping action is compact or clear")
         elif sub in PING_RANGES:
             lo, hi = PING_RANGES[sub]
             if value_or_none is None:

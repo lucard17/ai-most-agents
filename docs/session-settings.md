@@ -11,13 +11,14 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 
 ```json
 {"tiers": [advice, require, autocompact], "window": 1000000, "model": "<a --model value>",
- "ping": {"mode": "off|remind|force", "pct": 70, "tokens": 500000, "lead": 600, "growth": 50000, "period": 0}}
+ "ping": {"mode": "off|remind|force", "action": "compact|clear", "pct": 70, "tokens": 500000, "lead": 600, "growth": 50000, "period": 0}}
 ```
 
 - Every key is optional; absent — the role or config default answers. A stored value that does not validate is ignored
   (the next source answers).
 - Ranges: `tiers` — three integers 1..100, rising (`advice <= require <= autocompact`); `window` — 1000..10000000;
-  `ping.mode` — `off`, `remind` or `force`; `ping.pct` — 1..100; `ping.tokens` and `ping.growth` — 0..10000000;
+  `ping.mode` — `off`, `remind` or `force`; `ping.action` — `compact` or `clear` (what the scheduled reset does:
+  `/compact` or `/clear`; the config default is `compact.action`, `compact`); `ping.pct` — 1..100; `ping.tokens` and `ping.growth` — 0..10000000;
   `ping.lead` and `ping.period` — 0..86400 (seconds); `model` — the rule of a `--model` value (latin letters of any case,
   digits and `. _ / ~ : @ + [ ] -`, starting with a letter, digit or `~`, at most 101 characters, no spaces).
 - `settings` is not a `recipe set` field and never appears in `user_set`. Rewriting the recipe (`recipe.record`,
@@ -29,7 +30,8 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
   (`-c model_context_window=<N>`, replacing a wake-list override) at the next start; `aia hook budget` reads `tiers`;
   `aia idle` reads `ping` and `ping.mode`.
   `Test: tests/test_session_config.py::CodexConfig`, `tests/test_codex.py::Budget`,
-  `tests/test_idle.py::CodexIdle::test_codex_ping_settings_drive_the_idle_pass`.
+  `tests/test_idle.py::CodexIdle::test_codex_ping_settings_drive_the_idle_pass`,
+  `tests/test_compact.py::ClearSettings::test_ping_action_setting_accepts_only_compact_or_clear`.
 
 ## Layers and precedence
 

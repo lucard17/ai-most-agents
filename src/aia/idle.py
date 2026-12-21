@@ -209,14 +209,15 @@ def hhmm(ts: float) -> str:
     return time.strftime("%H:%M", time.localtime(ts))
 
 
-def remind_text(name: str, pct: int, until: str, tokens: int = 0) -> str:
+def remind_text(name: str, pct: int, until: str, tokens: int = 0, action: str = "compact") -> str:
     """The reminder: the cache window names the expiry, the token threshold names the context size."""
     head = ("you are idle, context %d %%, prompt cache expires at %s — do it while the cache is warm" % (pct, until)
             if not tokens else
             "you are idle with %dk tokens in context, over the idle threshold" % (tokens // 1000))
-    return ("aia idle → %s: %s. Do /self-compact now, at a step boundary. If now is a bad moment (something in flight, "
+    do = "/self-clear" if action == "clear" else "/self-compact"
+    return ("aia idle → %s: %s. Do %s now, at a step boundary. If now is a bad moment (something in flight, "
             "waiting for an answer), say so in one line \"not now: <why>\" and go on. To opt out: aia idle set %s off."
-            % (name, head, name))
+            % (name, head, do, name))
 
 
 # commands -----------------------------------------------------------------------------------------------------------
@@ -263,10 +264,23 @@ def ls(cfg: dict) -> int:
     return 0
 
 
-def _force(cfg: dict, row: dict, log) -> bool:
-    """/compact <focus> then /wake-up into the empty input line. False — no pane or busy input (nothing typed)."""
+def _force(cfg: dict, row: dict, log, action: str = "compact") -> bool:
+    """/compact <focus> then /wake-up into the empty input line (or /clear, wait for the new id, then /wake-up).
+    False — no pane or busy input (nothing typed)."""
     if row.get("harness") == "codex":
         return _force_codex(cfg, row, log)
+    if action == "clear":
+        from . import compact
+        if not deliver.type_into(cfg, row, ["/clear"], log):
+            return False
+        new = compact._wait_new_sid(row.get("name") or "", row.get("sessionId") or "", cfg["compact"],
+                                    lambda m: log("clear: " + m))
+        if not new:
+            log("/wake-up not typed (no new session id)")
+            return True
+        if not deliver.type_into(cfg, row, ["/wake-up"], log):
+            log("/wake-up not typed")
+        return True
     if not deliver.type_into(cfg, row, ["/compact " + FOCUS], log):
         return False
     time.sleep(cfg["compact"]["wake_delay"])  # /compact must leave the input line first
@@ -413,19 +427,23 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
                     "state") or "?") if bg else "busy (%s)" % row.get("status"), what))
             continue
         act = "remind" if mode == "force" and bg else mode
+        action = "compact" if is_codex else (ping.get("action") or (cfg.get("compact") or {}).get("action")
+                                             or "compact")
+        if action not in ("compact", "clear"):
+            action = "compact"
         if dry:
             print("%s: %s (%s)" % (name, act, what))
             acted += 1
             continue
         log = lambda m, n=name: _log("%s: %s" % (n, m))
         if act == "force":
-            if _force(cfg, row, log):
-                _log("force %s: /compact typed (%s)" % (name, what))
+            if _force(cfg, row, log, action):
+                _log("force %s: %s typed (%s)" % (name, "/clear" if action == "clear" else "/compact", what))
             else:
                 act = "remind"
                 _log("force %s: no pane or busy input — remind" % name)
         if act == "remind":
-            how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until, 0 if in_win else u["tokens"]),
+            how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until, 0 if in_win else u["tokens"], action),
                                   log, sender="aia-idle")
             if how:
                 _log("remind %s via %s (%s)" % (name, how, what))

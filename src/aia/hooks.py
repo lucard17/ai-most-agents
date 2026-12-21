@@ -53,11 +53,34 @@ def stop(data: dict) -> None:
     restart.fire_self(data.get("session_id") or "")
 
 
+def _old_sid_for_clear(sid: str) -> str:
+    """The session id the recipe still names for this session (the conversation before /clear), or ""."""
+    name = claude.session_title(sid) or ""
+    if not name:
+        try:
+            _, name = recipe.observed_ident(procs.claude_ancestor())
+        except Exception:
+            name = ""
+    rec = recipe.read(name) if name else None
+    old = (rec or {}).get("session_id") or ""
+    return old if old and old != sid else ""
+
+
 def session_start(data: dict) -> None:
     sid = data.get("session_id") or ""
     if not sid:
         return
     cfg = config.load(data.get("cwd") or None)
+    if data.get("source") == "clear":
+        # /clear gives the same process a NEW session id: the home pin of the previous conversation follows it, or the
+        # wake-up that comes right after would find no home (the recipe itself is re-recorded below)
+        try:
+            old = _old_sid_for_clear(sid)
+            if old:
+                moved = home.rebind(cfg, old, sid)
+                state.log("home", "clear %s -> %s: pin %s" % (old[:8], sid[:8], moved or "not moved"))
+        except Exception as e:  # a hook must never break the session
+            state.log("home", "clear rebind %s: %r" % (sid, e))
     h = home.home_of(cfg, sid)
     by = ""
     if not h and os.environ.get("AIA_HOME_PIN"):
