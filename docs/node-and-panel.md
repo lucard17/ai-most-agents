@@ -171,9 +171,12 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   from `/api/tree` (the same tree as the sidebar; choosing one opens its card in a slot via `a=<name>` in the
   address). `↑`/`↓` move the selection, `Enter` runs it, a click runs it, `Esc` or a click on the backdrop closes;
   the selected row is kept in view. Data is fetched fresh on open. Actions go through `navigate` (the URL is the
-  state); in zen mode the palette opens over the slots and commands keep `z=1`. The hotkey is `Ctrl+Alt+P`, not `Ctrl+Shift+P` (Firefox keeps that one for a new
-  private window and a page cannot cancel it). It is caught in the capture phase on `window` (works over inputs without breaking typing) and, when focus is inside a ttyd terminal iframe, by
-  `Term` in `views/sessions.js`, which intercepts `Ctrl+Alt+P`, prevents it reaching the terminal and dispatches
+  state); in zen mode the palette opens over the slots and commands keep `z=1`. The hotkey (`isPaletteKey` in
+  `ui/kit.js`): in the browser `Ctrl+Alt+P`, not `Ctrl+Shift+P` (Firefox keeps that one for a new private window and
+  a page cannot cancel it — the event never reaches the page); in the Electron app window `Ctrl+Shift+P` too (+
+  `IS_ELECTRON`, the user agent contains `Electron/`), and `Ctrl+Alt+P` works everywhere; the hint line names the
+  app's key. It is caught in the capture phase on `window` (works over inputs without breaking typing) and, when focus is inside a ttyd terminal iframe, by
+  `Term` in `views/sessions.js`, which intercepts the same keys, prevents them reaching the terminal and dispatches
   `quick-open` to the parent. `style.css`: `#qa-bg`, `#qa`, `#qa .qa-it`, `.qa-tag`, `.qa-sub`, `.qa-hint`.
   `Test: panel/tests/test_web_static.py::Static::test_quick_access_palette_opens_on_ctrl_alt_p_and_runs_items`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
@@ -416,9 +419,9 @@ entry «Agents Panel / Панель агентов» (`StartupWMClass=ai-most-ag
 browser, reload, quit), close hides to the tray (`Выход` in the tray menu quits), one instance (a second launch
 reveals the window), window bounds and the last address in `<userData>/window.json` (the address is the page state —
 section, layout, open card, hash included; it is saved as the page loads and navigates, and the next start reopens
-the same layout; `AIA_PANEL_URL` overrides it and becomes the saved one), and the global Ctrl+Alt+P — reveal the
-window and press the panel's own quick-access hotkey inside it (a `KeyboardEvent` on `window`; the page's `quick.js`
-listens in the capture phase). The shell loads only `http://agents.localhost/` (env `AIA_PANEL_URL`): `agents.localhost` and
+the same layout; `AIA_PANEL_URL` overrides it and becomes the saved one), and the global palette hotkeys
+`Ctrl+Shift+P` and `Ctrl+Alt+P` — reveal the window and press the panel's own quick-access hotkey inside it (a
+`KeyboardEvent` on `window`; the page's `quick.js` listens in the capture phase). The shell loads only `http://agents.localhost/` (env `AIA_PANEL_URL`): `agents.localhost` and
 `usage.localhost` stay in the window (the dashboard iframe), any other link opens in the browser; notifications and
 clipboard are allowed; the page is sandboxed (`contextIsolation`, no node, `backgroundThrottling: false` — the panel
 polls). `--hidden` (or `AIA_PANEL_HIDDEN=1`) starts in the tray (the autostart entry).

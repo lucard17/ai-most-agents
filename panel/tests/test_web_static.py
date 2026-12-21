@@ -129,9 +129,16 @@ class Static(unittest.TestCase):
 
     def test_quick_access_palette_opens_on_ctrl_alt_p_and_runs_items(self):
         q = read("ui/quick.js")
+        k = read("ui/kit.js")
         self.assertIn("Ctrl+Alt+P", q)
-        self.assertIn("const isHotkey = e => e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey", q)
-        self.assertIn("e.code === 'KeyP'", q)
+        self.assertIn("IS_ELECTRON", q)
+        self.assertIn("const isHotkey = isPaletteKey;", q)
+        self.assertIn("export const IS_ELECTRON", k)
+        self.assertIn("export const isPaletteKey", k)
+        self.assertIn("e.ctrlKey", k)
+        self.assertIn("e.code === 'KeyP'", k)
+        self.assertIn("isPaletteKey(e)", read("views/sessions.js"))        # the terminal iframe uses the same key
+        self.assertIn("Ctrl+Shift+P", k)
         self.assertIn("e.preventDefault(); e.stopPropagation(); setOpen(o => !o)", q)
         self.assertIn("addEventListener('quick-open', fromTerm)", q)        # opened from a terminal iframe too
         self.assertIn("e.key === 'ArrowDown'", q)
@@ -151,7 +158,7 @@ class Static(unittest.TestCase):
         self.assertIn("<${QuickAccess} route=${route} />", app)
         js = read("views/sessions.js")
         self.assertIn("parent.dispatchEvent(new Event('quick-open'))", js)   # hotkey with focus in the terminal
-        self.assertIn("e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && (e.code === 'KeyP'", js)
+        self.assertIn("if (isPaletteKey(e)) { e.preventDefault(); e.stopPropagation(); parent.dispatchEvent", js)
         css = read("style.css")
         for sel in ("#qa-bg{", "#qa{", "#qa #qa-q{", "#qa .qa-it{", "#qa .qa-it.on{", "#qa .qa-tag{", "#qa .qa-hint{"):
             self.assertIn(sel, css, sel)

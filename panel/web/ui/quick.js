@@ -1,10 +1,10 @@
-// Панель быстрого доступа (Ctrl+Alt+P): разделы, команды и агенты — фильтр, ↑/↓, Enter, Esc, клик.
+// Панель быстрого доступа (Ctrl+Alt+P; в окне приложения Electron ещё и Ctrl+Shift+P): разделы, команды и агенты — фильтр, ↑/↓, Enter, Esc, клик.
 // Состояние панели — только открыто/введённый фильтр; действия идут через адрес (URL = состояние).
-import { html, navigate, enc, statusClass, statusLabel } from '/ui/kit.js';
+import { html, navigate, enc, statusClass, statusLabel, IS_ELECTRON, isPaletteKey } from '/ui/kit.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { SCHEMES } from '/views/sessions.js';
 
-const isHotkey = e => e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && (e.code === 'KeyP' || (e.key && e.key.toLowerCase() === 'p'));   // Ctrl+Alt+P: Firefox keeps Ctrl+Shift+P for a private window
+const isHotkey = isPaletteKey;
 
 // сохранённая раскладка → {scheme, slots}: как layOf/применение в Sessions (старый массив — по длине, неизвестная схема — '4')
 const layoutOf = v => {
@@ -21,7 +21,7 @@ export function QuickAccess({ route }) {
   const [layouts, setLayouts] = useState({});
   const inputRef = useRef(null), listRef = useRef(null);
 
-  // открытие/закрытие: глобальный Ctrl+Alt+P (и из iframe терминала — событие quick-open), Esc закрывает
+  // открытие/закрытие: Ctrl+Alt+P (в Electron ещё Ctrl+Shift+P; и из iframe терминала — событие quick-open), Esc закрывает
   useEffect(() => {
     const h = e => { if (!isHotkey(e) || e.repeat) return; e.preventDefault(); e.stopPropagation(); setOpen(o => !o); setQ(''); setSel(0); };
     const fromTerm = () => { setOpen(true); setQ(''); setSel(0); };
@@ -93,6 +93,6 @@ export function QuickAccess({ route }) {
       <input id="qa-q" ref=${inputRef} value=${q} placeholder="Раздел, агент или команда…" onInput=${e => { setQ(e.target.value); setSel(0); }} onKeyDown=${onKey} />
       <div class="qa-list" ref=${listRef}>${filtered.map((it, k) => html`<div key=${it.tag + ':' + it.label} class=${'qa-it' + (k === ix ? ' on' : '')} onClick=${() => run(it)} onMouseEnter=${() => setSel(k)}>
         ${it.dot && html`<span class=${'dot ' + it.dot}></span>`}<span class="qa-tag badge">${it.tag}</span><span class="qa-lbl">${it.label}</span>${it.sub && html`<span class="qa-sub">${it.sub}</span>`}</div>`)}${!filtered.length && html`<div class="qa-empty">ничего не найдено</div>`}</div>
-      <div class="qa-hint"><span>↑ ↓ — выбор</span><span>Enter — выполнить</span><span>Esc — закрыть</span><span>Ctrl+Alt+P — открыть/закрыть</span></div>
+      <div class="qa-hint"><span>↑ ↓ — выбор</span><span>Enter — выполнить</span><span>Esc — закрыть</span><span>${IS_ELECTRON ? 'Ctrl+Shift+P' : 'Ctrl+Alt+P'} — открыть/закрыть</span></div>
     </div></div>`;
 }

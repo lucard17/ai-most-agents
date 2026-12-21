@@ -42,6 +42,17 @@ export const statusClass = s => 's-' + (s || '').replace(' ', '-');
 // Подпись статуса для человека: в данных остаётся «простой» (ключ), на экране — «свободен»
 export const statusLabel = s => s === 'простой' ? 'свободен' : s;
 
+// Клавиша палитры быстрого доступа: в окне приложения (Electron) — Ctrl+Shift+P (браузер её там не забирает),
+// в браузере — Ctrl+Alt+P (Firefox держит Ctrl+Shift+P за новым приватным окном и странице его не отдаёт,
+// поэтому в Firefox/Ctrl+Shift+P до страницы не доходит). Ctrl+Alt+P работает всегда.
+export const IS_ELECTRON = typeof navigator !== 'undefined' && /Electron\//.test(navigator.userAgent || '');
+export const isPaletteKey = e => {
+  if (!e || !e.ctrlKey || e.metaKey) return false;
+  const alt = e.altKey && !e.shiftKey;
+  const shift = IS_ELECTRON && e.shiftKey && !e.altKey;
+  return (alt || shift) && (e.code === 'KeyP' || (e.key && e.key.toLowerCase() === 'p'));
+};
+
 // Настройка интерфейса (ширины, свёрнутость) — в localStorage браузера; состояние страницы (что открыто) остаётся в адресе.
 export function useLocal(key, init) {
   const [v, set] = useState(() => { try { const x = localStorage.getItem(key); return x == null ? init : JSON.parse(x); } catch { return init; } });

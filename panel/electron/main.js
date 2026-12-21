@@ -217,7 +217,7 @@ function createTray() {
   tray.setToolTip('Agents Panel');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Показать / Скрыть', click: toggleWindow },
-    { label: 'Палитра (Ctrl+Alt+P)', click: openPalette },
+    { label: 'Палитра (Ctrl+Shift+P)', click: openPalette },
     { label: 'Открыть в браузере', click: () => openExternal(PANEL_URL) },
     { label: 'Перезагрузить', click: () => { if (win && !win.isDestroyed()) win.webContents.reload(); } },
     { type: 'separator' },
@@ -245,10 +245,14 @@ if (!app.requestSingleInstanceLock()) {
     buildMenu();
     createWindow();
     createTray();
-    // The panel's own Ctrl+Alt+P only works while the window has focus; the global grab makes it work from anywhere.
-    // Under native Wayland a global grab may be unavailable — registration then fails and the in-window hotkey stays.
+    // The panel's own palette hotkey only works while the window has focus; the global grab makes it work from
+    // anywhere. Ctrl+Shift+P is the usual one in the app window (no browser takes it there); Ctrl+Alt+P stays as the
+    // universal one. Under native Wayland a global grab may be unavailable — registration then fails and the
+    // in-window hotkey stays.
     try {
-      shortcutOk = globalShortcut.register('Control+Alt+P', openPalette);
+      const alt = globalShortcut.register('Control+Alt+P', openPalette);
+      const shift = globalShortcut.register('Control+Shift+P', openPalette);
+      shortcutOk = alt || shift;
     } catch {
       shortcutOk = false;
     }

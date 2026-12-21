@@ -38,6 +38,7 @@ class Electron(unittest.TestCase):
         self.assertIn("second-instance", js)
         self.assertIn("new Tray(", js)
         self.assertIn("globalShortcut.register('Control+Alt+P'", js)
+        self.assertIn("globalShortcut.register('Control+Shift+P'", js)
         self.assertIn("KeyboardEvent('keydown',{key:'p',code:'KeyP',ctrlKey:true,altKey:true", js)  # the panel's own hotkey
         self.assertIn("win.hide()", js)                                   # close hides to the tray
         self.assertIn("quitting", js)
