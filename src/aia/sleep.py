@@ -12,8 +12,10 @@ Claude role is resumed in the background with `--resume <id> /ai-most-agents:sle
 detached, also only with `relaunch = "on"`. A Codex role (`adapter = "codex"`, wake list `-C <dir>` and flags) is
 nudged through the dispatcher with the skill mention `$ai-most-agents:sleep` while live and idle, and a closed one with
 `relaunch = "on"` runs `codex exec resume <id> $ai-most-agents:sleep` detached in its cwd with `AIMOST_ROLE` (the TUI's
-`-C`/`--no-daemon` are dropped; `-c`, `-m` and the bypass flag are kept). Busy and non-idle roles are skipped and tried
-again at the next tick inside the window.
+`-C`/`--no-daemon` are dropped; `-c`, `-m` and the bypass flag are kept). An OpenCode role (`adapter = "opencode"`) is
+nudged through the dispatcher (else through the V2 prompt API with the `sleep` skill attached) while live and idle, and
+a closed one with `relaunch = "on"` is woken through the V2 prompt API with the `sleep` skill. Busy and non-idle roles
+are skipped and tried again at the next tick inside the window.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import sys
 import time
 from typing import Optional
 
-from . import claude, codex, compact, config, deliver, home, mcode, recipe, state
+from . import claude, codex, compact, config, deliver, home, mcode, opencode, recipe, state
 
 C = "sleep"
 CLAUDE_SKILL = "/ai-most-agents:sleep"
@@ -129,13 +131,14 @@ def roles(cfg: dict) -> list:
     live = claude.live()
     wake = _wake_entries(cfg)
     creg = codex.roles(cfg)
+    oreg = opencode.roles(cfg)
     codex_wake = _wake_entries_path(codex.wake_list_path(cfg))
     try:
         names = sorted(n[:-5] for n in os.listdir(state.data_dir("recipes")) if n.endswith(".json"))
     except OSError:
         names = []
     for name in names:
-        if name in creg:
+        if name in creg or name in oreg:
             continue
         rec = recipe.read(name)
         if not rec:
@@ -153,7 +156,7 @@ def roles(cfg: dict) -> list:
         seen.add(name)
     for row in live:                                   # a live pinned session with no recipe file yet
         name = row.get("name") or ""
-        if not name or name in seen or name in creg:
+        if not name or name in seen or name in creg or name in oreg:
             continue
         sid = str(row.get("sessionId") or "")
         home_path = home.home_of(cfg, sid) if sid else None
@@ -163,7 +166,7 @@ def roles(cfg: dict) -> list:
                     "home": home_path, "live": row, "recipe": recipe.read(name), "wake": wake.get(name) or {}})
         seen.add(name)
     for name, entry in sorted(mcode.roles(cfg).items()):
-        if name in seen or name in creg:
+        if name in seen or name in creg or name in oreg:
             continue
         sid = mcode.session_id(name) or ""
         home_path = home.home_of(cfg, sid) if sid else None
@@ -186,12 +189,24 @@ def roles(cfg: dict) -> list:
                     "home": home_path, "live_codex": bool(codex.windows(cfg, name)), "entry": entry,
                     "wake": codex_wake.get(name) or {}})
         seen.add(name)
+    for name, entry in sorted(oreg.items()):
+        if name in seen:
+            continue
+        sid = opencode.session_id(name) or ""
+        home_path = home.home_of(cfg, sid) if sid else None
+        if not home_path:
+            continue
+        out.append({"name": name, "kind": "opencode", "sid": sid, "cwd": entry.get("cwd") or cfg["_root"],
+                    "home": home_path, "live_opencode": bool(opencode.windows(cfg, name)), "entry": entry})
+        seen.add(name)
     return out
 
 
 def _say(name: str, kind: str) -> str:
-    skill = {"mcode": MCODE_SKILL, "codex": CODEX_SKILL}.get(kind, CLAUDE_SKILL)
-    return ("aia sleep → %s: ночная уборка — выполни %s (дом и память роли); итог — «## Sleep <дата>» в context.md."
+    skill = {"mcode": MCODE_SKILL, "codex": CODEX_SKILL, "opencode": "/sleep"}.get(kind, CLAUDE_SKILL)
+    return ("aia sleep → %s: ночная уборка — выполни sleep (skill sleep: дом и память роли); итог — «## Sleep <дата>» "
+            "в context.md." % name if kind == "opencode" else
+            "aia sleep → %s: ночная уборка — выполни %s (дом и память роли); итог — «## Sleep <дата>» в context.md."
             % (name, skill))
 
 
@@ -296,6 +311,35 @@ def _act(cfg: dict, r: dict, dry: bool, log) -> tuple:
         if dry:
             return True, "codex exec"
         return _codex_exec(r, log)
+    if kind == "opencode":
+        if r.get("live_opencode"):
+            st, why = opencode.status(cfg, name)
+            if st != "idle":
+                return None, "not idle (%s)" % why
+            if dry:
+                return True, "nudge"
+            bridge = deliver.aimost()
+            if bridge:
+                try:
+                    rc = subprocess.run([bridge, "inbox", "put", name, _say(name, "opencode"), "--from", "aia-sleep",
+                                         "--kind", "message"], stdin=subprocess.DEVNULL, capture_output=True,
+                                        timeout=20).returncode
+                except (OSError, subprocess.SubprocessError):
+                    rc = 1
+                if rc == 0:
+                    return True, "nudge via aimost"
+            code, _ = opencode.skill_prompt(cfg, r["sid"], "sleep", _say(name, "opencode"), source="sleep")
+            return (True, "nudge via api") if 200 <= code < 300 else (False, "nowhere to deliver")
+        if (r["entry"].get("relaunch") or "") != "on":
+            return None, "closed, wake list relaunch is not on"
+        if not r.get("sid"):
+            return None, "closed, no session id"
+        if dry:
+            return True, "api sleep"
+        if not opencode.ensure_service(cfg):
+            return False, "V2 service did not come up"
+        code, _ = opencode.skill_prompt(cfg, r["sid"], "sleep", _say(name, "opencode"), source="sleep")
+        return (True, "woken via api") if 200 <= code < 300 else (False, "prompt API refused (HTTP %s)" % code)
     # mcode
     if r.get("live_mcode"):
         st, why = mcode.status(name)
@@ -387,6 +431,9 @@ def ls(cfg: dict, now: Optional[float] = None) -> int:
             what = "live, " + ("idle" if claude.is_idle(row) else claude.busy_why(row)) if row else "closed"
         elif r["kind"] == "mcode":
             what = ("live, " + mcode.status(r["name"])[0]) if r.get("live_mcode") else (
+                "closed" if (r["entry"].get("relaunch") or "") == "on" else "closed (relaunch off)")
+        elif r["kind"] == "opencode":
+            what = ("live, " + opencode.status(cfg, r["name"])[0]) if r.get("live_opencode") else (
                 "closed" if (r["entry"].get("relaunch") or "") == "on" else "closed (relaunch off)")
         else:
             what = ("live, " + codex.status(r["name"])[0]) if r.get("live_codex") else (

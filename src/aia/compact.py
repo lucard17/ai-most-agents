@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 
-from . import claude, codex, config, home, launch, procs, providers, session_settings, state, terminal
+from . import claude, codex, config, home, launch, opencode, procs, providers, session_settings, state, terminal
 
 C = "compact"
 
@@ -106,21 +106,27 @@ def request(argv: list, action=None) -> int:
             sid, harness, title = codex.session_id(crole) or "", "codex", crole
             focus = focus or _home_focus(cfg, sid)
         else:
-            if not focus:
-                return _empty_focus()
-            return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake,
-                           action=action or "compact")
+            orole = opencode.calling_role(cfg)
+            if orole and opencode.session_id(orole):
+                sid, harness, title = opencode.session_id(orole) or "", "opencode", orole
+                focus = focus or _home_focus(cfg, sid)
+            else:
+                if not focus:
+                    return _empty_focus()
+                return _manual("no CLAUDE_CODE_SESSION_ID (not called from a Claude Code session)", focus, wake,
+                               action=action or "compact")
     if not focus:
         cfg = cfg or config.load()
         focus = _home_focus(cfg, sid)
     if not focus:
         return _empty_focus()
     codex_harness = harness == "codex"
-    wake_word = (codex.WAKE_SKILL + " ") if codex_harness else "/wake-up "
+    opencode_harness = harness == "opencode"
+    wake_word = (codex.WAKE_SKILL + " ") if codex_harness else ("/wake-up " if not opencode_harness else "")
     cfg = cfg or config.load()
     cc = cfg["compact"]
-    if codex_harness:
-        action = "compact"                 # Codex has no /clear; its reset stays a compaction
+    if codex_harness or opencode_harness:
+        action = "compact"                 # Codex and OpenCode V2 have no /clear; the reset stays a compaction
     else:
         if not action:                     # a session's own ping.action wins over the config's compact.action
             from . import session_settings
@@ -129,10 +135,10 @@ def request(argv: list, action=None) -> int:
         action = action or cc.get("action") or "compact"
         if action not in ("compact", "clear"):
             action = "compact"
-    bg = not codex_harness and (os.environ.get("AIA_FORCE_BG") == "1" or procs.in_background())
+    bg = not codex_harness and not opencode_harness and (os.environ.get("AIA_FORCE_BG") == "1" or procs.in_background())
     cpid = procs.claude_ancestor()
     adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""), cpid or os.getpid())
-    if not bg and not adapter_name:
+    if not bg and not adapter_name and not opencode_harness:
         return _manual("the session is not in tmux", focus, wake, wake_word, action)
     h = home.home_of(cfg, sid)
     if h:
@@ -173,6 +179,14 @@ def request(argv: list, action=None) -> int:
         else:
             print("aia compact: request accepted — background session %r: after this turn it will be stopped and resumed "
                   "with /compact%s." % (title, ", then /wake-up" if wake else ""))
+        return 0
+    if opencode_harness:
+        req = {"sid": sid, "harness": "opencode", "title": title, "focus": focus, "wake": wake}
+        _write(sid, req)
+        _log("request %s opencode title=%s wake=%s" % (sid, title, wake))
+        fire(sid)  # no Stop hook in OpenCode V2: the detached run waits for the session to be idle and uses the API
+        print("aia compact: request accepted — opencode session %r; the compaction goes through the V2 API after this "
+              "turn%s." % (title, ", then the wake-up skill" if wake else ""))
         return 0
     adapter = terminal.get(adapter_name, cfg, terminal.server_of(adapter_name, dict(os.environ)))
     pane = terminal.pane_of(adapter_name, dict(os.environ))
@@ -310,6 +324,60 @@ def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
     return ""
 
 
+def _type_opencode(cfg: dict, req: dict, sid: str, cc: dict) -> str:
+    """OpenCode V2: wait until the session is idle, request compaction through the service API, wait for it to finish
+    (`compactionCount` grows in the context usage), then send the wake-up skill with the brief through the prompt API."""
+    title = req.get("title") or ""
+    poll = max(0.05, float(cc.get("poll") or 1))
+    end = time.time() + float(cc.get("opencode_wait_timeout", 120))
+    while True:
+        st, why = opencode.status(cfg, title)
+        if st == "idle":
+            break
+        if st == "unknown":
+            _log("type %s: opencode status unknown (%s) — trying to compact anyway" % (sid, why))
+            break
+        if time.time() >= end:
+            _log("type %s: opencode session stayed %s (%s) — compaction not requested" % (sid, st, why))
+            return "busy"
+        time.sleep(poll)
+    base = opencode.session_usage(cfg, sid)
+    base_count = 0
+    base_compacted = False
+    if isinstance(base, dict):
+        if isinstance(base.get("compactionCount"), int):
+            base_count = base["compactionCount"]
+        base_compacted = bool(base.get("compacted"))
+    code, _ = opencode.session_compact(cfg, sid, "queue")
+    if not (200 <= code < 300):
+        _log("type %s: opencode compact not accepted (HTTP %s)" % (sid, code))
+        return "failed"
+    _log("type %s: opencode compaction requested" % sid)
+    end = time.time() + float(cc.get("opencode_compact_timeout", 600))
+    while True:
+        u = opencode.session_usage(cfg, sid)
+        if isinstance(u, dict):
+            cnt = u.get("compactionCount")
+            if isinstance(cnt, int) and cnt > base_count:
+                break
+            if base_count == 0 and not base_compacted and u.get("compacted") is True:
+                break
+        if time.time() >= end:
+            _log("type %s: opencode compaction not seen in %s s" % (sid, cc.get("opencode_compact_timeout", 600)))
+            return "failed"
+        time.sleep(poll)
+    _log("type %s: opencode compacted" % sid)
+    if not req.get("wake"):
+        return ""
+    time.sleep(float(cc.get("wake_delay") or 0))
+    code, _ = opencode.wake_prompt(cfg, sid, req.get("focus") or "")
+    if 200 <= code < 300:
+        _log("type %s: opencode wake-up queued" % sid)
+        return ""
+    _log("type %s: opencode wake-up not queued (HTTP %s)" % (sid, code))
+    return "failed"
+
+
 def type_(sid: str, delay: float = 0) -> int:
     if delay:
         time.sleep(float(delay))
@@ -332,6 +400,8 @@ def type_(sid: str, delay: float = 0) -> int:
 
     if req.get("bg"):
         return done(_type_bg(cfg, req))
+    if req.get("harness") == "opencode":
+        return done(_type_opencode(cfg, req, sid, cc))
     adapter = terminal.get(req["adapter"], cfg, req.get("server", ""))
     patterns = cfg["terminal"].get("launcher_patterns") or []
     if not terminal.still_same(adapter, req, req["title"], req.get("pid", ""), req.get("start", ""), sid, patterns):

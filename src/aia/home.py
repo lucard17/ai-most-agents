@@ -91,8 +91,9 @@ def in_linked_worktree(path: str) -> bool:
 
 def default_home(sid: str, cwd: str) -> Tuple[str, str]:
     """(home, "") or ("", why not): `<main copy>/.work/<session name>`."""
-    from . import claude, mcode, codex
-    name = claude.session_title(sid) or mcode.role_of_session(sid) or codex.role_of_session(sid) or ""
+    from . import claude, mcode, codex, opencode
+    name = (claude.session_title(sid) or mcode.role_of_session(sid) or codex.role_of_session(sid)
+            or opencode.role_of_session(sid) or "")
     if not name:
         return "", "the session has no name — /rename it first (the home is named after the session)"
     top = main_copy(cwd)

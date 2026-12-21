@@ -52,6 +52,14 @@ of git.
   install|remove|status|check` — the engine's Codex hooks (Stop self-compact/ask-guard/reply-shape, PostToolUse
   budget, PreToolUse bash-lint, UserPromptSubmit reply-shape reminder) in `~/.codex/hooks.json` and whether Codex
   trusts them.
+- **OpenCode V2 roles** (`docs/opencode.md`): wake-list entries with `adapter = "opencode"` (`--cwd`, `-m
+  provider/model`, `--agent`, flags; binary `opencode2`, config `opencode.*`); the session map
+  `{state}/adapters/opencode-sessions.json` and the V2 background service (`service.json`, Basic auth) give status
+  (idle|busy|waiting|unknown), context/usage (`window.measured`/`limit`, `compactionCount`), compaction (`POST
+  /api/session/{id}/compact` + wake-up skill via the prompt API) and session creation (`aia up` creates a session
+  with title = role, agent, model, `metadata {role}` when the role has none); `aia up|close|restart run`, idle rows
+  and force, `aia session-config` (`{data}/opencode-settings/<role>.json`), sleep, panel collector; OpenCode has no
+  Stop/PostToolUse hooks: budget tiers are stored, not delivered; `/self-restart` unsupported there.
 - **Idle compaction** (`aia idle set|unset|ls|once|check`, `aia-idle.timer` every 5 min): triggers — the cache window
   (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`
   (default `idle.compact_pct` % of the session window — 50 %, so 500000 on 1M; `idle.compact_tokens` is an explicit
@@ -87,7 +95,8 @@ of git.
 `identities`, `protected_launcher_prefixes`, `agents`, `context` (`tiers`, `default_tiers`, `windows`), `idle`, `sleep`,
 `limits` (`providers`, `max_age`, `history_days`), `usage` (`model_providers`, `price_aliases`, `mcode_journal`,
 `codex_*`), `restart` (`fresh_env`, `wrapper_adds`, …), `mcode`/`codex` (`wake_list`, `sessions_map`, `sessions_root`),
-`close`, `tab`, `terminal`, `compact`, `home`, `extra_steps`, `reply_shape`, `ask_guard`, `transcript`.
+`close`, `tab`, `terminal`, `compact`, `home`, `extra_steps`, `reply_shape`, `ask_guard`, `transcript`, `codex`,
+`mcode`, `opencode` (`wake_list`, `sessions_map`, `service_json`, `db`, `command`).
 Data: `~/.local/state/ai-most-agents/` (recipes, pins, limits, `usage.db`, `idle/`, `sleep/`, boards); Claude limit
 snapshots — `$XDG_RUNTIME_DIR/claude-usage*.json`.
 

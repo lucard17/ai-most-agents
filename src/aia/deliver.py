@@ -94,4 +94,8 @@ def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aia", use_bridg
                                                                name, text, log):
             return "resume"
         return ""
+    if row.get("harness") == "opencode":
+        from . import opencode
+        st, _ = opencode.session_prompt(cfg, row.get("sessionId") or "", text, delivery="queue")
+        return "api" if 200 <= st < 300 else ""
     return "pane" if type_into(cfg, row, [text], log) else ""

@@ -333,6 +333,27 @@ def service(cfg: Optional[dict] = None) -> Optional[dict]:
     return {"url": url.rstrip("/"), "password": pw}
 
 
+def ensure_service(cfg: Optional[dict] = None, timeout: float = 25.0) -> Optional[dict]:
+    """The service discovery: the existing one, or start the background service (`<command> service start`) and wait
+    for its discovery file. None — still no service."""
+    svc = service(cfg)
+    if svc:
+        return svc
+    import subprocess
+    try:
+        subprocess.run([command(cfg), "service", "start"], capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    end = time.time() + min(timeout, 15.0)
+    while True:
+        svc = service(cfg)
+        if svc:
+            return svc
+        if time.time() >= end:
+            return None
+        time.sleep(0.2)
+
+
 def api(cfg: Optional[dict], method: str, path: str, body=None, timeout: float = 5.0,
         svc: Optional[dict] = None) -> Tuple[int, object]:
     """(HTTP status, decoded JSON); (0, None) — the service is not reachable or the reply is not JSON."""
@@ -473,6 +494,18 @@ def session_prompt(cfg: Optional[dict], sid: str, text: str, delivery: str = "qu
 
 def session_compact(cfg: Optional[dict], sid: str, delivery: str = "queue") -> Tuple[int, object]:
     return api(cfg, "POST", "/api/session/%s/compact" % _q(sid), {"delivery": delivery})
+
+
+def skill_prompt(cfg: Optional[dict], sid: str, skill: str, text: str = "",
+                 source: str = "wake") -> Tuple[int, object]:
+    """Send a skill (attached as `skills: [{id}]`) with the prompt text `text` to the session through the prompt API."""
+    body = {"text": text or skill, "delivery": "queue", "skills": [{"id": skill}], "metadata": {"source": source}}
+    return api(cfg, "POST", "/api/session/%s/prompt" % _q(sid), body)
+
+
+def wake_prompt(cfg: Optional[dict], sid: str, focus: str, skill: str = "wake-up") -> Tuple[int, object]:
+    """Send the wake-up skill with the brief `focus` to the session through the prompt API (`skills` attachment)."""
+    return skill_prompt(cfg, sid, skill, focus or skill)
 
 
 def permission_reply(cfg: Optional[dict], sid: str, request_id: str, decision: str = "once") -> bool:

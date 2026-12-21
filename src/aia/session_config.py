@@ -29,7 +29,7 @@ import subprocess
 import sys
 from typing import List, Optional
 
-from . import claude, codex, config, deliver, home, idle, recipe, session_settings, tiers
+from . import claude, codex, config, deliver, home, idle, opencode, recipe, session_settings, tiers
 
 COMMAND = re.compile(r"^\s*/(ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
 PREFIX = "⚙️ /session-config: "
@@ -204,17 +204,46 @@ def _show(cfg: dict, sid: str, name: str) -> str:
     return " · ".join(parts)
 
 
-def _codex_row(role: str) -> dict:
-    return {"name": role, "harness": "codex"}
+def _h_row(role: str, harness: str) -> dict:
+    return {"name": role, "harness": harness}
 
 
-def _compact_show_codex(cfg: dict, role: str) -> str:
-    mode, source = idle.mode_of(cfg, _codex_row(role), idle._load("marks.json"))
+def _h_settings(harness: str):
+    return session_settings.codex_of if harness == "codex" else session_settings.opencode_of
+
+
+def _h_set(harness: str):
+    return session_settings.codex_set_value if harness == "codex" else session_settings.opencode_set_value
+
+
+def _h_label(harness: str) -> str:
+    return "Codex" if harness == "codex" else "OpenCode"
+
+
+def _h_current(cfg: dict, role: str, harness: str) -> dict:
+    """{"window", "model", "window_why"} of the role's live session (the harness's own state)."""
+    if harness == "codex":
+        st = codex.session_info(role)
+        return {"window": st.get("window"), "model": st.get("model") or "?",
+                "window_why": "current rollout, effective"}
+    sid = opencode.session_id(role) or ""
+    u = opencode.session_usage(cfg, sid) or {}
+    w = u.get("window") or {}
+    info = opencode.session_info(cfg, sid) or {}
+    m = info.get("model") or w.get("model") or {}
+    model = ("%s/%s" % (m.get("providerID"), m.get("id"))) if isinstance(m, dict) and m.get("id") else "?"
+    win = w.get("limit")
+    return {"window": win if isinstance(win, int) and win > 0 else None, "model": model,
+            "window_why": "context/usage"}
+
+
+def _compact_show_h(cfg: dict, role: str, harness: str) -> str:
+    mode, source = idle.mode_of(cfg, _h_row(role, harness), idle._load("marks.json"))
     return "%s (%s)" % (mode, source)
 
 
-def _tiers_show_codex(cfg: dict, role: str) -> str:
-    st = session_settings.tiers_in(session_settings.codex_of(role))
+def _tiers_show_h(cfg: dict, role: str, harness: str) -> str:
+    st = session_settings.tiers_in(_h_settings(harness)(role))
     if st:
         return "/".join(str(x) for x in st) + " % (session)"
     t = tiers.get(cfg, role) if role else None
@@ -223,10 +252,10 @@ def _tiers_show_codex(cfg: dict, role: str) -> str:
     return os.environ.get(tiers.ENV) or "Claude Code's default"
 
 
-def _ping_show_codex(cfg: dict, role: str) -> str:
+def _ping_show_h(cfg: dict, role: str, harness: str) -> str:
     ic = cfg.get("idle") or {}
-    mode, source = idle.mode_of(cfg, _codex_row(role), idle._load("marks.json"))
-    p = session_settings.ping_in(session_settings.codex_of(role))
+    mode, source = idle.mode_of(cfg, _h_row(role, harness), idle._load("marks.json"))
+    p = session_settings.ping_in(_h_settings(harness)(role))
     parts = ["mode=%s (%s)" % (mode, source)]
     ct = ic.get("compact_tokens")
     tok_default = ct if ct is not None else "%d%% window" % int(ic.get("compact_pct", 50))
@@ -237,31 +266,31 @@ def _ping_show_codex(cfg: dict, role: str) -> str:
     return "ping: " + ", ".join(parts)
 
 
-def _window_line_codex(cfg: dict, sid: str, role: str) -> str:
-    st = codex.session_info(role)
-    win = st.get("window")
-    s = session_settings.codex_of(role)
-    out = "context window: " + (("%d (current rollout, effective)" % win) if win else "unknown")
+def _window_line_h(cfg: dict, sid: str, role: str, harness: str) -> str:
+    cur = _h_current(cfg, role, harness)
+    win = cur.get("window")
+    s = _h_settings(harness)(role)
+    out = "context window: " + (("%d (%s)" % (win, cur.get("window_why"))) if win else "unknown")
     if s.get("window"):
         out += " · session override: %d (restart to apply)" % s["window"]
     return out
 
 
-def _model_line_codex(cfg: dict, role: str) -> str:
-    s = session_settings.codex_of(role)
+def _model_line_h(cfg: dict, sid: str, role: str, harness: str) -> str:
+    s = _h_settings(harness)(role)
     m = session_settings.model_in(s)
-    cur = codex.session_info(role).get("model") or "?"
+    cur = _h_current(cfg, role, harness).get("model") or "?"
     if m:
         return "model: %s (session, restart to apply; current %s)" % (m, cur)
     return "model: %s (current)" % cur
 
 
-def _show_codex(cfg: dict, sid: str, role: str) -> str:
+def _show_h(cfg: dict, sid: str, role: str, harness: str) -> str:
     h = home.home_of(cfg, sid)
     parts = ["name: " + role, "home: " + (home.describe(h) if h else "none")]
-    parts.append(_model_line_codex(cfg, role))
-    parts.append("idle compaction: " + _compact_show_codex(cfg, role))
-    p = session_settings.ping_in(session_settings.codex_of(role))
+    parts.append(_model_line_h(cfg, sid, role, harness))
+    parts.append("idle compaction: " + _compact_show_h(cfg, role, harness))
+    p = session_settings.ping_in(_h_settings(harness)(role))
     if p:
         parts.append("ping: " + " ".join("%s=%s" % (k, p[k]) for k in session_settings.PING_KEYS if k in p)
                      + " (session)")
@@ -272,20 +301,21 @@ def _show_codex(cfg: dict, sid: str, role: str) -> str:
         parts.append("mode: %s · unread in the inbox: %s" % (mode or "?", count or "0"))
     else:
         parts.append("mode: none (the ai-most bridge is not installed)")
-    parts.append(_window_line_codex(cfg, sid, role))
-    parts.append("context thresholds: " + _tiers_show_codex(cfg, role))
+    parts.append(_window_line_h(cfg, sid, role, harness))
+    parts.append("context thresholds: " + _tiers_show_h(cfg, role, harness))
     from . import reply_shape
     parts.append("reply shape: " + reply_shape.mode_of(cfg, sid))
     return " · ".join(parts)
 
 
-def _codex_answer(cfg: dict, sid: str, role: str, args: List[str], data: dict) -> str:
+def _harness_answer(cfg: dict, sid: str, role: str, args: List[str], data: dict, harness: str) -> str:
     if not args:
-        return _show_codex(cfg, sid, role)
+        return _show_h(cfg, sid, role, harness)
     what, rest = args[0], args[1:]
     ignored = ""
     if what in ("mode", "compact", "reply-shape", "window") and len(rest) > 1:
         rest, ignored = rest[:1], " (ignored: %s)" % " ".join(rest[1:])
+    set_value = _h_set(harness)
 
     def say(text: str) -> str:
         return text + ignored
@@ -320,14 +350,14 @@ def _codex_answer(cfg: dict, sid: str, role: str, args: List[str], data: dict) -
         if len(rest) != 1 or rest[0] not in idle.MODES + ("default",):
             return say("compaction is off, remind, force or default: /session-config compact <value>.")
         idle.set_mode(role, None if rest[0] == "default" else rest[0])
-        return say("idle compaction: " + _compact_show_codex(cfg, role) + ".")
+        return say("idle compaction: " + _compact_show_h(cfg, role, harness) + ".")
     if what == "ping":
         keys = tuple(session_settings.PING_RANGES)
         if not rest:
-            return say(_ping_show_codex(cfg, role))
+            return say(_ping_show_h(cfg, role, harness))
         if len(rest) == 1 and rest[0] in idle.MODES + ("default",):
             idle.set_mode(role, None if rest[0] == "default" else rest[0])
-            return say("idle compaction: " + _compact_show_codex(cfg, role) + ".")
+            return say("idle compaction: " + _compact_show_h(cfg, role, harness) + ".")
         if len(rest) == 2 and rest[0] in keys:
             key, raw = rest
             lo, hi = session_settings.PING_RANGES[key]
@@ -337,14 +367,14 @@ def _codex_answer(cfg: dict, sid: str, role: str, args: List[str], data: dict) -
                 value = int(raw)
             else:
                 return say("ping %s is a whole number from %d to %d, or default: /session-config ping %s <N>|default. "
-                           "Now — %s." % (key, lo, hi, key, _ping_show_codex(cfg, role)))
+                           "Now — %s." % (key, lo, hi, key, _ping_show_h(cfg, role, harness)))
             try:
-                session_settings.codex_set_value(role, "ping." + key, value)
+                set_value(role, "ping." + key, value)
             except ValueError as e:
-                return say("%s. Now — %s." % (e, _ping_show_codex(cfg, role)))
-            return say(_ping_show_codex(cfg, role))
+                return say("%s. Now — %s." % (e, _ping_show_h(cfg, role, harness)))
+            return say(_ping_show_h(cfg, role, harness))
         return say("ping is off, remind, force or default, or ping <pct|tokens|lead|growth|period> <N>|default: "
-                   "/session-config ping. Now — %s." % _ping_show_codex(cfg, role))
+                   "/session-config ping. Now — %s." % _ping_show_h(cfg, role, harness))
     if what == "reply-shape":
         from . import reply_shape
         if len(rest) != 1 or rest[0] not in reply_shape.MODES + ("default",):
@@ -354,41 +384,41 @@ def _codex_answer(cfg: dict, sid: str, role: str, args: List[str], data: dict) -
         return say("reply shape: %s." % reply_shape.mode_of(cfg, sid))
     if what == "tiers":
         if rest == ["default"]:
-            session_settings.codex_set_value(role, "tiers", None)
-            return say("context thresholds: " + _tiers_show_codex(cfg, role) + ".")
+            set_value(role, "tiers", None)
+            return say("context thresholds: " + _tiers_show_h(cfg, role, harness) + ".")
         vals = [int(x) if re.fullmatch(r"\d+", x) else None for x in rest]
         if len(rest) != 3 or any(v is None for v in vals):
             return say("tiers are three percentages from 1 to 100, rising (advice <= require <= autocompact) or default: "
-                       "/session-config tiers <a> <r> <c>|default. Now — %s." % _tiers_show_codex(cfg, role))
+                       "/session-config tiers <a> <r> <c>|default. Now — %s." % _tiers_show_h(cfg, role, harness))
         try:
-            session_settings.codex_set_value(role, "tiers", vals)
+            set_value(role, "tiers", vals)
         except ValueError as e:
-            return say("%s. Now — %s." % (e, _tiers_show_codex(cfg, role)))
-        return say("context thresholds: " + _tiers_show_codex(cfg, role) + ".")
+            return say("%s. Now — %s." % (e, _tiers_show_h(cfg, role, harness)))
+        return say("context thresholds: " + _tiers_show_h(cfg, role, harness) + ".")
     if what == "window":
         lo, hi = claude.WINDOW_MIN, claude.WINDOW_MAX
         if rest == ["default"]:
-            session_settings.codex_set_value(role, "window", None)
+            set_value(role, "window", None)
         else:
             n = int(rest[0]) if len(rest) == 1 and re.fullmatch(r"\d+", rest[0]) else 0
             if not lo <= n <= hi:
                 return say("window is a number of tokens from %d to %d, or default: /session-config window <N>|default. "
-                           "Now — %s." % (lo, hi, _window_line_codex(cfg, sid, role)))
-            session_settings.codex_set_value(role, "window", n)
-        return say(_window_line_codex(cfg, sid, role) + ".")
+                           "Now — %s." % (lo, hi, _window_line_h(cfg, sid, role, harness)))
+            set_value(role, "window", n)
+        return say(_window_line_h(cfg, sid, role, harness) + ".")
     if what == "model":
         if not rest or rest == ["default"]:
-            session_settings.codex_set_value(role, "model", None)
-            return say(_model_line_codex(cfg, role) + ".")
+            set_value(role, "model", None)
+            return say(_model_line_h(cfg, sid, role, harness) + ".")
         if len(rest) != 1:
             return say("model is a model name or default: /session-config model <M>|default. Now — %s."
-                       % _model_line_codex(cfg, role))
+                       % _model_line_h(cfg, sid, role, harness))
         try:
-            session_settings.codex_set_value(role, "model", rest[0])
+            set_value(role, "model", rest[0])
         except ValueError as e:
-            return say("%s. Now — %s." % (e, _model_line_codex(cfg, role)))
-        return say(_model_line_codex(cfg, role) + ".")
-    return say("unknown %r. There is: %s · model <M>|default (Codex)." % (what, USAGE))
+            return say("%s. Now — %s." % (e, _model_line_h(cfg, sid, role, harness)))
+        return say(_model_line_h(cfg, sid, role, harness) + ".")
+    return say("unknown %r. There is: %s · model <M>|default (%s)." % (what, USAGE, _h_label(harness)))
 
 
 def handle(data: dict) -> Optional[str]:
@@ -402,7 +432,10 @@ def handle(data: dict) -> Optional[str]:
     sid = data.get("session_id") or ""
     role = codex.role_of_session(sid) if sid else ""
     if role:
-        return PREFIX + _codex_answer(cfg, sid, role, args, data) + RELAY
+        return PREFIX + _harness_answer(cfg, sid, role, args, data, "codex") + RELAY
+    orole = opencode.role_of_session(sid) if sid else ""
+    if orole:
+        return PREFIX + _harness_answer(cfg, sid, orole, args, data, "opencode") + RELAY
     name = (claude.session_title(sid) or (claude.by_sid(sid) or {}).get("name") or "") if sid else ""
     say = lambda text: PREFIX + text + RELAY
     if not args:
@@ -537,7 +570,11 @@ def main(argv: List[str]) -> int:
         role = codex.calling_role(cfg)
         sid = (codex.session_id(role) if role else "") or ""
     if not sid:
-        print("aia session-config: not called from a session — no CLAUDE_CODE_SESSION_ID and no Codex role", file=sys.stderr)
+        orole = opencode.calling_role(cfg)
+        sid = (opencode.session_id(orole) if orole else "") or ""
+    if not sid:
+        print("aia session-config: not called from a session — no CLAUDE_CODE_SESSION_ID and no Codex/OpenCode role",
+              file=sys.stderr)
         return 2
     prompt = "/ai-most-agents:session-config" + (" " + shlex.join(argv) if argv else "")
     line = handle({"session_id": sid, "prompt": prompt, "cwd": os.getcwd()})

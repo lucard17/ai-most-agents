@@ -141,6 +141,16 @@ role's mode and ping settings (`pct`, `growth`, `period`, `ping.mode`)
 come from its codex-settings file (`session_settings.codex_of`; `/session-config` via `aia session-config`), not from a
 stale Claude recipe of the same name. `Test: tests/test_idle.py::CodexIdle`.
 
+**OpenCode V2 roles** (`adapter = "opencode"`, live when their tmux window exists) are rows too: the pass reads
+`GET /api/experimental/session/{id}/context/usage` (`window.measured` over `window.limit`, model `providerID/id`),
+there is no cache kind, so like Codex the trigger is the share of the window (`pct` %), the token threshold and growth;
+settings (`pct`, `growth`, `period`, `ping.mode`) come from `{data}/opencode-settings/<role>.json`. `force` compacts
+through the V2 API (`POST /api/session/{id}/compact`, wait for `compactionCount` to grow) and sends the `wake-up` skill
+with the focus through `POST /api/session/{id}/prompt` (`skills: [{"id": "wake-up"}]`); `remind` goes through the
+ai-most inbox, else the prompt API. Details — [`opencode.md`](opencode.md).
+`Test: tests/test_opencode.py::Settings::test_idle_rows_and_usage_from_the_v2_api`,
+`tests/test_opencode.py::Settings::test_idle_force_compacts_through_the_api_and_wakes_up`.
+
 **MiniMax Code (`mcode`) roles** are not listed by `aia idle ls` and the idle pass does not touch them: mcode has no
 Stop hook or context-budget source in the engine. A role compacts by hand — `/compact` then `/wake-up`; the
 `self-compact` skill prints those lines and `aia compact request` exits 3 for an mcode role (see

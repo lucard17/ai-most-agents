@@ -118,6 +118,55 @@ def codex_set_value(name: str, key: str, value_or_none) -> None:
     codex_set_values(name, {key: value_or_none})
 
 
+# OpenCode roles have no Claude recipe either: their settings object lives in `{data}/opencode-settings/<role>.json`.
+def _opencode_role(name: str) -> bool:
+    from . import opencode, config as _config
+    try:
+        return bool(name) and opencode.role(_config.load(), name) is not None
+    except Exception:
+        return False
+
+
+def opencode_path(name: str) -> str:
+    from . import state
+    return os.path.join(state.data_dir("opencode-settings"), name + ".json")
+
+
+def opencode_of(name: str) -> dict:
+    """A copy of an OpenCode role's `settings` object ({} if none or not an OpenCode role)."""
+    if not _opencode_role(name):
+        return {}
+    try:
+        with open(opencode_path(name), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    s = d.get("settings") if isinstance(d, dict) else None
+    return copy.deepcopy(s) if isinstance(s, dict) else {}
+
+
+def _opencode_write(name: str, s: dict) -> None:
+    p = opencode_path(name)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"name": name, "settings": s}, f, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+
+
+def opencode_set_values(name: str, items: dict) -> None:
+    """Set or remove (None) several settings keys of an OpenCode role in ONE write (KeyError if not an OpenCode role)."""
+    if not _opencode_role(name):
+        raise KeyError(name)
+    s = opencode_of(name)
+    for key, value in items.items():
+        _apply(s, key, value)
+    _opencode_write(name, s)
+
+
+def opencode_set_value(name: str, key: str, value_or_none) -> None:
+    opencode_set_values(name, {key: value_or_none})
+
+
 def by_sid(sid: str) -> dict:
     """Settings of the recipe whose `session_id == sid` ({} if none)."""
     rec = recipe.find_by_sid(sid) if sid else None

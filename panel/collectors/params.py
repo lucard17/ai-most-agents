@@ -357,6 +357,14 @@ def _codex(name, item):
     return {"source": "codex", "by_recipe": False, "groups": [_grp("Codex", rows)]}
 
 
+def _opencode(name, item):
+    rows = [("Модель", item.get("model")), ("Контекст занят, %", None if item.get("ctx") is None else str(item["ctx"])),
+            ("Статус", item.get("status")), ("Простой", ago(item.get("idle"))),
+            ("Токенов в контексте", item.get("tokens")), ("Программа", "opencode2"),
+            ("tmux", f"{item['tsession']}:{name}" if item.get("tsession") else None)]
+    return {"source": "opencode", "by_recipe": False, "groups": [_grp("OpenCode", rows)]}
+
+
 def build(name, item, sess, argv, env, recipe, settings, extras, mcode=None):
     """The `params` object of the agent card. `sess` — the live session record (None: stopped), `argv`/`env` — of its process (env already
     merged with the `--settings` env), `recipe` — `aia recipe` dict, `settings` — parsed settings dicts, `extras` — home/tiers/reminders/window."""
@@ -365,6 +373,8 @@ def build(name, item, sess, argv, env, recipe, settings, extras, mcode=None):
         return _mcode(name, item, mcode)
     if item.get("launcher") == "codex":
         return _codex(name, item)
+    if item.get("launcher") == "opencode":
+        return _opencode(name, item)
     live = bool(sess)
     if not live:
         if not recipe:

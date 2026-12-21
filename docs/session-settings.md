@@ -32,6 +32,14 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
   `Test: tests/test_session_config.py::CodexConfig`, `tests/test_codex.py::Budget`,
   `tests/test_idle.py::CodexIdle::test_codex_ping_settings_drive_the_idle_pass`,
   `tests/test_compact.py::ClearSettings::test_ping_action_setting_accepts_only_compact_or_clear`.
+- An **OpenCode role** (`adapter = "opencode"`) has its settings in `{data}/opencode-settings/<role>.json`
+  (`session_settings.opencode_of|opencode_set_value`, same keys and validation; `aia session-config` resolves the role
+  by the shell's `--cwd`, `/session-config` by the session id of the bridge map). `model` is applied through the V2
+  service API at the next `aia up`/`aia restart run`, `window` overrides the window used by the idle trigger and the
+  config display, `ping`/`ping.mode` drive `aia idle`; `tiers` are stored but OpenCode has no PostToolUse hook to
+  deliver budget advice. `Test: tests/test_opencode.py::Settings::test_opencode_settings_file_and_validation`,
+  `tests/test_opencode.py::Settings::test_session_config_for_an_opencode_role`,
+  `tests/test_opencode.py::Up::test_session_model_setting_is_applied_at_up`.
 
 ## Layers and precedence
 

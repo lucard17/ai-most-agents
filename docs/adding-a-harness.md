@@ -329,7 +329,8 @@ hooks current and trusted 4 of 4 — so the bridge's mcode `LIFECYCLE` names are
   only; `waiting`/approval card unverified; `turn_origin` duplicates Codex and ignores `since`; no probe/stand
   (`tasks.md` says [x] falsely); an empty `hooks.json` is treated as invalid. Docs: the canon has no mcode,
   `CODE_TOOLS` is not documented, stale line refs.
-- OpenCode — probe of 2026-12-20 (no live model run; the engine/panel stage is ai-plan `opencode-engine` and waits for
+- OpenCode — live V2 probe of 2026-12-21 (`~/p/l17/ai-most/.work/ai-most/opencode-probe-live-v2.md`); the engine
+  and panel side of V2 is in `docs/opencode.md`; the earlier notes below are from the 2026-12-20 probe (no live model run; the engine/panel stage is ai-plan `opencode-engine` and waits for
   the owner's choice of line): locally V1 1.14.31 is installed, the current line is V2 2.6.6 (Rust core,
   `@opencode/cli`, MIT); V1→V2 breaks the server API, plugin API and CLI config. V2 by default runs one shared
   background server per user (port 49374, `opencode serve` foreground). Liveness `idle|retry|busy` (V1
