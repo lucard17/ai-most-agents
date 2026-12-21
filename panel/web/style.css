@@ -43,7 +43,7 @@ iframe.term{flex:1;border:0;width:100%;background:#000}
 .row{display:flex;gap:6px;margin-top:4px}.card select,.card button{background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;padding:4px 8px;font:inherit;cursor:pointer}.card button:hover:not(:disabled){background:#37373d}.card button:disabled{opacity:.5;cursor:wait}
 pre.res{margin:6px 0 0;padding:6px;background:#1f1f1f;border:1px solid var(--line);border-radius:0;white-space:pre-wrap;max-height:160px;overflow:auto;font:12px ui-monospace,monospace}pre.res.bad{border-color:#9a2f2f}
 .st-failed{color:#f14c4c}.st-active{color:#4a9a5a}.st-activating{color:#e0a030}.tbl a{color:#9db4ff}
-.grp.over{background:#04395e;color:#fff}.gtools{margin-left:auto;display:none;gap:6px}.grp:hover .gtools{display:inline-flex}.gtools span{padding:0 3px;cursor:pointer;color:var(--dim)}.gtools span:hover{color:#fff}
+.grp.over{background:#04395e;color:#fff}.gtools{margin-left:auto;display:inline-flex;gap:6px;visibility:hidden;opacity:0;transition:opacity .12s}.grp:hover .gtools{visibility:visible;opacity:1}.gtools span{padding:0 3px;cursor:pointer;color:var(--dim)}.gtools span:hover{color:#fff}
 .grp.addg{color:var(--dim);text-transform:none;letter-spacing:0;padding:8px 10px}.grp.addg:hover{color:#fff}
 .mvg{background:transparent;border:1px solid transparent;color:var(--dim);border-radius:0;font-size:11px;width:22px;padding:0;cursor:pointer;appearance:none;text-align:center}.it:hover .mvg{border-color:var(--line)}.mvg:hover{color:#fff}
 .mx{font-size:10px;padding:0 4px;border-radius:0;background:#04395e;color:#9db4ff}.mx.tmux{background:#23402b;color:#8fe0a0}
@@ -56,8 +56,8 @@ pre.res{margin:6px 0 0;padding:6px;background:#1f1f1f;border:1px solid var(--lin
 .toast{margin:0 8px 8px;padding:7px 9px;background:#252526;border:1px solid #454545;border-left:3px solid #0078d4;border-radius:0;white-space:pre-wrap;font-size:12px;max-height:140px;overflow:auto}.toast.bad{border-left-color:#f14c4c}
 
 /* категории — заметные полосы; агенты — одна компактная строка */
-.grp{margin:10px 6px 2px;padding:8px 10px;background:#252526;border-left:3px solid #0078d4;border-radius:0;color:#e6e6e6;font-size:13px;font-weight:600;letter-spacing:.01em;text-transform:none;display:flex;align-items:center;gap:6px}
-.grp:hover{background:#2d2d30;color:#fff}.grp.over{background:#04395e}.grp .bd{margin-left:4px;background:none;color:#fff;padding:0 2px}.grp.addg{background:transparent;border-left-color:transparent;font-weight:normal;color:var(--dim)}
+.grp{margin:10px 6px 2px;padding:8px 10px;background:#252526;border-left:3px solid #0078d4;border-radius:0;color:#e6e6e6;font-size:13px;font-weight:600;letter-spacing:.01em;text-transform:none;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.grp:hover{background:#2a2d2e;color:#fff}.grp.over{background:#04395e}.grp .bd{margin-left:4px;background:none;color:#fff;padding:0 2px}.grp.addg{background:transparent;border-left-color:transparent;font-weight:normal;color:var(--dim)}
 .gtools{margin-left:auto}
 .it{flex-wrap:wrap;padding:3px 8px 3px 12px;gap:0 6px;min-height:0;line-height:1.25}.it .nm{flex:1;min-width:0}.it small{font-size:11px}.it .play{margin-left:0}.it .mvg{margin-left:0}
 .it .mt{padding-left:15px;font-size:10.5px;gap:5px;margin-top:0;line-height:1.2}.it .mt .cx,.it .mt .ub,.it .mt .mx,.it .mt .ibm{font-size:10px;padding:0 3px;line-height:1.3}
