@@ -102,8 +102,30 @@ class Static(unittest.TestCase):
         self.assertIn("const zen = route.path === '/sessions' && route.params.z === '1';", app)
         self.assertIn("zen && 'zen-hide'", app)                            # the left navigation is hidden too
         css = read("style.css")
-        for sel in (".zen-hide{", ".zen-toggle{", "#zen-exit{"):
+        for sel in (".zen-hide{", "#zen-exit{", "#stbar{"):
             self.assertIn(sel, css, sel)
+
+    def test_disclosure_chevrons_and_the_header_bar_div(self):
+        kit = read("ui/kit.js")
+        self.assertIn("export const Chev", kit)                           # one shared svg chevron instead of text triangles
+        css = read("style.css")
+        self.assertIn(".chev{width:10px;height:10px;", css)
+        for f in ("views/sessions.js", "views/usage.js", "views/agent.js"):
+            self.assertIn("Chev", read(f), f)
+        js = read("views/sessions.js")
+        self.assertIn('<div id="stbar">', js)                              # the header buttons have their own bar div
+        self.assertIn("#stbar{display:flex", css)
+        self.assertNotIn("'▾'", js)
+        self.assertNotIn("'▸'", js)
+        self.assertNotIn("zen-toggle", js)                                # the zen button uses the same .sidetoggle look
+
+    def test_unread_count_is_a_digit_on_the_inbox_mode_icon(self):
+        js = read("views/sessions.js")
+        self.assertIn('class="ubc"', js)                                   # the unread count sits on the inbox-mode icon corner
+        self.assertIn("hasub", js)
+        self.assertNotIn("✉ ${i.unread}", js)                              # no separate envelope badge in the meta row
+        css = read("style.css")
+        self.assertIn(".ubc{position:absolute;", css)
 
     def test_quick_access_palette_opens_on_ctrl_alt_p_and_runs_items(self):
         q = read("ui/quick.js")
@@ -232,7 +254,7 @@ class Static(unittest.TestCase):
         order = [meta.index('title="провайдер"'), meta.index('title="модель"'), meta.index("Ctx({ i, show })")]
         self.assertEqual(order, sorted(order))
         self.assertNotIn("Ctx({ i: it, show: prefs })", js)                        # no separate ctx under the name
-        self.assertIn('<b>${it && it.mark ? it.mark + \' \' : \'\'}${InboxMode({ i: it })}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} />', js)
+        self.assertIn('<b>${it && it.mark ? it.mark + \' \' : \'\'}${InboxMode({ i: it, show: prefs })}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} />', js)
         self.assertLess(js.index('<span class="tcol"><b>'), js.index('<span class="mt tm"><${Meta} i=${it} show=${prefs} />'))  # all badges: second row under the name
         self.assertLess(js.index("<${Meta} i=${i} />"), js.index('class="mx node"'))  # the remote node plate goes last, under everything else
 
@@ -349,7 +371,7 @@ class Static(unittest.TestCase):
         self.assertIn("inbox_mode_src", js)
         self.assertIn("i.inbox_mode === 'chat' ? '💬' : '⌨️'", js)                         # an icon, not the word
         self.assertIn("${i.mark ? i.mark + ' ' : ''}${InboxMode({ i })}${i.name}", js)     # right after the status in the row
-        self.assertIn("${InboxMode({ i: it })}${n}", js)                                   # and on the slot tab
+        self.assertIn("${InboxMode({ i: it, show: prefs })}${n}", js)                      # and on the slot tab (unread digit follows the tab field toggle)
         self.assertNotIn("${Ctx({ i, show })}\n    ${InboxMode({ i })}", js)                # not next to the context any more
         card = read("views/agent.js")
         self.assertIn("a.inbox_mode", card)

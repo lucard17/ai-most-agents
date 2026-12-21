@@ -56,3 +56,5 @@ export function startDrag(e, onMove, onEnd) {
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Раскрывающийся шеврон (svg): open — повёрнут вниз, иначе вправо. Один значок на все раскрывающиеся блоки.
+export const Chev = ({ open }) => html`<svg class=${'chev' + (open ? ' open' : '')} viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;

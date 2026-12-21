@@ -1,7 +1,7 @@
 // Раздел «Расходы»: провайдеры и подписки (лимиты aia limits + расход из usage.db за период), блок DeepSeek
 // (баланс и расход за 24 ч), DeepSeek по подпискам (сравнение $ peak/off-peak и отдача 1% лимита), расход по
 // моделям и готовый дашборд aia в рамке. Период — d=N, открытый провайдер — p=<алиас> в адресе (#/usage?d=N&p=go).
-import { html, usePoll, navigate } from '/ui/kit.js';
+import { html, usePoll, navigate, Chev } from '/ui/kit.js';
 import { Lines, fmtTok } from '/ui/chart.js';
 import { ModelSpend } from '/ui/models.js';
 import { LimitRow, fmtAnchor } from '/ui/limits.js';
@@ -56,7 +56,7 @@ function ProviderCard({ x, days, open, onToggle }) {
   const fam = (p && p.family) || (l && l.family) || '';
   const models = (p && p.models) || [];
   return html`<div class="card pv-card">
-    <div class="pv-head pv-click" title="подробнее: модели, дни, peak / off-peak" onClick=${onToggle}><span class="dim">${open ? '▾' : '▸'}</span><b class="pv-alias">${alias}</b>${fam && fam !== alias ? html`<span class="tag">${fam}</span>` : null}
+    <div class="pv-head pv-click" title="подробнее: модели, дни, peak / off-peak" onClick=${onToggle}><${Chev} open=${open} /><b class="pv-alias">${alias}</b>${fam && fam !== alias ? html`<span class="tag">${fam}</span>` : null}
       ${p ? html`<span class="lp" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}</div>
     ${l ? html`<${LimitRow} r=${l} name=${false} />` : html`<div class="dim">лимитов нет: подписка не из aia limits</div>`}
     ${p ? html`<div class="pv-use">

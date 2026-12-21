@@ -121,7 +121,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   restores everything. Enter: `#zen-on` (`⛶ zen`) in the sidebar header; exit: `#zen-exit` (floating button,
   bottom-right) or Esc — Esc works only with the page focused and no overlay/input open (menus, modals, a slot's
   info card and inputs take Esc first; the terminal iframe gets its own keys). A link or reload with `z=1`
-  restores the mode. `style.css`: `.zen-hide`, `.zen-toggle`, `#zen-exit`.
+  restores the mode. `style.css`: `.zen-hide`, `.sidetoggle`, `#zen-exit`.
   `Test: panel/tests/test_web_static.py::Static::test_zen_mode_hides_chrome_and_lives_in_the_address`.
 - **Side panel collapse** of **Сессии** (`sb=1` in the address, kept by every state write in `writeState`): the
   `#side` panel (category/agent tree, schemes, layouts, providers, inbox mode) shrinks to a narrow strip with a `»`
@@ -139,8 +139,11 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `⋯` (`#pins-btn`) and the search input `#q` — and stays sticky while the tree scrolls under it. Which pieces stay
   visible while folded is a browser preference: the pinned pieces (`localStorage` `ui.stPins`, `useLocal`) are chosen
   in the `⋯` menu (`ST_PIECES`: side panel, zen, schemes, providers, inbox mode — ☑/☐, closed by a
-  click outside or `Esc`, fixed-positioned like the slot's `+` menu) and shown as compact chips; `▸ Провайдеры` and
-  `✉ Режим ящика` are jumps that expand the header (`l=1`) rather than direct actions. The split follows the canon:
+  click outside or `Esc`, fixed-positioned like the slot's `+` menu) and shown as compact chips; `Провайдеры` and
+  `✉ Режим ящика` are jumps that expand the header (`l=1`) rather than direct actions. The header buttons live in
+  their own `#stbar` bar (`display:flex`); disclosure triangles across the panel are one shared svg chevron (`Chev`
+  in `ui/kit.js`, `.chev`, rotated when open). The unread count is a small digit on the corner of the inbox-mode icon
+  (`.ubc`, `.ibm.ic.hasub`) rather than a separate `✉ N` badge in the meta row. The split follows the canon:
   the fold is page state and lives in the URL next to `z=1`/`sb=1`/`l=1` (a link, reload, F5 or back restores it),
   while the pins stay in `localStorage` like `ui.sideW` — a link should not carry the author's curation to its
   receiver, and frequent pin toggles would churn the URL. In zen the sidebar is hidden entirely (`.zen-hide` comes

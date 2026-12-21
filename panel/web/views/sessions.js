@@ -1,5 +1,5 @@
 // Раздел «Сессии»: слева категории и агенты со статусами, справа слоты по схеме (и карточка агента, если открыта). Состояние (схема, слоты, свёрнутые, карточка) — в адресе.
-import { html, usePoll, navigate, parseHash, dec, enc, post, fmtIdle, statusClass, statusLabel, useLocal, startDrag, clamp } from '/ui/kit.js';
+import { html, usePoll, navigate, parseHash, dec, enc, post, fmtIdle, statusClass, statusLabel, useLocal, startDrag, clamp, Chev } from '/ui/kit.js';
 import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks';
 import { Agent } from '/views/agent.js';
 import { runAction, PROVIDERS } from '/ui/actions.js';
@@ -74,13 +74,13 @@ const isExt = i => !!i && ['mcode', 'codex'].includes(i.launcher);
 const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста, %">${i.ctx}%</span>` : null;
 // режим ящика ai-most: эффективный cli|chat (inbox_mode), личный значение роли (auto/chat/cli) и источник
 const inboxModeTip = i => 'режим ящика ai-most: ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' (auto → ' + i.inbox_mode + ')' : ' (личный ' + i.inbox_mode_value + ')') + ' · ' + (i.inbox_mode_src || '');
-const InboxMode = ({ i }) => i && i.inbox_mode ? html`<span class=${'ibm ic ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' auto' : '')} title=${inboxModeTip(i)}>${i.inbox_mode === 'chat' ? '💬' : '⌨️'}</span>` : null;
+const InboxMode = ({ i, show = {} }) => i && i.inbox_mode ? html`<span class=${'ibm ic ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' auto' : '') + (show.unread !== false && i.unread ? ' hasub' : '')} title=${inboxModeTip(i)}>${i.inbox_mode === 'chat' ? '💬' : '⌨️'}${show.unread !== false && i.unread ? html`<span class="ubc" title=${'непрочитано в ящике: ' + i.unread}>${i.unread > 99 ? '99+' : i.unread}</span>` : null}</span>` : null;
 function Meta({ i, show = {} }) {                                 // порядок бейджей: провайдер -> модель -> контекст -> прочее
   if (!i) return null;
   return html`${show.provider !== false && provOf(i) && html`<span class="lc" title="провайдер">${provOf(i)}</span>`}
     ${show.model !== false && i.model && html`<span class="ml" title="модель">${i.model}</span>`}
     ${Ctx({ i, show })}
-    ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
+    ${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
 
 // Провайдеры (aia limits): строка подписки — общий кирпич /ui/limits.js (тот же вид в «Расходах»).
@@ -261,7 +261,7 @@ function Panel({ idx, S, by, agents = [], scheme, active, onActive, onTab, onClo
           onDragOver=${e => { e.preventDefault(); e.stopPropagation(); setOver(true); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2; if (!tabOver || tabOver.n !== n || tabOver.after !== after) setTabOver({ n, after }); }}
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
           onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }} onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, n, k }); }}>
-          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${InboxMode({ i: it })}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
+          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${InboxMode({ i: it, show: prefs })}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
 ${addBtn}
 <button class=${'k info' + (infoMode ? ' on' : '')} title=${infoMode ? 'режим информации слота включён: каждая вкладка слота показывает информацию — выключить (Esc Esc)' : 'включить режим информации слота: каждая вкладка показывает информацию вместо терминала'} onClick=${e => { e.stopPropagation(); onActive(); onInfoMode(!infoMode); }}>ⓘ</button>
 </div>
@@ -476,11 +476,13 @@ export function Sessions({ route, onTitle }) {
   return html`<div id="side" class=${zen ? 'zen-hide' : sideCollapsed ? 'side-collapsed' : ''} style=${'width:' + sideW + 'px'}>
       ${sideCollapsed && html`<button id="side-on" class="sidetoggle" title="развернуть панель агентов (категории, схемы, раскладки, провайдеры)" onClick=${toggleSide}>»</button>`}
       <div id="sidetop" class=${topCollapsed ? 'top-collapsed' : ''}>
-      ${topCollapsed ? html`<button id="top-on" class="sidetoggle" title="развернуть шапку панели — схемы, раскладки, провайдеры, режим ящика, поиск" onClick=${toggleTop}>⌄</button>` : html`<button id="side-off" class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}
+      <div id="stbar">
+      ${topCollapsed ? html`<button id="top-on" class="sidetoggle" title="развернуть шапку панели — раскладки, провайдеры, режим ящика, поиск" onClick=${toggleTop}><${Chev} open=${true} /></button>` : html`<button id="side-off" class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}
       <button id="pins-btn" class="sidetoggle" ref=${pinsBtnRef} title="что видно в свёрнутом виде шапки — закрепите нужные кусочки (сохраняется в браузере)" onClick=${e => { e.stopPropagation(); setPinsOpen(o => !o); }}>⋯</button>
-      ${topCollapsed ? html`${stPins.includes('side') && html`<button class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}${stPins.includes('zen') && html`<button class="sidetoggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶</button>`}${stPins.includes('schemes') && schemeChips}${stPins.includes('lim') && html`<button class="sidetoggle" title="провайдеры: лимиты подписок — раскрыть шапку с лимитами" onClick=${openLim}>▸ Провайдеры</button>`}${stPins.includes('gm') && html`<button class="sidetoggle" title="режим ящика — раскрыть шапку" onClick=${expandTop}>✉ Режим ящика</button>`}` : html`<button id="zen-on" class="zen-toggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶ zen</button>
-      <div id="lay">
-        <div class="lay-h" onClick=${() => setLayOpen(!layOpen)} title="схемы слотов и сохранённые раскладки">${layOpen ? '▾' : '▸'} Раскладки <small class="dim">${Object.keys(layouts).length}${Object.keys(layouts).find(same) ? ' · ' + Object.keys(layouts).find(same) : ''}</small></div>
+      ${topCollapsed ? html`${stPins.includes('side') && html`<button class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}${stPins.includes('zen') && html`<button class="sidetoggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶</button>`}${stPins.includes('schemes') && schemeChips}${stPins.includes('lim') && html`<button class="sidetoggle" title="провайдеры: лимиты подписок — раскрыть шапку с лимитами" onClick=${openLim}><${Chev} /> Провайдеры</button>`}${stPins.includes('gm') && html`<button class="sidetoggle" title="режим ящика — раскрыть шапку" onClick=${expandTop}>✉ Режим ящика</button>`}` : html`<button id="zen-on" class="sidetoggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶ zen</button>`}
+      </div>
+      ${topCollapsed ? null : html`<div id="lay">
+        <div class="lay-h" onClick=${() => setLayOpen(!layOpen)} title="схемы слотов и сохранённые раскладки"><${Chev} open=${layOpen} /> Раскладки <small class="dim">${Object.keys(layouts).length}${Object.keys(layouts).find(same) ? ' · ' + Object.keys(layouts).find(same) : ''}</small></div>
         ${layOpen && html`<div class="lay-l">${schemeChips}${Object.keys(layouts).map(n => { const v = layOf(layouts[n]); return html`<div class=${'lay-i' + (same(n) ? ' on' : '')} title=${v.scheme + ': ' + v.slots.filter(x => x).join(' | ')}
             onClick=${() => { const sc = SCHEMES[v.scheme] ? v.scheme : '4'; go(sc, v.slots.slice(0, SCHEMES[sc].n)); }}><span class="nm">${n}</span>
             <span class="lay-a" title="заменить текущими слотами" onClick=${e => { e.stopPropagation(); if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); if (confirm(`Заменить раскладку «${n}» текущими слотами?`)) saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>⟳</span>
@@ -489,7 +491,7 @@ export function Sessions({ route, onTitle }) {
           ${!Object.keys(layouts).length && html`<div class="dim lay-e">пока нет сохранённых</div>`}
           <div class="lay-i add" onClick=${() => { if (!allTabs.length) return alert('Сначала поставьте сессии в слоты'); const n = (prompt('Название раскладки') || '').trim(); if (!n) return; if (layouts[n] && !confirm(`Раскладка «${n}» есть — заменить?`)) return; saveLay({ ...layouts, [n]: { scheme, slots: T.map(showSlot) } }); }}>+ сохранить текущую</div></div>`}</div>
       <div id="lim">
-        <div class="lay-h" id="lim-h" onClick=${toggleLimits} title="провайдеры: лимиты подписок (окна, сброс, баланс) — слой aia limits">${limOpen ? '▾' : '▸'} Провайдеры <small class="dim">${((limData && limData.subscriptions) || []).length || ''}</small></div>
+        <div class="lay-h" id="lim-h" onClick=${toggleLimits} title="провайдеры: лимиты подписок (окна, сброс, баланс) — слой aia limits"><${Chev} open=${limOpen} /> Провайдеры <small class="dim">${((limData && limData.subscriptions) || []).length || ''}</small></div>
         ${limOpen && html`<div class="lay-l lim-l">${!limData ? html`<div class="dim lay-e">загрузка…</div>` : limData.error ? html`<div class="dim lay-e">ошибка: ${limData.error}</div>` : !(limData.subscriptions || []).length ? html`<div class="dim lay-e">подписок нет</div>` : limData.subscriptions.map(r => html`<${LimitRow} key=${r.alias} r=${r} />`)}</div>`}
       </div>
       <div id="gm" title="глобальный режим ящика ai-most: одно значение на все роли; личные режимы ролей не меняются; off снимает глобальный режим">
@@ -509,7 +511,7 @@ export function Sessions({ route, onTitle }) {
         const idx = real && gd ? gd.order.indexOf(g.name) : -1;
         return html`<div class=${'grp' + (dropOn === g.name ? ' over' : '')} onClick=${() => { const c = new Set(collapsed); c.has(g.name) ? c.delete(g.name) : c.add(g.name); go(scheme, T, c); }}
             onDragOver=${e => { if (gd) { e.preventDefault(); setDropOn(g.name); } }} onDragLeave=${() => setDropOn('')}
-            onDrop=${e => { e.preventDefault(); setDropOn(''); setRowOver(null); const n = e.dataTransfer.getData('text/plain'); if (n && gd) moveAgent(n, real ? g.name : ''); }}>${col ? '▸' : '▾'} ${g.name} · ${its.length}
+            onDrop=${e => { e.preventDefault(); setDropOn(''); setRowOver(null); const n = e.dataTransfer.getData('text/plain'); if (n && gd) moveAgent(n, real ? g.name : ''); }}><${Chev} open=${!col} /> ${g.name} · ${its.length}
             ${col && wait ? html`<span class="bd s-ждёт-вас">✋${wait}</span>` : null}${col && work ? html`<span class="bd s-работает">🔨${work}</span>` : null}
             ${real && gd && html`<span class="gtools" onClick=${e => e.stopPropagation()}><span title="выше" onClick=${() => moveGroup(g.name, -1)}>↑</span><span title="ниже" onClick=${() => moveGroup(g.name, 1)}>↓</span><span title="переименовать" onClick=${() => renameGroup(g.name)}>✎</span><span title="удалить категорию" onClick=${() => deleteGroup(g.name)}>✕</span></span>`}</div>
           ${!col && its.map((i, ix) => html`<div class=${'it' + (allTabs.includes(i.name) ? ' open' : '') + (i.live === false ? ' off' : '') + (rowOver && rowOver.name === i.name ? (rowOver.after ? ' ins-after' : ' ins-before') : '')} draggable="true" onDragStart=${e => { e.dataTransfer.setData('text/plain', i.name); setTimeout(() => document.body.classList.add('dragging'), 0); }} onDragEnd=${() => { setRowOver(null); document.body.classList.remove('dragging'); }}
