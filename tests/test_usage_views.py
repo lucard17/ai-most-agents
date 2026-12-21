@@ -58,9 +58,10 @@ class Views(ProviderCase):
         self.providers_cfg(data)
 
     def view(self, alias, days=14, **kw):
+        now = kw.pop("now", NOW)
         con = sqlite3.connect(usage.db_path())
         try:
-            return usage.provider_view(con, alias, days, now=NOW, **kw)
+            return usage.provider_view(con, alias, days, now=now, **kw)
         finally:
             con.close()
 
@@ -165,7 +166,10 @@ class ProviderView(Views):
         self.assertEqual([d["subagent_requests"] for d in days], [0, 1])
 
     def test_only_the_period_is_counted(self):
-        v = self.view("go", days=1)
+        # a moment one day after the last event: the 1-day period holds nothing (independent of the wall clock, whose
+        # peak/off-peak placement would otherwise decide whether the fixtures land inside the last 24 hours)
+        late = max(self.P, self.O + 20) + DAY + 60
+        v = self.view("go", days=1, now=late)
         self.assertEqual(v["requests"], 0)
         self.assertNotIn("cost_usd", v)
         self.assertEqual((v["models"], v["by_day"]), ([], []))
