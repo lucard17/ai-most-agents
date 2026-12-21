@@ -218,19 +218,24 @@ fi
 # fresh account: nothing of the calling session or another account leaks into this Claude Code
 unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_PROJECT_DIR
 unset ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_MAX_CONTEXT_TOKENS
-login_cmd=0
-case "${1:-}" in auth|setup-token) login_cmd=1 ;; esac
-if [ "$login_cmd" = 1 ]; then   # say plainly which provider (from the config list) and exit this sign-in uses
-  echo "$NAME: provider $PROVIDER ($([ -n "$oauth" ] && echo 'OAuth subscription' || echo 'API key')) · proxy ${PROXY:-none} · claude dir ${CDIR:-~/.claude}" >&2
-fi
+signin_cmd=0
+case "${1:-}" in
+  setup-token) signin_cmd=1 ;;
+  auth) case "${2:-}" in status) ;; *) signin_cmd=1 ;; esac ;;
+esac
+case "${1:-}" in   # say plainly which provider (from the config list) and exit this sign-in uses
+  auth|setup-token)
+    echo "$NAME: provider $PROVIDER ($([ -n "$oauth" ] && echo 'OAuth subscription' || echo 'API key')) · proxy ${PROXY:-none} · claude dir ${CDIR:-~/.claude}" >&2 ;;
+esac
 if [ -n "$oauth" ]; then
   # an OAuth subscription talks to Anthropic as the account of its own claude/ dir: drop any gateway/model env the
   # calling shell carried; model is only set when the config object names one
   unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_MODEL ANTHROPIC_SMALL_FAST_MODEL \
         ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_SUBAGENT_MODEL
   export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-  # a long-lived token in <provider>/token (claude setup-token, one year): used for normal launches, not for auth/setup-token
-  if [ -n "$ptoken" ] && [ "$login_cmd" = 0 ]; then export CLAUDE_CODE_OAUTH_TOKEN="$ptoken"; fi
+  # a long-lived token in <provider>/token (claude setup-token, one year): used for launches and `auth status`,
+  # not for auth login/logout / setup-token
+  if [ -n "$ptoken" ] && [ "$signin_cmd" = 0 ]; then export CLAUDE_CODE_OAUTH_TOKEN="$ptoken"; fi
   if [ -n "$MODEL" ]; then
     export ANTHROPIC_MODEL="$MODEL"
     export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
@@ -262,7 +267,7 @@ export AIA_LAUNCHER="$NAME"
 # the sessions this launcher replaces ran in bypass mode (the guards are hooks): keep that unless told otherwise
 # (<PROVIDER>_NO_BYPASS=1, or the flag already given)
 extra=()
-if [ "$login_cmd" = 1 ]; then   # the CLI's own sign-in / token command: plain arguments, no bypass flag and no --settings
+if [ "$signin_cmd" = 1 ]; then   # the CLI's own sign-in / token command: plain arguments, no bypass flag and no --settings
   :
 else
   var="${ENVPFX}_NO_BYPASS"

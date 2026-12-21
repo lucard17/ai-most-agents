@@ -237,6 +237,9 @@ class OAuthProvider(Base):
             self.assertEqual(rc, 0)
             self.assertIn("OAUTH=none", out)
             self.assertEqual(out.splitlines()[0], "ARGS: " + " ".join(args))
+        rc, out, _ = self.run_launcher("auth", "status")
+        self.assertEqual(rc, 0)
+        self.assertIn("OAUTH=sk-ant-oat01-long-lived", out)   # auth status sees the token file
 
     def test_login_and_setup_token_pass_plain_with_the_provider_proxy_and_dir(self):
         self.put("proxy", "http://127.0.0.1:1108")
