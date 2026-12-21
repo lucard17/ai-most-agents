@@ -310,6 +310,8 @@ class Static(unittest.TestCase):
     def test_the_limits_block_sits_under_the_layouts_and_its_open_state_is_in_the_address(self):
         js = read("views/sessions.js")
         self.assertLess(js.index('<div id="lay">'), js.index('<div id="lim">'))          # under «Раскладки» in the left column
+        self.assertLess(js.index('<div id="lay">'), js.index('${schemeChips}'))         # scheme chips live inside the layouts block
+        self.assertLess(js.index('${schemeChips}'), js.index('<div id="lim">'))
         self.assertIn('id="lim-h"', js)                                                  # the collapsible header
         self.assertIn("toggleLimits", js)
         self.assertIn("params.l === '1'", js)                                            # l=1 in the address opens it

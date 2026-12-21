@@ -96,7 +96,8 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 - Slot layout schemes in **Сессии** (`panel/web/views/sessions.js`, `SCHEMES`; the scheme key is the address `s=`):
   `1`, `2h`, `2v`, `3h`, `3v` (three slots stacked vertically, one column), `4`, `6`, `1+2`, `1+3`, `2+1`; each
   entry is `{n, t, a, l}` — slot capacity, `grid-template-areas`, the area of every slot, the `#schemes` button
-  label. A scheme is chosen by its button; a saved layout keeps `{scheme, slots}`; split fractions live in
+  label. The scheme buttons (`#schemes`) sit inside the collapsible «Раскладки» block (`#lay`) above the saved
+  layouts. A scheme is chosen by its button; a saved layout keeps `{scheme, slots}`; split fractions live in
   `localStorage['ui.fr.<scheme>']`; an unknown `s=` falls back to `2h`, a saved layout with an unknown scheme to `4`.
   `Test: panel/tests/test_web_static.py::Static::test_three_vertical_slots_scheme`.
 - **Slot tab strip** (`panel/web/views/sessions.js`, `style.css`): the tabs of a slot sit in one horizontally scrollable
@@ -133,7 +134,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `style.css`: `#side.side-collapsed`, `.sidetoggle`, `#side-on`, `.side-hide`.
   `Test: panel/tests/test_web_static.py::Static::test_the_side_panel_collapses_to_a_strip_and_its_state_is_in_the_address`.
 - **Sticky header collapse** of **Сессии** (`st=1` in the address, kept by every state write in `writeState` and by
-  `loadLast`): the sticky `#sidetop` module of the sidebar (collapse and zen buttons, schemes, layouts, providers,
+  `loadLast`): the sticky `#sidetop` module of the sidebar (collapse and zen buttons, layouts, providers,
   inbox mode, search) folds into one compact row — the expand button `⌄` (`#top-on`), the pin menu
   `⋯` (`#pins-btn`) and the search input `#q` — and stays sticky while the tree scrolls under it. Which pieces stay
   visible while folded is a browser preference: the pinned pieces (`localStorage` `ui.stPins`, `useLocal`) are chosen
