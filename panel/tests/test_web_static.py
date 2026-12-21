@@ -44,6 +44,11 @@ class Static(unittest.TestCase):
         self.assertIn("active && !infoOpen", js)                                # the terminal under the info window does not take the focus
         self.assertIn(".slotcard{overflow:hidden}", read("style.css"))
 
+    def test_three_vertical_slots_scheme(self):
+        js = read("views/sessions.js")
+        self.assertIn("'3v': { n: 3, t: '\"a\" \"b\" \"c\"', a: ['a', 'b', 'c'], l: '▤ 3' }", js)
+        self.assertLess(js.index("'3h':"), js.index("'3v':"))      # in the button row right after the three horizontal
+
     def test_the_session_parameters_are_a_folded_block(self):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it

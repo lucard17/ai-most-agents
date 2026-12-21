@@ -93,6 +93,12 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   migrated into the database once and renamed `.migrated`).
 - The page is a no-build app (`panel/web/`: `index.html`, `app.js`, `views/*.js`, shared `ui/`, vendored preact, htm,
   uplot); the URL is the page state (`#/раздел?…` — layout, slots, tabs, card `&a=`, etc.).
+- Slot layout schemes in **Сессии** (`panel/web/views/sessions.js`, `SCHEMES`; the scheme key is the address `s=`):
+  `1`, `2h`, `2v`, `3h`, `3v` (three slots stacked vertically, one column), `4`, `6`, `1+2`, `1+3`, `2+1`; each
+  entry is `{n, t, a, l}` — slot capacity, `grid-template-areas`, the area of every slot, the `#schemes` button
+  label. A scheme is chosen by its button; a saved layout keeps `{scheme, slots}`; split fractions live in
+  `localStorage['ui.fr.<scheme>']`; an unknown `s=` falls back to `2h`, a saved layout with an unknown scheme to `4`.
+  `Test: panel/tests/test_web_static.py::Static::test_three_vertical_slots_scheme`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with spend by provider for the
