@@ -73,9 +73,9 @@ pre.res{margin:6px 0 0;padding:6px;background:#1f1f1f;border:1px solid var(--lin
 body.dragging{user-select:none}body.dragging iframe{pointer-events:none}
 #side{flex:none}
 
-/* полосы прокрутки — тонкие, как в VS Code Dark Modern */
-*{scrollbar-width:thin;scrollbar-color:#424242 transparent}
-::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-corner{background:transparent}
+/* полосы прокрутки — чуть шире тонких (l17 21.12): 16px, бегунок 12px */
+*{scrollbar-color:#424242 transparent}
+::-webkit-scrollbar{width:16px;height:16px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-thumb{background:#424242;border-radius:0;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:#4f4f4f;background-clip:padding-box}::-webkit-scrollbar-thumb:active{background:#686868;background-clip:padding-box}
 
 /* ничего не вылезает за viewport: страница не скроллится целиком, прокрутка — только внутри областей */
