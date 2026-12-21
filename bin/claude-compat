@@ -10,6 +10,11 @@
 #   "minimax":   {"key_file": "~/.config/minimax/key.env", "key_var": "MINIMAX_SUB_KEY",
 #                 "base_url": "https://api.minimax.io/anthropic", "model": "DeepSeek-Flash", "window": 400000}
 #   "minimax-b": {"preset": "minimax", "key_var": "MINIMAX_SUB_KEY_B"}
+# An OAuth subscription (Claude subscription) is an object {"preset": "claude", "oauth": true}: no key and no base_url
+# — the login lives in the provider folder's own claude/ dir (the OAuth credentials Claude Code stores there); proxy,
+# tz, window still come from the folder/config. `claude-<provider> auth login` (or `setup-token`) runs the CLI's own
+# command plain — no bypass flag, no --settings — with CLAUDE_CONFIG_DIR and proxy/TZ exported; the terminal opens the
+# sign-in link with $BROWSER <url> when BROWSER is set, else xdg-open.
 # Built-in defaults per family: deepseek (https://api.deepseek.com/anthropic, deepseek-flash; opus -> deepseek-v4-pro,
 # sonnet/haiku -> deepseek-flash) and minimax (https://api.minimax.io/anthropic, DeepSeek-Flash). A provider of no known
 # family gives base_url and model in its own object. A launcher for `aia up --provider <provider>` / `aia restart run
@@ -52,9 +57,9 @@ done
 # key_env (name of an environment variable), model, subagent_model, base_url, window, proxy, tz, claude_dir.
 # <PROVIDER>_* wins over the config.
 cfg="${XDG_CONFIG_HOME:-$HOME/.config}/ai-most-agents/config.json"
-preset=""; kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""; win=""; c_proxy=""; c_tz=""; c_cdir=""
+preset=""; kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""; win=""; c_proxy=""; c_tz=""; c_cdir=""; oauth=""
 if [ -r "$cfg" ] && command -v python3 >/dev/null; then
-  IFS=$'\t' read -r preset kf kv ke model sub base kt win c_proxy c_tz c_cdir < <(python3 -I - "$cfg" "$role" "$PROVIDER" <<'PY' 2>/dev/null || true
+  IFS=$'\t' read -r preset kf kv ke model sub base kt win c_proxy c_tz c_cdir oauth < <(python3 -I - "$cfg" "$role" "$PROVIDER" <<'PY' 2>/dev/null || true
 import json, sys
 c = json.load(open(sys.argv[1]))
 role, name = sys.argv[2], sys.argv[3]
@@ -65,10 +70,11 @@ if family != name and isinstance(c.get(family), dict):
     d.update(c[family])
 d.update(raw)
 d.update(((c.get("agents") or {}).get(role) or {}).get(name) or {})
-print("\t".join([family] + [str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template", "window", "proxy", "tz", "claude_dir")]))
+print("\t".join([family] + [str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template", "window", "proxy", "tz", "claude_dir")]
+                + ["yes" if d.get("oauth") else "-"]))
 PY
 )
-  for v in preset kf kv ke model sub base kt win c_proxy c_tz c_cdir; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
+  for v in preset kf kv ke model sub base kt win c_proxy c_tz c_cdir oauth; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
 fi
 [ -n "$preset" ] || preset="$PROVIDER"
 case "$preset" in
@@ -132,15 +138,24 @@ MODEL="${e_model:-${model:-$DEF_MODEL}}"
 SUB="${e_sub:-${sub:-${DEF_SUB:-$MODEL}}}"
 BASE="${e_base:-${base:-$DEF_BASE}}"
 WIN="${e_win:-${win:-}}"
+key_show="missing"
+if [ -n "$oauth" ]; then key_show="n/a (oauth)"; elif [ -n "$key" ]; then key_show="found($src)"; fi
 if [ "${1:-}" = "--aia-show" ]; then   # what would run, the key never printed
-  echo "provider=$PROVIDER preset=$preset agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} proxy=${PROXY:-none} tz=${TZVAL:-none} claude_dir=${CDIR:-none} key=$([ -n "$key" ] && echo "found($src)" || echo missing)"; exit 0
+  echo "provider=$PROVIDER preset=$preset agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} proxy=${PROXY:-none} tz=${TZVAL:-none} claude_dir=${CDIR:-none} key=$key_show oauth=$([ -n "$oauth" ] && echo yes || echo no)"; exit 0
 fi
-[ -n "$key" ] || { echo "$NAME: no key — set ${ENVPFX}_API_KEY, put it in $pdir/key, or \"$PROVIDER\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
-if [ "${1:-}" = "--aia-key" ]; then   # apiKeyHelper of the builder's synthesized profile: the key, never in settings/argv
-  printf '%s\n' "$key"; exit 0
+if [ -n "$oauth" ]; then   # OAuth subscription: no key, no base_url — the login lives in the provider's own claude/ dir
+  if [ "${1:-}" = "--aia-key" ]; then
+    echo "$NAME: an OAuth subscription provider has no key — its login lives in $pdir/claude" >&2; exit 2
+  fi
+  [ -n "$CDIR" ] || { echo "$NAME: OAuth provider $PROVIDER has no claude dir — run: aia providers init $PROVIDER" >&2; exit 2; }
+else
+  [ -n "$key" ] || { echo "$NAME: no key — set ${ENVPFX}_API_KEY, put it in $pdir/key, or \"$PROVIDER\": {\"key_file\", \"key_var\"} in the user config" >&2; exit 2; }
+  if [ "${1:-}" = "--aia-key" ]; then   # apiKeyHelper of the builder's synthesized profile: the key, never in settings/argv
+    printf '%s\n' "$key"; exit 0
+  fi
+  [ -n "$BASE" ] || { echo "$NAME: no base_url — put \"$PROVIDER\": {\"base_url\": ...} (or \"preset\": \"minimax\" / \"deepseek\") in the user config" >&2; exit 2; }
+  [ -n "$MODEL" ] || { echo "$NAME: no model — put \"$PROVIDER\": {\"model\": ...} in the user config" >&2; exit 2; }
 fi
-[ -n "$BASE" ] || { echo "$NAME: no base_url — put \"$PROVIDER\": {\"base_url\": ...} (or \"preset\": \"minimax\" / \"deepseek\") in the user config" >&2; exit 2; }
-[ -n "$MODEL" ] || { echo "$NAME: no model — put \"$PROVIDER\": {\"model\": ...} in the user config" >&2; exit 2; }
 
 # Proxy/TZ: the main settings.json overrides the environment (T0/P1), a --settings file overrides the main settings.json
 # (T0/P1b). So the launcher writes <provider>/claude-settings.json with the env there and passes it as --settings unless
@@ -197,16 +212,29 @@ fi
 # fresh account: nothing of the calling session or another account leaks into this Claude Code
 unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_PROJECT_DIR
 unset ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_MAX_CONTEXT_TOKENS
-export ANTHROPIC_BASE_URL="$BASE"
-# a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
-export ANTHROPIC_AUTH_TOKEN="$key"
-unset ANTHROPIC_API_KEY
-export ANTHROPIC_MODEL="$MODEL"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="$SUB"
-export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
-export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-if [ -n "$WIN" ]; then export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$WIN"; fi
+if [ -n "$oauth" ]; then
+  # an OAuth subscription talks to Anthropic as the account of its own claude/ dir: drop any gateway/model env the
+  # calling shell carried; model is only set when the config object names one
+  unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_MODEL ANTHROPIC_SMALL_FAST_MODEL \
+        ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_SUBAGENT_MODEL
+  export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+  if [ -n "$MODEL" ]; then
+    export ANTHROPIC_MODEL="$MODEL"
+    export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
+  fi
+  if [ -n "$WIN" ]; then export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$WIN"; fi
+else
+  export ANTHROPIC_BASE_URL="$BASE"
+  # a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
+  export ANTHROPIC_AUTH_TOKEN="$key"
+  unset ANTHROPIC_API_KEY
+  export ANTHROPIC_MODEL="$MODEL"
+  export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL"
+  export ANTHROPIC_DEFAULT_HAIKU_MODEL="$SUB"
+  export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
+  export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+  if [ -n "$WIN" ]; then export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$WIN"; fi
+fi
 if [ -n "$PROXY" ]; then
   export HTTPS_PROXY="$PROXY" HTTP_PROXY="$PROXY" ALL_PROXY="$PROXY"
   if [ -z "${NO_PROXY:-}" ]; then export NO_PROXY="localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8"; fi
@@ -221,11 +249,16 @@ export AIA_LAUNCHER="$NAME"
 # the sessions this launcher replaces ran in bypass mode (the guards are hooks): keep that unless told otherwise
 # (<PROVIDER>_NO_BYPASS=1, or the flag already given)
 extra=()
-var="${ENVPFX}_NO_BYPASS"
-if [ "${!var:-}" != 1 ]; then
-  case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) extra=(--dangerously-skip-permissions) ;; esac
-fi
-if [ -n "$SETTINGS_FILE" ] && [ "$has_settings" = 0 ]; then
-  extra+=(--settings "$SETTINGS_FILE")
-fi
+case "${1:-}" in
+  auth|setup-token) ;;   # the CLI's own sign-in / token command: plain arguments, no bypass flag and no --settings
+  *)
+    var="${ENVPFX}_NO_BYPASS"
+    if [ "${!var:-}" != 1 ]; then
+      case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) extra=(--dangerously-skip-permissions) ;; esac
+    fi
+    if [ -n "$SETTINGS_FILE" ] && [ "$has_settings" = 0 ]; then
+      extra+=(--settings "$SETTINGS_FILE")
+    fi
+    ;;
+esac
 exec claude-capped "${extra[@]}" "$@"

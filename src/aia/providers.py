@@ -212,19 +212,25 @@ def compat_profile(cfg: dict, provider: str) -> dict:
     per the object's `models`), and an `apiKeyHelper` that prints the key (`<launcher> --aia-key`) — the key itself is
     never in the settings. With it the builder merges a provider layer into the one `--settings`, so a background
     session (`claude --bg`: its spare process inherits the daemon's environment, not the wrapper's) gets the gateway and
-    the model too. {} — no such object."""
+    the model too. An OAuth subscription (`"oauth": true` in the object) has no key and no base_url: the profile carries
+    only the env (proxy, TZ, window, an optional model as `ANTHROPIC_MODEL`) and no apiKeyHelper/base_url, so the login
+    of the provider's own claude/ dir is what authenticates. {} — no such object."""
     sec = provider_object(cfg, provider)
     if not sec:
         return {}
+    oauth = bool(sec.get("oauth"))
     model = sec.get("model") if isinstance(sec.get("model"), str) else ""
     sub = sec.get("subagent_model") if isinstance(sec.get("subagent_model"), str) and sec.get("subagent_model") else model
     env = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
-    if isinstance(sec.get("base_url"), str) and sec["base_url"]:
+    if not oauth and isinstance(sec.get("base_url"), str) and sec["base_url"]:
         env["ANTHROPIC_BASE_URL"] = sec["base_url"]
     if model:
-        env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
-        env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
-        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = sub
+        if oauth:
+            env["ANTHROPIC_MODEL"] = model
+        else:
+            env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
+            env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
+            env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = sub
     win = sec.get("window")
     try:
         win = int(win) if win and int(win) > 0 else 0
@@ -240,10 +246,12 @@ def compat_profile(cfg: dict, provider: str) -> dict:
     tz = provider_value(provider, "tz") or (sec.get("tz").strip() if isinstance(sec.get("tz"), str) else "")
     if tz:
         env["TZ"] = tz
-    launcher = "claude-" + provider
-    local = os.path.join(os.path.expanduser("~/.local/bin"), launcher)
-    which = shutil.which(launcher) or (local if os.access(local, os.X_OK) else launcher)
-    prof = {"apiKeyHelper": "%s --aia-key" % shlex.quote(which), "env": env}
+    prof = {"env": env}
+    if not oauth:
+        launcher = "claude-" + provider
+        local = os.path.join(os.path.expanduser("~/.local/bin"), launcher)
+        which = shutil.which(launcher) or (local if os.access(local, os.X_OK) else launcher)
+        prof = {"apiKeyHelper": "%s --aia-key" % shlex.quote(which), "env": env}
     if model:
         prof["model"] = model
     if win:
@@ -298,14 +306,15 @@ def models(cfg: dict) -> dict:
             if isinstance(ceilings, dict):
                 for k in ceilings:
                     add(k)
+            name = os.path.basename(str(launcher))
+            name = name[len("claude-"):] if name.startswith("claude-") else ""
+            sec = provider_object(cfg, name) if name else {}
             if not found and launcher != "claude":
-                name = os.path.basename(str(launcher))
-                name = name[len("claude-"):] if name.startswith("claude-") else ""
-                sec = provider_object(cfg, name) if name else {}
                 for v in sec.get("models") or []:
                     add(v)
                 add(sec.get("model"))
-            if launcher == "claude":  # plain Claude Code: its model aliases, then whatever a profile names
+            if launcher == "claude" or (name and sec.get("oauth")):
+                # plain Claude Code and an OAuth subscription: Claude's own model aliases, then whatever a profile names
                 found = [m for m in PLAIN_MODELS if m not in found] + found
             if found:
                 out[alias] = found

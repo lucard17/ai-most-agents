@@ -41,6 +41,26 @@ background session and an identity-wrapped launch get them in the one `--setting
 `tests/test_claude_compat.py::ProxyAndSettings::test_no_proxy_keeps_a_given_no_proxy`,
 `tests/test_providers_dirs.py::CompatProfile`.
 
+## An OAuth subscription provider (Claude subscription)
+
+A Claude subscription has no API key: it is an OAuth login kept in the provider's own `claude/` dir. Its config object
+names no key and no base_url — `"sub": {"preset": "claude", "oauth": true}` — with its launcher in `providers`
+(`"sub": "claude-sub"` → `bin/claude-compat` symlinked as `~/.local/bin/claude-sub`); `aia providers init sub` makes the
+folder and `claude/`. The launcher requires that `claude/` dir (otherwise exit 2 with the init hint), needs no `key` and
+no `base_url`, and `--aia-key` is refused (the profile carries no `apiKeyHelper` and no `ANTHROPIC_BASE_URL`); `proxy`,
+`tz`, `window` and an optional `model` still come from the folder / the object (`ANTHROPIC_MODEL`). On launch it drops any
+gateway/model env of the calling shell (`ANTHROPIC_*`, `CLAUDE_CODE_SUBAGENT_MODEL`), exports the provider's
+`CLAUDE_CONFIG_DIR`, proxy and TZ, and keeps the bypass flag as the other launchers; `providers.models` lists Claude's
+own aliases (`opus`, `sonnet`, `haiku`) for it (then whatever models the object names).
+Signing in: `claude-<provider> auth login` (or `setup-token`) runs the CLI's own command plain — no bypass flag, no
+`--settings`, with `CLAUDE_CONFIG_DIR`, proxy and TZ exported. In a terminal Claude Code opens the sign-in link with
+`$BROWSER <url>` when `BROWSER` is set (and not `true`), else `xdg-open` — set `BROWSER` to a wrapper that opens only the
+intended browser/profile (or `BROWSER=true` to open nothing, copy the printed URL by hand, and paste the redirect code
+back at the «Paste code here if prompted» prompt). The limits of a claude-family subscription are read from the status
+line snapshot `claude-usage-<launcher>.json` like plain claude (`limits.providers.<alias>: {"source": "claude"}`).
+`Test: tests/test_claude_compat.py::OAuthProvider`,
+`tests/test_providers_dirs.py::OAuthCompatProfile`.
+
 ## The provider's own Claude config dir
 
 When the provider folder has `claude/` (or the config object names `claude_dir`), `claude-compat` exports

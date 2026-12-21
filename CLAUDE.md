@@ -43,6 +43,8 @@ of git.
 - **Providers**: `providers` (alias → launcher), `protected_launcher_prefixes`, `identities`, `agents.<name>.<provider>`,
   `aia provider <name>`; a provider folder `~/.config/providers/<provider>/` (`key`, `proxy`, `tz`, `claude/` — its own
   `CLAUDE_CONFIG_DIR`, see `docs/multi-provider.md`; `aia providers init <provider>`), limits/usage/panel per provider;
+  an OAuth subscription provider (`{"preset": "claude", "oauth": true}`) needs no key/base_url — its `claude-<name>`
+  launcher only keeps that `claude/` dir, and `auth login`/`setup-token` pass plain with `CLAUDE_CONFIG_DIR`/proxy/TZ;
   mcode and codex roles — wake.list entries with `adapter = mcode|codex` (their `aia up|close`
   raise and close them in their own windows; `codex.launch_argv` adds `--no-daemon`); `aia codex-hooks
   install|remove|status|check` — the engine's Codex hooks (Stop self-compact/ask-guard/reply-shape, PostToolUse

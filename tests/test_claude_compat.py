@@ -35,7 +35,9 @@ class Base(unittest.TestCase):
                     'echo "ENV: HTTPS_PROXY=${HTTPS_PROXY:-none} HTTP_PROXY=${HTTP_PROXY:-none} ALL_PROXY=${ALL_PROXY:-none} '
                     'NO_PROXY=${NO_PROXY:-none} TZ=${TZ:-none} CLAUDE_CONFIG_DIR=${CLAUDE_CONFIG_DIR:-none} '
                     'AUTHORITY=${ANTHROPIC_AUTH_TOKEN:+yes} L=${AIA_LAUNCHER:-none} '
-                    'OAUTH=${CLAUDE_CODE_OAUTH_TOKEN:-none} SESS=${CLAUDECODE:-none} SID=${CLAUDE_CODE_SESSION_ID:-none} "\n')
+                    'OAUTH=${CLAUDE_CODE_OAUTH_TOKEN:-none} SESS=${CLAUDECODE:-none} SID=${CLAUDE_CODE_SESSION_ID:-none} '
+                    'BASE=${ANTHROPIC_BASE_URL:-none} MODEL=${ANTHROPIC_MODEL:-none} APIKEY=${ANTHROPIC_API_KEY:-none} '
+                    'SUBMODEL=${CLAUDE_CODE_SUBAGENT_MODEL:-none} "\n')
         os.chmod(self.stub, 0o755)
         self.launcher = os.path.join(self.bin, "claude-" + self.PROVIDER)
         os.symlink(LAUNCHER, self.launcher)
@@ -180,6 +182,56 @@ class ProxyAndSettings(Base):
                          % os.path.join(self.pdir, "claude-settings.json"))
         self.assertIn("AUTHORITY=yes", out)
         self.assertIn('L=claude-go-b', out)
+
+
+class OAuthProvider(Base):
+    PROVIDER = "sub"
+
+    def setUp(self):
+        super().setUp()
+        self.config({"sub": {"preset": "claude", "oauth": True}})
+        self.cdir = os.path.join(self.pdir, "claude")
+        os.makedirs(self.cdir)
+        os.chmod(self.cdir, 0o700)
+
+    def test_an_oauth_provider_needs_no_key_and_cleans_a_gateway_env(self):
+        rc, out, err = self.run_launcher("-n", "alice", ANTHROPIC_BASE_URL="https://evil.example",
+                                         ANTHROPIC_API_KEY="sk-evil", ANTHROPIC_AUTH_TOKEN="tok-old",
+                                         CLAUDE_CODE_OAUTH_TOKEN="old-oauth-token")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(out.startswith("ARGS: --dangerously-skip-permissions -n alice"), out)
+        self.assertIn("CLAUDE_CONFIG_DIR=%s" % self.cdir, out)
+        self.assertNotIn("AUTHORITY=yes", out)
+        for piece in ("OAUTH=none", "BASE=none", "MODEL=none", "APIKEY=none", "L=claude-sub"):
+            self.assertIn(piece, out)
+        for leak in ("evil.example", "sk-evil", "tok-old", "old-oauth-token"):
+            self.assertNotIn(leak, out)
+
+    def test_an_oauth_provider_without_a_claude_dir_is_refused_with_the_init_hint(self):
+        os.rmdir(self.cdir)
+        rc, _, err = self.run_launcher("-n", "alice")
+        self.assertEqual(rc, 2)
+        self.assertIn("aia providers init sub", err)
+
+    def test_show_reports_oauth_and_no_key_and_aia_key_is_refused(self):
+        rc, out, _ = self.show()
+        self.assertEqual(rc, 0)
+        self.assertIn("oauth=yes", out)
+        self.assertIn("key=n/a (oauth)", out)
+        self.assertIn("claude_dir=%s" % self.cdir, out)
+        p = subprocess.run([self.launcher, "--aia-key"], capture_output=True, text=True, env=self.env())
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("no key", p.stderr)
+
+    def test_login_and_setup_token_pass_plain_with_the_provider_proxy_and_dir(self):
+        self.put("proxy", "http://127.0.0.1:1108")
+        for args in (("auth", "login"), ("setup-token",)):
+            rc, out, err = self.run_launcher(*args)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out.splitlines()[0], "ARGS: " + " ".join(args))
+            self.assertIn("HTTPS_PROXY=http://127.0.0.1:1108", out)
+            self.assertIn("CLAUDE_CONFIG_DIR=%s" % self.cdir, out)
+            self.assertNotIn("claude-settings.json", out)
 
 
 class ClaudeConfigDir(Base):

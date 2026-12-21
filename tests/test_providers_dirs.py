@@ -105,6 +105,36 @@ class CompatProfile(Isolated):
         self.assertEqual((env["HTTPS_PROXY"], env["TZ"]), ("http://127.0.0.1:1108", "Europe/Belgrade"))
 
 
+class OAuthCompatProfile(Isolated):
+    def setUp(self):
+        super().setUp()
+        pdir = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "sub")
+        os.makedirs(pdir)
+        with open(os.path.join(pdir, "proxy"), "w") as f:
+            f.write("http://127.0.0.1:1108\n")
+        with open(os.path.join(pdir, "tz"), "w") as f:
+            f.write("Europe/Belgrade\n")
+
+    def test_an_oauth_profile_has_no_key_helper_or_base_url_and_plain_model_aliases(self):
+        cfg = {"providers": {"sub": "claude-sub"}, "sub": {"preset": "claude", "oauth": True}}
+        prof = providers.compat_profile(cfg, "sub")
+        self.assertNotIn("apiKeyHelper", prof)
+        env = prof["env"]
+        self.assertNotIn("ANTHROPIC_BASE_URL", env)
+        self.assertEqual((env["HTTPS_PROXY"], env["TZ"]), ("http://127.0.0.1:1108", "Europe/Belgrade"))
+        self.assertEqual(providers.models(cfg)["sub"], ["opus", "sonnet", "haiku"])
+
+    def test_an_oauth_profile_with_a_model_uses_anthropic_model_and_window(self):
+        cfg = {"providers": {"sub": "claude-sub"},
+               "sub": {"preset": "claude", "oauth": True, "model": "sonnet", "window": 200000, "models": ["sonnet"]}}
+        prof = providers.compat_profile(cfg, "sub")
+        self.assertEqual(prof["model"], "sonnet")
+        self.assertEqual(prof["env"]["ANTHROPIC_MODEL"], "sonnet")
+        self.assertEqual(prof["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000")
+        self.assertEqual(prof["aia"]["max_context"]["sonnet"], 200000)
+        self.assertNotIn("apiKeyHelper", prof)
+
+
 class ProvidersInit(Isolated):
     def test_init_creates_the_folder_claude_dir_and_values_and_keeps_existing_files(self):
         from aia import cli_providers
