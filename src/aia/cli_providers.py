@@ -6,6 +6,10 @@
   aia providers limits <provider>   the context limits a provider reports (`<base>/v1/models`, `limit.context`) next to
       the hand-written ceilings of its profile (`aia.max_context`). Read-only: nothing is written, the profile is edited
       by hand.
+  aia providers login --provider <alias> | setup-token --provider <alias> | auth-status --provider <alias>
+      run the named Claude CLI sign-in command (`auth login` / `setup-token` / `auth status`) of a provider from the
+      config `providers` list: the alias is checked against that list (`sub`, `go-b`, …) and its launcher is called with
+      the same environment (so `BROWSER=...` reaches the CLI). An unknown alias is refused with the list of known ones.
 """
 
 from __future__ import annotations
@@ -115,6 +119,40 @@ def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int
             print(__doc__, file=sys.stderr)
             return 2
         return init(provider, proxy, tz)
+    if argv[:1] and argv[0] in ("login", "setup-token", "auth-status"):
+        cmd, rest = argv[0], argv[1:]
+        alias = None
+        i = 0
+        while i < len(rest):
+            a = rest[i]
+            if a == "--provider":
+                if i + 1 >= len(rest):
+                    print(__doc__, file=sys.stderr)
+                    return 2
+                alias = rest[i + 1]
+                i += 2
+            elif a.startswith("-") or alias:
+                print(__doc__, file=sys.stderr)
+                return 2
+            else:
+                alias = a
+                i += 1
+        if not alias:
+            print(__doc__, file=sys.stderr)
+            return 2
+        cfg = cfg or config.load()
+        launcher = providers.resolve(cfg, alias)
+        if launcher is None:
+            print(providers.unknown(cfg, alias), file=sys.stderr)
+            return 2
+        args = {"login": ["auth", "login"], "setup-token": ["setup-token"], "auth-status": ["auth", "status"]}[cmd]
+        print("aia providers: provider %s → %s %s" % (alias, launcher, " ".join(args)))
+        sys.stdout.flush()
+        try:
+            return subprocess.call([launcher] + args)
+        except OSError as e:
+            print("aia providers: cannot run %s: %s" % (launcher, e), file=sys.stderr)
+            return 127
     if len(argv) != 2 or argv[0] != "limits":
         print(__doc__, file=sys.stderr)
         return 2

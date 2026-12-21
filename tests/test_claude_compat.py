@@ -244,6 +244,7 @@ class OAuthProvider(Base):
             rc, out, err = self.run_launcher(*args)
             self.assertEqual(rc, 0, err)
             self.assertEqual(out.splitlines()[0], "ARGS: " + " ".join(args))
+            self.assertIn("provider sub (OAuth subscription)", err)
             self.assertIn("HTTPS_PROXY=http://127.0.0.1:1108", out)
             self.assertIn("CLAUDE_CONFIG_DIR=%s" % self.cdir, out)
             self.assertNotIn("claude-settings.json", out)

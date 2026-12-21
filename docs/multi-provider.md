@@ -52,7 +52,10 @@ no `base_url`, and `--aia-key` is refused (the profile carries no `apiKeyHelper`
 gateway/model env of the calling shell (`ANTHROPIC_*`, `CLAUDE_CODE_SUBAGENT_MODEL`), exports the provider's
 `CLAUDE_CONFIG_DIR`, proxy and TZ, and keeps the bypass flag as the other launchers; `providers.models` lists Claude's
 own aliases (`opus`, `sonnet`, `haiku`) for it (then whatever models the object names).
-Signing in: `claude-<provider> auth login` (or `setup-token`) runs the CLI's own command plain — no bypass flag, no
+Signing in: `aia providers login --provider <alias>` / `setup-token --provider <alias>` / `auth-status --provider <alias>`
+runs the sign-in command of a provider from the `providers` list (an unknown alias is refused with the list; it prints
+`provider <alias> → <launcher> …` and the launcher names the provider, proxy and claude dir); the launcher's
+`claude-<provider> auth login` (or `setup-token`) runs the CLI's own command plain — no bypass flag, no
 `--settings`, with `CLAUDE_CONFIG_DIR`, proxy and TZ exported. In a terminal Claude Code opens the sign-in link with
 `$BROWSER <url>` when `BROWSER` is set (and not `true`), else `xdg-open` — set `BROWSER` to a wrapper that opens only the
 intended browser/profile (or `BROWSER=true` to open nothing, copy the printed URL by hand, and paste the redirect code

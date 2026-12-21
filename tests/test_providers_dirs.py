@@ -188,5 +188,29 @@ class ProvidersInit(Isolated):
         self.assertEqual(cli_providers.main(["what", "go"]), 2)
 
 
+class ProvidersAuth(Isolated):
+    def test_sign_in_commands_name_the_provider_from_the_list_and_call_its_launcher(self):
+        from aia import cli_providers
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        log = os.path.join(self.tmp, "calls.log")
+        launcher = os.path.join(bindir, "claude-sub")
+        with open(launcher, "w") as f:
+            f.write('#!/bin/sh\necho "$(basename "$0") $*" >> "%s"\n' % log)
+        os.chmod(launcher, 0o755)
+        saved = os.environ.get("PATH", "")
+        os.environ["PATH"] = bindir + os.pathsep + saved
+        self.addCleanup(os.environ.__setitem__, "PATH", saved)
+        cfg = {"providers": {"claude": "claude", "sub": "claude-sub"}}
+        self.assertEqual(cli_providers.main(["setup-token", "--provider", "sub"], cfg=cfg), 0)
+        self.assertEqual(cli_providers.main(["login", "sub"], cfg=cfg), 0)
+        self.assertEqual(cli_providers.main(["auth-status", "--provider", "sub"], cfg=cfg), 0)
+        with open(log) as f:
+            lines = f.read().splitlines()
+        self.assertEqual(lines, ["claude-sub setup-token", "claude-sub auth login", "claude-sub auth status"])
+        self.assertEqual(cli_providers.main(["setup-token", "--provider", "nope"], cfg=cfg), 2)
+        self.assertEqual(cli_providers.main(["setup-token"], cfg=cfg), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

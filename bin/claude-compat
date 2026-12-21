@@ -220,6 +220,9 @@ unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION C
 unset ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_MAX_CONTEXT_TOKENS
 login_cmd=0
 case "${1:-}" in auth|setup-token) login_cmd=1 ;; esac
+if [ "$login_cmd" = 1 ]; then   # say plainly which provider (from the config list) and exit this sign-in uses
+  echo "$NAME: provider $PROVIDER ($([ -n "$oauth" ] && echo 'OAuth subscription' || echo 'API key')) · proxy ${PROXY:-none} · claude dir ${CDIR:-~/.claude}" >&2
+fi
 if [ -n "$oauth" ]; then
   # an OAuth subscription talks to Anthropic as the account of its own claude/ dir: drop any gateway/model env the
   # calling shell carried; model is only set when the config object names one
