@@ -100,6 +100,8 @@ function Term({ item, onEnter, active }) {
     const d = f.current.contentDocument; let down = 0;
     d.addEventListener('mousedown', () => { down = Date.now(); enter.current && enter.current(); }, true);
     d.addEventListener('focusin', () => { if (!activeRef.current && Date.now() - down > 800) { try { d.activeElement && d.activeElement.blur(); } catch { } try { f.current.blur(); } catch { } for (const ms of [0, 120, 500]) setTimeout(() => parent.dispatchEvent(new Event('termrefocus')), ms); } }, true);
+    // Ctrl+Shift+P из фокуса терминала открывает панель быстрого доступа (сам терминал клавишу не получает)
+    d.addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === 'KeyP' || (e.key && e.key.toLowerCase() === 'p'))) { e.preventDefault(); e.stopPropagation(); parent.dispatchEvent(new Event('quick-open')); } }, true);
   } catch { } };
   // ttyd рисует серую плашку «80x24» при каждом изменении размера — прячем (у неё нет класса, узнаём по стилю)
   const hideOverlay = () => { try { const d = f.current.contentDocument, st = d.createElement('style'); st.textContent = 'div[style*="font-size: xx-large"]{display:none !important}' + '*{scrollbar-width:thin;scrollbar-color:#424242 transparent}::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#424242;border-radius:0;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:#4f4f4f;background-clip:padding-box}'; d.head.appendChild(st); } catch { } };

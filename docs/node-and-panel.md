@@ -122,6 +122,18 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   info card and inputs take Esc first; the terminal iframe gets its own keys). A link or reload with `z=1`
   restores the mode. `style.css`: `.zen-hide`, `.zen-toggle`, `#zen-exit`.
   `Test: panel/tests/test_web_static.py::Static::test_zen_mode_hides_chrome_and_lives_in_the_address`.
+- **Quick access palette** (`Ctrl+Shift+P`; `panel/web/ui/quick.js`, mounted by `app.js` on every section):
+  a centered dialog (`#qa-bg`/`#qa`) with a search input and a filtered list (case-insensitive over label, subtitle
+  and keywords) of panel **sections** (Сессии, Внимание — open/close the window, Расходы, Конструктор), session
+  **commands** (zen mode on/off, every slot scheme from `SCHEMES`, saved layouts from `/api/layouts`) and **agents**
+  from `/api/tree` (the same tree as the sidebar; choosing one opens its card in a slot via `a=<name>` in the
+  address). `↑`/`↓` move the selection, `Enter` runs it, a click runs it, `Esc` or a click on the backdrop closes;
+  the selected row is kept in view. Data is fetched fresh on open. Actions go through `navigate` (the URL is the
+  state); in zen mode the palette opens over the slots and commands keep `z=1`. The hotkey is caught in the capture
+  phase on `window` (works over inputs without breaking typing) and, when focus is inside a ttyd terminal iframe, by
+  `Term` in `views/sessions.js`, which intercepts `Ctrl+Shift+P`, prevents it reaching the terminal and dispatches
+  `quick-open` to the parent. `style.css`: `#qa-bg`, `#qa`, `#qa .qa-it`, `.qa-tag`, `.qa-sub`, `.qa-hint`.
+  `Test: panel/tests/test_web_static.py::Static::test_quick_access_palette_opens_on_ctrl_shift_p_and_runs_items`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with spend by provider for the

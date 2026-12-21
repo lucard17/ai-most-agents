@@ -183,6 +183,21 @@ body.dragging .dropz{display:flex}
 .zen-toggle:hover{background:#37373d}
 #zen-exit{position:fixed;right:8px;bottom:8px;z-index:900;padding:3px 8px;background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;font:12px system-ui,sans-serif;cursor:pointer;opacity:.55}
 #zen-exit:hover{opacity:1;background:#37373d}
+/* панель быстрого доступа (Ctrl+Shift+P): разделы, команды и агенты */
+#qa-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:2000;display:flex;justify-content:center;align-items:flex-start;padding:10vh 16px 16px}
+#qa{width:min(620px,100%);background:#252526;border:1px solid #454545;box-shadow:0 12px 40px #000a;display:flex;flex-direction:column;max-height:min(70vh,560px);min-height:0;color:var(--fg)}
+#qa #qa-q{width:100%;box-sizing:border-box;padding:8px 10px;background:#1f1f1f;border:0;border-bottom:1px solid var(--line);color:var(--fg);font:13px system-ui,sans-serif;outline:none}
+#qa .qa-list{overflow:auto;min-height:0}
+#qa .qa-it{display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;color:var(--fg)}
+#qa .qa-it.on{background:#04395e;color:#fff}
+#qa .qa-it .dot{flex:none}
+#qa .qa-tag{flex:none;font-size:10px;padding:0 4px;border:1px solid var(--line);color:var(--dim);border-radius:0;text-transform:uppercase;letter-spacing:.03em}
+#qa .qa-it.on .qa-tag{color:#dbe8ff;border-color:#4a5570}
+#qa .qa-lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#qa .qa-sub{flex:none;font-size:11px;color:var(--dim);max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#qa .qa-it.on .qa-sub{color:#cfe0ff}
+#qa .qa-empty{padding:8px 10px;color:var(--dim)}
+#qa .qa-hint{padding:4px 10px;border-top:1px solid var(--line);font-size:11px;color:var(--dim);display:flex;gap:10px;flex-wrap:wrap}
 /* кнопка «+» на панели слота: выбрать агента и открыть его вкладкой в этом слоте */
 .ph .k.add{padding:2px 7px;flex:0 0 auto;font-size:14px;line-height:1.1}.ph .k.add.on{background:#0e639c;border-color:#0e639c;color:#fff}
 .panel.empty .k.add{position:absolute;top:6px;right:6px;background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;padding:2px 7px;cursor:pointer;font-size:14px;line-height:1.1}

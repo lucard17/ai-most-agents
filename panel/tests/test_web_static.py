@@ -105,6 +105,35 @@ class Static(unittest.TestCase):
         for sel in (".zen-hide{", ".zen-toggle{", "#zen-exit{"):
             self.assertIn(sel, css, sel)
 
+    def test_quick_access_palette_opens_on_ctrl_shift_p_and_runs_items(self):
+        q = read("ui/quick.js")
+        self.assertIn("Ctrl+Shift+P", q)
+        self.assertIn("const isHotkey = e => e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey", q)
+        self.assertIn("e.code === 'KeyP'", q)
+        self.assertIn("e.preventDefault(); e.stopPropagation(); setOpen(o => !o)", q)
+        self.assertIn("addEventListener('quick-open', fromTerm)", q)        # opened from a terminal iframe too
+        self.assertIn("e.key === 'ArrowDown'", q)
+        self.assertIn("e.key === 'ArrowUp'", q)
+        self.assertIn("e.key === 'Enter'", q)                              # runs the selected item
+        self.assertIn("e.key === 'Escape'", q)                             # closes
+        self.assertIn("fetch('/api/tree')", q)                             # agents of the sessions tree
+        self.assertIn("fetch('/api/layouts')", q)                          # saved layouts
+        self.assertIn("SCHEMES", q)                                        # slot schemes
+        self.assertIn("zen-режим", q)
+        self.assertIn("p.a = enc(i.name)", q)                              # agent → its card in a slot
+        self.assertIn("class=\"qa-list\"", q)
+        self.assertIn("onMouseEnter=${() => setSel(k)}", q)
+        self.assertIn('id="qa-bg"', q)
+        app = read("app.js")
+        self.assertIn("import { QuickAccess } from '/ui/quick.js';", app)
+        self.assertIn("<${QuickAccess} route=${route} />", app)
+        js = read("views/sessions.js")
+        self.assertIn("parent.dispatchEvent(new Event('quick-open'))", js)   # hotkey with focus in the terminal
+        self.assertIn("e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === 'KeyP'", js)
+        css = read("style.css")
+        for sel in ("#qa-bg{", "#qa{", "#qa #qa-q{", "#qa .qa-it{", "#qa .qa-it.on{", "#qa .qa-tag{", "#qa .qa-hint{"):
+            self.assertIn(sel, css, sel)
+
     def test_the_session_parameters_are_a_folded_block(self):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it
