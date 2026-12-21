@@ -60,6 +60,8 @@ export function QuickAccess({ route }) {
   // команды «Сессий»: zen-режим, схемы слотов, сохранённые раскладки
   const zen = onSessions && route.params.z === '1';
   items.push({ tag: 'команда', label: zen ? 'zen-режим — выйти' : 'zen-режим — войти', sub: 'только слоты, максимум места', kw: 'zen полный экран', run: () => { const p = withSessions(); if (zen) delete p.z; else p.z = '1'; navigate('/sessions', p); } });
+  const sb = onSessions && route.params.sb === '1';
+  items.push({ tag: 'команда', label: sb ? 'панель слева — развернуть' : 'панель слева — свернуть', sub: 'больше места слотам', kw: 'sidebar панель свернуть развернуть side', run: () => { const p = withSessions(); if (sb) delete p.sb; else p.sb = '1'; navigate('/sessions', p); } });
   Object.keys(SCHEMES).forEach(k => items.push({ tag: 'схема', label: `Схема слотов ${k} — ${SCHEMES[k].l}`, kw: `scheme слоты схема раскладка ${k}`, run: () => { const p = withSessions(); p.s = k; navigate('/sessions', p); } }));
   Object.entries(layouts).forEach(([name, v]) => { const { scheme, slots } = layoutOf(v);
     items.push({ tag: 'раскладка', label: `Раскладка «${name}»`, sub: `${scheme} · ${slots.filter(Boolean).length} слот.`, kw: `layout раскладка ${name}`, run: () => { const p = withSessions(); delete p.i; delete p.f; delete p.ct; p.s = scheme; p.o = slots.slice(0, SCHEMES[scheme].n).map(x => enc(String(x))).join(','); navigate('/sessions', p); } });

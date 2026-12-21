@@ -122,6 +122,16 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   info card and inputs take Esc first; the terminal iframe gets its own keys). A link or reload with `z=1`
   restores the mode. `style.css`: `.zen-hide`, `.zen-toggle`, `#zen-exit`.
   `Test: panel/tests/test_web_static.py::Static::test_zen_mode_hides_chrome_and_lives_in_the_address`.
+- **Side panel collapse** of **Сессии** (`sb=1` in the address, kept by every state write in `writeState`): the
+  `#side` panel (category/agent tree, schemes, layouts, providers, inbox mode) shrinks to a narrow strip with a `»`
+  button (`#side-on`); the slots take the freed space and the gutter is hidden (`.side-hide`). Collapse: `«`
+  (`#side-off`) in the sidebar header next to zen; expand: click `#side-on` — the width from `ui.sideW`
+  (`localStorage`) is kept, so the panel comes back as it was. The mode lives in the URL like zen (`z=1`) and the
+  limits block (`l=1`): a link, reload, F5 or back restores it predictably, while widths and fractions stay in
+  `localStorage` as browser preferences. In zen mode `#side` is hidden entirely (`.zen-hide` comes first in the
+  class), so the two never conflict. The palette (`Ctrl+Shift+P`) can collapse/expand it too («панель слева»).
+  `style.css`: `#side.side-collapsed`, `.sidetoggle`, `#side-on`, `.side-hide`.
+  `Test: panel/tests/test_web_static.py::Static::test_the_side_panel_collapses_to_a_strip_and_its_state_is_in_the_address`.
 - **Quick access palette** (`Ctrl+Shift+P`; `panel/web/ui/quick.js`, mounted by `app.js` on every section):
   a centered dialog (`#qa-bg`/`#qa`) with a search input and a filtered list (case-insensitive over label, subtitle
   and keywords) of panel **sections** (Сессии, Внимание — open/close the window, Расходы, Конструктор), session

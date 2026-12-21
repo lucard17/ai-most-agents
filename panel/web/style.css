@@ -183,6 +183,13 @@ body.dragging .dropz{display:flex}
 .zen-toggle:hover{background:#37373d}
 #zen-exit{position:fixed;right:8px;bottom:8px;z-index:900;padding:3px 8px;background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;font:12px system-ui,sans-serif;cursor:pointer;opacity:.55}
 #zen-exit:hover{opacity:1;background:#37373d}
+/* сворачивание боковой панели «Сессий» (sb=1 в адресе): остаётся узкая полоса с кнопкой «развернуть» — слоты занимают освободившееся место */
+#side.side-collapsed{width:34px !important;overflow:hidden}
+#side.side-collapsed > #sidetop,#side.side-collapsed > #tree{display:none}
+.sidetoggle{padding:3px 8px;margin:6px 8px 2px;background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;font:12px system-ui,sans-serif;cursor:pointer}
+.sidetoggle:hover{background:#37373d}
+#side-on{width:100%;margin:0;padding:8px 0;background:var(--side);border:none;border-bottom:1px solid var(--line);font:14px system-ui,sans-serif}
+.side-hide{display:none !important}
 /* панель быстрого доступа (Ctrl+Shift+P): разделы, команды и агенты */
 #qa-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:2000;display:flex;justify-content:center;align-items:flex-start;padding:10vh 16px 16px}
 #qa{width:min(620px,100%);background:#252526;border:1px solid #454545;box-shadow:0 12px 40px #000a;display:flex;flex-direction:column;max-height:min(70vh,560px);min-height:0;color:var(--fg)}

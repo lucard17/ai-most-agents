@@ -94,7 +94,7 @@ class Static(unittest.TestCase):
         self.assertIn("if (zen) delete p.z; else p.z = '1';", js)
         self.assertIn('id="zen-on"', js)
         self.assertIn('id="zen-exit"', js)
-        self.assertIn("class=${zen ? 'zen-hide' : ''}", js)                # the sidebar is hidden, not unmounted
+        self.assertIn("class=${zen ? 'zen-hide'", js)                      # the sidebar is hidden, not unmounted (zen wins over the collapsed class)
         self.assertIn("'gutter' + (zen ? ' zen-hide' : '')", js)
         self.assertIn("if (document.querySelector('.menu, .cmodal-bg, .modal-bg, .slotcard')) return;", js)
         self.assertIn("t.closest('input, textarea, select')", js)          # an open overlay/input takes Esc first
@@ -133,6 +133,23 @@ class Static(unittest.TestCase):
         css = read("style.css")
         for sel in ("#qa-bg{", "#qa{", "#qa #qa-q{", "#qa .qa-it{", "#qa .qa-it.on{", "#qa .qa-tag{", "#qa .qa-hint{"):
             self.assertIn(sel, css, sel)
+
+    def test_the_side_panel_collapses_to_a_strip_and_its_state_is_in_the_address(self):
+        js = read("views/sessions.js")
+        self.assertIn("sideCollapsed: params.sb === '1'", js)             # state in the address, like zen (z=1) and limits (l=1)
+        self.assertIn("sb: p.sb || ''", js)                               # kept by every state write
+        self.assertIn("const toggleSide = () =>", js)
+        self.assertIn("if (sideCollapsed) delete p.sb; else p.sb = '1';", js)
+        self.assertIn("zen ? 'zen-hide' : sideCollapsed ? 'side-collapsed' : ''", js)   # zen hides the panel entirely, collapse only shrinks it
+        self.assertIn('id="side-off"', js)                                # the collapse button in the sidebar header
+        self.assertIn('id="side-on"', js)                                 # the expand button on the strip
+        self.assertIn("'gutter' + (zen ? ' zen-hide' : '') + (sideCollapsed ? ' side-hide' : '')", js)   # no gutter while collapsed
+        css = read("style.css")
+        for sel in ("#side.side-collapsed{", ".sidetoggle{", "#side-on{", ".side-hide{"):
+            self.assertIn(sel, css, sel)
+        q = read("ui/quick.js")
+        self.assertIn("панель слева — свернуть", q)                       # the palette (Ctrl+Shift+P) can collapse it too
+        self.assertIn("if (sb) delete p.sb; else p.sb = '1';", q)
 
     def test_the_session_parameters_are_a_folded_block(self):
         js = read("views/agent.js")
