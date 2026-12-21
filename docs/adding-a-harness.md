@@ -184,7 +184,7 @@ evidence is kept in ai-most's work home.
 - [ ] Write the skill texts for that harness's real invocation: Claude uses `/slash` skills; Codex invokes skills by
       `$mention` (its catalog names ours `ai-most-agents:<skill>`) or `/skills`, and has no `/wake-up` command — say
       so in the skill instead of copying Claude's `/wake-up`.
-- [ ] Mention how state moves into files (`context.md`, `focus.txt`) and that the next step is the compaction
+- [ ] Mention how state moves into files (`focus.md` → `context.md` → `log.md`) and that the next step is the compaction
       command, never a retelling of the conversation.
 - [ ] Remember: a harness may cache its skill catalog at session start. New skills appear on the next start (or on
       the next turn if the harness rescans); document that and restart the role after installing.

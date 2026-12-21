@@ -8,11 +8,13 @@ description: Bring the session back after compaction, a pause or a hand-over —
 Every line of the anchor is checked, not believed. `aia` is on `PATH` (`~/.local/bin/aia`).
 
 **The text this command was called with (if any) is your own brief** — a focus line written before compaction (also
-kept in the home's `focus.txt`). Treat it as the task of the first moves; steps 1–7 check it against the files and
+kept in the home's `focus.md`). Treat it as the task of the first moves; steps 1–7 check it against the files and
 the world, and where it disagrees with them, the files win. A bare `/wake-up` runs the same steps without a brief.
 
-1. **Home and `context.md`.** The home named in the summary/brief, or the pinned one (`aia home show`). Read its
-   `context.md` first and in full — the state written before the compaction. File and summary disagree — trust the file.
+1. **Home: `focus.md`, then `context.md`, then `log.md`.** The home named in the summary/brief, or the pinned one
+   (`aia home show`). Read its `focus.md` first — the brief for the first moves (goal now, next step, what waits for the
+   person, timers, pointers); then `context.md` in full — the state written before the compaction; for history and what
+   was already done — `log.md`. File and summary disagree — trust the file.
    No home — say so and look for the anchor the summary points to.
 2. **Outside git.** Check each "hanging" line of the anchor: services (`systemctl --user status …`), containers
    (`docker ps -a`), occupied resources, files in `/tmp` (after a reboot they are gone: `uptime`). Name what changed.

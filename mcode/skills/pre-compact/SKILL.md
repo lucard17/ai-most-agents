@@ -64,12 +64,16 @@ addresses). Do not write a retelling of the conversation or what git, code and d
 Unfinished background commands, monitors, scheduled wake-ups, sub-agents — name each: what runs, what we wait for, where
 the result will be. After compaction "I started it" turns into nothing.
 
-### 7. The work home — `context.md`, rewritten in place
+### 7. The work home — `focus.md` → `context.md` → `log.md`
 
 `aia home show` names the home pinned to this session's mapped id (none — pin one: `aia home set <dir>`; a default is
-`<main copy of the repo>/.work/<role name>/`). Rewrite its `context.md` **in place** (not append): where the work
-stands, decisions of the person with quotes and dates, the next step, what we do NOT do and why, everything from item 2
-that is still hanging, alarms and background tasks. `/wake-up` will read this file first and trust it over the summary.
+`<main copy of the repo>/.work/<role name>/`). The home's files in order of reading: **`focus.md`** (the brief for the
+first moves — read first: goal now in one line, the next step (1–3 concrete actions), what waits for the person,
+timers/deadlines, pointers; ≤ 15 lines, **cleared and written anew before every compaction**, no retelling),
+**`context.md`** (the current state, rewritten in place (not append): where the work stands, decisions of the person
+with quotes and dates, the next step, what we do NOT do and why, everything from item 2 that is still hanging, alarms
+and background tasks) and **`log.md`** (the history: what was done and checked — append, never rewrite). `/wake-up`
+reads `focus.md` and `context.md` first and trusts them over the summary.
 
 ### 8. Project extra steps
 
