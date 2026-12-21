@@ -64,6 +64,28 @@ class Static(unittest.TestCase):
         self.assertIn(".ph .tabs::-webkit-scrollbar{height:6px}", css)
         self.assertIn("flex:0 0 auto;max-width:100%;min-width:0", css)    # tabs keep their width; the strip scrolls instead
 
+    def test_the_slot_panel_has_an_add_agent_button(self):
+        js = read("views/sessions.js")
+        self.assertIn("function Panel({ idx, S, by, agents = [],", js)
+        self.assertIn("onAdd,", js)
+        self.assertIn("agents=${all}", js)                               # the same agent list as the tree on the left
+        self.assertIn("onAdd=${n => addToSlot(idx, n)}", js)
+        self.assertIn("const addToSlot = (idx, name) =>", js)
+        self.assertIn("if (T[idx].tabs.includes(name))", js)              # already a tab here → just select it
+        self.assertIn("applyDrop(idx, name)", js)                         # otherwise like dropping the agent into the slot
+        self.assertIn("class=${'k add' + (addOpen ? ' on' : '')}", js)
+        self.assertIn('title="добавить агента вкладкой в этот слот"', js)
+        self.assertLess(js.index("${addBtn}"), js.index("class=${'k info'"))   # next to ⓘ, before it
+        self.assertIn('class="menu addmenu"', js)
+        self.assertIn('class="addq"', js)
+        self.assertIn('placeholder="поиск агента"', js)                   # search/filter over the list
+        self.assertIn("const addList = agents.filter(", js)
+        self.assertIn("pickAdd(i.name)", js)
+        self.assertIn("}>${addBtn}${addPop}слот ${idx + 1}: пусто", js)   # an empty slot offers «+» too
+        css = read("style.css")
+        for sel in (".ph .k.add{", ".panel.empty .k.add{", ".menu.addmenu{", ".addmenu .addq{", ".addmenu .it-a{", ".menu .empty-msg{"):
+            self.assertIn(sel, css, sel)
+
     def test_the_session_parameters_are_a_folded_block(self):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it

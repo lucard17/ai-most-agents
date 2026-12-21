@@ -197,7 +197,7 @@ function scrollActiveTabIntoView(tr) {
   if (left != null) tr.scrollTo({ left, behavior: 'smooth' });
 }
 
-function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onInfoMode, onTabInfo, onCloseInfo, infoOpen, infoMode, cards }) {
+function Panel({ idx, S, by, agents = [], scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onAdd, onInfoMode, onTabInfo, onCloseInfo, infoOpen, infoMode, cards }) {
   const [over, setOver] = useState(false);
   const [tabOver, setTabOver] = useState(null);           // над какой вкладкой тащат: {n, after} — линия до/после
   // мягкий старт: терминалы слотов подключаются по очереди (idx × 400 мс), а не все сразу при обновлении страницы
@@ -220,9 +220,35 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
   const tabsRef = useRef(null);   // активная вкладка всегда видна: при выборе вкладки, смене активного слота/набора вкладок и ширины полоски
   useEffect(() => { scrollActiveTabIntoView(tabsRef.current); }, [name, active, S.tabs.join('+')]);
   useEffect(() => { const el = tabsRef.current; if (!el || typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(() => scrollActiveTabIntoView(el)); ro.observe(el); return () => ro.disconnect(); }, [name]);
+  // кнопка «+» на панели слота: меню выбора агента (поиск + список из дерева), клик — вкладка в этом слоте
+  const [addOpen, setAddOpen] = useState(false), [addQ, setAddQ] = useState(''), [addPos, setAddPos] = useState(null);
+  const addBtnRef = useRef(null), addMenuRef = useRef(null), addQRef = useRef(null);
+  useEffect(() => {
+    if (!addOpen) { setAddPos(null); return; }
+    const f = () => setAddOpen(false);
+    const out = e => { if ((addMenuRef.current && addMenuRef.current.contains(e.target)) || (addBtnRef.current && addBtnRef.current.contains(e.target))) return; setAddOpen(false); };
+    const scr = e => { if (e.target instanceof Node && addMenuRef.current && addMenuRef.current.contains(e.target)) return; setAddOpen(false); };
+    const esc = e => { if (e.key === 'Escape') setAddOpen(false); };
+    document.addEventListener('pointerdown', out, true); addEventListener('blur', f); addEventListener('resize', f); addEventListener('scroll', scr, true); addEventListener('keydown', esc);
+    const t = setTimeout(() => { try { addQRef.current && addQRef.current.focus(); } catch { } }, 0);
+    return () => { clearTimeout(t); document.removeEventListener('pointerdown', out, true); removeEventListener('blur', f); removeEventListener('resize', f); removeEventListener('scroll', scr, true); removeEventListener('keydown', esc); };
+  }, [addOpen]);
+  useLayoutEffect(() => {
+    if (!addOpen || !addBtnRef.current || !addMenuRef.current) return;
+    const r = addBtnRef.current.getBoundingClientRect(), w = addMenuRef.current.offsetWidth, h = addMenuRef.current.offsetHeight, M = 8;
+    let top = r.bottom + 4; if (top + h > innerHeight - M) top = r.top - h - 4;
+    setAddPos({ left: clamp(r.right - w, M, Math.max(M, innerWidth - w - M)), top: clamp(top, M, Math.max(M, innerHeight - h - M)) });
+  }, [addOpen, addQ]);
   const area = SCHEMES[scheme].a[idx]; const cls = 'panel' + (active ? ' active' : '') + (over ? ' over' : '');
   const dnd = { onDragOver: e => { e.preventDefault(); setOver(true); }, onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) { setOver(false); setTabOver(null); } }, onDrop: e => { e.preventDefault(); setOver(false); setTabOver(null); const n = e.dataTransfer.getData('text/plain'); if (n) onDrop(n); } };
-  if (!name) return html`<div class=${cls + ' empty'} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>слот ${idx + 1}: пусто<br /><small>выберите слот и нажмите агента слева — или перетащите его сюда</small></div>`;
+  const addNorm = addQ.trim().toLowerCase();
+  const addList = agents.filter(i => !addNorm || i.name.toLowerCase().includes(addNorm) || (i.mark || '').toLowerCase().includes(addNorm));
+  const pickAdd = n => { setAddOpen(false); setAddQ(''); onAdd && onAdd(n); };
+  const addBtn = html`<button class=${'k add' + (addOpen ? ' on' : '')} ref=${addBtnRef} title="добавить агента вкладкой в этот слот" onClick=${e => { e.stopPropagation(); onActive(); setAddOpen(o => !o); setAddQ(''); }}>+</button>`;
+  const addPop = addOpen && html`<div class="menu addmenu" ref=${addMenuRef} style=${addPos ? `left:${addPos.left}px;top:${addPos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
+    <input class="addq" ref=${addQRef} value=${addQ} placeholder="поиск агента" onInput=${e => setAddQ(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && addList.length) { e.preventDefault(); pickAdd(addList[0].name); } }} />
+    <div class="list">${addList.map(i => html`<div class="it-a" key=${i.name} title=${tip(i)} onClick=${() => pickAdd(i.name)}><span class=${'dot ' + statusClass(i.status)}></span><span class="nm">${i.mark ? i.mark + ' ' : ''}${i.name}</span></div>`)}${!addList.length && html`<div class="empty-msg">не найдено</div>`}</div></div>`;
+  if (!name) return html`<div class=${cls + ' empty'} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>${addBtn}${addPop}слот ${idx + 1}: пусто<br /><small>выберите слот и нажмите агента слева, перетащите его сюда — или «+» вверху справа</small></div>`;
   return html`<div class=${cls} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>
     <div class="ph" ref=${phRef}>
       <div class="tabs" ref=${tabsRef} onWheel=${wheelTabs} onDragOver=${() => { const l = S.tabs[S.tabs.length - 1]; if (!tabOver || tabOver.n !== l || !tabOver.after) setTabOver({ n: l, after: true }); }}>${S.tabs.map((n, k) => { const it = by[n]; return html`<span key=${n} draggable="true" class=${'tab' + (k === S.a ? ' on' : '') + (tabOver && tabOver.n === n ? (tabOver.after ? ' ins-r' : ' ins-l') : '')}
@@ -231,8 +257,10 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
           onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }} onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, n, k }); }}>
           <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${InboxMode({ i: it })}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
+${addBtn}
 <button class=${'k info' + (infoMode ? ' on' : '')} title=${infoMode ? 'режим информации слота включён: каждая вкладка слота показывает информацию — выключить (Esc Esc)' : 'включить режим информации слота: каждая вкладка показывает информацию вместо терминала'} onClick=${e => { e.stopPropagation(); onActive(); onInfoMode(!infoMode); }}>ⓘ</button>
 </div>
+    ${addPop}
     ${menu && html`<div class="menu tabmenu" style=${'position:fixed;left:' + Math.min(menu.x, innerWidth - 230) + 'px;top:' + Math.min(menu.y, innerHeight - 220) + 'px'} onClick=${e => e.stopPropagation()}>
       <div onClick=${() => { onPin(menu.n); setMenu(null); }}>${(S.p || []).includes(menu.n) ? '📌 Открепить' : '📌 Закрепить'}</div>
       <div onClick=${() => { const k = menu.k; setMenu(null); onTabInfo(k); }}>ⓘ ${infoMode || (cards && cards.has(menu.n)) ? 'Скрыть информацию' : 'Информация'}</div>
@@ -392,6 +420,12 @@ export function Sessions({ route, onTitle }) {
       t.splice(at, 0, name); return { tabs: t, a: at, p: p0.filter(n => t.includes(n) && (n !== name || S.tabs.includes(name))) };
     })); setActive(idx);
   };
+  // Кнопка «+» на панели слота: агент вкладкой в этом слоте — уже вкладка здесь, то выбрать её; иначе как бросок в слот.
+  const addToSlot = (idx, name) => {
+    if (!name) return;
+    if (T[idx].tabs.includes(name)) { setActive(idx); go(scheme, T.map((S, k) => k === idx ? { ...S, a: S.tabs.indexOf(name) } : S)); return; }
+    applyDrop(idx, name);
+  };
   // закреплённую вкладку крестиком не закрыть — сперва открепить
   const closeTab = (idx, m) => (T[idx].p || []).includes(T[idx].tabs[m]) ? null : go(scheme, T.map((S, k) => { if (k !== idx) return S; const t = S.tabs.filter((_, q) => q !== m); return { tabs: t, a: Math.min(m < S.a ? S.a - 1 : S.a, Math.max(0, t.length - 1)), p: (S.p || []).filter(n => t.includes(n)) }; }));
   const setScheme = id => go(id, T.filter(S => S.tabs.length).slice(0, SCHEMES[id].n));
@@ -470,11 +504,11 @@ export function Sessions({ route, onTitle }) {
         <div class="grp addg" onClick=${addGroup}>+ новая категория</div></div></div>
     <div class="gutter" title="потяните, чтобы изменить ширину списка" onPointerDown=${e => { const w0 = sideW; startDrag(e, dx => setSideW(clamp(w0 + dx, 200, 560))); }}></div>
     <div id="workarea"><div id="main" ref=${mainRef} style=${`grid-template-areas:${S.t};grid-template-columns:${cf.map(f => `minmax(0,${f}fr)`).join(' ')};grid-template-rows:${rf.map(f => `minmax(0,${f}fr)`).join(' ')}`}>
-      ${T.map((S, idx) => html`<${Panel} key=${idx} idx=${idx} S=${S} by=${by} scheme=${scheme} active=${idx === active} onActive=${() => setActive(idx)}
+      ${T.map((S, idx) => html`<${Panel} key=${idx} idx=${idx} S=${S} by=${by} agents=${all} scheme=${scheme} active=${idx === active} onActive=${() => setActive(idx)}
         onTab=${m => go(scheme, T.map((x, k) => k === idx ? { ...x, a: m } : x))} onCloseTab=${m => closeTab(idx, m)} onPin=${n => go(scheme, T.map((x, k) => { if (k !== idx) return x; const p = x.p || []; return { ...x, p: p.includes(n) ? p.filter(q => q !== n) : [...p, n] }; }))}
         onInfoMode=${() => toggleMode(idx)} onTabInfo=${k => tabInfo(idx, k)} onCloseInfo=${() => closeInfo(idx)}
         infoOpen=${info.has(idx) || cards.has(cur(T[idx]))} infoMode=${info.has(idx)} cards=${cards}
-        onDrop=${(n, near, after) => dropTab(idx, n, near, after)} />`)}
+        onDrop=${(n, near, after) => dropTab(idx, n, near, after)} onAdd=${n => addToSlot(idx, n)} />`)}
       ${bd.cols.map(b => html`<div key=${'c' + b.k + '_' + b.from} class="bgrip c" style=${`left:calc(${pos(cf, b.k)});top:calc(${off(rf, b.from)});height:calc(${span(rf, b.from, b.to)});width:${HW}px`} onPointerDown=${dragBorder('c', b.k)}></div>`)}
       ${bd.rows.map(b => html`<div key=${'r' + b.k + '_' + b.from} class="bgrip r" style=${`top:calc(${pos(rf, b.k)});left:calc(${off(cf, b.from)});width:calc(${span(cf, b.from, b.to)});height:${HW}px`} onPointerDown=${dragBorder('r', b.k)}></div>`)}</div>
 </div>`;

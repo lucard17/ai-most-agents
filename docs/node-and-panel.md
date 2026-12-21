@@ -105,6 +105,14 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   (`wheelTabs`). The active tab is always visible: on a tab switch, active-slot change, tab-list
   change or strip resize the strip scrolls to bring `.tab.on` into view (`scrollActiveTabIntoView`).
   `Test: panel/tests/test_web_static.py::Static::test_the_tab_strip_scrolls_and_keeps_the_active_tab_visible`.
+- **Add agent to a slot** (`panel/web/views/sessions.js`, `Panel`): the slot panel has a small `+` button next to ⓘ
+  (before it); it opens a `.menu.addmenu` popup with a search input (filters the agent list by name/mark — the same
+  list as the tree on the left) and the matching agents. A click (or Enter on the first match) opens that agent as a
+  tab in this slot via `addToSlot`: an agent already a tab here is just selected; otherwise the action is the same as
+  dropping the agent into the slot (`applyDrop` — moves it from another slot or appends a tab) and the slot becomes
+  active. An empty slot shows the same `+` button (top-right corner). `style.css`: `.ph .k.add`,
+  `.panel.empty .k.add`, `.menu.addmenu`, `.addmenu .addq/.list/.it-a`.
+  `Test: panel/tests/test_web_static.py::Static::test_the_slot_panel_has_an_add_agent_button`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with spend by provider for the
