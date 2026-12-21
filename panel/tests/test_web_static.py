@@ -60,7 +60,10 @@ class Static(unittest.TestCase):
         self.assertIn("scrollActiveTabIntoView(tabsRef.current)", js)     # when the active tab / active slot / tabs change
         self.assertIn("new ResizeObserver(() => scrollActiveTabIntoView(el))", js)   # and when the strip changes width
         css = read("style.css")
-        self.assertIn(".ph .tabs{flex:1;display:flex;gap:2px;overflow-x:auto;min-width:0;scrollbar-width:thin}", css)
+        # overflow-x:scroll, not auto: the 6px scrollbar slot is reserved in every slot header (transparent track),
+        # so a slot whose tabs overflow is not taller than its neighbours and slot windows keep one height
+        self.assertIn(".ph .tabs{flex:1;display:flex;gap:2px;overflow-x:scroll;min-width:0;scrollbar-width:thin}", css)
+        self.assertNotIn("overflow-x:auto;min-width:0", css)
         self.assertIn(".ph .tabs::-webkit-scrollbar{height:6px}", css)
         self.assertIn("flex:0 0 auto;max-width:100%;min-width:0", css)    # tabs keep their width; the strip scrolls instead
 

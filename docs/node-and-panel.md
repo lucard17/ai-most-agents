@@ -116,7 +116,8 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `localStorage['ui.fr.<scheme>']`; an unknown `s=` falls back to `2h`, a saved layout with an unknown scheme to `4`.
   `Test: panel/tests/test_web_static.py::Static::test_three_vertical_slots_scheme`.
 - **Slot tab strip** (`panel/web/views/sessions.js`, `style.css`): the tabs of a slot sit in one horizontally scrollable
-  `.ph .tabs` strip (`overflow-x:auto`, thin scrollbar); a tab keeps its own width (`flex:0 0 auto; max-width:100%`)
+  `.ph .tabs` strip (`overflow-x:scroll`, thin 6px scrollbar with a transparent track); a tab keeps its own width
+  (`flex:0 0 auto; max-width:100%`)
   instead of shrinking, so the strip overflows and scrolls. A vertical mouse wheel over the strip scrolls it sideways
   (`wheelTabs`). The active tab is always visible: on a tab switch, active-slot change, tab-list
   change or strip resize the strip scrolls to bring `.tab.on` into view (`scrollActiveTabIntoView`).

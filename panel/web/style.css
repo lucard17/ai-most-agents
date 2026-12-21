@@ -174,7 +174,7 @@ html,body{height:100%;max-width:100vw;overflow:hidden}#app{height:100%;max-width
 .slotcard .drawer{width:100%;max-width:none;border-left:0;overflow:visible}
 
 /* вкладки в слоте */
-.ph .tabs{flex:1;display:flex;gap:2px;overflow-x:auto;min-width:0;scrollbar-width:thin}.ph .tabs::-webkit-scrollbar{height:6px}.ph .tabs::-webkit-scrollbar-thumb{border-width:1px}.ph .tab{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-2) var(--sp-4) var(--sp-3);border:1px solid transparent;border-radius:var(--r-0);cursor:pointer;color:var(--dim);flex:0 0 auto;max-width:100%;min-width:0}.ph .tab b{flex:0 1 auto}.ph .tab:hover{background:var(--hover)}.ph .tab.on{background:var(--bg);color:var(--fg);border-color:var(--line)}
+.ph .tabs{flex:1;display:flex;gap:2px;overflow-x:scroll;min-width:0;scrollbar-width:thin}.ph .tabs::-webkit-scrollbar{height:6px}.ph .tabs::-webkit-scrollbar-thumb{border-width:1px}.ph .tab{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-2) var(--sp-4) var(--sp-3);border:1px solid transparent;border-radius:var(--r-0);cursor:pointer;color:var(--dim);flex:0 0 auto;max-width:100%;min-width:0}.ph .tab b{flex:0 1 auto}.ph .tab:hover{background:var(--hover)}.ph .tab.on{background:var(--bg);color:var(--fg);border-color:var(--line)}
 .ph .tab.ins-l{box-shadow:inset 2px 0 0 var(--accent)}.ph .tab.ins-r{box-shadow:inset -2px 0 0 var(--accent)}
 
 .ph .tab .tm{flex:0 0 auto;padding:0;display:flex;gap:var(--sp-3);align-items:center}.ph .tab:not(.on) .tm{opacity:.75}
