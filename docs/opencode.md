@@ -95,10 +95,12 @@ validation as Codex: `tiers`, `window`, `model`, `ping.mode`, `ping.action`, `pi
 `aia session-config [args…]` resolves the role by the shell's `--cwd` (the `session-config` skill calls it);
 `/session-config` handles the role by the session id from the map. `window` overrides the window used by the idle
 trigger and shown by the config; `model` is applied by `aia up`/`aia restart run` through the API; `tiers` are stored
-but OpenCode has no PostToolUse hook to deliver tier advice.
+but OpenCode has no PostToolUse hook to deliver tier advice. `aia session show|set` belong to Claude recipes: for an
+opencode role they refuse with a hint to `aia session-config` and the settings path.
 
 `Test: tests/test_opencode.py::Settings::test_opencode_settings_file_and_validation`,
-`test_session_config_for_an_opencode_role`; `tests/test_opencode.py::Up::test_session_model_setting_is_applied_at_up`.
+`test_session_config_for_an_opencode_role`, `test_session_show_refuses_an_opencode_role_with_a_hint`;
+`tests/test_opencode.py::Up::test_session_model_setting_is_applied_at_up`.
 
 ## Skills
 

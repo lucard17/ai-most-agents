@@ -582,6 +582,15 @@ class Settings(V2Base):
         out = session_config.handle({"session_id": SID, "prompt": "/session-config compact off", "cwd": self.project})
         self.assertIn("idle compaction: off (session)", out)
 
+    def test_session_show_refuses_an_opencode_role_with_a_hint(self):
+        from aia import session_edit, session_settings
+        with self.assertRaises(session_edit.NoSession) as cm:
+            session_edit.show("oc-role")
+        msg = str(cm.exception)
+        self.assertIn("opencode role", msg)
+        self.assertIn(session_settings.opencode_path("oc-role"), msg)
+        self.assertIn("aia session-config", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

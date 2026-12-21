@@ -41,9 +41,31 @@ class NoSession(LookupError):
 
 # show ----------------------------------------------------------------------------------------------------------------
 
+def _harness_role(name: str) -> str:
+    """The non-Claude harness owning this wake-list role (opencode|codex|mcode), "" if none."""
+    from . import codex, mcode, opencode
+    cfg = config.load()
+    for harness, mod in (("opencode", opencode), ("codex", codex), ("mcode", mcode)):
+        try:
+            if mod.role(cfg, name) is not None:
+                return harness
+        except Exception:
+            continue
+    return ""
+
+
 def _context(name: str):
     rec = recipe.read(name)
     if not rec:
+        harness = _harness_role(name)
+        if harness in ("opencode", "codex"):
+            path = session_settings.opencode_path(name) if harness == "opencode" else session_settings.codex_path(name)
+            raise NoSession("%r is an %s role, not a Claude session — it has no recipe; its settings live in %s "
+                            "(show/change: `aia session-config` from its shell); start/stop: `aia up|close %s`"
+                            % (name, harness, path, name))
+        if harness:
+            raise NoSession("%r is an %s role, not a Claude session — it has no recipe; start/stop: `aia up|close %s`"
+                            % (name, harness, name))
         raise NoSession("no recipe for %r — a recipe is written when the session first starts" % name)
     # the session's own project config (providers, protected launchers, idle, context), not the caller's directory
     cfg = config.load(rec["cwd"] if os.path.isdir(rec.get("cwd") or "") else None)
