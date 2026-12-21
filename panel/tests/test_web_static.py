@@ -168,9 +168,15 @@ class Static(unittest.TestCase):
         self.assertIn("stPins.includes('schemes')", js)
         self.assertIn("stPins.includes('lim')", js)
         self.assertIn("stPins.includes('gm')", js)
-        self.assertIn("stPins.includes('up')", js)
+        self.assertNotIn("stPins.includes('up')", js)                      # «Поднять всех» / «Сжать всех» removed (21.12: not used)
+        self.assertNotIn("Поднять всех", js)
+        self.assertNotIn("Сжать всех", js)
+        self.assertNotIn("upAll", js)
+        self.assertNotIn("compactAll", js)
         self.assertIn("const pinMenu = pinsOpen && html", js)               # the ⋯ menu lists the pieces with ☑/☐
         css = read("style.css")
+        self.assertNotIn(".upall", css)
+        self.assertNotIn(".cmpall", css)
         for sel in ("#sidetop.top-collapsed{", ".menu.pinmenu{"):
             self.assertIn(sel, css, sel)
 

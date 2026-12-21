@@ -134,10 +134,10 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `Test: panel/tests/test_web_static.py::Static::test_the_side_panel_collapses_to_a_strip_and_its_state_is_in_the_address`.
 - **Sticky header collapse** of **Сессии** (`st=1` in the address, kept by every state write in `writeState` and by
   `loadLast`): the sticky `#sidetop` module of the sidebar (collapse and zen buttons, schemes, layouts, providers,
-  inbox mode, raise/lower all, search) folds into one compact row — the expand button `⌄` (`#top-on`), the pin menu
+  inbox mode, search) folds into one compact row — the expand button `⌄` (`#top-on`), the pin menu
   `⋯` (`#pins-btn`) and the search input `#q` — and stays sticky while the tree scrolls under it. Which pieces stay
   visible while folded is a browser preference: the pinned pieces (`localStorage` `ui.stPins`, `useLocal`) are chosen
-  in the `⋯` menu (`ST_PIECES`: side panel, zen, schemes, providers, inbox mode, raise/lower all — ☑/☐, closed by a
+  in the `⋯` menu (`ST_PIECES`: side panel, zen, schemes, providers, inbox mode — ☑/☐, closed by a
   click outside or `Esc`, fixed-positioned like the slot's `+` menu) and shown as compact chips; `▸ Провайдеры` and
   `✉ Режим ящика` are jumps that expand the header (`l=1`) rather than direct actions. The split follows the canon:
   the fold is page state and lives in the URL next to `z=1`/`sb=1`/`l=1` (a link, reload, F5 or back restores it),
@@ -299,7 +299,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   (tmux window in the role's `--cwd` running `mcode --session <id> --model <m> …`), `↻` = `aia restart run` (the window
   is taken down and opened again on the same mapped session), `✕` = `aia close` (TERM, then the window; busy by the
   journal — `--force`); a stopped role of the wake list stays in the tree as «не запущен» with `▶` and its wake-list
-  model (not in the registry; out of «Поднять всех» and «Сжать»; no configuration tab, copy, provider, model or
+  model (not in the registry; no configuration tab, copy, provider, model or
   changes). A stopped role that also has a registry row (a group save with `rank` puts a shown-only name into `agents`)
   is still shown once — as the mcode role, never doubled (a duplicate name would fail the rank check of every
   categories save). `Test: panel/tests/test_mcode.py`,

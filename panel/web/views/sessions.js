@@ -58,7 +58,7 @@ const GM_TEXT = { off: 'глобальный режим не установле�
 const GM_TIP = { off: 'не устанавливать глобальный режим: файл .global-mode удаляется, каждая роль ведёт себя по своему файлу режима', cli: 'все роли в cli: сессии ждут /inbox; живые фоновые сессии остаются в чате', auto: 'записать auto: каждая роль ведёт себя по своему файлу режима', chat: 'все роли в чате: ящик будит сессию и отдаёт события посреди хода, вопросы в чат' };
 
 // Кусочки шапки #sidetop, которые можно запинить: в свёрнутом виде (st=1) видны запиненные. Список — в localStorage ui.stPins (настройка браузера, как ui.sideW), не в адресе.
-const ST_PIECES = [['side', 'свернуть панель'], ['zen', 'zen-режим'], ['schemes', 'схемы слотов'], ['lim', 'Провайдеры'], ['gm', 'Режим ящика'], ['up', 'Поднять/Сжать всех']];
+const ST_PIECES = [['side', 'свернуть панель'], ['zen', 'zen-режим'], ['schemes', 'схемы слотов'], ['lim', 'Провайдеры'], ['gm', 'Режим ящика']];
 
 // Что показывать на вкладке слота (хранится в браузере; по умолчанию всё). Меняется в меню правой кнопки по вкладке.
 const TAB_FIELDS = [['provider', 'провайдер'], ['model', 'модель'], ['ctx', 'контекст %'], ['idle', 'время в статусе'], ['unread', 'непрочитанное']];
@@ -346,29 +346,6 @@ export function Sessions({ route, onTitle }) {
     setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
     return r;
   };
-  const upAll = async missing => {
-    if (!confirm(`Поднять ${missing.length} агентов по одному (в tmux)?\n\n${missing.map(i => i.name).join(', ')}`)) return;
-    let ok = 0;
-    for (let k = 0; k < missing.length; k++) {
-      setToast({ text: `Поднимаю ${k + 1}/${missing.length}: ${missing[k].name}…`, wait: true });
-      const r = await runAction('up', missing[k].name, { ask: false });
-      if (r && !r.rc) ok++;
-    }
-    setToast({ text: `Поднято ${ok} из ${missing.length}`, bad: ok < missing.length });
-    setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
-  };
-  // «Сжать всех»: каждой живой сессии уходит просьба сжаться (/self-compact) на ближайшей границе шага — как у одиночного «Сжать контекст»
-  const compactAll = async live => {
-    if (!confirm(`Попросить ${live.length} сессий сжаться (/self-compact) на ближайшей границе шага?\n\n${live.map(i => i.name).join(', ')}`)) return;
-    let ok = 0;
-    for (let k = 0; k < live.length; k++) {
-      setToast({ text: `Прошу сжаться ${k + 1}/${live.length}: ${live[k].name}…`, wait: true });
-      const r = await runAction('compact', live[k].name, { ask: false });
-      if (r && !r.rc) ok++;
-    }
-    setToast({ text: `Просьба о сжатии отправлена ${ok} из ${live.length}`, bad: ok < live.length });
-    setTimeout(() => setToast(t => (t && !t.wait ? null : t)), 25000);
-  };
   useEffect(() => { fetch('/api/layouts').then(r => r.json()).then(setLayouts); fetch('/api/groups').then(r => r.json()).then(setGd); }, []);
   const saveGroups = async d => {
     const r = await post('/api/groups', d);
@@ -492,10 +469,7 @@ export function Sessions({ route, onTitle }) {
   const pos = (arr, k) => `(${sum(arr.slice(0, k + 1))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + k * GAP + GAP / 2 - HW / 2}px`;
   const span = (arr, a, b) => `(${sum(arr.slice(a, b))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${(b - a - 1) * GAP}px`;
   const off = (arr, a) => `(${sum(arr.slice(0, a))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + a * GAP}px`;
-  const missingAgents = all.filter(i => i.live === false && !isExt(i));
-  const liveAgents = all.filter(i => i.live !== false && !i.remote && !isExt(i) && /^[A-Za-z0-9._-]{1,60}$/.test(i.name));
   const schemeChips = html`<div id="schemes">${Object.keys(SCHEMES).map(k => html`<span class=${'sc' + (k === scheme ? ' on' : '')} title=${'схема ' + k} onClick=${() => setScheme(k)}>${SCHEMES[k].l}</span>`)}</div>`;
-  const upRows = html`${missingAgents.length ? html`<div class="upall" onClick=${() => upAll(missingAgents)}>▶ Поднять всех (${missingAgents.length})</div>` : null}${liveAgents.length ? html`<div class="upall cmpall" title="каждой живой сессии уйдёт просьба выполнить /self-compact" onClick=${() => compactAll(liveAgents)}>⇣ Сжать всех (${liveAgents.length})</div>` : null}`;
   const pinMenu = pinsOpen && html`<div class="menu pinmenu" ref=${pinsMenuRef} style=${pinsPos ? `left:${pinsPos.left}px;top:${pinsPos.top}px` : 'visibility:hidden;left:0;top:0'} onClick=${e => e.stopPropagation()}>
     <div class="lbl">видно в свёрнутом виде</div>
     ${ST_PIECES.map(([id, l]) => html`<div key=${id} onClick=${() => togglePin(id)}>${stPins.includes(id) ? '☑' : '☐'} ${l}</div>`)}</div>`;
@@ -504,7 +478,7 @@ export function Sessions({ route, onTitle }) {
       <div id="sidetop" class=${topCollapsed ? 'top-collapsed' : ''}>
       ${topCollapsed ? html`<button id="top-on" class="sidetoggle" title="развернуть шапку панели — схемы, раскладки, провайдеры, режим ящика, поиск" onClick=${toggleTop}>⌄</button>` : html`<button id="side-off" class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}
       <button id="pins-btn" class="sidetoggle" ref=${pinsBtnRef} title="что видно в свёрнутом виде шапки — закрепите нужные кусочки (сохраняется в браузере)" onClick=${e => { e.stopPropagation(); setPinsOpen(o => !o); }}>⋯</button>
-      ${topCollapsed ? html`${stPins.includes('side') && html`<button class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}${stPins.includes('zen') && html`<button class="sidetoggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶</button>`}${stPins.includes('schemes') && schemeChips}${stPins.includes('lim') && html`<button class="sidetoggle" title="провайдеры: лимиты подписок — раскрыть шапку с лимитами" onClick=${openLim}>▸ Провайдеры</button>`}${stPins.includes('gm') && html`<button class="sidetoggle" title="режим ящика — раскрыть шапку" onClick=${expandTop}>✉ Режим ящика</button>`}${stPins.includes('up') && upRows}` : html`<button id="zen-on" class="zen-toggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶ zen</button>
+      ${topCollapsed ? html`${stPins.includes('side') && html`<button class="sidetoggle" title="свернуть панель агентов — слоты займут всё место" onClick=${toggleSide}>«</button>`}${stPins.includes('zen') && html`<button class="sidetoggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶</button>`}${stPins.includes('schemes') && schemeChips}${stPins.includes('lim') && html`<button class="sidetoggle" title="провайдеры: лимиты подписок — раскрыть шапку с лимитами" onClick=${openLim}>▸ Провайдеры</button>`}${stPins.includes('gm') && html`<button class="sidetoggle" title="режим ящика — раскрыть шапку" onClick=${expandTop}>✉ Режим ящика</button>`}` : html`<button id="zen-on" class="zen-toggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶ zen</button>
       ${schemeChips}
       <div id="lay">
         <div class="lay-h" onClick=${() => setLayOpen(!layOpen)} title="сохранённые раскладки слотов">${layOpen ? '▾' : '▸'} Раскладки <small class="dim">${Object.keys(layouts).length}${Object.keys(layouts).find(same) ? ' · ' + Object.keys(layouts).find(same) : ''}</small></div>
@@ -525,7 +499,6 @@ export function Sessions({ route, onTitle }) {
         ${gm && gm.value && gm.value !== 'auto' && gm.value !== 'off' && gm.since ? html`<small class="dim">с ${gm.since}</small>` : null}
         ${gm && gm.ok === false ? html`<small class="dim gm-err" title=${gm.error || ''}>недоступно</small>` : null}
       </div>
-      ${upRows}
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}`}
       <input id="q" placeholder="поиск по имени" value=${q} onInput=${e => setQ(e.target.value)} />
       ${pinMenu}
