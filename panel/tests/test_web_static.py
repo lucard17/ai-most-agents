@@ -420,6 +420,67 @@ class Static(unittest.TestCase):
         for sel in (".pv-grid{", ".pv-card{", ".pv-head{", ".pv-use{", ".pv-models{"):
             self.assertIn(sel, css, sel)
 
+    def test_ui_system_tokens_live_in_the_root_and_rules_use_them(self):
+        css = read("style.css")
+        root = css[css.index(":root{"):css.index("}", css.index(":root{"))]
+        for tok in ("--bg:", "--side:", "--line:", "--fg:", "--dim:", "--hover:", "--hover-strong:",
+                    "--accent:", "--accent-strong:", "--sel:", "--status-work:", "--status-wait:",
+                    "--status-idle:", "--bad:", "--ok:", "--sp-1:", "--sp-4:", "--r-0:", "--r-sm:",
+                    "--fs-base:", "--fs-sm:", "--fs-md:", "--font-ui:", "--font-mono:", "--ctl-h:"):
+            self.assertIn(tok, root, tok)                                  # colours, spacing, radii, fonts, control heights
+        body = css[css.index("}", css.index(":root{")) + 1:]
+        for tok in ("var(--bg)", "var(--line)", "var(--fg)", "var(--hover)", "var(--accent)", "var(--sel)",
+                    "var(--sp-", "var(--fs-", "var(--r-", "var(--ctl-h)"):
+            self.assertIn(tok, body, tok)                                  # rules are written in tokens
+        for old in ("#2a2d2e", "#04395e", "#0078d4", "#37373d", "#252526", "#2b2b2b", "#f14c4c"):
+            self.assertNotIn(old, body, old)                               # old hard-coded colours live only in the token block
+
+    def test_ui_kit_components_are_shared_classes_and_all_sections_use_them(self):
+        css = read("style.css")
+        for sel in (".btn{", ".ibtn{", ".icon-btn{", ".field,", ".chip,.sc,.gm-v{", ".badge{", ".card{", ".menu-it{"):
+            self.assertIn(sel, css, sel)
+        sessions = read("views/sessions.js")
+        self.assertIn('class="menu-it"', sessions)                         # menu items
+        self.assertIn('class="field"', sessions)                           # search input
+        self.assertIn("'mx badge ' + i.mux", sessions)                     # badges
+        self.assertIn('<span class="bd badge s-ждёт-вас">', sessions)
+        self.assertIn('class="btn inline" id="bg-to-tab"', sessions)       # text button, not an icon one
+        agent = read("views/agent.js")
+        self.assertIn('class="ibtn"', agent)                               # header action icons are square icon buttons
+        self.assertIn('<div class="err">', agent)                          # status colour by class, not inline
+        self.assertIn('class="field"', agent)
+        self.assertIn('class="tag badge"', agent)
+        builder = read("views/builder.js")
+        self.assertIn('class="btn inline"', builder)
+        self.assertIn('class="field"', builder)
+        self.assertIn('class="res"', builder)
+        self.assertNotIn("#f14c4c", builder)                               # no hard-coded error colour
+        config = read("views/config.js")
+        self.assertIn('class="btn inline"', config)
+        self.assertIn('class="field"', config)
+        self.assertIn('class="tag warn badge"', config)
+        self.assertIn("lp badge", read("ui/limits.js"))
+        self.assertIn("lp badge", read("views/usage.js"))
+        self.assertIn('class="field"', read("ui/modelfield.js"))
+        self.assertIn("qa-tag badge", read("ui/quick.js"))
+        self.assertIn("ub badge", read("views/attention.js"))
+        self.assertIn("bd badge bad", read("app.js"))
+
+    def test_the_slot_add_and_info_buttons_share_one_icon_button_class_and_height(self):
+        js = read("views/sessions.js")
+        self.assertIn("class=${'k add' + (addOpen ? ' on' : '')}", js)
+        self.assertIn("class=${'k info' + (infoMode ? ' on' : '')}", js)
+        css = read("style.css")
+        self.assertIn(".ph .k,.panel.empty .k.add{width:var(--ctl-h);padding:0;flex:0 0 auto;font-size:var(--fs-base);line-height:1}", css)
+        for sel in (".ph .k.add{", ".ph .k.info{"):
+            self.assertIn(sel, css, sel)
+        for sel in (".ph .k.add{", ".ph .k.info{"):
+            rule = css[css.index(sel):css.index("}", css.index(sel))]
+            self.assertIn("flex:0 0 auto", rule)
+            for bad in ("padding", "height", "font-size", "width"):
+                self.assertNotIn(bad, rule, sel + bad)                     # neither overrides the shared square size
+        self.assertIn(".panel.empty .k.add{position:absolute;top:var(--sp-3);right:var(--sp-3)}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -92,7 +92,7 @@ export function QuickAccess({ route }) {
     <div id="qa" role="dialog" aria-label="Быстрый доступ" onClick=${e => e.stopPropagation()}>
       <input id="qa-q" ref=${inputRef} value=${q} placeholder="Раздел, агент или команда…" onInput=${e => { setQ(e.target.value); setSel(0); }} onKeyDown=${onKey} />
       <div class="qa-list" ref=${listRef}>${filtered.map((it, k) => html`<div key=${it.tag + ':' + it.label} class=${'qa-it' + (k === ix ? ' on' : '')} onClick=${() => run(it)} onMouseEnter=${() => setSel(k)}>
-        ${it.dot && html`<span class=${'dot ' + it.dot}></span>`}<span class="qa-tag">${it.tag}</span><span class="qa-lbl">${it.label}</span>${it.sub && html`<span class="qa-sub">${it.sub}</span>`}</div>`)}${!filtered.length && html`<div class="qa-empty">ничего не найдено</div>`}</div>
+        ${it.dot && html`<span class=${'dot ' + it.dot}></span>`}<span class="qa-tag badge">${it.tag}</span><span class="qa-lbl">${it.label}</span>${it.sub && html`<span class="qa-sub">${it.sub}</span>`}</div>`)}${!filtered.length && html`<div class="qa-empty">ничего не найдено</div>`}</div>
       <div class="qa-hint"><span>↑ ↓ — выбор</span><span>Enter — выполнить</span><span>Esc — закрыть</span><span>Ctrl+Alt+P — открыть/закрыть</span></div>
     </div></div>`;
 }

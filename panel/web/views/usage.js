@@ -16,7 +16,7 @@ export function DeepSeek() {
   const s = d.samples || [];
   const diff = d.spent_24h_balance != null && d.spent_24h_counted != null ? d.spent_24h_balance - d.spent_24h_counted : null;
   return html`<div class="cards" style="margin:10px 14px 0">
-    <div class="card"><b>DeepSeek: баланс</b><div style="font-size:20px">${usd(d.balance_usd)}</div>
+    <div class="card"><b>DeepSeek: баланс</b><div class="num">${usd(d.balance_usd)}</div>
       <div class="dim">${d.balance_usd == null ? 'замера пока нет' : 'замер раз в 10 минут'}</div></div>
     <div class="card"><b>Потрачено за 24 ч</b><div>по балансу: ${usd(d.spent_24h_balance)}</div><div>по нашему счёту: ${usd(d.spent_24h_counted)}</div>
       ${diff != null ? html`<div class="dim">разница ${diff >= 0 ? '+' : '−'}${usd(Math.abs(diff))}</div>` : null}
@@ -56,13 +56,13 @@ function ProviderCard({ x, days, open, onToggle }) {
   const fam = (p && p.family) || (l && l.family) || '';
   const models = (p && p.models) || [];
   return html`<div class="card pv-card">
-    <div class="pv-head pv-click" title="подробнее: модели, дни, peak / off-peak" onClick=${onToggle}><${Chev} open=${open} /><b class="pv-alias">${alias}</b>${fam && fam !== alias ? html`<span class="tag">${fam}</span>` : null}
-      ${p ? html`<span class="lp" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}</div>
+    <div class="pv-head pv-click" title="подробнее: модели, дни, peak / off-peak" onClick=${onToggle}><${Chev} open=${open} /><b class="pv-alias">${alias}</b>${fam && fam !== alias ? html`<span class="tag badge">${fam}</span>` : null}
+      ${p ? html`<span class="lp badge" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}</div>
     ${l ? html`<${LimitRow} r=${l} name=${false} />` : html`<div class="dim">лимитов нет: подписка не из aia limits</div>`}
     ${p ? html`<div class="pv-use">
       <div>${p.requests} отв.${p.subagent_requests ? ' · +' + p.subagent_requests + ' суб-агентов' : ''} · ${p.sessions} сесс.${'cost_usd' in p ? ' · ' + usd(p.cost_usd) : ''}</div>
       <div class="dim">токены: вход ${fmtTok(p.tokens.input)} · выход ${fmtTok(p.tokens.output)} · кэш ↺ ${fmtTok(p.tokens.cache_read)} · запись ${fmtTok(p.tokens.cache_write_1h + p.tokens.cache_write_5m)}</div>
-      ${models.length ? html`<div class="pv-models">${models.slice(0, 6).map(m => html`<span class="lp" title=${m.requests + ' ответов'}>${m.model} · ${m.requests}</span>`)}${models.length > 6 ? html`<span class="dim">+ ещё ${models.length - 6}</span>` : null}</div>` : null}
+      ${models.length ? html`<div class="pv-models">${models.slice(0, 6).map(m => html`<span class="lp badge" title=${m.requests + ' ответов'}>${m.model} · ${m.requests}</span>`)}${models.length > 6 ? html`<span class="dim">+ ещё ${models.length - 6}</span>` : null}</div>` : null}
     </div>` : html`<div class="dim">за ${days} д ответов нет</div>`}
     ${open ? html`<${ProviderDetail} alias=${alias} days=${days} />` : null}
   </div>`;
@@ -74,7 +74,7 @@ export function Providers({ days, open, onToggle }) {
   if (!spend && !lims) return html`<div class="dim" style="margin:10px 14px 0">загрузка…</div>`;
   const fams = (spend && spend.families) || [], tot = (spend && spend.total) || null, rows = byAlias(lims, spend);
   return html`<h3 style="margin:14px 14px 0">Провайдеры и подписки <small class="dim">лимиты подписок (aia limits) и расход за ${days} д по базе aia usage</small></h3>
-    ${fams.length ? html`<div class="pv-fams" style="margin:6px 14px 0">${fams.map(f => html`<span class="lp" title=${'провайдеры: ' + f.providers.join(', ')}>${f.family} ${f.share_pct.toFixed(1)}%${'cost_usd' in f ? ' · ' + usd(f.cost_usd) : ''}</span>`)}${tot && tot.requests ? html`<span class="dim">всего ${tot.requests} отв.${tot.subagent_requests ? ' (+' + tot.subagent_requests + ' суб-агентов)' : ''}${tot.cost_usd != null ? ' · ' + usd(tot.cost_usd) : ''}</span>` : null}</div>` : null}
+    ${fams.length ? html`<div class="pv-fams" style="margin:6px 14px 0">${fams.map(f => html`<span class="lp badge" title=${'провайдеры: ' + f.providers.join(', ')}>${f.family} ${f.share_pct.toFixed(1)}%${'cost_usd' in f ? ' · ' + usd(f.cost_usd) : ''}</span>`)}${tot && tot.requests ? html`<span class="dim">всего ${tot.requests} отв.${tot.subagent_requests ? ' (+' + tot.subagent_requests + ' суб-агентов)' : ''}${tot.cost_usd != null ? ' · ' + usd(tot.cost_usd) : ''}</span>` : null}</div>` : null}
     <div class="cards pv-grid">${rows.map(x => html`<${ProviderCard} key=${x.alias} x=${x} days=${days} open=${open === x.alias} onToggle=${() => onToggle(x.alias)} />`)}</div>
     ${!rows.length ? html`<div class="dim" style="margin:8px 14px 0">данных нет: подписок в конфиге нет, база расхода не читается</div>` : null}
     ${spend && !spend.error && tot && !tot.requests ? html`<div class="dim" style="margin:6px 14px 0">за ${days} д ответов не было</div>` : null}`;

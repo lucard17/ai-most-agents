@@ -61,12 +61,12 @@ function CopyDialog({ name, onClose }) {
   const made = res && res.rc === 0;
   const what = r => r && r.result && r.result.copied ? 'Возьмётся из рецепта: ' + r.result.copied.join(', ') + '. Разговор новый, дом создастся при запуске.' : '';
   return html`<${Modal} title=${'Копия «' + name + '»'} onClose=${() => { if (!busy) onClose(); }}
-    actions=${html`<button id="cp-cancel" disabled=${busy} onClick=${onClose}>${made ? 'Закрыть' : 'Отмена'}</button>
-      ${made ? html`<button id="cp-up" disabled=${busy || (up && up.rc === 0)} onClick=${raise}>Поднять «${to}»</button>`
-        : shown && shown.rc === 0 ? html`<button id="cp-go" class="danger" disabled=${busy} onClick=${create}>Создать копию</button>`
-        : html`<button id="cp-show" disabled=${busy || !to || !!problem} onClick=${show}>Показать</button>`}`}>
+    actions=${html`<button class="btn inline" id="cp-cancel" disabled=${busy} onClick=${onClose}>${made ? 'Закрыть' : 'Отмена'}</button>
+      ${made ? html`<button class="btn inline" id="cp-up" disabled=${busy || (up && up.rc === 0)} onClick=${raise}>Поднять «${to}»</button>`
+        : shown && shown.rc === 0 ? html`<button id="cp-go" class="btn inline danger" disabled=${busy} onClick=${create}>Создать копию</button>`
+        : html`<button class="btn inline" id="cp-show" disabled=${busy || !to || !!problem} onClick=${show}>Показать</button>`}`}>
     <div>Новая сессия — копия <b class="nm">${name}</b> без разговора.</div>
-    <label>Новое имя<br /><input id="cp-name" value=${to} disabled=${busy || made} placeholder="например, ${name}-2" autocomplete="off" style="width:100%"
+    <label>Новое имя<br /><input id="cp-name" class="field" value=${to} disabled=${busy || made} placeholder="например, ${name}-2" autocomplete="off" style="width:100%"
       onInput=${e => edit(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter' && to && !problem && !busy && !shown) show(); }} /></label>
     ${problem ? html`<div class="err" id="cp-problem">${problem}</div>` : null}
     ${shown ? html`<pre class=${'res' + (shown.rc ? ' bad' : '')} id="cp-shown">${shown.rc ? 'Нельзя\n' : ''}${shown.rc ? (shown.out || '').trim().slice(-400) : what(shown)}</pre>` : null}
@@ -80,7 +80,7 @@ function Controls({ provider, model, setProvider, setModel }) {
   return html`<div class="card"><b>Разовый запуск</b><div class="dim">провайдер и модель для ▶ / ⟳ в шапке; постоянные — во вкладке «Конфигурация»</div>
     <div class="row">${ProviderSelect({ id: 'ctl-provider', value: provider, onChange: setProvider, empty: 'провайдер: как в рецепте', title: 'провайдер; пусто — как в рецепте' })}</div>
     <div class="row">${ModelInput({ id: 'ctl-model', value: model, onInput: setModel, provider, placeholder: 'модель: как в рецепте/роли', title: 'модель (--model) для запуска; пусто — как в рецепте/роли; можно ввести свою', style: 'flex:1;min-width:0' })}</div>
-    ${modelProblem(model) ? html`<div class="err" style="color:#f14c4c">${modelProblem(model)}</div>` : null}</div>`;
+    ${modelProblem(model) ? html`<div class="err">${modelProblem(model)}</div>` : null}</div>`;
 }
 
 // Параметры сессии: только чтение; данные собирает collectors/params.py (группы строк «название — значение», пустое — «не задано»)
@@ -154,12 +154,12 @@ export function Agent({ name, onClose }) {
   return html`<div class="drawer">
     <div class="dhead">
     <h2><span class=${'dot ' + (it ? statusClass(it.status) : '')}></span> ${it && it.mark ? it.mark + ' ' : ''}${name}
-      ${a && a.identity ? html`<i class="tag" id="ct-identity" title="учётка: аккаунт, под которым работает агент">${a.identity}</i>` : null}
+      ${a && a.identity ? html`<i class="tag badge" id="ct-identity" title="учётка: аккаунт, под которым работает агент">${a.identity}</i>` : null}
       ${it && html`<small>${statusLabel(it.status)} · ${it.group} · ${it.mux}</small>`}
       <span class="btn" title="закрыть карточку" onClick=${onClose}>✕</span></h2>
     <div class="hdrow">
     ${canCfg ? html`<div class="seg ctsw" id="ct-switch"><span id="ct-ov" class=${'chip' + (cfg ? '' : ' on')} onClick=${() => setTab('')}>Обзор</span>
-      <span id="ct-cfg" class=${'chip' + (cfg ? ' on' : '')} onClick=${() => setTab('cfg')}>Конфигурация${dirty ? html`<i class="tag warn">есть несохранённое</i>` : null}</span></div>` : null}
+      <span id="ct-cfg" class=${'chip' + (cfg ? ' on' : '')} onClick=${() => setTab('cfg')}>Конфигурация${dirty ? html`<i class="tag warn badge">есть несохранённое</i>` : null}</span></div>` : null}
     ${canCfg ? html`<span class="hacts" id="hdr-actions">
       ${cfg ? html`<button class="ibtn" id="cfg-save" title="Сохранить настройки" disabled=${!cfgHdr || cfgHdr.busy || !cfgHdr.canSave} onClick=${e => { e.stopPropagation(); cfgApi.current.save && cfgApi.current.save(); }}>💾</button>` : null}
       <button class="ibtn" id="cfg-restart" title=${runTitle} disabled=${runDisabled} onClick=${e => { e.stopPropagation(); runClick(); }}>${live ? '⟳' : '▶'}</button>

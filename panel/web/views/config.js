@@ -168,17 +168,17 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
   if (loadErr && !data) return html`<div class="card" id="cfg"><b>Конфигурация</b><div class="bad">${loadErr}</div></div>`;
   if (!data) return html`<div class="dim" id="cfg">загрузка…</div>`;
   const shown = (k, e) => draft[k] !== undefined && draft[k] !== null ? draft[k] : k === 'identity' && draft[k] === null ? '' : (k === 'tiers' ? (e.value || ['', '', '']) : e.value == null ? '' : e.value);
-  const Mark = (k, e) => html`<span class="fm">${e.when === 'restart' ? html`<i class="tag">после перезапуска</i>` : null}${e.pending ? html`<i class="tag warn" title=${e.live != null ? 'сейчас: ' + norm(e.live) : ''}>ждёт перезапуска</i>` : null}
+  const Mark = (k, e) => html`<span class="fm">${e.when === 'restart' ? html`<i class="tag badge">после перезапуска</i>` : null}${e.pending ? html`<i class="tag warn badge" title=${e.live != null ? 'сейчас: ' + norm(e.live) : ''}>ждёт перезапуска</i>` : null}
     <i class="src">${SRC[e.source] || e.source}</i></span>`;
   const Control = (k, kind, e) => {
     const v = shown(k, e), id = 'cfg-' + k, dis = draft[k] === null && k !== 'identity';
-    if (k === 'tiers') return html`<span class="tiers">${[0, 1, 2].map(i => html`<label>${TIER_NAMES[i]} <input id=${id + '-' + i} type="number" min="1" max="100" disabled=${dis} value=${v[i]}
+    if (k === 'tiers') return html`<span class="tiers">${[0, 1, 2].map(i => html`<label>${TIER_NAMES[i]} <input class="field" id=${id + '-' + i} type="number" min="1" max="100" disabled=${dis} value=${v[i]}
       onInput=${ev => { const n = [...(Array.isArray(draft[k]) ? draft[k] : (e.value || ['', '', '']))]; n[i] = ev.target.value; set(k, n); }} /></label>`)}</span>`;
     if (kind === 'model') return ModelInput({ id, value: v, disabled: dis, provider: draft.provider != null ? draft.provider : keys.provider.value,
       placeholder: 'не задана', onInput: x => set(k, x) });
     if (k === 'identity') {                                    // «нет» = снять учётку: при сохранении уйдёт null (движок: без обёртки)
       const opts = [...new Set([...(v ? [v] : []), ...(e.choices || [])])];
-      return html`<select id=${id} value=${v} onChange=${ev => set(k, ev.target.value === '' ? null : ev.target.value)}>
+      return html`<select class="field" id=${id} value=${v} onChange=${ev => set(k, ev.target.value === '' ? null : ev.target.value)}>
         <option value="">нет</option>${opts.map(o => html`<option value=${o}>${o}</option>`)}</select>`;
     }
     if (kind === 'select') {
@@ -188,11 +188,11 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
         set(k, val);
         if (k === 'provider' && val !== was) set('model', modelForProvider(val));
       };
-      return html`<select id=${id} disabled=${dis} value=${v} onChange=${ev => pick(ev.target.value)}>
+      return html`<select class="field" id=${id} disabled=${dis} value=${v} onChange=${ev => pick(ev.target.value)}>
         ${!v ? html`<option value="">— не задано —</option>` : null}${opts.map(o => html`<option value=${o}>${o}${OPT[o] ? ' · ' + OPT[o] : ''}</option>`)}</select>`;
     }
-    if (kind === 'num') return html`<input id=${id} type="number" disabled=${dis} min=${e.range ? e.range[0] : null} max=${e.range ? e.range[1] : null} value=${v} onInput=${ev => set(k, ev.target.value)} />`;
-    return html`<input id=${id} type="text" disabled=${dis} value=${v} placeholder=${k === 'home' ? 'не закреплён' : k === 'args' ? 'нет' : ''} onInput=${ev => set(k, ev.target.value)} />`;
+    if (kind === 'num') return html`<input class="field" id=${id} type="number" disabled=${dis} min=${e.range ? e.range[0] : null} max=${e.range ? e.range[1] : null} value=${v} onInput=${ev => set(k, ev.target.value)} />`;
+    return html`<input class="field" id=${id} type="text" disabled=${dis} value=${v} placeholder=${k === 'home' ? 'не закреплён' : k === 'args' ? 'нет' : ''} onInput=${ev => set(k, ev.target.value)} />`;
   };
   const Field = ([k, label, kind]) => {
     const e = keys[k]; if (!e) return null;
@@ -200,9 +200,9 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
     return html`<div class=${'fld' + (changes[k] !== undefined ? ' chg' : '')} id=${'f-' + k}>
       <div class="fl"><span>${label}</span>${Mark(k, e)}</div>
       <div class="fc">${Control(k, kind, e)}
-        ${clearable && (e.own != null || draft[k] === null) ? html`<button class="dflt" id=${'d-' + k} onClick=${() => set(k, draft[k] === null ? undefined : null)}>${draft[k] === null ? 'отмена' : (k === 'home' || k === 'identity' ? 'снять' : 'по умолчанию')}</button>` : null}</div>
+        ${clearable && (e.own != null || draft[k] === null) ? html`<button class="btn inline dflt" id=${'d-' + k} onClick=${() => set(k, draft[k] === null ? undefined : null)}>${draft[k] === null ? 'отмена' : (k === 'home' || k === 'identity' ? 'снять' : 'по умолчанию')}</button>` : null}</div>
       ${k === 'identity' && ident && !ident.ok ? html`<div class="fixnote" id="idfix-note"><span class="bad">Обёртка не исполняет AIA_INNER: смена провайдера не подействует</span>
-        <button id="idfix-open" onClick=${openFix}>Починить обёртку…</button></div>` : null}
+        <button class="btn inline" id="idfix-open" onClick=${openFix}>Починить обёртку…</button></div>` : null}
       ${draft[k] === null ? html`<div class="dim">${k === 'identity' ? 'при сохранении учётка будет снята (запуск без обёртки)' : 'при сохранении вернётся значение по умолчанию'}</div>` : null}
       ${e.range && kind === 'num' ? html`<div class="dim">от ${e.range[0]} до ${e.range[1]}</div>` : null}
       ${e.value == null && e.detail ? html`<div class="dim">по умолчанию: ${e.detail}</div>` : e.detail ? html`<div class="dim">${e.detail}</div>` : null}
@@ -213,21 +213,21 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
     ${(data.warnings || []).map(w => html`<div class="dim">⚠ ${w}</div>`)}
     ${GROUPS.map(([title, rows]) => html`<div class="card cfg-g"><b>${title}</b>${rows.map(Field)}</div>`)}
     <div class="row cfg-bar">
-      <button id="cfg-reset" disabled=${busy || !dirty} onClick=${reset}>Сбросить</button>
-      ${dirty ? html`<span class="tag warn" id="cfg-dirty">есть несохранённое</span>` : null}
+      <button class="btn inline" id="cfg-reset" disabled=${busy || !dirty} onClick=${reset}>Сбросить</button>
+      ${dirty ? html`<span class="tag warn badge" id="cfg-dirty">есть несохранённое</span>` : null}
       ${written.length ? html`<span class="dim" id="cfg-written">записано: ${written.map(k => LABEL[k] || k).join(', ')}</span>` : null}
       ${note ? html`<span class=${note.bad ? 'bad' : 'dim'} id="cfg-note">${note.text}</span>` : null}</div>
     ${fix ? html`<${Modal} title=${'Починить обёртку «' + fix.name + '»?'} onClose=${closeFix}
-      actions=${html`<button id="fx-cancel" onClick=${closeFix}>${fix.res && fix.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
-        ${fix.fixed ? html`<button id="fx-undo" disabled=${fix.busy} onClick=${() => runFix('identity-undo')}>Откатить</button>`
-          : fix.undone ? null : html`<button id="fx-go" class="danger" disabled=${fix.busy || fix.dry == null || fix.dryRc !== 0} onClick=${() => runFix('identity-fix')}>Применить</button>`}`}>
+      actions=${html`<button class="btn inline" id="fx-cancel" onClick=${closeFix}>${fix.res && fix.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
+        ${fix.fixed ? html`<button class="btn inline" id="fx-undo" disabled=${fix.busy} onClick=${() => runFix('identity-undo')}>Откатить</button>`
+          : fix.undone ? null : html`<button id="fx-go" class="btn inline danger" disabled=${fix.busy || fix.dry == null || fix.dryRc !== 0} onClick=${() => runFix('identity-fix')}>Применить</button>`}`}>
       <div class="dim">В обёртке будет заменена одна строка — последний <code>exec claude-capped</code>; перед записью рядом ляжет копия (<code>.aia-bak-…</code>), «Откатить» вернёт её.</div>
       <pre class=${'res' + (fix.dryRc ? ' bad' : '')} id="fx-diff">${fix.dry == null ? '…' : fix.dry}</pre>
       ${fix.res ? html`<pre class=${'res' + (fix.res.rc ? ' bad' : '')} id="fx-res">${fix.res.rc === 0 ? (fix.undone ? 'Откачено\n' : 'Готово\n') : fix.res.rc ? 'Не удалось\n' : ''}${(fix.res.out || '').trim().slice(-600)}</pre>` : null}
     <//>` : null}
     ${modal ? html`<${Modal} title=${(live ? 'Перезапустить' : 'Поднять') + ' «' + name + '»?'} onClose=${closeModal}
-      actions=${html`<button id="m-cancel" onClick=${closeModal}>${modal.busy ? 'Скрыть (идёт в фоне)' : modal.res && modal.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
-        ${modal.res && modal.res.rc === 0 ? null : html`<button id="m-go" class="danger" disabled=${modal.busy} onClick=${doRestart}>${live ? 'Перезапустить' : 'Поднять'}</button>`}`}>
+      actions=${html`<button class="btn inline" id="m-cancel" onClick=${closeModal}>${modal.busy ? 'Скрыть (идёт в фоне)' : modal.res && modal.res.rc === 0 ? 'Закрыть' : 'Отмена'}</button>
+        ${modal.res && modal.res.rc === 0 ? null : html`<button id="m-go" class="btn inline danger" disabled=${modal.busy} onClick=${doRestart}>${live ? 'Перезапустить' : 'Поднять'}</button>`}`}>
       <div>Сессия: <b class="nm">${name}</b></div>
       ${toRestart.length ? html`<div class="dim">Эти настройки вступят в силу при запуске:</div><ul class="m-list">${toRestart.map(k => html`<li><b>${LABEL[k] || k}</b>: ${keys[k].pending && keys[k].live != null ? norm(keys[k].live) + ' → ' : ''}${norm(keys[k].value) || '—'}</li>`)}</ul>` : null}
       ${live ? html`<div class="dim">Если сессия занята (идёт ход или ждёт ответа), перезапуск прервёт ход — подтверждение здесь и есть согласие.</div>` : null}

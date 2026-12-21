@@ -20,13 +20,13 @@ export const curSign = c => c === 'USD' ? '$' : c === 'RUB' ? '₽' : c === 'EUR
 export function LimitRow({ r, name = true }) {
   const ws = r.windows || [], bal = r.balances || [], sp = r.spend || null, cap = r.capacity || null;
   const tip = [r.family && r.family !== r.alias ? 'семейство ' + r.family : '', ...(r.notes || [])].filter(Boolean).join(' · ');
-  const flags = html`${r.stale ? html`<span class="lp w" title="источник давно не обновлялся">устарело</span>` : null}
-      ${r.status === 'error' ? html`<span class="lp c">ошибка</span>` : null}
-      ${r.status === 'unknown' ? html`<span class="lp">нет данных</span>` : null}`;
+  const flags = html`${r.stale ? html`<span class="lp badge w" title="источник давно не обновлялся">устарело</span>` : null}
+      ${r.status === 'error' ? html`<span class="lp badge c">ошибка</span>` : null}
+      ${r.status === 'unknown' ? html`<span class="lp badge">нет данных</span>` : null}`;
   return html`<div class=${'lim-i' + (r.status === 'error' ? ' bad' : '')} title=${tip}>
     ${name ? html`<div class="lim-h"><b>${r.alias}</b>${r.family && r.family !== r.alias ? html` <span class="dim">${r.family}</span>` : null}${flags}</div>`
       : (r.stale || r.status !== 'ok') ? html`<div class="lim-h">${flags}</div>` : null}
-    ${ws.length ? html`<div class="lim-w">${ws.map(w => html`<span class=${'lp' + (w.used_percent >= 80 ? (w.used_percent >= 95 ? ' c' : ' w') : '')} title=${w.key + ': ' + fmtPct(w.used_percent) + (w.resets_at ? ', сброс ' + new Date(w.resets_at * 1000).toLocaleString('ru-RU') : '')}>${w.key} ${fmtPct(w.used_percent)}${w.resets_at ? html`<small> ↺ ${fmtReset(w.resets_at)}</small>` : null}</span>`)}</div>` : null}
+    ${ws.length ? html`<div class="lim-w">${ws.map(w => html`<span class=${'lp badge' + (w.used_percent >= 80 ? (w.used_percent >= 95 ? ' c' : ' w') : '')} title=${w.key + ': ' + fmtPct(w.used_percent) + (w.resets_at ? ', сброс ' + new Date(w.resets_at * 1000).toLocaleString('ru-RU') : '')}>${w.key} ${fmtPct(w.used_percent)}${w.resets_at ? html`<small> ↺ ${fmtReset(w.resets_at)}</small>` : null}</span>`)}</div>` : null}
     ${(r.anchor || r.cost_usd_month) ? html`<div class="lim-b"><span class="dim" title="якорная дата подписки — от неё идёт отсчёт; цена подписки">${r.anchor ? 'отсчёт с ' + fmtAnchor(r.anchor) : ''}${r.anchor && r.cost_usd_month ? ' · ' : ''}${r.cost_usd_month ? 'подписка $' + r.cost_usd_month + '/мес' : ''}</span></div>` : null}
     ${bal.length ? html`<div class="lim-b">${bal.map(b => html`<span>${curSign(b.currency)}${fmtMoney(b.amount)}</span>`)}</div>` : null}
     ${sp ? html`<div class="lim-b" title=${'за месяц: ' + sp.month.requests + ' запр., ' + sp.month_errors + ' ошибок'}>сегодня ${sp.today.requests} запр. · ${curSign(sp.currency)}${fmtMoney(sp.today.amount)} · месяц ${curSign(sp.currency)}${fmtMoney(sp.month.amount)}</div>` : null}
