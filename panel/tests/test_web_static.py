@@ -105,10 +105,10 @@ class Static(unittest.TestCase):
         for sel in (".zen-hide{", ".zen-toggle{", "#zen-exit{"):
             self.assertIn(sel, css, sel)
 
-    def test_quick_access_palette_opens_on_ctrl_shift_p_and_runs_items(self):
+    def test_quick_access_palette_opens_on_ctrl_alt_p_and_runs_items(self):
         q = read("ui/quick.js")
-        self.assertIn("Ctrl+Shift+P", q)
-        self.assertIn("const isHotkey = e => e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey", q)
+        self.assertIn("Ctrl+Alt+P", q)
+        self.assertIn("const isHotkey = e => e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey", q)
         self.assertIn("e.code === 'KeyP'", q)
         self.assertIn("e.preventDefault(); e.stopPropagation(); setOpen(o => !o)", q)
         self.assertIn("addEventListener('quick-open', fromTerm)", q)        # opened from a terminal iframe too
@@ -129,7 +129,7 @@ class Static(unittest.TestCase):
         self.assertIn("<${QuickAccess} route=${route} />", app)
         js = read("views/sessions.js")
         self.assertIn("parent.dispatchEvent(new Event('quick-open'))", js)   # hotkey with focus in the terminal
-        self.assertIn("e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === 'KeyP'", js)
+        self.assertIn("e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && (e.code === 'KeyP'", js)
         css = read("style.css")
         for sel in ("#qa-bg{", "#qa{", "#qa #qa-q{", "#qa .qa-it{", "#qa .qa-it.on{", "#qa .qa-tag{", "#qa .qa-hint{"):
             self.assertIn(sel, css, sel)
@@ -148,7 +148,7 @@ class Static(unittest.TestCase):
         for sel in ("#side.side-collapsed{", ".sidetoggle{", "#side-on{", ".side-hide{"):
             self.assertIn(sel, css, sel)
         q = read("ui/quick.js")
-        self.assertIn("панель слева — свернуть", q)                       # the palette (Ctrl+Shift+P) can collapse it too
+        self.assertIn("панель слева — свернуть", q)                       # the palette (Ctrl+Alt+P) can collapse it too
         self.assertIn("if (sb) delete p.sb; else p.sb = '1';", q)
 
     def test_the_sidetop_module_collapses_to_a_compact_row_with_pinned_pieces(self):

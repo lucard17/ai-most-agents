@@ -129,7 +129,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   (`localStorage`) is kept, so the panel comes back as it was. The mode lives in the URL like zen (`z=1`) and the
   limits block (`l=1`): a link, reload, F5 or back restores it predictably, while widths and fractions stay in
   `localStorage` as browser preferences. In zen mode `#side` is hidden entirely (`.zen-hide` comes first in the
-  class), so the two never conflict. The palette (`Ctrl+Shift+P`) can collapse/expand it too («панель слева»).
+  class), so the two never conflict. The palette (`Ctrl+Alt+P`) can collapse/expand it too («панель слева»).
   `style.css`: `#side.side-collapsed`, `.sidetoggle`, `#side-on`, `.side-hide`.
   `Test: panel/tests/test_web_static.py::Static::test_the_side_panel_collapses_to_a_strip_and_its_state_is_in_the_address`.
 - **Sticky header collapse** of **Сессии** (`st=1` in the address, kept by every state write in `writeState` and by
@@ -145,18 +145,18 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   receiver, and frequent pin toggles would churn the URL. In zen the sidebar is hidden entirely (`.zen-hide` comes
   first), so the two never conflict. `style.css`: `#sidetop.top-collapsed`, `.menu.pinmenu`.
   `Test: panel/tests/test_web_static.py::Static::test_the_sidetop_module_collapses_to_a_compact_row_with_pinned_pieces`.
-- **Quick access palette** (`Ctrl+Shift+P`; `panel/web/ui/quick.js`, mounted by `app.js` on every section):
+- **Quick access palette** (`Ctrl+Alt+P`; `panel/web/ui/quick.js`, mounted by `app.js` on every section):
   a centered dialog (`#qa-bg`/`#qa`) with a search input and a filtered list (case-insensitive over label, subtitle
   and keywords) of panel **sections** (Сессии, Внимание — open/close the window, Расходы, Конструктор), session
   **commands** (zen mode on/off, every slot scheme from `SCHEMES`, saved layouts from `/api/layouts`) and **agents**
   from `/api/tree` (the same tree as the sidebar; choosing one opens its card in a slot via `a=<name>` in the
   address). `↑`/`↓` move the selection, `Enter` runs it, a click runs it, `Esc` or a click on the backdrop closes;
   the selected row is kept in view. Data is fetched fresh on open. Actions go through `navigate` (the URL is the
-  state); in zen mode the palette opens over the slots and commands keep `z=1`. The hotkey is caught in the capture
-  phase on `window` (works over inputs without breaking typing) and, when focus is inside a ttyd terminal iframe, by
-  `Term` in `views/sessions.js`, which intercepts `Ctrl+Shift+P`, prevents it reaching the terminal and dispatches
+  state); in zen mode the palette opens over the slots and commands keep `z=1`. The hotkey is `Ctrl+Alt+P`, not `Ctrl+Shift+P` (Firefox keeps that one for a new
+  private window and a page cannot cancel it). It is caught in the capture phase on `window` (works over inputs without breaking typing) and, when focus is inside a ttyd terminal iframe, by
+  `Term` in `views/sessions.js`, which intercepts `Ctrl+Alt+P`, prevents it reaching the terminal and dispatches
   `quick-open` to the parent. `style.css`: `#qa-bg`, `#qa`, `#qa .qa-it`, `.qa-tag`, `.qa-sub`, `.qa-hint`.
-  `Test: panel/tests/test_web_static.py::Static::test_quick_access_palette_opens_on_ctrl_shift_p_and_runs_items`.
+  `Test: panel/tests/test_web_static.py::Static::test_quick_access_palette_opens_on_ctrl_alt_p_and_runs_items`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with spend by provider for the
