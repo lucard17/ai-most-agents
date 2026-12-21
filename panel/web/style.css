@@ -177,6 +177,12 @@ body.dragging .dropz{display:flex}
 .drawer .dhead{position:sticky;top:-12px;z-index:3;background:var(--bg);margin:-12px -16px 8px;padding:12px 16px 4px;border-bottom:1px solid var(--line)}.drawer .dhead h2{margin:0 0 6px}.drawer .dhead .ctsw{margin:0}
 .hdrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.hacts{display:flex;gap:4px;align-items:center}.ibtn{background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;padding:2px 8px;font:inherit;line-height:1.4;cursor:pointer}.ibtn:hover:not(:disabled){background:#37373d}.ibtn:disabled{opacity:.4;cursor:default}
 .ph .k.info{padding:2px 8px;flex:0 0 auto}.ph .k.info.on{background:#0e639c;border-color:#0e639c;color:#fff}
+/* zen-режим «Сессий» (z=1 в адресе): скрыты левая навигация и боковая панель — только слоты */
+.zen-hide{display:none !important}
+.zen-toggle{margin:6px 8px 2px;padding:3px 8px;background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;font:12px system-ui,sans-serif;cursor:pointer}
+.zen-toggle:hover{background:#37373d}
+#zen-exit{position:fixed;right:8px;bottom:8px;z-index:900;padding:3px 8px;background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;font:12px system-ui,sans-serif;cursor:pointer;opacity:.55}
+#zen-exit:hover{opacity:1;background:#37373d}
 /* кнопка «+» на панели слота: выбрать агента и открыть его вкладкой в этом слоте */
 .ph .k.add{padding:2px 7px;flex:0 0 auto;font-size:14px;line-height:1.1}.ph .k.add.on{background:#0e639c;border-color:#0e639c;color:#fff}
 .panel.empty .k.add{position:absolute;top:6px;right:6px;background:#2a2d2e;border:1px solid var(--line);color:var(--fg);border-radius:0;padding:2px 7px;cursor:pointer;font-size:14px;line-height:1.1}

@@ -21,7 +21,7 @@ function readState(params) {
   const collapsed = new Set(params.c ? params.c.split(',').filter(Boolean).map(dec) : []);
   const info = new Set((params.i || '').split('').filter(d => /[0-9]/.test(d)).map(Number));   // the slots whose info mode is on (`i=02`): every tab of such a slot shows its info
   const cards = new Set((params.f || '').split(',').filter(Boolean).map(dec));               // agents whose own tab shows its info window (`f=имя,имя`) — not the slot's mode
-  return { scheme, T, slots, collapsed, info, cards, limOpen: params.l === '1', card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info; `l=1` — the limits block is open
+  return { scheme, T, slots, collapsed, info, cards, limOpen: params.l === '1', zen: params.z === '1', card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info; `l=1` — the limits block is open; `z=1` — zen mode (only the slots)
 }
 // слот = вкладки «a+b+c», активная помечена «*» (имена агентов — только [A-Za-z0-9._-])
 const parseSlot = x => {
@@ -35,8 +35,8 @@ const writeState = (scheme, T, collapsed, info = new Set(), cards = new Set()) =
   const cd = [...cards].filter(n => T.some(S => S.tabs.includes(n)));
   navigate('/sessions', {
   s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), i: on.join(''),
-  f: cd.map(enc).join(','), a: '', l: p.l || '',
-  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open; `l=1` (limits open) survives every state write
+  f: cd.map(enc).join(','), a: '', l: p.l || '', z: p.z || '',
+  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open; `l=1` (limits open) and `z=1` (zen mode) survive every state write
 
 // границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
 const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));
@@ -279,7 +279,19 @@ const DROP_DELAY_MS = 200;
 const loadLast = () => { try { const v = JSON.parse(localStorage.getItem(LAST) || 'null'); return v && typeof v.o === 'string' && v.o ? v : null; } catch { return null; } };
 
 export function Sessions({ route, onTitle }) {
-  const { scheme, T, slots, collapsed, info, cards, limOpen, card } = readState(route.params);
+  const { scheme, T, slots, collapsed, info, cards, limOpen, zen, card } = readState(route.params);
+  const toggleZen = () => { const p = { ...route.params }; if (zen) delete p.z; else p.z = '1'; navigate('/sessions', p); };
+  useEffect(() => {                                           // Esc выходит из zen; открытые меню/модалки/карточка/поле ввода забирают Esc первыми
+    if (!zen) return;
+    const h = e => {
+      if (e.key !== 'Escape' || e.repeat || e.defaultPrevented) return;
+      const t = e.target; if (t && t.closest && t.closest('input, textarea, select')) return;
+      if (document.querySelector('.menu, .cmodal-bg, .modal-bg, .slotcard')) return;
+      toggleZen();
+    };
+    addEventListener('keydown', h);
+    return () => removeEventListener('keydown', h);
+  }, [zen, route.params]);
   const { s: ps, o: po, c: pc } = route.params;
   useEffect(() => {
     if (po) { try { localStorage.setItem(LAST, JSON.stringify({ s: ps || '', o: po, c: pc || '' })); } catch { } return; }
@@ -453,8 +465,9 @@ export function Sessions({ route, onTitle }) {
   const pos = (arr, k) => `(${sum(arr.slice(0, k + 1))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + k * GAP + GAP / 2 - HW / 2}px`;
   const span = (arr, a, b) => `(${sum(arr.slice(a, b))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${(b - a - 1) * GAP}px`;
   const off = (arr, a) => `(${sum(arr.slice(0, a))}/${sum(arr)})*(100% - ${2 * PAD + (arr.length - 1) * GAP}px) + ${PAD + a * GAP}px`;
-  return html`<div id="side" style=${'width:' + sideW + 'px'}>
+  return html`<div id="side" class=${zen ? 'zen-hide' : ''} style=${'width:' + sideW + 'px'}>
       <div id="sidetop">
+      <button id="zen-on" class="zen-toggle" title="zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)" onClick=${toggleZen}>⛶ zen</button>
       <div id="schemes">${Object.keys(SCHEMES).map(k => html`<span class=${'sc' + (k === scheme ? ' on' : '')} title=${'схема ' + k} onClick=${() => setScheme(k)}>${SCHEMES[k].l}</span>`)}</div>
       <div id="lay">
         <div class="lay-h" onClick=${() => setLayOpen(!layOpen)} title="сохранённые раскладки слотов">${layOpen ? '▾' : '▸'} Раскладки <small class="dim">${Object.keys(layouts).length}${Object.keys(layouts).find(same) ? ' · ' + Object.keys(layouts).find(same) : ''}</small></div>
@@ -502,7 +515,7 @@ export function Sessions({ route, onTitle }) {
               <div class="mt">${i.live === false ? html`<span class="dim">не запущен${i.seen ? ' · был ' + fmtIdle(Math.round(Date.now() / 1000 - i.seen)) + ' назад' : ''}</span>` : html`${!i.remote && i.mux && i.mux !== 'tmux' ? html`<span class=${'mx ' + i.mux}>${i.mux}</span>` : null}${i.down ? html`<span class="mx stale" title="узел не отвечает; показан последний ответ">недоступен</span>` : null}${i.stale ? html`<span class="mx stale" title="узел давно не отвечал: данные устарели">устарело</span>` : null}<${Meta} i=${i} />${i.remote ? html`<span class="mx node" title=${'удалённый узел ' + i.node + (i.term || (i.ops || []).length ? '' : ', только чтение')}>⬡ ${i.node}</span>` : null}`}</div></div>`)}`;
       }) || null}${!tree.groups.length && html`<div class="grp">никого нет</div>`}
         <div class="grp addg" onClick=${addGroup}>+ новая категория</div></div></div>
-    <div class="gutter" title="потяните, чтобы изменить ширину списка" onPointerDown=${e => { const w0 = sideW; startDrag(e, dx => setSideW(clamp(w0 + dx, 200, 560))); }}></div>
+    <div class=${'gutter' + (zen ? ' zen-hide' : '')} title="потяните, чтобы изменить ширину списка" onPointerDown=${e => { const w0 = sideW; startDrag(e, dx => setSideW(clamp(w0 + dx, 200, 560))); }}></div>
     <div id="workarea"><div id="main" ref=${mainRef} style=${`grid-template-areas:${S.t};grid-template-columns:${cf.map(f => `minmax(0,${f}fr)`).join(' ')};grid-template-rows:${rf.map(f => `minmax(0,${f}fr)`).join(' ')}`}>
       ${T.map((S, idx) => html`<${Panel} key=${idx} idx=${idx} S=${S} by=${by} agents=${all} scheme=${scheme} active=${idx === active} onActive=${() => setActive(idx)}
         onTab=${m => go(scheme, T.map((x, k) => k === idx ? { ...x, a: m } : x))} onCloseTab=${m => closeTab(idx, m)} onPin=${n => go(scheme, T.map((x, k) => { if (k !== idx) return x; const p = x.p || []; return { ...x, p: p.includes(n) ? p.filter(q => q !== n) : [...p, n] }; }))}
@@ -511,5 +524,5 @@ export function Sessions({ route, onTitle }) {
         onDrop=${(n, near, after) => dropTab(idx, n, near, after)} onAdd=${n => addToSlot(idx, n)} />`)}
       ${bd.cols.map(b => html`<div key=${'c' + b.k + '_' + b.from} class="bgrip c" style=${`left:calc(${pos(cf, b.k)});top:calc(${off(rf, b.from)});height:calc(${span(rf, b.from, b.to)});width:${HW}px`} onPointerDown=${dragBorder('c', b.k)}></div>`)}
       ${bd.rows.map(b => html`<div key=${'r' + b.k + '_' + b.from} class="bgrip r" style=${`top:calc(${pos(rf, b.k)});left:calc(${off(cf, b.from)});width:calc(${span(cf, b.from, b.to)});height:${HW}px`} onPointerDown=${dragBorder('r', b.k)}></div>`)}</div>
-</div>`;
+</div>${zen && html`<button id="zen-exit" title="выйти из zen-режима (Esc)" onClick=${toggleZen}>⛶ выйти из zen</button>`}`;
 }

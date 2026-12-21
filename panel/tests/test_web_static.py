@@ -86,6 +86,25 @@ class Static(unittest.TestCase):
         for sel in (".ph .k.add{", ".panel.empty .k.add{", ".menu.addmenu{", ".addmenu .addq{", ".addmenu .it-a{", ".menu .empty-msg{"):
             self.assertIn(sel, css, sel)
 
+    def test_zen_mode_hides_chrome_and_lives_in_the_address(self):
+        js = read("views/sessions.js")
+        self.assertIn("zen: params.z === '1'", js)                         # state in the address
+        self.assertIn("z: p.z || ''", js)                                  # kept by every state write
+        self.assertIn("const toggleZen = () =>", js)
+        self.assertIn("if (zen) delete p.z; else p.z = '1';", js)
+        self.assertIn('id="zen-on"', js)
+        self.assertIn('id="zen-exit"', js)
+        self.assertIn("class=${zen ? 'zen-hide' : ''}", js)                # the sidebar is hidden, not unmounted
+        self.assertIn("'gutter' + (zen ? ' zen-hide' : '')", js)
+        self.assertIn("if (document.querySelector('.menu, .cmodal-bg, .modal-bg, .slotcard')) return;", js)
+        self.assertIn("t.closest('input, textarea, select')", js)          # an open overlay/input takes Esc first
+        app = read("app.js")
+        self.assertIn("const zen = route.path === '/sessions' && route.params.z === '1';", app)
+        self.assertIn("zen && 'zen-hide'", app)                            # the left navigation is hidden too
+        css = read("style.css")
+        for sel in (".zen-hide{", ".zen-toggle{", "#zen-exit{"):
+            self.assertIn(sel, css, sel)
+
     def test_the_session_parameters_are_a_folded_block(self):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it

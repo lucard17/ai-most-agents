@@ -113,6 +113,15 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   active. An empty slot shows the same `+` button (top-right corner). `style.css`: `.ph .k.add`,
   `.panel.empty .k.add`, `.menu.addmenu`, `.addmenu .addq/.list/.it-a`.
   `Test: panel/tests/test_web_static.py::Static::test_the_slot_panel_has_an_add_agent_button`.
+- **Zen mode** of **Сессии** (`z=1` in the address, kept by every state write in `writeState`): only the slots stay —
+  the left navigation (`#nav`, `app.js`) and the `#side` panel with its gutter (`views/sessions.js`) get `.zen-hide`
+  (`display:none`) and are not unmounted, so the sidebar/tree state is kept; everything else in the URL
+  (`s`, `o`, `i`, `f`, `a`, `l`, `c`, `ct`) is left as it was — an open card/info stays inside its slot and exiting
+  restores everything. Enter: `#zen-on` (`⛶ zen`) in the sidebar header; exit: `#zen-exit` (floating button,
+  bottom-right) or Esc — Esc works only with the page focused and no overlay/input open (menus, modals, a slot's
+  info card and inputs take Esc first; the terminal iframe gets its own keys). A link or reload with `z=1`
+  restores the mode. `style.css`: `.zen-hide`, `.zen-toggle`, `#zen-exit`.
+  `Test: panel/tests/test_web_static.py::Static::test_zen_mode_hides_chrome_and_lives_in_the_address`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with spend by provider for the

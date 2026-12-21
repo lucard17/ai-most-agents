@@ -25,6 +25,7 @@ function App() {
   const waiting = ag.agents.filter(a => a.status === 'ждёт вас').length;
   if (route.path === '/agent' && route.params.name) { navigate('/sessions', { s: '2h', a: route.params.name }); return null; }   // старые ссылки на карточку
   const modal = route.params.m === 'attention';
+  const zen = route.path === '/sessions' && route.params.z === '1';
   const cur = VIEWS.find(v => v.path === route.path) || VIEWS[0];
   useEffect(() => {                                           // у каждой вкладки браузера свой заголовок: можно открыть несколько пресетов одновременно
     const part = cur.path === '/sessions' ? (sub || cur.title) : cur.title;
@@ -32,7 +33,7 @@ function App() {
     let l = document.querySelector('link[rel=icon]'); if (!l) { l = document.createElement('link'); l.rel = 'icon'; document.head.appendChild(l); }
     l.type = 'image/svg+xml'; l.href = 'data:image/svg+xml,' + encodeURIComponent(ICON(waiting > 0));
   }, [cur.path, sub, waiting]);
-  return html`<div id="nav" class=${thin ? 'thin' : ''}><div class="brand"><img src="/favicon.svg" width="22" height="22" alt="" /><span class="tx">Workbench</span></div><a href="#" class=${modal ? 'on' : ''} title="Внимание" onClick=${e => { e.preventDefault(); navigate(route.path, { ...route.params, m: modal ? '' : 'attention' }); }}><span class="ic">✋</span><span class="tx"> Внимание</span>${waiting ? html`<span class="bd" style="background:#f14c4c;color:#fff">${waiting}</span>` : null}</a>${VIEWS.map(v => html`<a href=${'#' + v.path} class=${v === cur ? 'on' : ''} title=${v.title}><span class="ic">${v.ico}</span><span class="tx"> ${v.title}</span></a>`)}
+  return html`<div id="nav" class=${[thin && 'thin', zen && 'zen-hide'].filter(Boolean).join(' ')}><div class="brand"><img src="/favicon.svg" width="22" height="22" alt="" /><span class="tx">Workbench</span></div><a href="#" class=${modal ? 'on' : ''} title="Внимание" onClick=${e => { e.preventDefault(); navigate(route.path, { ...route.params, m: modal ? '' : 'attention' }); }}><span class="ic">✋</span><span class="tx"> Внимание</span>${waiting ? html`<span class="bd" style="background:#f14c4c;color:#fff">${waiting}</span>` : null}</a>${VIEWS.map(v => html`<a href=${'#' + v.path} class=${v === cur ? 'on' : ''} title=${v.title}><span class="ic">${v.ico}</span><span class="tx"> ${v.title}</span></a>`)}
       <div class="navtoggle" title=${thin ? 'развернуть меню' : 'свернуть меню'} onClick=${() => setThin(!thin)}>${thin ? '»' : '«'}</div></div>
     <div class="view"><${cur.comp} route=${route} onTitle=${setSub} /></div>
     <${JobsBar} />
