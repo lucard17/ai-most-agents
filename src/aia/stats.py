@@ -22,7 +22,7 @@ import subprocess
 import sys
 from typing import Optional
 
-from . import claude, codex, config, deliver, procs, session_settings, state, tiers
+from . import claude, codex, config, deliver, opencode, procs, session_settings, state, tiers
 
 KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV)
 FROM_PROCESS, FROM_TABLE, FROM_NONE = "process", "table", "none"
@@ -211,6 +211,77 @@ def _codex_rows(cfg: dict, since: float, show_all: bool, bridge: Optional[str], 
     return rows
 
 
+def scan_opencode(cfg: dict, sid: str, since: float) -> dict:
+    """An OpenCode V2 session in `opencode.db`: the last assistant message's prompt tokens (input + cache read +
+    cache write), its model (`providerID/id`), and the completed compaction messages (`reason` auto/manual)."""
+    r = {"tokens": None, "model": "", "today": {"auto": 0, "manual": 0}, "total": {"auto": 0, "manual": 0},
+         "last": None}
+    for m in opencode.db_messages(cfg, sid) or []:
+        d = m.get("data") if isinstance(m.get("data"), dict) else {}
+        if m.get("type") == "assistant":
+            t = d.get("tokens")
+            if not isinstance(t, dict):
+                continue
+            c = t.get("cache") if isinstance(t.get("cache"), dict) else {}
+            nums = [t.get("input"), c.get("read"), c.get("write")]
+            nums = [x for x in nums if isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0]
+            if nums:
+                r["tokens"] = int(sum(nums))
+            mo = d.get("model") if isinstance(d.get("model"), dict) else {}
+            if isinstance(mo.get("id"), str) and mo.get("id"):
+                r["model"] = ("%s/%s" % (mo.get("providerID"), mo.get("id"))) if mo.get("providerID") else mo.get("id")
+        elif m.get("type") == "compaction":
+            if d.get("status") not in (None, "completed"):
+                continue
+            trig = "auto" if d.get("reason") == "auto" else "manual"
+            r["total"][trig] += 1
+            tm = d.get("time") if isinstance(d.get("time"), dict) else {}
+            tms = tm.get("created") if isinstance(tm.get("created"), (int, float)) else m.get("time_created")
+            if isinstance(tms, (int, float)) and not isinstance(tms, bool) and tms > 0:
+                ts = float(tms) / 1000.0
+                if ts >= since:
+                    r["today"][trig] += 1
+                r["last"] = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    return r
+
+
+def _opencode_rows(cfg: dict, since: float, show_all: bool, bridge: Optional[str], seen: set) -> list:
+    rows = []
+    for name in opencode.roles(cfg):
+        sid = opencode.session_id(name)
+        if not sid or sid in seen:
+            continue
+        srow = opencode.db_session(cfg, sid)
+        if not srow:
+            continue
+        live = bool(opencode.windows(cfg, name))
+        upd = srow.get("time_updated") or 0
+        updated = float(upd) / 1000.0 if isinstance(upd, (int, float)) and not isinstance(upd, bool) and upd > 0 else 0.0
+        if not live and not (show_all and updated >= since):
+            continue
+        seen.add(sid)
+        r = scan_opencode(cfg, sid, since)
+        st = session_settings.opencode_of(name)
+        t = session_settings.tiers_in(st) or tiers.get(cfg, name)
+        win = session_settings.window_in(st)
+        wsrc = "session" if win else "none"
+        if not win:
+            u = opencode.session_usage(cfg, sid)
+            lim = ((u or {}).get("window") or {}).get("limit") if isinstance(u, dict) else None
+            if isinstance(lim, (int, float)) and not isinstance(lim, bool) and lim > 0:
+                win, wsrc = int(lim), "usage"
+        tok = r["tokens"]
+        pct = round(100 * tok / win) if tok is not None and win else None
+        row = {"name": name, "harness": "opencode", "session_id": sid, "alive": live, "autocompact_pct": None,
+               "tiers": " ".join(str(x) for x in t[:2]) if t else None, "thresholds_from": FROM_NONE,
+               "tokens": tok, "window": win, "window_source": wsrc, "pct": pct, "threshold_tokens": None,
+               "compacts_today": r["today"], "compacts_total": r["total"], "last_compact": r["last"], "warn": False}
+        if bridge:
+            row["mode"] = mode_of(bridge, name)
+        rows.append(row)
+    return rows
+
+
 def collect(cfg: dict, since: float, show_all: bool) -> list:
     bridge = deliver.aimost()
     rows, seen = [], set()
@@ -248,6 +319,7 @@ def collect(cfg: dict, since: float, show_all: bool) -> list:
             row["mode"] = mode_of(bridge, name)
         rows.append(row)
     rows += _codex_rows(cfg, since, show_all, bridge, seen)
+    rows += _opencode_rows(cfg, since, show_all, bridge, seen)
     rows.sort(key=lambda x: -(x["tokens"] or 0))
     return rows
 

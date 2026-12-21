@@ -487,6 +487,99 @@ class Codexes(ProviderCase):
         self.assertEqual(self.rows("SELECT mid FROM events"), [("codex:resp-1",)])
 
 
+class OpenCodes(ProviderCase):
+    """OpenCode V2 roles: one event per assistant message from `opencode.db` (mapped by the bridge's session map)."""
+    SID = "ses_oc_test_1"
+    SCHEMA = """
+    CREATE TABLE IF NOT EXISTS session_v2(id TEXT PRIMARY KEY, title TEXT, metadata TEXT, directory TEXT,
+      agent TEXT, model TEXT, cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER,
+      tokens_cache_read INTEGER, tokens_cache_write INTEGER, time_created INTEGER, time_updated INTEGER,
+      idle_outcome TEXT);
+    CREATE TABLE IF NOT EXISTS session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+      time_created INTEGER, time_updated INTEGER, data TEXT);
+    """
+
+    def oc_env(self, mapped=None, sid=None):
+        with open(os.environ["AIA_OPENCODE_SESSIONS"], "w") as f:
+            json.dump({"oc-role": sid or self.SID} if mapped is None else mapped, f)
+        con = sqlite3.connect(os.environ["AIA_OPENCODE_DB"])
+        con.executescript(self.SCHEMA)
+        con.execute("INSERT OR REPLACE INTO session_v2(id,title,metadata,directory,time_created,time_updated) "
+                    "VALUES(?,?,?,?,?,?)", (sid or self.SID, "oc-role", '{"role":"oc-role"}', self.project,
+                                            int(T0 * 1000), int(T1 * 1000)))
+        con.commit()
+        con.close()
+
+    def msg(self, mid, typ, seq, at, data, sid=None):
+        con = sqlite3.connect(os.environ["AIA_OPENCODE_DB"])
+        con.executescript(self.SCHEMA)
+        con.execute("INSERT OR REPLACE INTO session_message VALUES(?,?,?,?,?,?,?)",
+                    (mid, sid or self.SID, typ, seq, int(at * 1000), int(at * 1000), json.dumps(data)))
+        con.commit()
+        con.close()
+
+    def assistant(self, mid, seq, at, inp=200, out=40, reasoning=10, cr=800, cw=20, model="big-pickle",
+                  provider="opencode"):
+        self.msg(mid, "assistant", seq, at, {
+            "type": "assistant", "id": mid, "time": {"created": int(at * 1000), "completed": int(at * 1000)},
+            "tokens": {"input": inp, "output": out, "reasoning": reasoning, "cache": {"read": cr, "write": cw}},
+            "model": {"id": model, "providerID": provider}, "cost": 0})
+
+    def compaction(self, mid, seq, at, reason="manual", status="completed"):
+        self.msg(mid, "compaction", seq, at, {
+            "type": "compaction", "id": mid, "time": {"created": int(at * 1000)}, "status": status, "reason": reason,
+            "summary": "…"})
+
+    def test_assistant_messages_become_events_of_the_role_with_a_gap_between_them(self):
+        self.providers_cfg()
+        self.oc_env()
+        self.assistant("msg-1", 2, T0)
+        self.compaction("cmp-1", 3, T0 + 100)
+        self.assistant("msg-2", 5, T1, inp=100, out=20, reasoning=0, cr=900, cw=0)
+        self.compaction("cmp-failed", 6, T1 + 50, reason="auto", status="failed")
+        self.assertEqual(self.update()["events"], 2)
+        self.assertEqual(self.rows("SELECT mid,file,sid,side,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family "
+                                   "FROM events ORDER BY ts"),
+                         [("opencode:msg-1", "opencode:" + self.SID, self.SID, 0, None, "opencode", 200, 50, 0, 20,
+                           800, "big-pickle", "opencode", "opencode"),
+                          ("opencode:msg-2", "opencode:" + self.SID, self.SID, 0, float(T1 - T0), "opencode", 100, 20,
+                           0, 0, 900, "big-pickle", "opencode", "opencode")])
+        self.assertEqual(self.rows("SELECT cid,how,pre,post FROM compacts"), [("opencode:cmp-1", "manual", None, None)])
+        rep = self.report(days=14, tz="UTC")
+        self.assertEqual([(r["role"], r["requests"]) for r in rep["roles"]], [("oc-role", 2)])
+        pv = self.providers()
+        self.assertEqual([(p["provider"], p["requests"]) for p in pv["providers"]], [("opencode", 2)])
+
+    def test_a_second_update_skips_known_messages_and_appended_ones_get_their_gap(self):
+        self.providers_cfg()
+        self.oc_env()
+        self.assistant("msg-1", 2, T0)
+        self.assertEqual(self.update()["events"], 1)
+        self.assertEqual(self.update()["events"], 0)
+        self.assistant("msg-2", 3, T1)
+        self.assertEqual(self.update()["events"], 1)
+        self.assertEqual(self.rows("SELECT mid,gap FROM events ORDER BY ts"),
+                         [("opencode:msg-1", None), ("opencode:msg-2", float(T1 - T0))])
+
+    def test_the_model_provider_map_overrides_the_opencode_subscription(self):
+        self.providers_cfg({"usage": {"model_providers": {"deepseek": "minimax"}}})
+        self.oc_env()
+        self.assistant("msg-1", 2, T0, model="deepseek-v4.1-flash")
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family,model FROM events"),
+                         [("minimax", "minimax", "deepseek-v4.1-flash")])
+
+    def test_without_a_map_or_database_nothing_breaks(self):
+        self.providers_cfg()
+        self.assistant("msg-1", 2, T0)
+        mp = os.environ.pop("AIA_OPENCODE_SESSIONS", None)
+        self.assertEqual(self.update()["events"], 0)
+        os.environ["AIA_OPENCODE_SESSIONS"] = mp
+        self.oc_env()
+        os.environ["AIA_OPENCODE_DB"] = os.path.join(self.tmp, "missing-opencode.db")
+        self.assertEqual(self.update()["events"], 0)
+
+
 class RoleCosts(ProviderCase):
     """`aia usage report`: money per role and the breakdown of a role by subscription."""
 

@@ -97,6 +97,22 @@ recorded file is skipped; known ids are ignored; bad lines are skipped. The prov
 `tests/test_usage_provider.py::Codexes::test_an_unchanged_rollout_is_skipped_and_an_append_gets_its_gap`,
 `tests/test_usage_provider.py::Codexes::test_the_model_provider_map_overrides_the_codex_subscription`,
 `tests/test_usage_provider.py::Codexes::test_without_a_session_map_and_with_bad_lines_nothing_breaks`.
+
+### The OpenCode V2 database
+
+OpenCode V2 roles spend in their own database (`~/.local/share/opencode/opencode.db`, mapped by the bridge's session
+map: `opencode.sessions_map`, `opencode.db`; see [`opencode.md`](opencode.md)). Each `update` reads every mapped
+role's session (`session_v2`, `session_message`, read-only): one event per assistant message with tokens
+(`opencode:<message id>`) under the file `opencode:<session>`, the role as the file's title, waker `opencode`. V2
+tokens: `inp = input` (fresh input), `cr = cache.read`, `cache.write` as the 5-minute cache write, `out = output +
+reasoning`; the gap is from the previous event of the session. Completed compaction messages become `compacts` rows
+(`how` = `reason`: manual/auto). The database is read whole each time; known ids are ignored; a message without tokens
+or time is skipped. The provider is `usage.opencode_provider` (default `opencode`; its family comes from the
+subscription config as for any alias), or the alias `usage.model_providers` names for the event's model.
+`Test: tests/test_usage_provider.py::OpenCodes::test_assistant_messages_become_events_of_the_role_with_a_gap_between_them`,
+`tests/test_usage_provider.py::OpenCodes::test_a_second_update_skips_known_messages_and_appended_ones_get_their_gap`,
+`tests/test_usage_provider.py::OpenCodes::test_the_model_provider_map_overrides_the_opencode_subscription`,
+`tests/test_usage_provider.py::OpenCodes::test_without_a_map_or_database_nothing_breaks`.
 A second update waits for the first (`BUSY_TIMEOUT` 30 s) and never wipes the database; without waiting a busy database
 is reported as an error.
 `Test: tests/test_usage.py::Safety::test_a_second_update_waits_and_does_not_wipe_the_database`.
@@ -289,6 +305,17 @@ not exposed; the tiers column shows the session's Codex `tiers` or the role row 
 `tests/test_stats.py::CodexStats::test_codex_tiers_from_session_settings_are_shown`,
 `tests/test_stats.py::CodexStats::test_a_closed_role_is_listed_only_with_all_and_a_fresh_rollout`,
 `tests/test_stats.py::CodexStats::test_text_row_and_summary_count_codex_compactions`.
+
+OpenCode V2 roles (`adapter = "opencode"`, live when their tmux window exists; `--all` adds a closed one whose session
+was updated since `--since`) are rows too: tokens = the last assistant message's prompt from `opencode.db`
+(`input + cache.read + cache.write`), the model `providerID/id`; the window is the role's session setting `window`
+(`window_source` `session`) or the service's `context/usage` `window.limit` (`usage`; `none` when neither is known);
+compactions are the completed `compaction` messages (`reason` auto/manual); `auto%` is `-`, no ⚠ (V2's own
+`compactionTrigger` is not exposed here); the tiers column is the role's OpenCode `tiers` or the role row.
+`Test: tests/test_stats.py::OpenCodeStats::test_tokens_window_compactions_and_model_come_from_the_database`,
+`tests/test_stats.py::OpenCodeStats::test_window_override_and_tiers_from_session_settings`,
+`tests/test_stats.py::OpenCodeStats::test_a_closed_role_is_listed_only_with_all_and_a_fresh_update`,
+`tests/test_stats.py::OpenCodeStats::test_text_row_and_summary_count_opencode_compactions`.
 
 MiniMax Code (`mcode`) roles are not rows of `aia stats` and their sessions are not in `aia transcript db`: the
 bridge's mcode journal has no context/window record (spend only — see «The mcode usage journal» above) and mcode keeps

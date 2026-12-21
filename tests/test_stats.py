@@ -6,6 +6,7 @@ import datetime
 import io
 import json
 import os
+import sqlite3
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -13,7 +14,7 @@ from helpers import Isolated
 
 from unittest import mock
 
-from aia import codex, stats
+from aia import codex, config, opencode, stats
 
 SINCE = "2026-11-27"
 S0 = datetime.datetime(2026, 11, 27).timestamp()
@@ -332,7 +333,7 @@ class CodexStats(Base):
     def compacted(self, t):
         return {"timestamp": iso(t), "type": "compacted", "payload": {"message": ""}}
 
-    def run(self, live=True, *args):
+    def run_rows(self, live=True, *args):
         wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}] if live else []
         with mock.patch.object(codex, "windows", return_value=wins):
             return self.rows(*args)
@@ -353,7 +354,7 @@ class CodexStats(Base):
                 "type": "message", "role": "assistant", "content": [
                     {"type": "output_text", "text": "the compacted event is called context_compacted"}]}},
         ])
-        x = self.run(True)["cx-role"]
+        x = self.run_rows(True)["cx-role"]
         self.assertEqual((x["harness"], x["alive"], x["tokens"], x["window"], x["pct"]), ("codex", True, 40000, 100000, 40))
         self.assertEqual(x["window_source"], "rollout")
         self.assertEqual(stats.scan_codex(self.path, S0)["model"], "gpt-6.3-astra")
@@ -368,16 +369,16 @@ class CodexStats(Base):
         from aia import session_settings
         session_settings.codex_set_value("cx-role", "tiers", [20, 35, 50])
         self.events([self.tc(S0 + 3600, 10000)])
-        x = self.run()["cx-role"]
+        x = self.run_rows()["cx-role"]
         self.assertEqual(x["tiers"], "20 35")
 
     def test_a_closed_role_is_listed_only_with_all_and_a_fresh_rollout(self):
         self.events([self.tc(S0 + 3600, 10000)])
-        self.assertNotIn("cx-role", self.run(False))
-        self.assertIn("cx-role", self.run(False, "--all"))
+        self.assertNotIn("cx-role", self.run_rows(False))
+        self.assertIn("cx-role", self.run_rows(False, "--all"))
         old = S0 - 9 * 86400
         os.utime(self.path, (old, old))
-        self.assertNotIn("cx-role", self.run(False, "--all"))
+        self.assertNotIn("cx-role", self.run_rows(False, "--all"))
 
     def test_text_row_and_summary_count_codex_compactions(self):
         self.events([self.start(S0 + 3600, attr=False), self.compacted(S0 + 3610),
@@ -387,4 +388,104 @@ class CodexStats(Base):
         self.assertIn("cx-role", out)
         self.assertIn("30k 30%", out)
         self.assertIn("rollout", out)
+        self.assertIn("compactions today: auto 0, manual 1", out)
+
+
+class OpenCodeStats(Base):
+    """OpenCode V2 roles in the same table: the V2 database's messages and the service's context window."""
+    SID = "ses_oc_stats_1"
+
+    def setUp(self):
+        super().setUp()
+        self.write(os.environ["AIA_OPENCODE_WAKE_LIST"],
+                   'version = 1\n\n[[entry]]\nname = "oc-role"\nadapter = "opencode"\nargs = ["--cwd", "%s"]\n' % self.project)
+        self.write(os.environ["AIA_OPENCODE_SESSIONS"], json.dumps({"oc-role": self.SID}))
+        con = sqlite3.connect(os.environ["AIA_OPENCODE_DB"])
+        con.executescript("""
+        CREATE TABLE session_v2(id TEXT PRIMARY KEY, title TEXT, metadata TEXT, directory TEXT, agent TEXT, model TEXT,
+          cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, tokens_cache_read INTEGER,
+          tokens_cache_write INTEGER, time_created INTEGER, time_updated INTEGER, idle_outcome TEXT);
+        CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+          time_created INTEGER, time_updated INTEGER, data TEXT);
+        """)
+        con.execute("INSERT INTO session_v2(id,title,metadata,directory,time_created,time_updated) VALUES(?,?,?,?,?,?)",
+                    (self.SID, "oc-role", '{"role":"oc-role"}', self.project,
+                     int((S0 - 3600) * 1000), int((S0 + 3600) * 1000)))
+        con.commit()
+        con.close()
+
+    def msg(self, mid, typ, seq, at, data):
+        con = sqlite3.connect(os.environ["AIA_OPENCODE_DB"])
+        con.execute("INSERT INTO session_message VALUES(?,?,?,?,?,?,?)",
+                    (mid, self.SID, typ, seq, int(at * 1000), int(at * 1000), json.dumps(data)))
+        con.commit()
+        con.close()
+
+    def assistant(self, mid, seq, at, inp=1000, out=10, reasoning=0, cr=900, cw=0, model="big-pickle"):
+        self.msg(mid, "assistant", seq, at, {
+            "type": "assistant", "id": mid, "time": {"created": int(at * 1000)},
+            "tokens": {"input": inp, "output": out, "reasoning": reasoning, "cache": {"read": cr, "write": cw}},
+            "model": {"id": model, "providerID": "opencode"}})
+
+    def compaction(self, mid, seq, at, reason="manual", status="completed"):
+        self.msg(mid, "compaction", seq, at, {
+            "type": "compaction", "id": mid, "time": {"created": int(at * 1000)}, "status": status, "reason": reason,
+            "summary": "…"})
+
+    def touched(self, at):
+        con = sqlite3.connect(os.environ["AIA_OPENCODE_DB"])
+        con.execute("UPDATE session_v2 SET time_updated=? WHERE id=?", (int(at * 1000), self.SID))
+        con.commit()
+        con.close()
+
+    def run_rows(self, live=True, *args, limit=160000):
+        wins = [{"tsession": "agents", "wid": "@1", "pid": 1}] if live else []
+        with mock.patch.object(opencode, "windows", return_value=wins), \
+                mock.patch.object(opencode, "session_usage", return_value={"window": {"limit": limit}}):
+            return self.rows(*args)
+
+    def test_tokens_window_compactions_and_model_come_from_the_database(self):
+        self.bridge()
+        self.assistant("msg-1", 2, S0 + 3600, inp=1500, out=10, reasoning=5, cr=1000, cw=100)
+        self.compaction("cmp-1", 3, S0 + 3610, reason="manual")
+        self.compaction("cmp-2", 4, S0 + 3620, reason="auto")
+        self.compaction("cmp-failed", 5, S0 + 3630, reason="manual", status="failed")
+        self.assistant("msg-2", 6, S0 + 3640, inp=500, out=20, reasoning=0, cr=1000, cw=0)
+        x = self.run_rows(True)["oc-role"]
+        self.assertEqual((x["harness"], x["alive"], x["tokens"], x["window"], x["pct"]),
+                         ("opencode", True, 1500, 160000, 1))
+        self.assertEqual(x["window_source"], "usage")
+        self.assertEqual(stats.scan_opencode(config.load(), self.SID, S0)["model"], "opencode/big-pickle")
+        self.assertEqual((x["compacts_today"], x["compacts_total"]),
+                         ({"auto": 1, "manual": 1}, {"auto": 1, "manual": 1}))
+        self.assertEqual(x["last_compact"], iso(S0 + 3620))
+        self.assertEqual(x["mode"], "cli")
+        self.assertIsNone(x["autocompact_pct"])
+        self.assertEqual((x["thresholds_from"], x["warn"]), ("none", False))
+
+    def test_window_override_and_tiers_from_session_settings(self):
+        from aia import session_settings
+        session_settings.opencode_set_value("oc-role", "window", 200000)
+        session_settings.opencode_set_value("oc-role", "tiers", [20, 35, 50])
+        self.assistant("msg-1", 2, S0 + 3600, inp=1500, out=10, cr=1000, cw=0)
+        x = self.run_rows()["oc-role"]
+        self.assertEqual((x["window"], x["window_source"], x["pct"], x["tiers"]),
+                         (200000, "session", 1, "20 35"))
+
+    def test_a_closed_role_is_listed_only_with_all_and_a_fresh_update(self):
+        self.assistant("msg-1", 2, S0 + 3600)
+        self.assertNotIn("oc-role", self.run_rows(False))
+        self.assertIn("oc-role", self.run_rows(False, "--all"))
+        self.touched(S0 - 9 * 86400)
+        self.assertNotIn("oc-role", self.run_rows(False, "--all"))
+
+    def test_text_row_and_summary_count_opencode_compactions(self):
+        self.assistant("msg-1", 2, S0 + 3600, inp=8000, out=10, cr=8000, cw=0)
+        self.compaction("cmp-1", 3, S0 + 3610, reason="manual")
+        with mock.patch.object(opencode, "windows", return_value=[{"pane": "%1"}]), \
+                mock.patch.object(opencode, "session_usage", return_value={"window": {"limit": 160000}}):
+            out = self.run_stats()
+        self.assertIn("oc-role", out)
+        self.assertIn("16k 10%", out)
+        self.assertIn("usage", out)
         self.assertIn("compactions today: auto 0, manual 1", out)

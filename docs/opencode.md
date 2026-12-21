@@ -102,6 +102,17 @@ opencode role they refuse with a hint to `aia session-config` and the settings p
 `test_session_config_for_an_opencode_role`, `test_session_show_refuses_an_opencode_role_with_a_hint`;
 `tests/test_opencode.py::Up::test_session_model_setting_is_applied_at_up`.
 
+## Usage and stats
+
+The V2 database (`opencode.db`, read-only: `opencode.db_session`/`db_messages`) feeds `aia usage` and `aia stats`:
+`aia usage` takes one event per assistant message with tokens (provider `usage.opencode_provider`, default
+`opencode`, or the `usage.model_providers` alias of its model), and `aia stats` shows a row per live opencode role —
+tokens of the last assistant message, window from the session setting or the service's `context/usage` limit,
+completed compactions (manual/auto), `auto%` `-`. See [`usage-and-spend.md`](usage-and-spend.md) («The OpenCode V2
+database», `aia stats`).
+
+`Test: tests/test_usage_provider.py::OpenCodes`, `tests/test_stats.py::OpenCodeStats`.
+
 ## Skills
 
 `bin/aia-opencode-skills [install [--force] | remove | status]` symlinks the skills into `~/.config/opencode/skills`
@@ -136,7 +147,7 @@ panel (no provider, model, copy or Claude session config).
   stored, not delivered; guards and the bridge's turn-origin/refuse logic belong to the ai-most TS plugin.
 - `/self-restart` is not supported for opencode roles yet (no Stop hook); restart from outside:
   `aia restart run <role>`.
-- `aia usage`, `aia limits` and `aia stats` do not read the OpenCode database yet (context/usage is available via the
-  service; the DB `session_v2`/`session_message` carry tokens/cost for a later usage source).
+- `aia limits` has no OpenCode source adapter yet: subscription limits of an OpenCode provider (OpenCode Go) are not
+  polled; the public free provider (`opencode`) has cost 0 and no subscription row.
 - The proxy of the shared service is set with `opencode2 service set env HTTP_PROXY …` (the service restarts with the
   new environment); CLI processes use their own env.

@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import time
 import urllib.error
 import urllib.parse
@@ -99,6 +100,65 @@ def command(cfg: Optional[dict] = None) -> str:
         return env
     c = cfg if cfg is not None else config.load()
     return str((c.get("opencode") or {}).get("command") or DEFAULT_COMMAND)
+
+
+# V2 database (read-only: tokens/cost/compactions for usage and stats) -----------------------------------------------
+
+def db_connect(cfg: Optional[dict] = None) -> Optional[sqlite3.Connection]:
+    """A read-only connection to the V2 database (`db_path`); None — no database or sqlite cannot open it. The
+    service keeps the database in WAL mode: a read-only connection reads it (and the -wal file) as it is."""
+    p = db_path(cfg)
+    if not os.path.exists(p):
+        return None
+    try:
+        return sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(p, safe="/"), uri=True, timeout=5.0)
+    except sqlite3.Error:
+        return None
+
+
+def db_session(cfg: Optional[dict], sid: str) -> Optional[dict]:
+    """The `session_v2` row of `sid` as a dict (None — no database, no row, error)."""
+    con = db_connect(cfg)
+    if con is None:
+        return None
+    try:
+        con.row_factory = sqlite3.Row
+        row = con.execute(
+            "SELECT id,title,metadata,directory,agent,model,cost,tokens_input,tokens_output,tokens_reasoning,"
+            "tokens_cache_read,tokens_cache_write,time_created,time_updated,idle_outcome FROM session_v2 "
+            "WHERE id=?", (sid,)).fetchone()
+        return dict(row) if row else None
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
+def db_messages(cfg: Optional[dict], sid: str, types=("assistant", "compaction")) -> Optional[list]:
+    """`session_message` rows of `sid` of the given `types`, ordered by `seq`: [{id, type, seq, time_created, data}]
+    with `data` parsed from its JSON (None — no database or error)."""
+    con = db_connect(cfg)
+    if con is None:
+        return None
+    try:
+        con.row_factory = sqlite3.Row
+        marks = ",".join("?" for _ in types)
+        rows = con.execute(
+            "SELECT id,type,seq,time_created,data FROM session_message WHERE session_id=? AND type IN (%s) "
+            "ORDER BY seq" % marks, (sid,) + tuple(types)).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["data"] = json.loads(d.get("data") or "null")
+        except ValueError:
+            d["data"] = None
+        out.append(d)
+    return out
 
 
 def _split_args(args: List[str]) -> Tuple[str, str, str, List[str]]:

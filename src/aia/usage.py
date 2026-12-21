@@ -486,6 +486,8 @@ MCODE_PREFIX = "mcode:"
 DEFAULT_MCODE_PROVIDER = "minimax"
 CODEX_PREFIX = "codex:"
 DEFAULT_CODEX_PROVIDER = "codex"
+OPENCODE_PREFIX = "opencode:"
+DEFAULT_OPENCODE_PROVIDER = "opencode"
 
 
 def _int(v) -> int:
@@ -827,6 +829,90 @@ def _read_mcode(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
             last[sess] = at
 
 
+def _opencode_sub(cfg: dict) -> tuple:
+    """(alias, family) of `usage.opencode_provider` (default `opencode`): the configured subscription's alias and
+    family."""
+    u = cfg.get("usage") if isinstance(cfg.get("usage"), dict) else {}
+    alias = (u.get("opencode_provider") if isinstance(u.get("opencode_provider"), str) and u.get("opencode_provider")
+             else DEFAULT_OPENCODE_PROVIDER)
+    return alias, _alias_family(cfg, alias)
+
+
+def _read_opencode(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
+    """Read OpenCode V2 roles (the bridge's session map `opencode.sessions_map`; the V2 database `opencode.db`) into
+    the same tables: one event per assistant message with tokens (`opencode:<message id>`) under the file
+    `opencode:<session>`, the role as the file's title (so the role page sees it), waker `opencode`, the provider of
+    `usage.opencode_provider` (default `opencode`) — or of the event's model when `usage.model_providers` names it.
+    V2 tokens: `input` is fresh input, `cache.read` → cr, `cache.write` → cw5m, `output` + `reasoning` → out. Completed
+    compaction messages → `compacts` (how = reason). The database is read whole each time; known ids are ignored; a
+    message without tokens or time is skipped; the gap is from the previous event of the session."""
+    from . import opencode
+    smap = opencode.session_map(opencode.map_path(cfg))
+    if not smap:
+        return
+    alias, fam = _opencode_sub(cfg)
+    mp = model_providers(cfg)
+    mfams: dict = {}
+    for role, sess in sorted(smap.items()):
+        if not opencode.db_session(cfg, sess):
+            continue
+        msgs = opencode.db_messages(cfg, sess)
+        if msgs is None:
+            continue
+        fpath = OPENCODE_PREFIX + sess
+        con.execute("INSERT OR REPLACE INTO files(path,sid,side,size,mtime,offset,head_len,head_hash,prev_ts,pending,"
+                    "title,atitle) VALUES(?,?,0,0,0,0,0,'',NULL,NULL,?,NULL)", (fpath, sess, role))
+        row = con.execute("SELECT MAX(ts) FROM events WHERE sid=? AND file=?", (sess, fpath)).fetchone()
+        prev = row[0] if row and row[0] is not None else None
+        recs = []
+        for m in msgs:
+            mid, d = m.get("id"), m.get("data") if isinstance(m.get("data"), dict) else {}
+            if not isinstance(mid, str) or not mid:
+                continue
+            if m.get("type") == "assistant":
+                if not isinstance(d.get("tokens"), dict):
+                    continue
+            elif m.get("type") == "compaction":
+                if d.get("status") not in (None, "completed"):
+                    continue
+            else:
+                continue
+            tm = d.get("time") if isinstance(d.get("time"), dict) else {}
+            tms = tm.get("created") if m.get("type") == "compaction" else (tm.get("completed") or tm.get("created"))
+            if not (_pos(tms) and tms > 0):
+                tms = m.get("time_created")
+            if not (_pos(tms) and tms > 0):
+                continue
+            recs.append((float(tms) / 1000.0, mid, m.get("type"), d))
+        recs.sort(key=lambda r: (r[0], r[1]))
+        for ts, mid, typ, d in recs:
+            if typ == "compaction":
+                how = "auto" if d.get("reason") == "auto" else "manual"
+                con.execute("INSERT OR IGNORE INTO compacts VALUES(?,?,?,?,?,?,?)",
+                            (OPENCODE_PREFIX + mid, fpath, sess, ts, how, None, None))
+                continue
+            gap = None if prev is None else ts - prev
+            t = d.get("tokens") if isinstance(d.get("tokens"), dict) else {}
+            c = t.get("cache") if isinstance(t.get("cache"), dict) else {}
+            mo = d.get("model") if isinstance(d.get("model"), dict) else {}
+            model = mo.get("id") if isinstance(mo.get("id"), str) and mo.get("id") else None
+            palias, pfam = alias, fam
+            mprov = model_provider(model, mp)
+            if mprov:
+                if mprov not in mfams:
+                    mfams[mprov] = _alias_family(cfg, mprov)
+                palias, pfam = mprov, mfams[mprov]
+            cur = con.execute(
+                "INSERT OR IGNORE INTO events(mid,file,sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family) "
+                "VALUES(?,?,?,0,?,?,?,?,?,0,?,?,?,?,?)",
+                (OPENCODE_PREFIX + mid, fpath, sess, ts, gap, "opencode", _int(t.get("input")),
+                 _int(t.get("output")) + _int(t.get("reasoning")), _int(c.get("write")), _int(c.get("read")),
+                 model[:80] if model else None, palias, pfam))
+            stats["events"] += cur.rowcount
+            if cur.rowcount:
+                prev = ts
+
+
 def update(rebuild: bool = False, days: int | None = None, wait: bool = True, only_if_stale: bool = False,
            progress=None) -> Counter:
     """Read what is new, the whole run under the database lock. Another update running: wait for it, or with
@@ -874,6 +960,7 @@ def _update(rebuild: bool, days: int | None, progress=None) -> Counter:
         _resolve_providers(con, cfg)
         _read_mcode(con, cfg, stats)
         _read_codex(con, cfg, stats)
+        _read_opencode(con, cfg, stats)
         con.commit()
     finally:
         con.close()

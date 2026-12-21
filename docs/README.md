@@ -14,7 +14,7 @@ change, change the rule and its test together.
 | [`idle-compaction.md`](idle-compaction.md) | Self-compaction requests (`aia compact`), idle compaction (`aia idle`): modes, triggers, delivery, exit codes, state |
 | [`opencode.md`](opencode.md) | OpenCode V2 roles: wake-list entry, session map, service API and status, up/close/restart, self-compaction and idle compaction through the API, session settings, skills, sleep, panel |
 | [`hooks-and-work-home.md`](hooks-and-work-home.md) | The work home (pin, default path, `context.md`, hygiene) and the plugin/Codex hooks: `SessionStart`, `UserPromptSubmit`, `Stop` (ask-guard, reply-shape, self-compact, self-restart), `PostToolUse` budget, `PreToolUse` guards (rm-home, bash-lint); skills and project extra steps |
-| [`usage-and-spend.md`](usage-and-spend.md) | The usage database (`aia usage`), what is counted (weights, wake-ups, priced models), the dashboard (`aia dashboard`), `aia stats` (Claude and Codex), transcript archive, subscription limits (`aia limits`), panel spend collectors |
+| [`usage-and-spend.md`](usage-and-spend.md) | The usage database (`aia usage`), what is counted (weights, wake-ups, priced models), the dashboard (`aia dashboard`), `aia stats` (Claude, Codex and OpenCode), transcript archive, subscription limits (`aia limits`), panel spend collectors |
 | [`node-and-panel.md`](node-and-panel.md) | The remote-node contract (`aia node tree --json`), polling and remote cards, optional attach/actions, the local panel (sections, actions, API, serving) |
 
 Related: [`panel/docs/design.md`](../panel/docs/design.md) — the panel's own design notes;

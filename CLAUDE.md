@@ -58,8 +58,9 @@ of git.
   (idle|busy|waiting|unknown), context/usage (`window.measured`/`limit`, `compactionCount`), compaction (`POST
   /api/session/{id}/compact` + wake-up skill via the prompt API) and session creation (`aia up` creates a session
   with title = role, agent, model, `metadata {role}` when the role has none); `aia up|close|restart run`, idle rows
-  and force, `aia session-config` (`{data}/opencode-settings/<role>.json`), sleep, panel collector; OpenCode has no
-  Stop/PostToolUse hooks: budget tiers are stored, not delivered; `/self-restart` unsupported there.
+  and force, `aia session-config` (`{data}/opencode-settings/<role>.json`), sleep, panel collector, `aia usage`
+  events and `aia stats` rows from `opencode.db`; OpenCode has no Stop/PostToolUse hooks: budget tiers are stored,
+  not delivered; `/self-restart` unsupported there.
 - **Idle compaction** (`aia idle set|unset|ls|once|check`, `aia-idle.timer` every 5 min): triggers — the cache window
   (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`
   (default `idle.compact_pct` % of the session window — 50 %, so 500000 on 1M; `idle.compact_tokens` is an explicit
@@ -77,7 +78,7 @@ of git.
   the panel Attention after `limits.alert_after`; `aia usage
   update|rebuild|report|providers|provider|compare` — the event database (`provider`, `family`, `model`, tokens, money;
   maps `usage.model_providers` and `price_aliases`), `aia stats` — context and compactions per session (Claude
-  transcripts and Codex rollouts), `aia dashboard`
+  transcripts, Codex rollouts, OpenCode V2 database), `aia dashboard`
   — the spend page; `aia transcript archive <name|sid> | ls` — archives the transcript prefix before the last
   `compact_boundary` (Codex rollouts are recognised but never trimmed: SQLite history keeps byte offsets into them);
   `aia transcript db archive|ls|verify|extract` (`archive-db`) — the cold SQLite archive of every projects-dir file
@@ -94,7 +95,7 @@ of git.
 `~/.config/ai-most-agents/config.json` (project one — `<root>/.claude/ai-most-agents.json`, stronger): `providers`,
 `identities`, `protected_launcher_prefixes`, `agents`, `context` (`tiers`, `default_tiers`, `windows`), `idle`, `sleep`,
 `limits` (`providers`, `max_age`, `history_days`), `usage` (`model_providers`, `price_aliases`, `mcode_journal`,
-`codex_*`), `restart` (`fresh_env`, `wrapper_adds`, …), `mcode`/`codex` (`wake_list`, `sessions_map`, `sessions_root`),
+`codex_*`, `opencode_provider`), `restart` (`fresh_env`, `wrapper_adds`, …), `mcode`/`codex` (`wake_list`, `sessions_map`, `sessions_root`),
 `close`, `tab`, `terminal`, `compact`, `home`, `extra_steps`, `reply_shape`, `ask_guard`, `transcript`, `codex`,
 `mcode`, `opencode` (`wake_list`, `sessions_map`, `service_json`, `db`, `command`).
 Data: `~/.local/state/ai-most-agents/` (recipes, pins, limits, `usage.db`, `idle/`, `sleep/`, boards); Claude limit
