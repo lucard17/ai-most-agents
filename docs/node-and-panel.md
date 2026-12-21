@@ -99,6 +99,12 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   label. A scheme is chosen by its button; a saved layout keeps `{scheme, slots}`; split fractions live in
   `localStorage['ui.fr.<scheme>']`; an unknown `s=` falls back to `2h`, a saved layout with an unknown scheme to `4`.
   `Test: panel/tests/test_web_static.py::Static::test_three_vertical_slots_scheme`.
+- **Slot tab strip** (`panel/web/views/sessions.js`, `style.css`): the tabs of a slot sit in one horizontally scrollable
+  `.ph .tabs` strip (`overflow-x:auto`, thin scrollbar); a tab keeps its own width (`flex:0 0 auto; max-width:100%`)
+  instead of shrinking, so the strip overflows and scrolls. A vertical mouse wheel over the strip scrolls it sideways
+  (`wheelTabs`). The active tab is always visible: on a tab switch, active-slot change, tab-list
+  change or strip resize the strip scrolls to bring `.tab.on` into view (`scrollActiveTabIntoView`).
+  `Test: panel/tests/test_web_static.py::Static::test_the_tab_strip_scrolls_and_keeps_the_active_tab_visible`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
   compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
   `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with spend by provider for the

@@ -49,6 +49,21 @@ class Static(unittest.TestCase):
         self.assertIn("'3v': { n: 3, t: '\"a\" \"b\" \"c\"', a: ['a', 'b', 'c'], l: '▤ 3' }", js)
         self.assertLess(js.index("'3h':"), js.index("'3v':"))      # in the button row right after the three horizontal
 
+    def test_the_tab_strip_scrolls_and_keeps_the_active_tab_visible(self):
+        js = read("views/sessions.js")
+        self.assertIn("const wheelTabs = e =>", js)                       # mouse wheel over the strip scrolls it sideways
+        self.assertIn("e.preventDefault(); el.scrollLeft += d", js)
+        self.assertIn("function scrollActiveTabIntoView(tr)", js)
+        self.assertIn("tr.querySelector('.tab.on')", js)                  # to the active tab, wherever it is
+        self.assertIn("tr.scrollTo({ left, behavior: 'smooth' })", js)
+        self.assertIn("ref=${tabsRef} onWheel=${wheelTabs}", js)
+        self.assertIn("scrollActiveTabIntoView(tabsRef.current)", js)     # when the active tab / active slot / tabs change
+        self.assertIn("new ResizeObserver(() => scrollActiveTabIntoView(el))", js)   # and when the strip changes width
+        css = read("style.css")
+        self.assertIn(".ph .tabs{flex:1;display:flex;gap:2px;overflow-x:auto;min-width:0;scrollbar-width:thin}", css)
+        self.assertIn(".ph .tabs::-webkit-scrollbar{height:6px}", css)
+        self.assertIn("flex:0 0 auto;max-width:100%;min-width:0", css)    # tabs keep their width; the strip scrolls instead
+
     def test_the_session_parameters_are_a_folded_block(self):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it

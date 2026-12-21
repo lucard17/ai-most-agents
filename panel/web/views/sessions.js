@@ -188,6 +188,15 @@ function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
 addEventListener('mousemove', () => document.body.classList.remove('dragging'), true);
 for (const ev of ['dragend', 'drop']) addEventListener(ev, () => document.body.classList.remove('dragging'), true);
 
+// Полоска вкладок слота: колесо мыши прокручивает её по горизонтали, а активная вкладка всегда видна (полоска доводится до неё).
+const wheelTabs = e => { const el = e.currentTarget; if (!el || el.scrollWidth <= el.clientWidth) return; const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX; if (!d) return; e.preventDefault(); el.scrollLeft += d; };
+function scrollActiveTabIntoView(tr) {
+  const t = tr && tr.querySelector('.tab.on'); if (!t) return;
+  const b = tr.getBoundingClientRect(), r = t.getBoundingClientRect();
+  const left = r.left < b.left ? tr.scrollLeft + r.left - b.left : r.right > b.right ? tr.scrollLeft + r.right - b.right : null;
+  if (left != null) tr.scrollTo({ left, behavior: 'smooth' });
+}
+
 function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin, onDrop, onInfoMode, onTabInfo, onCloseInfo, infoOpen, infoMode, cards }) {
   const [over, setOver] = useState(false);
   const [tabOver, setTabOver] = useState(null);           // над какой вкладкой тащат: {n, after} — линия до/после
@@ -208,12 +217,15 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
   useEffect(() => { const el = phRef.current; if (!el) return; const f = () => setPhH(el.offsetHeight || 34); f(); if (typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect(); }, [name]);
   const wasOpen = useRef(false);   // the info window closed: the input goes back to this slot's terminal
   useEffect(() => { if (wasOpen.current && !infoOpen) setTimeout(() => dispatchEvent(new Event('termrefocus')), 0); wasOpen.current = infoOpen; }, [infoOpen]);
+  const tabsRef = useRef(null);   // активная вкладка всегда видна: при выборе вкладки, смене активного слота/набора вкладок и ширины полоски
+  useEffect(() => { scrollActiveTabIntoView(tabsRef.current); }, [name, active, S.tabs.join('+')]);
+  useEffect(() => { const el = tabsRef.current; if (!el || typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(() => scrollActiveTabIntoView(el)); ro.observe(el); return () => ro.disconnect(); }, [name]);
   const area = SCHEMES[scheme].a[idx]; const cls = 'panel' + (active ? ' active' : '') + (over ? ' over' : '');
   const dnd = { onDragOver: e => { e.preventDefault(); setOver(true); }, onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) { setOver(false); setTabOver(null); } }, onDrop: e => { e.preventDefault(); setOver(false); setTabOver(null); const n = e.dataTransfer.getData('text/plain'); if (n) onDrop(n); } };
   if (!name) return html`<div class=${cls + ' empty'} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>слот ${idx + 1}: пусто<br /><small>выберите слот и нажмите агента слева — или перетащите его сюда</small></div>`;
   return html`<div class=${cls} style=${'grid-area:' + area} onClick=${onActive} ...${dnd}>
     <div class="ph" ref=${phRef}>
-      <div class="tabs" onDragOver=${() => { const l = S.tabs[S.tabs.length - 1]; if (!tabOver || tabOver.n !== l || !tabOver.after) setTabOver({ n: l, after: true }); }}>${S.tabs.map((n, k) => { const it = by[n]; return html`<span key=${n} draggable="true" class=${'tab' + (k === S.a ? ' on' : '') + (tabOver && tabOver.n === n ? (tabOver.after ? ' ins-r' : ' ins-l') : '')}
+      <div class="tabs" ref=${tabsRef} onWheel=${wheelTabs} onDragOver=${() => { const l = S.tabs[S.tabs.length - 1]; if (!tabOver || tabOver.n !== l || !tabOver.after) setTabOver({ n: l, after: true }); }}>${S.tabs.map((n, k) => { const it = by[n]; return html`<span key=${n} draggable="true" class=${'tab' + (k === S.a ? ' on' : '') + (tabOver && tabOver.n === n ? (tabOver.after ? ' ins-r' : ' ins-l') : '')}
           onDragStart=${e => { e.stopPropagation(); e.dataTransfer.setData('text/plain', n); setTimeout(() => document.body.classList.add('dragging'), 0); }} onDragEnd=${() => { setTabOver(null); document.body.classList.remove('dragging'); }}
           onDragOver=${e => { e.preventDefault(); e.stopPropagation(); setOver(true); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2; if (!tabOver || tabOver.n !== n || tabOver.after !== after) setTabOver({ n, after }); }}
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
