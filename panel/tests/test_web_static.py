@@ -96,7 +96,7 @@ class Static(unittest.TestCase):
         order = [meta.index('title="провайдер"'), meta.index('title="модель"'), meta.index("Ctx({ i, show })")]
         self.assertEqual(order, sorted(order))
         self.assertNotIn("Ctx({ i: it, show: prefs })", js)                        # no separate ctx under the name
-        self.assertIn('<b>${it && it.mark ? it.mark + \' \' : \'\'}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} />', js)
+        self.assertIn('<b>${it && it.mark ? it.mark + \' \' : \'\'}${InboxMode({ i: it })}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} />', js)
         self.assertLess(js.index('<span class="tcol"><b>'), js.index('<span class="mt tm"><${Meta} i=${it} show=${prefs} />'))  # all badges: second row under the name
         self.assertLess(js.index("<${Meta} i=${i} />"), js.index('class="mx node"'))  # the remote node plate goes last, under everything else
 
@@ -209,12 +209,15 @@ class Static(unittest.TestCase):
         js = read("views/sessions.js")
         self.assertIn("const InboxMode", js)
         self.assertIn("inbox_mode_src", js)
-        self.assertIn("InboxMode({ i })", js)
+        self.assertIn("i.inbox_mode === 'chat' ? '💬' : '⌨️'", js)                         # an icon, not the word
+        self.assertIn("${i.mark ? i.mark + ' ' : ''}${InboxMode({ i })}${i.name}", js)     # right after the status in the row
+        self.assertIn("${InboxMode({ i: it })}${n}", js)                                   # and on the slot tab
+        self.assertNotIn("${Ctx({ i, show })}\n    ${InboxMode({ i })}", js)                # not next to the context any more
         card = read("views/agent.js")
         self.assertIn("a.inbox_mode", card)
         self.assertIn("режим ящика: ", card)
         css = read("style.css")
-        for sel in (".ibm{", ".ibm.cli{", ".ibm.auto{"):
+        for sel in (".ibm{", ".ibm.cli{", ".ibm.auto{", ".ibm.ic{", ".ibm.ic.auto{"):
             self.assertIn(sel, css, sel)
 
     def test_the_global_inbox_mode_switch_is_in_the_sessions_sidebar(self):

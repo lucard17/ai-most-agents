@@ -293,7 +293,8 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_web_static.py::Static::test_the_global_inbox_mode_switch_is_in_the_sessions_sidebar`.
 
 - **Метка режима ящика у сессии** (the same section and the agent card): every local role's effective inbox mode —
-  `chat` or `cli` — is a small badge next to the context in the tree row, the slot tab and the card; its tooltip names
+  `chat` or `cli` — is a small icon right after the status mark in the tree row and the slot tab (💬 for `chat`, ⌨️ for
+  `cli`; dimmed when the role's own value is `auto`), and a text badge in the card; its tooltip names
   the personal value (`auto`/`chat`/`cli`) and the source. The tree item carries `inbox_mode` (effective),
   `inbox_mode_value` (the role's own value) and `inbox_mode_src` (`global` | `label` | `background` | `wake list` |
   `own bot` | `default`); `/api/agent` carries `inbox_mode` as `{"mode", "value", "source", "global"}`, `/api/agents`
@@ -302,7 +303,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `chat`/`cli` wins, under `cli` a live background session stays in `chat`; a session started with `--agent` — the
   bridge's `role_session`, marked `role_session: true` on the tree item — counts as background too; personal
   `chat`/`cli`; `auto` derives: background → `chat`, wake list → `chat`, own bot → `chat`, else `cli`). A missing inbox
-  dir (no bridge) — no badge; remote nodes have none. The card's «Ящик» block prints «режим ящика: chat (auto → chat) ·
+  dir (no bridge) — no icon; remote nodes have none. The card's «Ящик» block prints «режим ящика: chat (auto → chat) ·
   wake list».
   `Test: panel/tests/test_inbox_mode.py::T::test_no_inbox_dir_means_no_bridge_and_no_fields`,
   `panel/tests/test_inbox_mode.py::T::test_auto_defaults_to_cli_and_global_or_personal_wins`,

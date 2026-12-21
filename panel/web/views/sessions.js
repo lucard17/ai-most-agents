@@ -71,13 +71,12 @@ const isExt = i => !!i && ['mcode', 'codex'].includes(i.launcher);
 const Ctx = ({ i, show = {} }) => show.ctx !== false && i && i.ctx != null ? html`<span class=${'cx' + (i.ctx >= 85 ? ' c' : i.ctx >= 70 ? ' w' : '')} title="занято окна контекста, %">${i.ctx}%</span>` : null;
 // режим ящика ai-most: эффективный cli|chat (inbox_mode), личный значение роли (auto/chat/cli) и источник
 const inboxModeTip = i => 'режим ящика ai-most: ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' (auto → ' + i.inbox_mode + ')' : ' (личный ' + i.inbox_mode_value + ')') + ' · ' + (i.inbox_mode_src || '');
-const InboxMode = ({ i }) => i && i.inbox_mode ? html`<span class=${'ibm ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' auto' : '')} title=${inboxModeTip(i)}>${i.inbox_mode}</span>` : null;
+const InboxMode = ({ i }) => i && i.inbox_mode ? html`<span class=${'ibm ic ' + i.inbox_mode + (i.inbox_mode_value === 'auto' ? ' auto' : '')} title=${inboxModeTip(i)}>${i.inbox_mode === 'chat' ? '💬' : '⌨️'}</span>` : null;
 function Meta({ i, show = {} }) {                                 // порядок бейджей: провайдер -> модель -> контекст -> прочее
   if (!i) return null;
   return html`${show.provider !== false && provOf(i) && html`<span class="lc" title="провайдер">${provOf(i)}</span>`}
     ${show.model !== false && i.model && html`<span class="ml" title="модель">${i.model}</span>`}
     ${Ctx({ i, show })}
-    ${InboxMode({ i })}
     ${show.unread !== false && i.unread ? html`<span class="ub" title="непрочитано в ящике">✉ ${i.unread}</span>` : null}${show.idle !== false && i.idle != null && html`<span title="с последнего изменения статуса">${fmtIdle(i.idle)}</span>`}`;
 }
 
@@ -219,7 +218,7 @@ function Panel({ idx, S, by, scheme, active, onActive, onTab, onCloseTab, onPin,
           onDragOver=${e => { e.preventDefault(); e.stopPropagation(); setOver(true); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2; if (!tabOver || tabOver.n !== n || tabOver.after !== after) setTabOver({ n, after }); }}
           onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setTabOver(o => (o && o.n === n ? null : o)); }}
           onDrop=${e => { e.preventDefault(); e.stopPropagation(); const after = tabOver && tabOver.n === n && tabOver.after; setTabOver(null); setOver(false); const d = e.dataTransfer.getData('text/plain'); if (d && d !== n) onDrop(d, n, after); }} title=${n + (it ? ' · ' + statusLabel(it.status) : '')} onClick=${e => { e.stopPropagation(); onActive(); onTab(k); }} onContextMenu=${e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, n, k }); }}>
-          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
+          <span class=${'dot ' + (it ? statusClass(it.status) : '')}></span><span class="tcol"><b>${it && it.mark ? it.mark + ' ' : ''}${InboxMode({ i: it })}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} /></span></span>${!it && html`<small>нет вкладки</small>`}${(S.p || []).includes(n) && html`<span class="pn on" title="закреплена: клик по другому агенту не заменит её — открепить" onClick=${e => { e.stopPropagation(); onPin(n); }}>📌</span>`}${!(S.p || []).includes(n) && html`<span class="x" title="закрыть вкладку" onClick=${e => { e.stopPropagation(); onCloseTab(k); }}>✕</span>`}</span>`; })}</div>
 <button class=${'k info' + (infoMode ? ' on' : '')} title=${infoMode ? 'режим информации слота включён: каждая вкладка слота показывает информацию — выключить (Esc Esc)' : 'включить режим информации слота: каждая вкладка показывает информацию вместо терминала'} onClick=${e => { e.stopPropagation(); onActive(); onInfoMode(!infoMode); }}>ⓘ</button>
 </div>
     ${menu && html`<div class="menu tabmenu" style=${'position:fixed;left:' + Math.min(menu.x, innerWidth - 230) + 'px;top:' + Math.min(menu.y, innerHeight - 220) + 'px'} onClick=${e => e.stopPropagation()}>
@@ -450,7 +449,7 @@ export function Sessions({ route, onTitle }) {
               onDragLeave=${e => { if (!e.currentTarget.contains(e.relatedTarget)) setRowOver(o => (o && o.name === i.name ? null : o)); }}
               onDrop=${e => { if (!gd) return; e.preventDefault(); e.stopPropagation(); const after = rowOver && rowOver.name === i.name && rowOver.after; setRowOver(null); setDropOn(''); const n = e.dataTransfer.getData('text/plain'); if (!n || n === i.name) return; moveAgent(n, real ? g.name : '', after ? (its[ix + 1] ? its[ix + 1].name : null) : i.name); }}
               onClick=${e => { if (i.live === false) { openCard(i.name); return; } if (e.ctrlKey || e.shiftKey || e.metaKey) { const j = T.findIndex(S => S.tabs.includes(i.name)); if (j >= 0) closeTab(j, T[j].tabs.indexOf(i.name)); } else place(i.name); }}>
-              <span class=${'dot ' + statusClass(i.status)} title=${statusLabel(i.status)}></span><span class="nm">${i.mark || ''} ${i.name}</span>
+              <span class=${'dot ' + statusClass(i.status)} title=${statusLabel(i.status)}></span><span class="nm">${i.mark ? i.mark + ' ' : ''}${InboxMode({ i })}${i.name}</span>
               ${i.live === false ? html`<span class="play" title="поднять в один клик (tmux)" onClick=${e => { e.stopPropagation(); act('up', i.name, 'Поднять', '', false); }}>▶</span>`  : null}
               <${RowMenu} item=${i} cats=${gd ? gd.order : []} cur=${real ? g.name : ''} onMove=${moveAgent} onAct=${act} onCard=${() => openCard(i.name)} />
 

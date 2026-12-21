@@ -22,7 +22,7 @@
 .it[draggable=true]{cursor:grab}.grp{user-select:none}.grp:hover{color:#fff}.bd{margin-left:8px;padding:0 5px;border-radius:0;color:#000;font-size:11px}
 .it{flex-wrap:wrap}.it .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mt{flex-basis:100%;padding-left:17px;color:var(--dim);font-size:11px;display:flex;gap:6px;flex-wrap:wrap}
 .cx{padding:0 4px;border-radius:0;background:#04395e}.cx.w{background:#8a6a1a;color:#fff}.cx.c{background:#9a2f2f;color:#fff}.ml{color:#9db4ff}.lc{color:#c79bff}.ub{background:#0078d4;color:#fff;border-radius:0;padding:0 5px}
-.ibm{padding:0 4px;border-radius:0;background:#0f3d2e;color:#8fe0b5}.ibm.cli{background:#3b2f24;color:#e0b88f}.ibm.auto{opacity:.85}
+.ibm{padding:0 4px;border-radius:0;background:#0f3d2e;color:#8fe0b5}.ibm.cli{background:#3b2f24;color:#e0b88f}.ibm.auto{opacity:.85}.ibm.ic{padding:0;margin-right:4px;background:none;font-size:11px;line-height:1}.ibm.ic.auto{opacity:.55}
 
 #app{display:flex;flex:1;min-width:0;height:100vh}
 #nav{width:150px;background:#181818;border-right:1px solid var(--line);flex:none;display:flex;flex-direction:column;padding-top:6px}
