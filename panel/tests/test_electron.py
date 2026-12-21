@@ -68,6 +68,8 @@ class Electron(unittest.TestCase):
         self.assertIn("ai-most-agents-panel", sh)
         self.assertIn("node_modules/electron/install.js", sh)             # Electron 45 has no postinstall
         self.assertIn("--no-sandbox", sh)
+        self.assertIn("chrome-sandbox", sh)                               # setuid root (0:4755) -> no --no-sandbox
+        self.assertIn("0:4755", sh)
         self.assertIn("--ozone-platform=x11", sh)                         # XWayland: WM_CLASS + global grab
         self.assertIn("aia-panel", sh)
         for flag in ("--check", "--autostart", "--remove"):

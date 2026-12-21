@@ -428,8 +428,12 @@ polls). `--hidden` (or `AIA_PANEL_HIDDEN=1`) starts in the tray (the autostart e
 `deploy/install-panel-electron.sh` runs `npm install` + `node_modules/electron/install.js` (Electron 45 has no
 postinstall script), writes `~/.local/bin/aia-panel` and the .desktop entry, `--autostart` adds the hidden autostart
 entry, `--check` smoke-runs the shell (`AIA_PANEL_SMOKE=1` prints one JSON line: URL, title, the hotkey registration)
-and `--remove` takes the entries away. The wrapper passes `--no-sandbox` (Ubuntu's AppArmor restricts unprivileged user
-namespaces for apps outside the chrome-sandbox package; the page is local only) and `--ozone-platform=x11` when
+and `--remove` takes the entries away. The Chromium sandbox: the wrapper runs with the sandbox when
+`node_modules/electron/dist/chrome-sandbox` is root-owned setuid (`0:4755` —
+`sudo chown root:root …/chrome-sandbox && sudo chmod 4755 …/chrome-sandbox`, the same helper Google Chrome ships as
+root setuid) and otherwise falls back to `--no-sandbox` (Ubuntu's AppArmor restricts unprivileged user namespaces for
+apps outside the chrome-sandbox package; the shell loads only the local panel; a fresh `npm install` resets the helper
+to the user, the wrapper notices). It passes `--ozone-platform=x11` when
 `DISPLAY` is set (XWayland gives a stable WM_CLASS and the X grab for the global hotkey; without X Electron picks its
 own platform). A Wayland-native start was tried first: no X window for the .desktop entry and the hotkey grab is
 unreliable.

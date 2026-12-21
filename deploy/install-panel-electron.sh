@@ -43,9 +43,13 @@ fi
 if [ "$CHECK" = 1 ]; then
   [ -x "$ELECTRON" ] || { echo "install-panel-electron: Electron is not installed — run $0 first" >&2; exit 1; }
   [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || { echo "install-panel-electron: no display (DISPLAY/WAYLAND_DISPLAY) for the smoke run" >&2; exit 1; }
-  run=( "$ELECTRON" --no-sandbox )
+  # its own user-data dir: the smoke run must not collide with a running app (single-instance lock) or touch its state
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  run=( "$ELECTRON" )
+  [ "$(stat -c '%u:%a' "$APP_DIR/node_modules/electron/dist/chrome-sandbox" 2>/dev/null)" = "0:4755" ] || run+=( --no-sandbox )
   [ -n "${DISPLAY:-}" ] && run+=( --ozone-platform=x11 )
-  run+=( "$APP_DIR" )
+  run+=( --user-data-dir="$tmp" "$APP_DIR" )
   out="$(AIA_PANEL_SMOKE=1 timeout 30 "${run[@]}" 2>/dev/null | grep '"smoke":true' | head -1 || true)"
   echo "$out"
   case "$out" in
@@ -67,12 +71,16 @@ mkdir -p "$BIN" "$APPS"
 cat > "$WRAPPER" <<EOF
 #!/bin/sh
 # Workbench panel as a desktop app (Electron shell; deploy/install-panel-electron.sh writes this file).
-# --no-sandbox: Ubuntu's AppArmor restricts unprivileged user namespaces for apps outside the chrome-sandbox package;
-# the shell loads only the local panel (http://agents.localhost/), never foreign pages.
+# Chromium's SUID sandbox helper (chrome-sandbox) must be root-owned and setuid: after
+#   sudo chown root:root "$APP_DIR/node_modules/electron/dist/chrome-sandbox" && sudo chmod 4755 <same>
+# the shell runs with the Chromium sandbox. Without it (fresh npm install, another machine) Ubuntu's AppArmor
+# refuses the unprivileged user namespace sandbox, so fall back to --no-sandbox (the shell loads only the local panel).
+SB="$APP_DIR/node_modules/electron/dist/chrome-sandbox"
+if [ "\$(stat -c '%u:%a' "\$SB" 2>/dev/null)" = "0:4755" ]; then SANDBOX=""; else SANDBOX="--no-sandbox"; fi
 # --ozone-platform=x11 when X is available (XWayland): Electron 45 otherwise takes native Wayland, where the window
 # has no X class for the .desktop entry and the global hotkey has no X grab.
 if [ -n "\${DISPLAY:-}" ]; then PLAT="--ozone-platform=x11"; else PLAT=""; fi
-exec "$ELECTRON" --no-sandbox \$PLAT "$APP_DIR" "\$@"
+exec "$ELECTRON" \$SANDBOX \$PLAT "$APP_DIR" "\$@"
 EOF
 chmod +x "$WRAPPER"
 render_desktop "$WRAPPER" "$APPS/$APP.desktop"
