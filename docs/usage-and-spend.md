@@ -23,6 +23,11 @@ what woke a turn; never message text, and no transcript path in any output or er
 `tests/test_usage.py::Safety::test_errors_show_no_transcript_path`,
 `tests/test_usage.py::Numbers::test_the_report_holds_no_text_and_no_path`.
 
+An assistant record whose model is `<synthetic>` is not a model answer: Claude Code writes local placeholders under
+that name («No response requested.», an API error text) with zero usage. Such a record makes no event — no request,
+no gap and no waker consumed.
+`Test: tests/test_usage.py::Incremental::test_a_synthetic_placeholder_is_not_an_answer`.
+
 Schema: versions 1 and 2 are migrated in place (history outlives the transcripts it was read from); any other version is
 started over; `rebuild` drops the database and reads everything again, giving the same numbers as `update`.
 `Test: tests/test_usage.py::Incremental::test_rebuild_gives_the_same_numbers_as_updates`,
@@ -35,8 +40,10 @@ An event carries `provider` (the subscription alias) and `family` — from the s
 (`{data}/recipes/<name>.json`, matched by `session_id`, else by the role name the transcript carries): the recipe's
 `launcher` (plain `claude` when absent) basename is looked up among the subscriptions of `aia limits` (alias → launcher
 → family; a `claude-<provider>` whose config object has `preset`/`family` gives that family). Sub-agents follow their
-parent session. A session with no recipe, a recipe marked `launcher_unknown`, or a launcher no provider names stays
-`(unknown)` (NULL). The recipe's launch flags do not change the attribution: the provider is decided by the launcher
+parent session. A transcript with no recipe (or a `launcher_unknown` one) that lives in a provider's own
+`claude/projects` folder — an ad-hoc `claude-<provider> -p …` run — belongs to that provider. A session with no
+recipe, a recipe marked `launcher_unknown`, or a launcher no provider names stays `(unknown)` (NULL) otherwise. The
+recipe's launch flags do not change the attribution: the provider is decided by the launcher
 alone. An event already attributed keeps its provider; events read before the recipe existed are filled on the next
 update, never rewritten. The exception is the model-name map `usage.model_providers`: `{<model-name prefix>:
 <subscription alias>}` naming the models a subscription serves (case-sensitive prefix, the longest wins — provider
@@ -53,6 +60,7 @@ on another launcher, while the model name is what the API answered.
 `tests/test_usage_provider.py::Attribution::test_a_second_subscription_of_the_same_family_stays_itself`,
 `tests/test_usage_provider.py::Attribution::test_an_old_event_of_another_family_on_the_go_model_moves_to_go`,
 `tests/test_usage_provider.py::Attribution::test_transcripts_of_every_provider_config_dir_are_scanned`,
+`tests/test_usage_provider.py::Attribution::test_an_adhoc_run_in_a_provider_folder_belongs_to_that_provider`,
 `tests/test_usage_provider.py::Attribution::test_no_recipe_and_an_unknown_launcher_stay_unknown`,
 `tests/test_usage_provider.py::Attribution::test_subagents_follow_the_parent_session`,
 `tests/test_usage_provider.py::Attribution::test_a_recipe_appearing_later_fills_earlier_events_but_never_rewrites_them`.

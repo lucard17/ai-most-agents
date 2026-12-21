@@ -46,6 +46,7 @@ DAY = 86400
 UNNAMED = "(unnamed)"
 PERIODS = (7, 14, 30)
 COLD_KINDS = ("1-6h", "6-24h", ">=24h", "new-session")
+SYNTHETIC_MODEL = "<synthetic>"   # Claude Code's local placeholders («No response requested.», an API error text): zero usage, not an answer
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, sid TEXT, side INTEGER, size INTEGER, mtime REAL,
@@ -439,6 +440,8 @@ def scan(con: sqlite3.Connection, path: str, side: int, stats: Counter) -> None:
                 continue
             if t != "assistant":
                 continue
+            if _msg(d).get("model") == SYNTHETIC_MODEL:
+                continue                       # a local placeholder: not an answer — no event, no gap, no waker consumed
             mid = _msg(d).get("id")
             u = usage_of(d)
             ts = d.get("timestamp")
@@ -560,6 +563,36 @@ def _provider_of(cfg: dict, sid: str, title, atitle, by_sid: dict, by_name: dict
     return _launcher_sub(cfg, program if isinstance(program, str) and program else "claude", smap)
 
 
+def _dir_subs(cfg: dict, smap: dict) -> list:
+    """[(claude config dir, (alias, family))] of the provider folders: the fallback for a session with no recipe (an
+    ad-hoc `claude-<provider> -p …` run lands in the provider's own `claude/projects`)."""
+    from . import providers
+    out = []
+    prov = cfg.get("providers") if isinstance(cfg.get("providers"), dict) else {}
+    for program in prov.values():
+        if not isinstance(program, str) or not providers.provider_name_of(program):
+            continue
+        sub = _launcher_sub(cfg, program, smap)
+        d = providers.claude_dir_for(cfg, program)
+        if sub and d:
+            d = os.path.normpath(os.path.abspath(os.path.expanduser(d)))
+            if all(x[0] != d for x in out):
+                out.append((d, sub))
+    return out
+
+
+def _dir_sub(path, dirs: list):
+    """The (alias, family) of the provider folder that holds a transcript file, or None (the longest matching folder)."""
+    if not isinstance(path, str) or not dirs:
+        return None
+    p = os.path.normpath(os.path.abspath(path))
+    best = None
+    for d, sub in dirs:
+        if p.startswith(d + os.sep) and (best is None or len(d) > len(best[0])):
+            best = (d, sub)
+    return best[1] if best else None
+
+
 def model_providers(cfg: dict | None = None) -> dict:
     """The configured model-name prefix -> subscription alias map (`usage.model_providers`), bad entries dropped."""
     cfg = cfg if cfg is not None else config.load()
@@ -610,13 +643,14 @@ def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
         if sid not in meta or (not meta[sid][1] and atitle) or (not meta[sid][0] and title):
             meta[sid] = (title, atitle)
     done = {}
+    dirs = _dir_subs(cfg, smap)
     for path, sid in con.execute("SELECT path,sid FROM files").fetchall():
         if isinstance(path, str) and path.startswith((MCODE_PREFIX, CODEX_PREFIX)):
             continue
         if sid not in done:
             title, atitle = meta.get(sid, (None, None))
             done[sid] = _provider_of(cfg, sid, title, atitle, by_sid, by_name, smap)
-        sub = done[sid]
+        sub = done[sid] or _dir_sub(path, dirs)
         if sub:
             con.execute("UPDATE events SET provider=?,family=? WHERE file=? AND provider IS NULL", (sub[0], sub[1], path))
     mp = model_providers(cfg)

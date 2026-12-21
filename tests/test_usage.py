@@ -29,12 +29,15 @@ def line(rec: dict) -> str:
     return json.dumps(rec, separators=(",", ":")) + "\n"
 
 
-def ans(t, mid, inp=0, out=0, cw=0, cr=0, cw5m=0):
+def ans(t, mid, inp=0, out=0, cw=0, cr=0, cw5m=0, model=None):
     """An assistant record the way the transcript writes it; cw = 1 h cache write, cw5m = 5 min cache write."""
-    return {"type": "assistant", "timestamp": iso(t), "message": {"id": mid, "content": [{"type": "text", "text": "SECRET-ANSWER"}],
-            "usage": {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cr,
-                      "cache_creation_input_tokens": cw + cw5m,
-                      "cache_creation": {"ephemeral_1h_input_tokens": cw, "ephemeral_5m_input_tokens": cw5m}}}}
+    m = {"id": mid, "content": [{"type": "text", "text": "SECRET-ANSWER"}],
+         "usage": {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": cr,
+                   "cache_creation_input_tokens": cw + cw5m,
+                   "cache_creation": {"ephemeral_1h_input_tokens": cw, "ephemeral_5m_input_tokens": cw5m}}}
+    if model is not None:
+        m["model"] = model
+    return {"type": "assistant", "timestamp": iso(t), "message": m}
 
 
 def user(kind="human", text="SECRET-PROMPT"):
@@ -120,6 +123,13 @@ class Incremental(Usage):
         self.put("s1", [ans(T0 + 4000, "m2")])
         self.update()
         self.assertEqual(self.events()[1], ("m2", 4000.0, "mailbox"))
+
+    def test_a_synthetic_placeholder_is_not_an_answer(self):
+        ph = ans(T0 + 2000, "ph0", model="<synthetic>")        # «No response requested.» / «API Error: …» — zero usage
+        self.put("s1", [ans(T0, "m1"), ph, user("peer"), ans(T0 + 4000, "m2")])
+        s = self.update()
+        self.assertEqual(s["events"], 2)                        # the placeholder makes no event
+        self.assertEqual(self.events(), [("m1", None, "unknown"), ("m2", 4000.0, "mailbox")])   # it eats no gap and no waker
 
     def test_an_unfinished_last_line_is_left_for_the_next_update(self):
         whole = line(ans(T0, "m1", out=1))

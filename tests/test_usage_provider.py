@@ -96,6 +96,18 @@ class Attribution(ProviderCase):
         rep = self.providers()
         self.assertEqual([(p["provider"], p["family"]) for p in rep["providers"]], [("(unknown)", "(unknown)")])
 
+    def test_an_adhoc_run_in_a_provider_folder_belongs_to_that_provider(self):
+        self.providers_cfg()                                              # no recipe: an ad-hoc `claude-minimax -p …` run
+        os.environ.pop("AIA_PROJECTS", None)
+        pdir = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "minimax", "claude")
+        os.environ["AIA_CLAUDE_CONFIG_DIRS"] = os.pathsep.join([self.tmp, pdir])
+        p = os.path.join(pdir, "projects", "SECRET-DIR", "s9.jsonl")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(line(ans(T0, "m9", inp=10, out=2)))
+        self.update()
+        self.assertEqual(self.rows("SELECT mid,provider,family FROM events"), [("m9", "minimax", "minimax")])
+
     def test_the_recipe_is_matched_by_the_session_name_when_the_id_differs(self):
         self.providers_cfg()
         self.recipe("gamma", "another-session", "claude-minimax")
