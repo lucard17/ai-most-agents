@@ -14,7 +14,9 @@
 # — the login lives in the provider folder's own claude/ dir (the OAuth credentials Claude Code stores there); proxy,
 # tz, window still come from the folder/config. `claude-<provider> auth login` (or `setup-token`) runs the CLI's own
 # command plain — no bypass flag, no --settings — with CLAUDE_CONFIG_DIR and proxy/TZ exported; the terminal opens the
-# sign-in link with $BROWSER <url> when BROWSER is set, else xdg-open.
+# sign-in link with $BROWSER <url> when BROWSER is set, else xdg-open. A long-lived token (setup-token, one year) may be
+# kept in the provider folder's `token` file (600): normal launches export it as CLAUDE_CODE_OAUTH_TOKEN, auth/setup-token
+# do not (so a re-login is not overridden by it).
 # Built-in defaults per family: deepseek (https://api.deepseek.com/anthropic, deepseek-flash; opus -> deepseek-v4-pro,
 # sonnet/haiku -> deepseek-flash) and minimax (https://api.minimax.io/anthropic, DeepSeek-Flash). A provider of no known
 # family gives base_url and model in its own object. A launcher for `aia up --provider <provider>` / `aia restart run
@@ -89,6 +91,10 @@ pkey=""
 if [ -r "$pdir/key" ]; then
   pkey=$(tr -d '[:space:]' < "$pdir/key" 2>/dev/null || true)
 fi
+ptoken=""   # OAuth subscription: a long-lived token (claude setup-token) kept in <provider>/token, 600
+if [ -r "$pdir/token" ]; then
+  ptoken=$(tr -d '[:space:]' < "$pdir/token" 2>/dev/null || true)
+fi
 var="${ENVPFX}_PROXY"; PROXY="${!var:-}"
 if [ -z "$PROXY" ] && [ -r "$pdir/proxy" ]; then
   PROXY=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$pdir/proxy" | head -1)
@@ -141,7 +147,7 @@ WIN="${e_win:-${win:-}}"
 key_show="missing"
 if [ -n "$oauth" ]; then key_show="n/a (oauth)"; elif [ -n "$key" ]; then key_show="found($src)"; fi
 if [ "${1:-}" = "--aia-show" ]; then   # what would run, the key never printed
-  echo "provider=$PROVIDER preset=$preset agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} proxy=${PROXY:-none} tz=${TZVAL:-none} claude_dir=${CDIR:-none} key=$key_show oauth=$([ -n "$oauth" ] && echo yes || echo no)"; exit 0
+  echo "provider=$PROVIDER preset=$preset agent=${role:-?} model=$MODEL subagent=$SUB base=$BASE window=${WIN:-none} proxy=${PROXY:-none} tz=${TZVAL:-none} claude_dir=${CDIR:-none} key=$key_show oauth=$([ -n "$oauth" ] && echo yes || echo no) token=$([ -n "$ptoken" ] && echo present || echo absent)"; exit 0
 fi
 if [ -n "$oauth" ]; then   # OAuth subscription: no key, no base_url — the login lives in the provider's own claude/ dir
   if [ "${1:-}" = "--aia-key" ]; then
@@ -212,12 +218,16 @@ fi
 # fresh account: nothing of the calling session or another account leaks into this Claude Code
 unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_PROJECT_DIR
 unset ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_MAX_CONTEXT_TOKENS
+login_cmd=0
+case "${1:-}" in auth|setup-token) login_cmd=1 ;; esac
 if [ -n "$oauth" ]; then
   # an OAuth subscription talks to Anthropic as the account of its own claude/ dir: drop any gateway/model env the
   # calling shell carried; model is only set when the config object names one
   unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_MODEL ANTHROPIC_SMALL_FAST_MODEL \
         ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_SUBAGENT_MODEL
   export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+  # a long-lived token in <provider>/token (claude setup-token, one year): used for normal launches, not for auth/setup-token
+  if [ -n "$ptoken" ] && [ "$login_cmd" = 0 ]; then export CLAUDE_CODE_OAUTH_TOKEN="$ptoken"; fi
   if [ -n "$MODEL" ]; then
     export ANTHROPIC_MODEL="$MODEL"
     export CLAUDE_CODE_SUBAGENT_MODEL="$SUB"
@@ -249,16 +259,15 @@ export AIA_LAUNCHER="$NAME"
 # the sessions this launcher replaces ran in bypass mode (the guards are hooks): keep that unless told otherwise
 # (<PROVIDER>_NO_BYPASS=1, or the flag already given)
 extra=()
-case "${1:-}" in
-  auth|setup-token) ;;   # the CLI's own sign-in / token command: plain arguments, no bypass flag and no --settings
-  *)
-    var="${ENVPFX}_NO_BYPASS"
-    if [ "${!var:-}" != 1 ]; then
-      case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) extra=(--dangerously-skip-permissions) ;; esac
-    fi
-    if [ -n "$SETTINGS_FILE" ] && [ "$has_settings" = 0 ]; then
-      extra+=(--settings "$SETTINGS_FILE")
-    fi
-    ;;
-esac
+if [ "$login_cmd" = 1 ]; then   # the CLI's own sign-in / token command: plain arguments, no bypass flag and no --settings
+  :
+else
+  var="${ENVPFX}_NO_BYPASS"
+  if [ "${!var:-}" != 1 ]; then
+    case " $* " in *" --dangerously-skip-permissions "*|*" --permission-mode "*) ;; *) extra=(--dangerously-skip-permissions) ;; esac
+  fi
+  if [ -n "$SETTINGS_FILE" ] && [ "$has_settings" = 0 ]; then
+    extra+=(--settings "$SETTINGS_FILE")
+  fi
+fi
 exec claude-capped "${extra[@]}" "$@"

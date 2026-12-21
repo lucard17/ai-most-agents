@@ -56,7 +56,10 @@ Signing in: `claude-<provider> auth login` (or `setup-token`) runs the CLI's own
 `--settings`, with `CLAUDE_CONFIG_DIR`, proxy and TZ exported. In a terminal Claude Code opens the sign-in link with
 `$BROWSER <url>` when `BROWSER` is set (and not `true`), else `xdg-open` — set `BROWSER` to a wrapper that opens only the
 intended browser/profile (or `BROWSER=true` to open nothing, copy the printed URL by hand, and paste the redirect code
-back at the «Paste code here if prompted» prompt). The limits of a claude-family subscription are read from the status
+back at the «Paste code here if prompted» prompt). A long-lived token from `claude setup-token` (one year, inference
+only) may be kept in the provider folder's `token` file (mode 600, the whole trimmed file): normal launches export it as
+`CLAUDE_CODE_OAUTH_TOKEN`, while `auth` and `setup-token` do not, so a re-login is not overridden by it; `--aia-show`
+prints `token=present|absent`, never the value. The limits of a claude-family subscription are read from the status
 line snapshot `claude-usage-<launcher>.json` like plain claude (`limits.providers.<alias>: {"source": "claude"}`).
 `Test: tests/test_claude_compat.py::OAuthProvider`,
 `tests/test_providers_dirs.py::OAuthCompatProfile`.

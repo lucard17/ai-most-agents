@@ -218,10 +218,25 @@ class OAuthProvider(Base):
         self.assertEqual(rc, 0)
         self.assertIn("oauth=yes", out)
         self.assertIn("key=n/a (oauth)", out)
+        self.assertIn("token=absent", out)
         self.assertIn("claude_dir=%s" % self.cdir, out)
         p = subprocess.run([self.launcher, "--aia-key"], capture_output=True, text=True, env=self.env())
         self.assertEqual(p.returncode, 2)
         self.assertIn("no key", p.stderr)
+
+    def test_a_token_file_is_exported_for_launches_but_not_for_login_commands(self):
+        self.put("token", "sk-ant-oat01-long-lived\n")
+        rc, out, _ = self.run_launcher("-n", "alice")
+        self.assertEqual(rc, 0)
+        self.assertIn("OAUTH=sk-ant-oat01-long-lived", out)
+        rc, out, _ = self.show()
+        self.assertIn("token=present", out)
+        self.assertNotIn("long-lived", out)
+        for args in (("auth", "login"), ("setup-token",)):
+            rc, out, _ = self.run_launcher(*args)
+            self.assertEqual(rc, 0)
+            self.assertIn("OAUTH=none", out)
+            self.assertEqual(out.splitlines()[0], "ARGS: " + " ".join(args))
 
     def test_login_and_setup_token_pass_plain_with_the_provider_proxy_and_dir(self):
         self.put("proxy", "http://127.0.0.1:1108")
