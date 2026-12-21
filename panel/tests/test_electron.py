@@ -70,6 +70,7 @@ class Electron(unittest.TestCase):
         self.assertIn("--no-sandbox", sh)
         self.assertIn("chrome-sandbox", sh)                               # setuid root (0:4755) -> no --no-sandbox
         self.assertIn("0:4755", sh)
+        self.assertIn("Chromium sandbox", sh)                             # the installer says whether it is on + how to turn it on
         self.assertIn("--ozone-platform=x11", sh)                         # XWayland: WM_CLASS + global grab
         self.assertIn("aia-panel", sh)
         for flag in ("--check", "--autostart", "--remove"):

@@ -431,7 +431,8 @@ entry, `--check` smoke-runs the shell (`AIA_PANEL_SMOKE=1` prints one JSON line:
 and `--remove` takes the entries away. The Chromium sandbox: the wrapper runs with the sandbox when
 `node_modules/electron/dist/chrome-sandbox` is root-owned setuid (`0:4755` —
 `sudo chown root:root …/chrome-sandbox && sudo chmod 4755 …/chrome-sandbox`, the same helper Google Chrome ships as
-root setuid) and otherwise falls back to `--no-sandbox` (Ubuntu's AppArmor restricts unprivileged user namespaces for
+root setuid; the installer's final report prints it when the sandbox is off) and otherwise falls back to
+`--no-sandbox` (Ubuntu's AppArmor restricts unprivileged user namespaces for
 apps outside the chrome-sandbox package; the shell loads only the local panel; a fresh `npm install` resets the helper
 to the user, the wrapper notices). It passes `--ozone-platform=x11` when
 `DISPLAY` is set (XWayland gives a stable WM_CLASS and the X grab for the global hotkey; without X Electron picks its

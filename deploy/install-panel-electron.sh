@@ -91,11 +91,20 @@ if [ "$AUTOSTART_WANT" = 1 ]; then
 fi
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" >/dev/null 2>&1 || true
 
+SB="$APP_DIR/node_modules/electron/dist/chrome-sandbox"
+if [ "$(stat -c '%u:%a' "$SB" 2>/dev/null)" = "0:4755" ]; then
+  SANDBOX_MSG="on (chrome-sandbox is root setuid)"
+else
+  SANDBOX_MSG="off (--no-sandbox); to enable the Chromium sandbox run once:
+               sudo chown root:root \"$SB\" && sudo chmod 4755 \"$SB\""
+fi
+
 cat <<EOF
 Done.
   app entry:   $APPS/$APP.desktop  ("Agents Panel" / «Панель агентов» in the app grid)
   wrapper:     $WRAPPER
   check:       $0 --check
   tray:        the window closes to the tray; «Выход» in its menu quits
-  global key:  Ctrl+Alt+P shows the window and opens the quick-access palette
+  global keys: Ctrl+Shift+P (anywhere) / Ctrl+Alt+P show the window and open the quick-access palette
+  sandbox:     Chromium sandbox $SANDBOX_MSG
 EOF
