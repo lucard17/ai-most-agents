@@ -414,9 +414,11 @@ page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and
 `panel/electron/` is a thin Electron shell around the same page: a window with its own dock icon and the .desktop
 entry «Agents Panel / Панель агентов» (`StartupWMClass=ai-most-agents-panel`), a tray icon (show/hide, palette, open in
 browser, reload, quit), close hides to the tray (`Выход` in the tray menu quits), one instance (a second launch
-reveals the window), window bounds in `<userData>/window.json`, and the global Ctrl+Alt+P — reveal the window and
-press the panel's own quick-access hotkey inside it (a `KeyboardEvent` on `window`; the page's `quick.js` listens in
-the capture phase). The shell loads only `http://agents.localhost/` (env `AIA_PANEL_URL`): `agents.localhost` and
+reveals the window), window bounds and the last address in `<userData>/window.json` (the address is the page state —
+section, layout, open card, hash included; it is saved as the page loads and navigates, and the next start reopens
+the same layout; `AIA_PANEL_URL` overrides it and becomes the saved one), and the global Ctrl+Alt+P — reveal the
+window and press the panel's own quick-access hotkey inside it (a `KeyboardEvent` on `window`; the page's `quick.js`
+listens in the capture phase). The shell loads only `http://agents.localhost/` (env `AIA_PANEL_URL`): `agents.localhost` and
 `usage.localhost` stay in the window (the dashboard iframe), any other link opens in the browser; notifications and
 clipboard are allowed; the page is sandboxed (`contextIsolation`, no node, `backgroundThrottling: false` — the panel
 polls). `--hidden` (or `AIA_PANEL_HIDDEN=1`) starts in the tray (the autostart entry).

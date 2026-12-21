@@ -42,7 +42,11 @@ class Electron(unittest.TestCase):
         self.assertIn("win.hide()", js)                                   # close hides to the tray
         self.assertIn("quitting", js)
         self.assertIn("'--hidden'", js)
-        self.assertIn("window.json", js)                                  # bounds survive restarts
+        self.assertIn("window.json", js)                                  # bounds and the last address survive restarts
+        self.assertIn("did-navigate-in-page", js)                         # the hash state (section, layout) is saved
+        self.assertIn("startUrl", js)
+        self.assertIn("AIA_PANEL_URL", js)                                # an explicit address overrides and replaces it
+        self.assertIn("if (SMOKE || !win", js)                            # the smoke run leaves the saved state alone
         self.assertIn("backgroundThrottling: false", js)
         self.assertIn("contextIsolation: true", js)
         self.assertIn("nodeIntegration: false", js)

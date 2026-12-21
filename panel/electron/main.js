@@ -12,7 +12,8 @@ const fs = require('fs');
 const path = require('path');
 
 const APP_ID = 'ai-most-agents-panel';
-const PANEL_URL = process.env.AIA_PANEL_URL || 'http://agents.localhost/';
+const ENV_URL = process.env.AIA_PANEL_URL || '';
+const PANEL_URL = ENV_URL || 'http://agents.localhost/';
 const ICON = path.join(__dirname, 'assets', 'icon.png');
 const TRAY_ICON = path.join(__dirname, 'assets', 'tray.png');
 const SMOKE = process.env.AIA_PANEL_SMOKE === '1';
@@ -43,10 +44,29 @@ function loadState() {
   }
 }
 
+function panelOrigin() {
+  try { return new URL(PANEL_URL).origin; } catch { return ''; }
+}
+
+function onPanel(u) {
+  try { return new URL(u).origin === panelOrigin(); } catch { return false; }
+}
+
+// The address is the page state (section, layout, open card — hash included): the app remembers the last one in
+// window.json and reopens it. AIA_PANEL_URL (the wrapper/env) overrides the saved address and becomes it.
+function startUrl(st) {
+  if (ENV_URL) return PANEL_URL;
+  return typeof st.url === 'string' && onPanel(st.url) ? st.url : PANEL_URL;
+}
+
 function saveState() {
-  if (!win || win.isDestroyed()) return;
+  if (SMOKE || !win || win.isDestroyed()) return; // the smoke run must not touch the person's saved window/address
   const b = win.getNormalBounds();
   const s = { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() };
+  const u = win.webContents.getURL();
+  const saved = loadState();
+  if (onPanel(u)) s.url = u;
+  else if (typeof saved.url === 'string' && saved.url) s.url = saved.url;
   try {
     fs.mkdirSync(path.dirname(statePath()), { recursive: true });
     fs.writeFileSync(statePath(), JSON.stringify(s));
@@ -119,7 +139,7 @@ function buildMenu() {
 }
 
 function createWindow() {
-  const st = loadState();
+  const st = SMOKE ? {} : loadState();
   const opts = {
     width: st.width || 1500,
     height: st.height || 950,
@@ -145,7 +165,7 @@ function createWindow() {
   win = new BrowserWindow(opts);
   if (st.maximized) win.maximize();
   if (!SMOKE && !HIDDEN) win.once('ready-to-show', () => win.show());
-  win.loadURL(PANEL_URL);
+  win.loadURL(startUrl(st));
 
   // Links to anywhere but the panel open in the browser; the app window stays on the panel (the usage dashboard
   // iframe is on usage.localhost and is allowed inside the page).
@@ -170,12 +190,17 @@ function createWindow() {
   for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, saveState);
 
   win.webContents.on('did-finish-load', () => {
-    if (!SMOKE) return;
+    if (!SMOKE) {
+      saveState(); // the address is remembered as soon as the page is up, not only on close
+      return;
+    }
     process.stdout.write(JSON.stringify({
       smoke: true, url: win.webContents.getURL(), title: win.getTitle(), shortcut: shortcutOk,
     }) + '\n');
     setTimeout(() => { quitting = true; app.quit(); }, 300);
   });
+  win.webContents.on('did-navigate', saveState);
+  win.webContents.on('did-navigate-in-page', saveState); // hash/section/layout changes inside the page
   win.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!SMOKE || !isMainFrame) return;
     process.stdout.write(JSON.stringify({ smoke: true, error: desc, code, url }) + '\n');
