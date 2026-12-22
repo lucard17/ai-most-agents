@@ -57,6 +57,22 @@ Every hook is `bin/aia-hook <name>` with the hook JSON on stdin. Every hook exit
 stdout; an exception is logged (`state.log("hooks", …)`) and never breaks the session.
 `Test: tests/test_tiers_budget.py::Budget::test_never_fails` (the `budget` hook; the other hooks share the same wrapper).
 
+### `StopFailure` — `stop-failure`
+
+A turn failed with an API error (Claude Code's `StopFailure` hook; payload `error` — `rate_limit`, `billing_error`,
+`account_on_hold`, `overloaded`, … —, `error_details`, `last_assistant_message`, `session_id`, `cwd`). A limit-class
+failure — `error` in `rate_limit` / `billing_error` / `account_on_hold`, or an error text naming a quota / limit —
+is reported to `limits.notify_role`'s ai-most inbox as
+`<role> встала по лимиту: <error> (подписка <provider>)` (`aimost inbox put <target> … --from <role>`); the role comes
+from the recipe by session id (else the session title, else the cwd basename) and the provider from the recipe's
+launcher without `claude-`. One report per role+error per `limits.notify_cooldown` (default 600 s, kept in
+`{data}/limit-stops.json`); an empty `notify_role` only logs. Other error classes are silent.
+`Test: tests/test_limit_watch.py::StopFailure::test_a_limit_stop_is_reported_once_and_a_cooldown_applies`,
+`tests/test_limit_watch.py::StopFailure::test_non_limit_errors_are_silent_and_a_quota_text_counts`,
+`tests/test_limit_watch.py::StopFailure::test_empty_notify_role_and_missing_recipe_still_report_the_role_name`,
+`tests/test_limit_watch.py::StopFailure::test_the_hook_cli_dispatches_stop_failure_and_exits_zero`,
+`tests/test_limit_watch.py::StopFailure::test_the_plugin_declares_the_stop_failure_hook`.
+
 ### `SessionStart` — `session-start`
 
 1. With no pinned home and `AIA_HOME_PIN` set, pins that home (see above).

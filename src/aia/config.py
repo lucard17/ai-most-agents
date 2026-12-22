@@ -74,6 +74,12 @@ DEFAULTS = {
         "max_age": 120,       # seconds `aia limits` serves a cached result without asking the sources again
         "alert_after": 3,     # consecutive failed polls of one subscription before the panel's Attention shows it
         "history_days": 30,   # days of snapshots kept in {data}/limits-history.jsonl
+        # threshold events into an ai-most inbox: `aimost inbox put <notify_role> ...` when a window crosses a percent
+        # upward, when a window that had alerted resets, and (StopFailure hook) when a role stops on a limit error
+        "notify_role": "",    # role to notify; empty — no events
+        "notify_pct": [90, 95, 100],  # window used_percent thresholds (100 = exhausted)
+        "notify_reset": True, # an event when a window that had alerted resets
+        "notify_cooldown": 600,  # seconds before the same role's limit stop is reported again
         # family sources: limits.<family>.url (go, kodik, minimax, deepseek, local), limits.claude.dir,
         # limits.tesla.cmd, limits.jev.journal / price_usd_per_1m — see docs/usage-and-spend.md
     },

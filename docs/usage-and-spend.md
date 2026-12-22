@@ -412,6 +412,19 @@ exit 2. `contrib/systemd/aia-limits.{service,timer}` samples the limits every 5 
 `tests/test_limits.py::Cli::test_a_bad_argument_exits_2`,
 `tests/test_limits.py::Correlate::test_history_line_carries_reset_times_only_when_known`.
 
+With `limits.notify_role` set (a role name whose ai-most inbox is notified), every fresh poll also sends limit events
+there: `aimost inbox put <notify_role> "<text>" --from aia-limits --kind message`. A window crossing a threshold upward
+(`limits.notify_pct`, default `[90, 95, 100]`; the highest newly crossed threshold is reported; 100 adds «подписка
+исчерпана») and a window that had alerted resetting (`limits.notify_reset`, default on) each become one event, e.g.
+`minimax: окно week 92.0% (порог 90%), сброс 26.12 11:16 MSK` / `minimax: окно week сброшено (было 100.0%, стало
+0.0%)`. Fired thresholds are remembered per (alias, window, reset time) in `{data}/limits-notify.json`; a reset
+timestamp moving by no more than `RESET_JITTER` (120 s) is the same window (a countdown recomputed from `now`), a shift
+beyond it is a reset; a failed send is retried at the next fresh poll; an empty `notify_role` sends nothing.
+`Test: tests/test_limit_watch.py::Alerts::test_a_threshold_is_reported_once_and_reset_is_reported`,
+`tests/test_limit_watch.py::Alerts::test_a_failed_send_is_retried_on_the_next_poll`,
+`tests/test_limit_watch.py::Alerts::test_an_empty_notify_role_sends_nothing`,
+`tests/test_limit_watch.py::Alerts::test_the_thresholds_are_configurable`.
+
 `aia limits correlate [--days N] [--json]` joins the snapshots with the usage database: for each alias and window a
 run goes from the snapshot where the window last changed to the snapshot where it rose again, with no reset between
 them (the percent did not fall; the reset time recorded in both is the same; a gap over 5 h restarts the run for the

@@ -1,8 +1,10 @@
-"""Claude Code hooks: `aia hook stop|session-start|budget|rm-home` with the hook JSON on stdin.
+"""Claude Code hooks: `aia hook stop|stop-failure|session-start|budget|rm-home` with the hook JSON on stdin.
 
 stop          — compact spec: execute this session's self-compaction request, if any. A payload with `turn_id` is a
                 Codex Stop hook: the ask-guard and reply-shape checks first (block), then `compact.fire` and
                 `restart.fire_self` of the mapped session.
+stop-failure  — a turn failed with an API error (Claude Code StopFailure): a limit-class failure is reported to
+                `limits.notify_role`'s ai-most inbox (role, error class, subscription; per-role cooldown).
 session-start — home spec: tell the session its pinned home.
 budget        — context spec: real context size; advice / require /self-compact at the session's thresholds.
 bash-lint     — refuse a Bash command with `${` inside double quotes (it would stop for a permission prompt).
@@ -14,7 +16,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+import time
 
 from . import bash_lint, claude, compact, config, home, procs, recipe, rm_home, session_settings, state, tiers
 
@@ -223,13 +227,92 @@ def budget(data: dict) -> None:
     _emit(data.get("hook_event_name") or "PostToolUse", msg)
 
 
+LIMIT_STOP_ERRORS = ("rate_limit", "billing_error", "account_on_hold")
+LIMIT_TEXT = re.compile(r"rate.?limit|quota|usage.?limit|limit reached|insufficient|credit|exhaust|"
+                        r"лимит|квот|额度|余额", re.I)
+STOP_ALERTS_NAME = "limit-stops.json"
+
+
+def _stop_alert_allowed(role: str, err: str, cooldown: float, now: float) -> bool:
+    """The cooldown of one role+error in the limit-stop alerts file; True — not reported within `cooldown`."""
+    path = os.path.join(state.data_dir(), STOP_ALERTS_NAME)
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    last = d.get(role + "|" + err)
+    return not (isinstance(last, (int, float)) and 0 <= now - last < cooldown)
+
+
+def _stop_alert_record(role: str, err: str, now: float) -> None:
+    path = os.path.join(state.data_dir(), STOP_ALERTS_NAME)
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            d = {}
+    except (OSError, ValueError):
+        d = {}
+    d = {k: v for k, v in d.items() if isinstance(v, (int, float)) and now - v < 7 * 86400}
+    d[role + "|" + err] = int(now)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def stop_failure(data: dict) -> None:
+    """StopFailure: the turn failed with an API error. A limit-class failure (`rate_limit`, `billing_error`,
+    `account_on_hold`, or an error text naming a quota / limit) is reported to `limits.notify_role`'s ai-most inbox:
+    role, error class and its subscription; one report per role+error within `limits.notify_cooldown` seconds."""
+    err = str(data.get("error") or "unknown")
+    detail = " ".join(str(x) for x in (data.get("error_details"), data.get("last_assistant_message")) if x)
+    if err not in LIMIT_STOP_ERRORS and not LIMIT_TEXT.search(detail):
+        return
+    from . import deliver, limits
+    cfg = config.load(data.get("cwd") or None)
+    sid = str(data.get("session_id") or "")
+    rec = None
+    try:
+        rec = recipe.find_by_sid(sid) if sid else None
+    except Exception:
+        rec = None
+    name = str((rec or {}).get("name") or "")
+    if not name:
+        try:
+            name = claude.session_title(sid) or ""
+        except Exception:
+            name = ""
+    if not name:
+        name = os.path.basename(str(data.get("cwd") or "").rstrip("/")) or "?"
+    target = limits.notify_role(cfg)
+    launcher = str((rec or {}).get("launcher") or "")
+    sub = launcher[7:] if launcher.startswith("claude-") else (launcher or "?")
+    now = time.time()
+    state.log("hooks", "StopFailure %s: error=%s%s" % (name, err, "" if target else " (notify_role is empty)"))
+    if not target:
+        return
+    if not _stop_alert_allowed(name, err, limits.notify_cooldown(cfg), now):
+        return
+    text = "%s встала по лимиту: %s (подписка %s)" % (name, err, sub)
+    if deliver.inbox_put(target, text, sender=name or "aia", timeout=8):
+        _stop_alert_record(name, err, now)
+        state.log("hooks", "StopFailure alert %s -> %s" % (name, target))
+
+
 def main(argv: list) -> int:
     try:
         data = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         data = {}
-    fn = {"stop": stop, "session-start": session_start, "budget": budget, "prompt": prompt,
-          "rm-home": rm_home.handle, "bash-lint": bash_lint.handle}.get(argv[0] if argv else "")
+    fn = {"stop": stop, "stop-failure": stop_failure, "session-start": session_start, "budget": budget,
+          "prompt": prompt, "rm-home": rm_home.handle, "bash-lint": bash_lint.handle}.get(argv[0] if argv else "")
     if fn:
         try:
             fn(data if isinstance(data, dict) else {})

@@ -81,7 +81,9 @@ of git.
   subscriptions `limits.providers` (source adapters claude, minimax, go, deepseek, kodik, tesla, codex, local, jev;
   options url, launcher, provider, anchor, cost_usd_month…), history `limits-history.jsonl` — a transient poll
   failure is retried with a doubling pause, failure streaks carry `last_ok`/`error_count`/`error_since` and show in
-  the panel Attention after `limits.alert_after`; `aia usage
+  the panel Attention after `limits.alert_after`; `limits.notify_role` / `notify_pct` (90, 95, 100) / `notify_reset`
+  send threshold and reset events to that role's ai-most inbox, and the `StopFailure` hook (`aia hook stop-failure`,
+  `docs/hooks-and-work-home.md`) reports a session stopped by a limit error there; `aia usage
   update|rebuild|report|providers|provider|compare` — the event database (`provider`, `family`, `model`, tokens, money;
   maps `usage.model_providers` and `price_aliases`), `aia stats` — context and compactions per session (Claude
   transcripts, Codex rollouts, OpenCode V2 database), `aia dashboard`

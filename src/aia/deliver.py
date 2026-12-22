@@ -22,6 +22,19 @@ def aimost() -> str:
     return v or shutil.which("aimost") or ""
 
 
+def inbox_put(role: str, text: str, sender: str = "aia", kind: str = "message", timeout: float = 20) -> bool:
+    """Put one event into a role's ai-most inbox; False when there is no bridge or the call failed."""
+    bridge = aimost()
+    if not bridge or not role:
+        return False
+    try:
+        r = subprocess.run([bridge, "inbox", "put", role, text, "--from", sender, "--kind", kind],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def locate(cfg: dict, row: dict) -> Optional[dict]:
     if row.get("harness") == "codex":
         from . import codex
