@@ -712,5 +712,115 @@ class RoleLimitPct(ProviderCase):
         self.assertFalse(any("limit_pct" in p for r in rep["roles"] for p in r["providers"]))
 
 
+class PeakSplit(ProviderCase):
+    """The answers and weighted tokens split into peak / off-peak (`usage.peak_utc`) in the reports."""
+
+    PEAK = int(datetime.datetime(2026, 1, 6, 2, 30, tzinfo=datetime.timezone.utc).timestamp())   # Tuesday
+    OFF = int(datetime.datetime(2026, 1, 6, 5, 30, tzinfo=datetime.timezone.utc).timestamp())
+    OFF2 = int(datetime.datetime(2026, 1, 6, 23, 0, tzinfo=datetime.timezone.utc).timestamp())
+    LATER = int(datetime.datetime(2026, 1, 7, 0, 0, tzinfo=datetime.timezone.utc).timestamp())
+
+    def setUp(self):
+        super().setUp()
+        self.providers_cfg()
+        self.recipe("alpha", "s1", "claude-minimax")
+        self.put("s1", [title("alpha"),
+                        turn(self.PEAK, "m1", model="claude-x", inp=1000, out=0),
+                        turn(self.OFF, "m2", model="claude-x", inp=1000, out=0)])
+        self.put("s1", [turn(self.OFF2, "x1", model="claude-x", out=100)], sub="ag")
+        self.recipe("beta", "s2", "claude-deepseek")
+        self.put("s2", [title("beta"),
+                        turn(self.PEAK + 60, "m3", model="deepseek-flash", inp=2000, out=0),
+                        turn(self.OFF2 + 60, "m4", model="deepseek-flash", inp=2000, out=0)])
+        self.update()
+
+    def comp(self, days=14, **kw):
+        con = sqlite3.connect(usage.db_path())
+        try:
+            return usage.compute(con, days, usage.parse_tz("UTC"), "UTC", now=self.LATER, **kw)
+        finally:
+            con.close()
+
+    def test_the_report_splits_roles_providers_and_the_total_into_peak_and_off_peak(self):
+        rep = self.comp()
+        by = {r["role"]: r for r in rep["roles"]}
+        a = by["alpha"]
+        self.assertEqual((a["peak_requests"], a["offpeak_requests"]), (1, 1))
+        self.assertEqual((a["peak_subagent_requests"], a["offpeak_subagent_requests"]), (0, 1))
+        # alpha eq: 1000 + 1000 + 100*5 (out weight) = 2500; off eq = 1000 + 500 = 1500 -> 60%
+        self.assertAlmostEqual(a["offpeak_share_pct"], 60.0)
+        pa = {p["provider"]: p for p in a["providers"]}["minimax"]
+        self.assertEqual((pa["peak_requests"], pa["offpeak_requests"]), (1, 1))
+        self.assertEqual((pa["peak_subagent_requests"], pa["offpeak_subagent_requests"]), (0, 1))
+        self.assertAlmostEqual(pa["offpeak_share_pct"], 60.0)
+        b = by["beta"]
+        self.assertEqual((b["peak_requests"], b["offpeak_requests"]), (1, 1))
+        self.assertAlmostEqual(b["offpeak_share_pct"], 50.0)
+        t = rep["total"]
+        self.assertEqual((t["peak_requests"], t["offpeak_requests"]), (2, 2))
+        self.assertEqual((t["peak_subagent_requests"], t["offpeak_subagent_requests"]), (0, 1))
+        self.assertAlmostEqual(t["offpeak_share_pct"], 100 * 3500 / 6500)
+
+    def test_providers_view_splits_providers_families_and_the_total(self):
+        rep = self.providers(now=self.LATER)
+        by = {p["provider"]: p for p in rep["providers"]}
+        self.assertEqual((by["minimax"]["peak_requests"], by["minimax"]["offpeak_requests"]), (1, 1))
+        self.assertEqual((by["minimax"]["peak_subagent_requests"], by["minimax"]["offpeak_subagent_requests"]), (0, 1))
+        self.assertAlmostEqual(by["minimax"]["offpeak_share_pct"], 60.0)
+        self.assertEqual((by["deepseek"]["peak_requests"], by["deepseek"]["offpeak_requests"]), (1, 1))
+        self.assertAlmostEqual(by["deepseek"]["offpeak_share_pct"], 50.0)
+        fam = {f["family"]: f for f in rep["families"]}
+        self.assertEqual((fam["minimax"]["peak_requests"], fam["minimax"]["offpeak_requests"]), (1, 1))
+        self.assertAlmostEqual(fam["minimax"]["offpeak_share_pct"], 60.0)
+        t = rep["total"]
+        self.assertEqual((t["peak_requests"], t["offpeak_requests"]), (2, 2))
+        self.assertEqual((t["peak_subagent_requests"], t["offpeak_subagent_requests"]), (0, 1))
+        self.assertAlmostEqual(t["offpeak_share_pct"], 100 * 3500 / 6500)
+
+    def test_provider_view_carries_the_off_peak_share_and_its_text_shows_the_split_unpriced(self):
+        con = sqlite3.connect(usage.db_path())
+        try:
+            v = usage.provider_view(con, "minimax", 14, now=self.LATER)
+            d = usage.provider_view(con, "deepseek", 14, now=self.LATER)
+        finally:
+            con.close()
+        self.assertEqual((v["peak_requests"], v["offpeak_requests"]), (1, 1))
+        self.assertAlmostEqual(v["offpeak_share_pct"], 60.0)
+        self.assertNotIn("cost_usd", v)
+        self.assertAlmostEqual(d["offpeak_share_pct"], 50.0)
+        self.assertIn("cost_usd", d)
+        os.environ["AIA_NOW"] = str(self.LATER)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli.main(["usage", "provider", "minimax", "--days", "14"])
+        self.assertEqual(code, 0)
+        self.assertIn("peak: 1 answers; off-peak: 2 answers (60.0% off-peak by weighted tokens)", out.getvalue())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli.main(["usage", "provider", "deepseek", "--days", "14"])
+        self.assertEqual(code, 0)
+        self.assertIn("off-peak: 1 answers", out.getvalue())
+        self.assertIn("(50.0% off-peak)", out.getvalue())
+
+    def test_the_text_shows_the_off_peak_columns_and_the_total_line(self):
+        os.environ["AIA_NOW"] = str(self.LATER)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli.main(["usage", "report", "--tz", "UTC", "--days", "14"])
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("off%", text)
+        self.assertTrue(any(l.startswith("alpha ") and "60.0" in l for l in text.splitlines()), text)
+        self.assertIn("peak/off-peak answers: 2 / 2, sub-agents: 0 / 1 (53.8% off-peak by weighted tokens)", text)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli.main(["usage", "providers", "--days", "14"])
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("off%", text)
+        self.assertTrue(any(l.startswith("minimax ") and "60.0" in l for l in text.splitlines()), text)
+        self.assertIn("peak/off-peak answers: 2 / 2, sub-agents: 0 / 1 (53.8% off-peak by weighted tokens)", text)
+
+
 if __name__ == "__main__":
     unittest.main()

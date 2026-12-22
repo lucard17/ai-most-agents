@@ -126,8 +126,11 @@ Commands:
   with the hint to run `aia usage update`. Each role row carries `cost_usd` (money of its priced answers, parents) and
   `cost_usd_subagents` — only where a priced model took part — and `providers`: the role's answers split by subscription
   (provider, family, requests, subagent_requests, tokens, subagent_tokens, eq, eq_subagents, share_pct of the role,
-  `cost_usd` where priced); `total` sums `cost_usd` / `cost_usd_subagents`; the text adds the `cost_usd` column and
-  the "by role and provider" table. Where a limits-history snapshot exists for the subscription, the provider entry
+  `cost_usd` where priced); `total` sums `cost_usd` / `cost_usd_subagents`; the role row, the provider rows and `total`
+  also carry `peak_requests`, `offpeak_requests`, `peak_subagent_requests`, `offpeak_subagent_requests` and
+  `offpeak_share_pct` (off-peak share by weighted tokens, `usage.peak_utc`, see [`off-peak.md`](off-peak.md)); the text
+  adds the `cost_usd` column, the "by role and provider" table, the `off%` column in both tables and the
+  `peak/off-peak answers: …` line. Where a limits-history snapshot exists for the subscription, the provider entry
   also carries `limit_pct`: window key (`5h`, `week`, `month`, `<N>m`) → the role's estimated **percent of that
   subscription's limit window** (2 decimals): the newest snapshot's `used_percent` (when its reset time is still ahead)
   is split among roles by their tokens (input+output+cache write+read, sub-agents included) on that subscription inside
@@ -143,27 +146,34 @@ Commands:
   `tests/test_usage_provider.py::RoleCosts::test_the_text_shows_the_money_column_and_the_breakdown`,
   `tests/test_usage_provider.py::RoleLimitPct::test_the_role_share_of_each_window_is_used_percent_times_its_token_share`,
   `tests/test_usage_provider.py::RoleLimitPct::test_a_window_whose_reset_passed_and_a_missing_history_leave_no_limit_pct`,
-  `tests/test_usage_provider.py::RoleLimitPct::test_a_snapshot_of_an_unknown_alias_is_skipped`.
+  `tests/test_usage_provider.py::RoleLimitPct::test_a_snapshot_of_an_unknown_alias_is_skipped`,
+  `tests/test_usage_provider.py::PeakSplit::test_the_report_splits_roles_providers_and_the_total_into_peak_and_off_peak`,
+  `tests/test_usage_provider.py::PeakSplit::test_the_text_shows_the_off_peak_columns_and_the_total_line`.
 - `aia usage providers [--days N] [--json]` — spend by provider (subscription alias) and by family from the same
   database: `providers` (provider, family, requests, subagent_requests, sessions, tokens of the parent answers, `eq`,
-  `eq_subagents`, `share_pct`, `cost_usd` where a priced model took part, models of the parent answers), `families`
-  (their sums and the providers of each) and `total`. Sub-agent answers count in the provider's share and in
+  `eq_subagents`, `share_pct`, `peak_requests`, `offpeak_requests`, `peak_subagent_requests`,
+  `offpeak_subagent_requests`, `offpeak_share_pct` by `usage.peak_utc` — see [`off-peak.md`](off-peak.md), `cost_usd`
+  where a priced model took part, models of the parent answers), `families` (their sums and the providers of each,
+  the same counts and share) and `total`. Sub-agent answers count in the provider's share and in
   `eq_subagents`; events of unattributed sessions are `(unknown)`; default 14 days; bad arguments exit 2; no database
-  exits 1.
+  exits 1. The text adds the `off%` column and the `peak/off-peak answers: …` total line.
   `Test: tests/test_usage_provider.py::ProvidersView::test_providers_carry_requests_tokens_models_and_share`,
   `tests/test_usage_provider.py::ProvidersView::test_families_group_the_subscriptions_and_total_sums_them`,
   `tests/test_usage_provider.py::ProvidersView::test_money_only_where_a_priced_model_took_part`,
+  `tests/test_usage_provider.py::PeakSplit::test_providers_view_splits_providers_families_and_the_total`,
   `tests/test_usage_provider.py::Cli::test_providers_json_text_days`,
   `tests/test_usage_provider.py::Cli::test_bad_arguments_exit_2`.
 - `aia usage provider <alias> [--days N] [--json]` — one subscription in detail: the figures of `providers_view` for
   the alias, `tokens` of the parent answers and `subagent_tokens` of the sub-agents, the answers and money split into
-  peak / off-peak, the breakdown `models` and by UTC day `by_day` (each with the same peak split); `peak_cost_usd` /
-  `offpeak_cost_usd` only where a model has a price; an alias with no events is an empty view; bad arguments exit 2,
+  peak / off-peak and `offpeak_share_pct` (weighted tokens), the breakdown `models` and by UTC day `by_day` (each with
+  the same peak split); `peak_cost_usd` / `offpeak_cost_usd` only where a model has a price; the text prints the
+  answers split always (and the money when priced); an alias with no events is an empty view; bad arguments exit 2,
   no database exits 1.
   `Test: tests/test_usage_views.py::ProviderView::test_totals_models_days_and_the_peak_split`,
   `tests/test_usage_views.py::ProviderView::test_only_the_period_is_counted`,
   `tests/test_usage_views.py::ProviderView::test_an_unknown_provider_is_an_empty_view`,
-  `tests/test_usage_views.py::Cli::test_provider_and_compare_json_and_text`.
+  `tests/test_usage_views.py::Cli::test_provider_and_compare_json_and_text`,
+  `tests/test_usage_provider.py::PeakSplit::test_provider_view_carries_the_off_peak_share_and_its_text_shows_the_split_unpriced`.
 - `aia usage compare [--days N] [--json]` — priced models (DeepSeek) compared by subscription alias: one row per
   (provider, model) of the answers, all tokens (parents and sub-agents), the money by the model's price split into
   `peak` / `offpeak` (requests, subagent_requests, tokens, cost_usd), `cost_per_request`, `cost_per_1k_tokens`,

@@ -1020,12 +1020,16 @@ def cold_kind(gap):
 def _new_role() -> dict:
     return {"sessions": set(), "requests": 0, "tok": Counter(), "eq": 0.0, "side_eq": 0.0, "wakes": 0, "wakes_1h": 0,
             "wakes_6h": 0, "gaps": [], "causes": Counter(), "cold": {k: [0, 0, 0.0] for k in COLD_KINDS},
-            "heat": [0] * 168, "cost": None, "side_cost": None, "by_prov": {}}
+            "heat": [0] * 168, "cost": None, "side_cost": None, "by_prov": {},
+            "peak_req": 0, "off_req": 0, "peak_sub": 0, "off_sub": 0,
+            "peak_eq": 0.0, "off_eq": 0.0, "peak_eq_sub": 0.0, "off_eq_sub": 0.0}
 
 
 def _new_prov() -> dict:
     return {"family": UNKNOWN_PROVIDER, "requests": 0, "subagent_requests": 0, "tokens": [0] * 5,
-            "sub_tokens": [0] * 5, "eq": 0.0, "eq_subagents": 0.0, "cost": None}
+            "sub_tokens": [0] * 5, "eq": 0.0, "eq_subagents": 0.0, "cost": None,
+            "peak_req": 0, "off_req": 0, "peak_sub": 0, "off_sub": 0,
+            "peak_eq": 0.0, "off_eq": 0.0, "peak_eq_sub": 0.0, "off_eq_sub": 0.0}
 
 
 WINDOW_SECS = {"5h": 5 * HOUR, "week": 7 * DAY, "month": 30 * DAY}
@@ -1135,6 +1139,18 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
         pv = a["by_prov"].setdefault(provider or UNKNOWN_PROVIDER, _new_prov())
         if family and pv["family"] == UNKNOWN_PROVIDER:
             pv["family"] = family
+        is_peak = pr.peak(t)
+        pk = "peak" if is_peak else "off"
+        if side:
+            a[pk + "_sub"] += 1
+            a[pk + "_eq_sub"] += eq
+            pv[pk + "_sub"] += 1
+            pv[pk + "_eq_sub"] += eq
+        else:
+            a[pk + "_req"] += 1
+            a[pk + "_eq"] += eq
+            pv[pk + "_req"] += 1
+            pv[pk + "_eq"] += eq
         pv["eq_subagents" if side else "eq"] += eq
         if usd is not None:
             pv["cost"] = (pv["cost"] or 0.0) + usd
@@ -1172,7 +1188,8 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
     grand = sum(a["eq"] + a["side_eq"] for a in roles.values()) or 1.0
     rows = []
     total = {"causes": Counter(), "cold": {k: [0, 0, 0.0] for k in COLD_KINDS}, "heat": [0] * 168, "wakes": 0, "requests": 0,
-             "cost": None, "side_cost": None}
+             "cost": None, "side_cost": None,
+             "peak_req": 0, "off_req": 0, "peak_sub": 0, "off_sub": 0, "off_eq": 0.0, "off_eq_sub": 0.0}
     for name, a in roles.items():
         cold_n = sum(v[0] for v in a["cold"].values())
         cold_cw = sum(v[1] for v in a["cold"].values())
@@ -1180,6 +1197,10 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
         row = {
             "role": name, "sessions": len(a["sessions"]), "requests": a["requests"],
             "share_pct": 100 * (a["eq"] + a["side_eq"]) / grand,
+            "peak_requests": a["peak_req"], "offpeak_requests": a["off_req"],
+            "peak_subagent_requests": a["peak_sub"], "offpeak_subagent_requests": a["off_sub"],
+            "offpeak_share_pct": 100 * (a["off_eq"] + a["off_eq_sub"]) / (a["eq"] + a["side_eq"])
+            if (a["eq"] + a["side_eq"]) else 0.0,
             "wakes": a["wakes"], "wakes_1h": a["wakes_1h"], "wakes_6h": a["wakes_6h"],
             "median_idle": statistics.median(a["gaps"]) if a["gaps"] else None,
             "cold_n": cold_n, "cold_cache_write": cold_cw,
@@ -1199,7 +1220,11 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
             pr_row = {"provider": pname, "family": pv["family"], "requests": pv["requests"],
                       "subagent_requests": pv["subagent_requests"], "tokens": _toks(*pv["tokens"]),
                       "subagent_tokens": _toks(*pv["sub_tokens"]), "eq": pv["eq"], "eq_subagents": pv["eq_subagents"],
-                      "share_pct": 100 * (pv["eq"] + pv["eq_subagents"]) / pshare if pshare else 0.0}
+                      "share_pct": 100 * (pv["eq"] + pv["eq_subagents"]) / pshare if pshare else 0.0,
+                      "peak_requests": pv["peak_req"], "offpeak_requests": pv["off_req"],
+                      "peak_subagent_requests": pv["peak_sub"], "offpeak_subagent_requests": pv["off_sub"],
+                      "offpeak_share_pct": 100 * (pv["off_eq"] + pv["off_eq_sub"]) / (pv["eq"] + pv["eq_subagents"])
+                      if (pv["eq"] + pv["eq_subagents"]) else 0.0}
             if pv["cost"] is not None:
                 pr_row["cost_usd"] = pv["cost"]
             if pname in shares:
@@ -1211,6 +1236,12 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
         total["causes"].update(a["causes"])
         total["wakes"] += a["wakes"]
         total["requests"] += a["requests"]
+        total["peak_req"] += a["peak_req"]
+        total["off_req"] += a["off_req"]
+        total["peak_sub"] += a["peak_sub"]
+        total["off_sub"] += a["off_sub"]
+        total["off_eq"] += a["off_eq"]
+        total["off_eq_sub"] += a["off_eq_sub"]
         for k, v in a["cold"].items():
             total["cold"][k][0] += v[0]
             total["cold"][k][1] += v[1]
@@ -1224,6 +1255,11 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
         total["cost_usd"] = total["cost"]
     if total["side_cost"] is not None:
         total["cost_usd_subagents"] = total["side_cost"]
+    total["peak_requests"] = total.pop("peak_req")
+    total["offpeak_requests"] = total.pop("off_req")
+    total["peak_subagent_requests"] = total.pop("peak_sub")
+    total["offpeak_subagent_requests"] = total.pop("off_sub")
+    total["offpeak_share_pct"] = 100 * (total.pop("off_eq") + total.pop("off_eq_sub")) / grand if grand else 0.0
     del total["cost"], total["side_cost"]
     return {"days": days, "tz": tz_label(tz_spec, tz), "generated": int(now), "weights": dict(base),
             "total": total, "roles": rows}
@@ -1401,32 +1437,43 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
     """Spend by provider (the subscription alias of the session's recipe) and by family over the last `days` days.
     Events of a session with no recipe, or of a launcher no provider names, are `(unknown)`. As in the role summary,
     `tokens` are the parent answers', sub-agent answers count in `eq_subagents` and in `share_pct`; `cost_usd` appears
-    only where a priced model took part; `models` lists the parent answers' models."""
+    only where a priced model took part; `peak_requests` / `offpeak_requests` (and the sub-agent counts) and
+    `offpeak_share_pct` (weighted tokens, `usage.peak_utc`) split the answers by the peak schedule; `models` lists the
+    parent answers' models."""
     now = state.now() if now is None else now
     w = w or weights()
     pr = pr or Pricing()
     con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
+    con.create_function("peak", 1, lambda ts: 1 if pr.peak(ts) else 0, deterministic=True)
     since = now - days * DAY
 
     def entry(table: dict, key):
         return table.setdefault(key, {"family": UNKNOWN_PROVIDER, "sids": set(), "tokens": [0] * 5, "requests": 0,
                                       "subagent_requests": 0, "eq": 0.0, "eq_subagents": 0.0, "cost": None,
+                                      "peak_requests": 0, "off_requests": 0, "peak_sub": 0, "off_sub": 0,
+                                      "peak_eq": 0.0, "off_eq": 0.0, "peak_eq_sub": 0.0, "off_eq_sub": 0.0,
                                       "models": {}})
     provs: dict = {}
-    for p, f, side, model, fk, n, *raw in con.execute(
-            "SELECT COALESCE(NULLIF(provider,''),?),COALESCE(NULLIF(family,''),?),side,model,fam(model),COUNT(*),%s "
-            "FROM events WHERE ts>=? GROUP BY 1,2,3,4" % SUMS, (UNKNOWN_PROVIDER, UNKNOWN_PROVIDER, since)):
+    for p, f, side, model, fk, pk, n, *raw in con.execute(
+            "SELECT COALESCE(NULLIF(provider,''),?),COALESCE(NULLIF(family,''),?),side,model,fam(model),peak(ts),"
+            "COUNT(*),%s FROM events WHERE ts>=? GROUP BY 1,2,3,4,6" % SUMS,
+            (UNKNOWN_PROVIDER, UNKNOWN_PROVIDER, since)):
         v = entry(provs, p)
         if f != UNKNOWN_PROVIDER and v["family"] == UNKNOWN_PROVIDER:
             v["family"] = f
         s = [x or 0 for x in raw]
         eq = _eq(s, pr.weights(fk, w))
+        k = "peak" if pk else "off"
         if side:
             v["subagent_requests"] += n
             v["eq_subagents"] += eq
+            v[k + "_sub"] += n
+            v[k + "_eq_sub"] += eq
         else:
             v["requests"] += n
             v["eq"] += eq
+            v[k + "_requests"] += n
+            v[k + "_eq"] += eq
             v["tokens"] = [a + b for a, b in zip(v["tokens"], s)]
             name = model or "(unknown)"
             v["models"][name] = v["models"].get(name, 0) + n
@@ -1450,6 +1497,10 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
         r = {"provider": p, "family": v["family"], "requests": v["requests"], "subagent_requests": v["subagent_requests"],
              "sessions": len(v["sids"]), "tokens": _toks(*v["tokens"]), "eq": v["eq"], "eq_subagents": v["eq_subagents"],
              "share_pct": share(v["eq"], v["eq_subagents"]),
+             "peak_requests": v["peak_requests"], "offpeak_requests": v["off_requests"],
+             "peak_subagent_requests": v["peak_sub"], "offpeak_subagent_requests": v["off_sub"],
+             "offpeak_share_pct": 100 * (v["off_eq"] + v["off_eq_sub"]) / (v["eq"] + v["eq_subagents"])
+             if (v["eq"] + v["eq_subagents"]) else 0.0,
              "models": [{"model": m, "requests": n} for m, n in sorted(v["models"].items(), key=lambda kv: (-kv[1], kv[0]))]}
         if v["cost"] is not None:
             r["cost_usd"] = v["cost"]
@@ -1458,7 +1509,9 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
     fams: dict = {}
     for p, v in provs.items():
         f = fams.setdefault(v["family"], {"providers": [], "sids": set(), "tokens": [0] * 5, "requests": 0,
-                                          "subagent_requests": 0, "eq": 0.0, "eq_subagents": 0.0, "cost": None})
+                                          "subagent_requests": 0, "eq": 0.0, "eq_subagents": 0.0, "cost": None,
+                                          "peak_requests": 0, "off_requests": 0, "peak_sub": 0, "off_sub": 0,
+                                          "off_eq": 0.0, "off_eq_sub": 0.0})
         f["providers"].append(p)
         f["sids"] |= v["sids"]
         f["tokens"] = [a + b for a, b in zip(f["tokens"], v["tokens"])]
@@ -1466,6 +1519,12 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
         f["subagent_requests"] += v["subagent_requests"]
         f["eq"] += v["eq"]
         f["eq_subagents"] += v["eq_subagents"]
+        f["peak_requests"] += v["peak_requests"]
+        f["off_requests"] += v["off_requests"]
+        f["peak_sub"] += v["peak_sub"]
+        f["off_sub"] += v["off_sub"]
+        f["off_eq"] += v["off_eq"]
+        f["off_eq_sub"] += v["off_eq_sub"]
         if v["cost"] is not None:
             f["cost"] = (f["cost"] or 0.0) + v["cost"]
     f_rows = []
@@ -1473,16 +1532,30 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
         f = fams[name]
         r = {"family": name, "providers": sorted(f["providers"]), "requests": f["requests"],
              "subagent_requests": f["subagent_requests"], "sessions": len(f["sids"]), "tokens": _toks(*f["tokens"]),
-             "eq": f["eq"], "eq_subagents": f["eq_subagents"], "share_pct": share(f["eq"], f["eq_subagents"])}
+             "eq": f["eq"], "eq_subagents": f["eq_subagents"], "share_pct": share(f["eq"], f["eq_subagents"]),
+             "peak_requests": f["peak_requests"], "offpeak_requests": f["off_requests"],
+             "peak_subagent_requests": f["peak_sub"], "offpeak_subagent_requests": f["off_sub"],
+             "offpeak_share_pct": 100 * (f["off_eq"] + f["off_eq_sub"]) / (f["eq"] + f["eq_subagents"])
+             if (f["eq"] + f["eq_subagents"]) else 0.0}
         if f["cost"] is not None:
             r["cost_usd"] = f["cost"]
         f_rows.append(r)
     f_rows.sort(key=lambda r: (-r["share_pct"], r["family"]))
+    eq_all = sum(r["eq"] for r in rows)
+    eq_sub_all = sum(r["eq_subagents"] for r in rows)
+    off_eq_all = sum(v["off_eq"] for v in provs.values())
+    off_eq_sub_all = sum(v["off_eq_sub"] for v in provs.values())
     total = {"requests": sum(r["requests"] for r in rows), "subagent_requests": sum(r["subagent_requests"] for r in rows),
              "sessions": len(set().union(*(v["sids"] for v in provs.values()))) if provs else 0,
              "tokens": _toks(*[sum(v["tokens"][i] for v in provs.values()) for i in range(5)]),
-             "eq": sum(r["eq"] for r in rows), "eq_subagents": sum(r["eq_subagents"] for r in rows),
-             "share_pct": 100.0 if grand else 0.0}
+             "eq": eq_all, "eq_subagents": eq_sub_all,
+             "share_pct": 100.0 if grand else 0.0,
+             "peak_requests": sum(r["peak_requests"] for r in rows),
+             "offpeak_requests": sum(r["offpeak_requests"] for r in rows),
+             "peak_subagent_requests": sum(r["peak_subagent_requests"] for r in rows),
+             "offpeak_subagent_requests": sum(r["offpeak_subagent_requests"] for r in rows),
+             "offpeak_share_pct": 100 * (off_eq_all + off_eq_sub_all) / (eq_all + eq_sub_all)
+             if (eq_all + eq_sub_all) else 0.0}
     if any("cost_usd" in r for r in rows):
         total["cost_usd"] = sum(r.get("cost_usd", 0.0) for r in rows)
     return {"days": days, "generated": int(now), "providers": rows, "families": f_rows, "total": total}
@@ -1491,7 +1564,8 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
 def _blank_split():
     return {"requests": 0, "subagent_requests": 0, "tokens": [0] * 5, "sub_tokens": [0] * 5, "eq": 0.0,
             "eq_subagents": 0.0, "cost": None, "peak_cost": None, "off_cost": None,
-            "peak_requests": 0, "off_requests": 0, "peak_sub": 0, "off_sub": 0}
+            "peak_requests": 0, "off_requests": 0, "peak_sub": 0, "off_sub": 0,
+            "peak_eq": 0.0, "off_eq": 0.0, "peak_eq_sub": 0.0, "off_eq_sub": 0.0}
 
 
 def _add_split(acc: dict, n: int, s: list, eq: float, usd, peak: bool, side: int) -> None:
@@ -1500,11 +1574,13 @@ def _add_split(acc: dict, n: int, s: list, eq: float, usd, peak: bool, side: int
         acc["eq_subagents"] += eq
         acc["sub_tokens"] = [a + b for a, b in zip(acc["sub_tokens"], s)]
         acc["peak_sub" if peak else "off_sub"] += n
+        acc["peak_eq_sub" if peak else "off_eq_sub"] += eq
     else:
         acc["requests"] += n
         acc["eq"] += eq
         acc["tokens"] = [a + b for a, b in zip(acc["tokens"], s)]
         acc["peak_requests" if peak else "off_requests"] += n
+        acc["peak_eq" if peak else "off_eq"] += eq
     if usd is not None:
         acc["cost"] = (acc["cost"] or 0.0) + usd
         k = "peak_cost" if peak else "off_cost"
@@ -1512,11 +1588,13 @@ def _add_split(acc: dict, n: int, s: list, eq: float, usd, peak: bool, side: int
 
 
 def _pub_split(acc: dict) -> dict:
+    tot = acc["eq"] + acc["eq_subagents"]
     r = {"requests": acc["requests"], "subagent_requests": acc["subagent_requests"],
          "tokens": _toks(*acc["tokens"]), "subagent_tokens": _toks(*acc["sub_tokens"]),
          "eq": acc["eq"], "eq_subagents": acc["eq_subagents"],
          "peak_requests": acc["peak_requests"], "offpeak_requests": acc["off_requests"],
-         "peak_subagent_requests": acc["peak_sub"], "offpeak_subagent_requests": acc["off_sub"]}
+         "peak_subagent_requests": acc["peak_sub"], "offpeak_subagent_requests": acc["off_sub"],
+         "offpeak_share_pct": 100 * (acc["off_eq"] + acc["off_eq_sub"]) / tot if tot else 0.0}
     if acc["cost"] is not None:
         r["cost_usd"] = acc["cost"]
         r["peak_cost_usd"] = acc["peak_cost"] or 0.0
@@ -1861,29 +1939,33 @@ def _fmt_dur(sec) -> str:
 
 def _text(rep: dict, top: int) -> str:
     lines = ["usage, last %d days (zone: %s). share = ESTIMATED weighted tokens of all sessions (weights: usage.weights); wakes = answers after >= 5 min idle;"
-             " cold = cache written after >= 1 h idle or at a session start; cost_usd = money of priced models (parents + sub-agents)" % (rep["days"], rep["tz"]), ""]
-    lines.append("%-30s %7s %6s %6s %6s %9s %10s %9s" % ("role", "share%", "wakes", ">=1h", ">=6h", "cold n", "med.idle", "cost_usd"))
+             " cold = cache written after >= 1 h idle or at a session start; cost_usd = money of priced models (parents + sub-agents);"
+             " off%% = off-peak share by weighted tokens (`usage.peak_utc`)" % (rep["days"], rep["tz"]), ""]
+    lines.append("%-30s %7s %6s %6s %6s %9s %10s %9s %6s" % ("role", "share%", "wakes", ">=1h", ">=6h", "cold n", "med.idle", "cost_usd", "off%"))
     for r in rep["roles"][:top]:
         cost = None
         if "cost_usd" in r or "cost_usd_subagents" in r:
             cost = r.get("cost_usd", 0.0) + r.get("cost_usd_subagents", 0.0)
-        lines.append("%-30s %7.1f %6d %6d %6d %9d %10s %9s" % (
+        lines.append("%-30s %7.1f %6d %6d %6d %9d %10s %9s %6.1f" % (
             r["role"][:30], r["share_pct"], r["wakes"], r["wakes_1h"], r["wakes_6h"], r["cold_n"],
-            _fmt_dur(r["median_idle"]), ("%.4f" % cost) if cost is not None else "-"))
-    lines += ["", "by role and provider:", "%-28s %-16s %7s %7s %12s %8s %9s %-18s" % (
-        "role", "provider", "reqs", "subs", "tokens", "share%", "cost_usd", "limit%")]
+            _fmt_dur(r["median_idle"]), ("%.4f" % cost) if cost is not None else "-", r["offpeak_share_pct"]))
+    lines += ["", "by role and provider:", "%-28s %-16s %7s %7s %12s %8s %9s %6s %-18s" % (
+        "role", "provider", "reqs", "subs", "tokens", "share%", "cost_usd", "off%", "limit%")]
     for r in rep["roles"][:top]:
         for p in r.get("providers") or []:
             toks = sum(p["tokens"].values()) + sum(p["subagent_tokens"].values())
             lp = p.get("limit_pct") or {}
             lpt = " ".join("%s:%.2f" % (k, v) for k, v in lp.items()) or "-"
-            lines.append("%-28s %-16s %7d %7d %12d %8.1f %9s %-18s" % (
+            lines.append("%-28s %-16s %7d %7d %12d %8.1f %9s %6.1f %-18s" % (
                 r["role"][:28], p["provider"][:16], p["requests"], p["subagent_requests"], toks, p["share_pct"],
-                ("%.4f" % p["cost_usd"]) if "cost_usd" in p else "-", lpt))
+                ("%.4f" % p["cost_usd"]) if "cost_usd" in p else "-", p["offpeak_share_pct"], lpt))
     t = rep["total"]
     lines += ["", "wake causes: " + ", ".join("%s %d" % kv for kv in sorted(t["causes"].items(), key=lambda kv: -kv[1])),
               "cold writes: " + ", ".join("%s %d (%.1f%% of limit)" % (k, v["n"], v["share_pct"])
-                                          for k, v in t["cold"].items())]
+                                          for k, v in t["cold"].items()),
+              "peak/off-peak answers: %d / %d, sub-agents: %d / %d (%.1f%% off-peak by weighted tokens)" % (
+                  t["peak_requests"], t["offpeak_requests"], t["peak_subagent_requests"],
+                  t["offpeak_subagent_requests"], t["offpeak_share_pct"])]
     if "cost_usd" in t or "cost_usd_subagents" in t:
         lines.append("money: USD %.4f (sub-agents %.4f)" % (t.get("cost_usd", 0.0), t.get("cost_usd_subagents", 0.0)))
     return "\n".join(lines)
@@ -1891,16 +1973,19 @@ def _text(rep: dict, top: int) -> str:
 
 def _providers_text(rep: dict) -> str:
     lines = ["usage by provider, last %d days. share = ESTIMATED weighted tokens of all sessions (weights: usage.weights);"
-             " subagents count in the provider's share and in a separate column" % rep["days"], "",
-             "%-20s %-14s %7s %8s %9s %8s %9s" % ("provider", "family", "share%", "requests", "subagents", "sessions", "cost_usd")]
+             " subagents count in the provider's share and in a separate column; off%% = off-peak share (`usage.peak_utc`)" % rep["days"], "",
+             "%-20s %-14s %7s %8s %9s %8s %9s %6s" % ("provider", "family", "share%", "requests", "subagents", "sessions", "cost_usd", "off%")]
     for r in rep["providers"]:
-        lines.append("%-20s %-14s %7.1f %8d %9d %8d %9s" % (
+        lines.append("%-20s %-14s %7.1f %8d %9d %8d %9s %6.1f" % (
             r["provider"][:20], r["family"][:14], r["share_pct"], r["requests"], r["subagent_requests"], r["sessions"],
-            ("%.4f" % r["cost_usd"]) if "cost_usd" in r else "-"))
+            ("%.4f" % r["cost_usd"]) if "cost_usd" in r else "-", r["offpeak_share_pct"]))
     t = rep["total"]
     lines += ["", "total: %d requests, %d subagents, %d sessions%s" % (
         t["requests"], t["subagent_requests"], t["sessions"],
-        (", USD %.4f" % t["cost_usd"]) if "cost_usd" in t else "")]
+        (", USD %.4f" % t["cost_usd"]) if "cost_usd" in t else ""),
+        "peak/off-peak answers: %d / %d, sub-agents: %d / %d (%.1f%% off-peak by weighted tokens)" % (
+            t["peak_requests"], t["offpeak_requests"], t["peak_subagent_requests"],
+            t["offpeak_subagent_requests"], t["offpeak_share_pct"])]
     if rep["families"]:
         lines.append("families: " + ", ".join("%s %.1f%%" % (f["family"], f["share_pct"]) for f in rep["families"]))
     return "\n".join(lines)
@@ -1911,9 +1996,14 @@ def _provider_text(rep: dict) -> str:
         rep["provider"], rep["family"], rep["days"], rep["requests"], rep["subagent_requests"], rep["sessions"],
         rep["share_pct"], (", USD %.4f" % rep["cost_usd"]) if "cost_usd" in rep else "")]
     if "cost_usd" in rep:
-        lines.append("  peak: %d answers, USD %.4f; off-peak: %d answers, USD %.4f" % (
+        lines.append("  peak: %d answers, USD %.4f; off-peak: %d answers, USD %.4f (%.1f%% off-peak)" % (
             rep["peak_requests"] + rep["peak_subagent_requests"], rep["peak_cost_usd"],
-            rep["offpeak_requests"] + rep["offpeak_subagent_requests"], rep["offpeak_cost_usd"]))
+            rep["offpeak_requests"] + rep["offpeak_subagent_requests"], rep["offpeak_cost_usd"],
+            rep["offpeak_share_pct"]))
+    else:
+        lines.append("  peak: %d answers; off-peak: %d answers (%.1f%% off-peak by weighted tokens)" % (
+            rep["peak_requests"] + rep["peak_subagent_requests"],
+            rep["offpeak_requests"] + rep["offpeak_subagent_requests"], rep["offpeak_share_pct"]))
     lines += ["", "%-28s %8s %8s %9s %9s %9s" % ("model", "answers", "subagents", "cost_usd", "peak_usd", "off_usd")]
     for m in rep["models"]:
         lines.append("%-28s %8d %8d %9s %9s %9s" % (

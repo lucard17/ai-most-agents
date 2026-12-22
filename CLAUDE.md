@@ -72,6 +72,11 @@ of git.
   `relaunch = "on"`; a Codex role is nudged in the inbox with `$ai-most-agents:sleep` while live idle, and a closed
   one runs `codex exec resume <id> $ai-most-agents:sleep` with `relaunch = "on"`; one run per role per night
   (`sleep/done.json`), log `sleep.log`.
+- **Off-peak planning** (`docs/off-peak.md`): the schedule `usage.peak_utc` (the same rule as the priced money and the
+  report split), `aia offpeak [--json] [--at EPOCH]` — peak / off-peak now, the next change, `next_offpeak.remind_at`
+  for `aimost remind add`; skill `/offpeak`: autonomous, non-interactive and heavy work is queued for off-peak
+  (`aimost remind add "…" …`), interactive and short work goes as it comes, night work is not stopped at dawn; the
+  reports split answers and weighted tokens into peak / off-peak (`off%`, `offpeak_share_pct`).
 - **Limits and spend** (`docs/usage-and-spend.md`): `aia limits [--json] [--refresh]` and `aia limits correlate` —
   subscriptions `limits.providers` (source adapters claude, minimax, go, deepseek, kodik, tesla, codex, local, jev;
   options url, launcher, provider, anchor, cost_usd_month…), history `limits-history.jsonl` — a transient poll
