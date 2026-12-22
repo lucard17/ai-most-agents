@@ -25,17 +25,79 @@ export function useRoute() {
 export const dec = s => { try { return decodeURIComponent(s); } catch { return s; } };
 export const enc = encodeURIComponent;
 
-// Опрос JSON-адреса раз в `ms` мс; пока вкладка браузера скрыта — не опрашивает.
+// ── События панели (SSE /api/events): один EventSource на страницу; push по темам, опрос — запасной путь.
+// Темы: tree (дерево/агенты/карточки/внимание), limits, usage (расход), mode (режим ящика), layouts.
+const EV = { es: null, open: false, subs: new Set(), state: new Set() };
+// Адрес API → темы событий, которые его обновляют.
+export function topicsFor(url) {
+  if (!url) return [];
+  const p = url.split('?')[0];
+  if (p === '/api/tree' || p === '/api/agents' || p === '/api/agent' || p === '/api/groups') return ['tree'];
+  if (p === '/api/attention') return ['tree', 'limits'];
+  if (p === '/api/limits') return ['limits'];
+  if (p === '/api/session-mode') return ['mode'];
+  if (p === '/api/layouts') return ['layouts'];
+  if (p === '/api/role' || p === '/api/deepseek' || p === '/api/models' || p.startsWith('/api/usage')) return ['usage', 'limits'];
+  return [];
+}
+function evFire(topics) { for (const s of [...EV.subs]) if (s.topics.some(t => topics.includes(t))) { try { s.fn(); } catch { } } }
+function evState() { for (const f of [...EV.state]) { try { f(); } catch { } } }
+function evEnsure() {
+  if (EV.es || typeof EventSource === 'undefined') return;
+  try { EV.es = new EventSource('/api/events'); } catch { EV.es = null; return; }
+  EV.es.addEventListener('open', () => { EV.open = true; evState(); });
+  EV.es.addEventListener('error', () => { EV.open = false; evState(); });
+  EV.es.addEventListener('change', e => { let d; try { d = JSON.parse(e.data); } catch { return; } const ts = d && Array.isArray(d.topics) ? d.topics : []; if (ts.length) evFire(ts); });
+}
+// Подписаться на темы: fn() — перезапросить свой адрес; onState() — состояние потока сменилось (открылся/упал).
+export function watchTopics(topics, fn, onState) {
+  const s = { topics: topics || [], fn };
+  EV.subs.add(s); if (onState) EV.state.add(onState);
+  evEnsure();
+  return () => { EV.subs.delete(s); if (onState) EV.state.delete(onState); };
+}
+// Локальный толчок после действия: затронутые адреса перезапрашиваются сразу, не дожидаясь события с сервера.
+export const bump = topics => evFire(topics || ['tree']);
+const POST_TOPICS = url => url === '/api/session-mode' ? ['mode', 'tree'] : url === '/api/layouts' ? ['layouts']
+  : (url === '/api/action' || url === '/api/agent/new' || url === '/api/groups') ? ['tree'] : [];
+
+// Опрос JSON-адреса: сразу по событию своей темы (SSE), а таймер — запасной путь (частый, пока поток закрыт;
+// редкий, пока открыт); пока вкладка браузера скрыта — в сеть не ходит.
 export function usePoll(url, ms, initial = null) {
   const [v, set] = useState(initial);
   useEffect(() => {
-    let dead = false;
-    const go = async () => { if (document.hidden) return; try { const r = await fetch(url); if (!dead && r.ok) set(await r.json()); } catch { } };
-    go(); const t = setInterval(go, ms); return () => { dead = true; clearInterval(t); };
+    if (!url) return;
+    let dead = false, busy = false, again = false, timer = null;
+    const go = async () => {
+      if (document.hidden) return;
+      if (busy) { again = true; return; }
+      busy = true;
+      try { const r = await fetch(url); if (!dead && r.ok) set(await r.json()); } catch { } finally {
+        busy = false;
+        if (again && !dead) { again = false; go(); }
+      }
+    };
+    const topics = topicsFor(url);
+    const arm = () => {
+      if (dead) return;
+      clearTimeout(timer);
+      const slow = topics.length && EV.open;           // поток открыт — таймер только страховка от пропущенных событий
+      timer = setTimeout(async () => { await go(); arm(); }, slow ? Math.max(ms, 30000) : ms);
+    };
+    const state = () => { go(); arm(); };
+    const off = topics.length ? watchTopics(topics, go, state) : null;
+    go(); arm();
+    const vis = () => { if (!document.hidden) go(); };
+    document.addEventListener('visibilitychange', vis);
+    return () => { dead = true; clearTimeout(timer); document.removeEventListener('visibilitychange', vis); if (off) off(); };
   }, [url, ms]);
   return v;
 }
-export const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const post = async (url, body) => {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.ok) bump(POST_TOPICS(url));                    // оптимистично: сразу перезапросить затронутое, не ждя события сервера
+  return r;
+};
 export const fmtIdle = s => s == null ? '' : s < 90 ? s + 'с' : s < 5400 ? Math.round(s / 60) + 'м' : s < 172800 ? Math.round(s / 3600) + 'ч' : Math.round(s / 86400) + 'д';
 export const statusClass = s => 's-' + (s || '').replace(' ', '-');
 

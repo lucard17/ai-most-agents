@@ -5,12 +5,12 @@
 Чтение — GET; записи: раскладки, категории, действия. Состояние страницы — в URL (#open=имя,имя), перезагрузка его восстанавливает.
 Run: python3 agents-web/server.py [порт]   (служба — systemd/agents-web.service)
 """
-import glob, json, os, re, subprocess, sys, threading, time
+import glob, json, os, queue, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_compare as cusagecmp, session_mode as csessionmode, inbox_mode as cinboxmode
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_compare as cusagecmp, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents
 import store
 import urllib.request
 
@@ -23,6 +23,8 @@ SHELL_STALE = 600   # как в aia node: статус shell старше — н
 MARKS = {"🔨": "работает", "✋": "ждёт вас", "💤": "простой", "⏳": "ждёт других"}
 DB = None                                             # SQLite of the panel (opened in __main__)
 POLL = None                                           # cnodes.Poller of the configured remote nodes (started in __main__); None — no nodes
+EVENTS = cevents.Bus()                                # SSE: подписчики /api/events и события изменений
+WATCH = None                                          # cevents.Watcher (сторож источников), поднят в __main__
 _cache = {}
 _lock = threading.Lock()
 
@@ -50,6 +52,9 @@ def start_job(fn):
             res = {"rc": 1, "out": f"ошибка: {type(e).__name__}"}
         with _lock:
             job["result"], job["done"], job["ts"] = res, True, time.time()
+        if isinstance(res, dict) and not res.get("rc"):
+            _cache.pop("tree", None)
+            EVENTS.publish(["tree"])                 # долгое действие кончилось — страницы узнают сразу
     threading.Thread(target=work, daemon=True).start()
     return jid
 
@@ -326,6 +331,87 @@ def build_tree():
     return {"groups": groups.arrange(items, d), "nodes": node_state, "ts": time.time()}
 
 
+NOTIF_LOG = os.path.expanduser("~/.local/state/notif-log/log.jsonl")
+_LIMITS_PROBE = {"t": 0.0, "sig": None}
+LIMITS_PROBE_EVERY = 5.0                              # лимиты меняются редко: их отпечаток — не чаще раза в 5 с
+
+
+def _stat_sig(paths):
+    """Отпечаток файлов [mtime_ns, size]; нет файла — null."""
+    out = []
+    for p in paths:
+        try:
+            st = os.stat(p)
+            out.append([int(st.st_mtime_ns), st.st_size])
+        except OSError:
+            out.append(None)
+    return json.dumps(out, separators=(",", ":"))
+
+
+def _tree_sig(tree):
+    """Отпечаток дерева для события: без тикающих во времени полей (ts, idle, age) — остальное видно глазом."""
+    def clean(x):
+        if isinstance(x, dict):
+            return {k: clean(v) for k, v in x.items() if k not in ("ts", "idle", "age")}
+        if isinstance(x, list):
+            return [clean(v) for v in x]
+        return x
+    return json.dumps(clean(tree), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _usage_sig():
+    src = os.path.join(HERE, "..", "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    from aia import limits, usage
+    return _stat_sig([usage.db_path(), limits.history_path()])
+
+
+def probe():
+    """Отпечатки тем для SSE-сторожа (events.Watcher): свежий снимок источников; сбой одного — нет его темы."""
+    out = {}
+    try:
+        out["tree"] = _tree_sig(build_tree()) + "|" + _stat_sig([NOTIF_LOG])
+    except Exception:
+        pass
+    now = time.time()
+    if _LIMITS_PROBE["sig"] is None or now - _LIMITS_PROBE["t"] >= LIMITS_PROBE_EVERY:
+        try:
+            d = dict(climits.data())
+            d.pop("at", None)                        # часы вызова, не данные
+            _LIMITS_PROBE["sig"] = json.dumps(d, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            _LIMITS_PROBE["t"] = now
+        except Exception:
+            pass
+    if _LIMITS_PROBE["sig"] is not None:
+        out["limits"] = _LIMITS_PROBE["sig"]
+    try:
+        root = os.environ.get("AIMOST_INBOX_DIR") or os.path.expanduser("~/.local/state/aimost/inbox")
+        out["mode"] = _stat_sig([os.path.join(root, ".global-mode")])
+    except Exception:
+        pass
+    try:
+        out["usage"] = _usage_sig()
+    except Exception:
+        pass
+    return out
+
+
+def on_change(topics):
+    """Событие сторожа: сбросить кэши затронутых тем, чтобы страница по событию получила свежий ответ."""
+    with _lock:
+        for k in list(_cache):
+            name = k[0] if isinstance(k, tuple) else k
+            if "tree" in topics and name in ("tree", "cfg"):
+                _cache.pop(k, None)
+            if "limits" in topics and name == "limits":
+                _cache.pop(k, None)
+            if ("usage" in topics or "limits" in topics) and name in ("ds", "role", "usage-providers", "usage-provider", "usage-compare", "models"):
+                _cache.pop(k, None)
+            if "mode" in topics and name == "session-mode":
+                _cache.pop(k, None)
+
+
 def remote_item(name):
     """The tree item of a remote agent by its (display) name, else None."""
     for g in cached("tree", 2, build_tree)["groups"]:
@@ -366,6 +452,33 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def _events(self):
+        """SSE-поток изменений: text/event-stream, события `change` {"topics": [...], "ts": ...}; комментарий-пинг
+        раз в HEARTBEAT_S держит соединение живым через nginx (proxy_read_timeout 60 с); X-Accel-Buffering: no —
+        прокси не копит поток. Соединение держится, пока клиент не отвалится (ошибка записи)."""
+        q = EVENTS.subscribe()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.wfile.write(b"retry: 2000\n\n")
+            self.wfile.flush()
+            while True:
+                try:
+                    msg = q.get(timeout=cevents.HEARTBEAT_S)
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    continue
+                self.wfile.write(b"event: change\ndata: " + json.dumps(msg, ensure_ascii=False).encode("utf-8") + b"\n\n")
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            EVENTS.unsubscribe(q)
+
     def do_GET(self):
         host = (self.headers.get("Host") or "").split(":")[0]
         if host not in HOSTS:
@@ -373,6 +486,8 @@ class H(BaseHTTPRequestHandler):
         path, _, qs = self.path.partition("?")
         q = dict(x.split("=", 1) for x in qs.split("&") if "=" in x)
         try:
+            if path == "/api/events":
+                return self._events()
             if not path.startswith("/api/"):                 # страница и её модули — каталог web/
                 f = os.path.realpath(os.path.join(WEB, "index.html" if path == "/" else path.lstrip("/")))
                 if f.startswith(WEB + os.sep) and os.path.isfile(f):
@@ -505,6 +620,8 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, json.dumps({"error": "режим: off, cli, auto или chat"}, ensure_ascii=False))
                 r = csessionmode.set_value(value)
                 _cache.pop("session-mode", None)
+                _cache.pop("tree", None)
+                EVENTS.publish(["mode", "tree"])
                 return self._send(200, json.dumps(r, ensure_ascii=False))
             except ValueError as e:
                 return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
@@ -515,6 +632,7 @@ class H(BaseHTTPRequestHandler):
                 registry.set_groups(DB, json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}"),
                                     {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]})
                 _cache.pop("tree", None)
+                EVENTS.publish(["tree"])
                 return self._send(200, "{}")
             except ValueError as e:
                 return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
@@ -529,6 +647,8 @@ class H(BaseHTTPRequestHandler):
                     r = actions.run_new(str(b.get("kind")), str(b.get("name") or ""), str(b.get("role") or ""), str(b.get("dir") or ""), str(b.get("provider") or ""),
                                         b.get("dry") is not False, taken, DB, model=str(b.get("model") or ""), identity=str(b.get("identity") or ""))
                     _cache.pop("tree", None)
+                    if b.get("dry") is False:
+                        EVENTS.publish(["tree"])
                 except ValueError as e:
                     return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
                 return self._send(200, json.dumps(r, ensure_ascii=False))
@@ -549,6 +669,8 @@ class H(BaseHTTPRequestHandler):
                     if it:                                           # remote agent: only the operator's configured `actions`, else read-only
                         r = actions.run_remote(str(b.get("action")), it, (POLL.nodes if POLL else {}).get(it["node"]), str(b.get("provider") or ""), b.get("dry") is not False, DB, model=model, changes=changes, force=force)
                         _cache.pop("tree", None)
+                        if b.get("dry") is False:
+                            EVENTS.publish(["tree"])
                         return self._send(200, json.dumps(r, ensure_ascii=False))
                     items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
                     names = {i["name"] for i in items}
@@ -590,6 +712,8 @@ class H(BaseHTTPRequestHandler):
                     r = actions.run(*args, model=model, changes=changes, force=force, to=to)
                     _cache.pop("tree", None)
                     _cache.pop(("cfg", str(b.get("name"))), None)
+                    if b.get("dry") is False:
+                        EVENTS.publish(["tree"])
                 except ValueError as e:
                     return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
                 return self._send(200, json.dumps(r, ensure_ascii=False))
@@ -609,6 +733,7 @@ class H(BaseHTTPRequestHandler):
             if not ok:
                 return self._send(400, "bad layouts", "text/plain")
             write_layouts(body)
+            EVENTS.publish(["layouts"])
             return self._send(200, "{}")
         except Exception as e:
             return self._send(500, f"error: {type(e).__name__}", "text/plain")
@@ -623,6 +748,8 @@ if __name__ == "__main__":
     POLL = cnodes.Poller(cnodes.load_config())
     POLL.start()
     cdeepseek.init(DB)
+    WATCH = cevents.Watcher(probe, EVENTS, on_change=on_change)
+    WATCH.start()
 
     def _ds_loop():                                        # замер баланса раз в 10 минут, пока панель жива (без ключа — ничего)
         while True:

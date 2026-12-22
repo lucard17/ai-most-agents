@@ -93,6 +93,25 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   migrated into the database once and renamed `.migrated`).
 - The page is a no-build app (`panel/web/`: `index.html`, `app.js`, `views/*.js`, shared `ui/`, vendored preact, htm,
   uplot); the URL is the page state (`#/раздел?…` — layout, slots, tabs, card `&a=`, etc.).
+- **Reactivity — SSE push instead of polling** (`panel/collectors/events.py`, `panel/server.py`, `panel/web/ui/kit.js`):
+  the page keeps one `EventSource('/api/events')`; `GET /api/events` answers `text/event-stream` (`retry: 2000`,
+  `X-Accel-Buffering: no`, a `: ping` comment every `HEARTBEAT_S` 15 s so nginx `proxy_read_timeout` 60 s does not cut
+  it) and sends `event: change` with `data: {"topics": [...], "ts": ...}`. Topics: `tree` (tree, agents, agent card,
+  attention), `limits`, `usage` (spend), `mode` (inbox global mode), `layouts`. The watcher (`events.Watcher`,
+  thread `panel-watch`) runs only while at least one SSE subscriber exists: every `WATCH_S` 1 s it calls `probe()` — a
+  fresh tree signature without ticking fields (`ts`, `idle`, `age`) plus the notif-log stat for `tree`, the limits
+  snapshot without `at` for `limits` (at most every 5 s), the usage DB and limits-history stat for `usage`, the
+  `.global-mode` stat for `mode`; a changed signature drops the caches of the affected topic (`on_change`) and
+  publishes. Mutations publish directly: POST `/api/groups`, `/api/agent/new` (dry false), `/api/action` (dry false,
+  local and remote), `/api/session-mode` (`mode`, `tree`), `/api/layouts` (`layouts`), and a finished long job
+  (`start_job` → `tree`). The page maps an API URL to topics (`topicsFor` in `kit.js`: `/api/tree|agents|agent|groups`
+  → `tree`; `/api/attention` → `tree`, `limits`; `/api/limits` → `limits`; `/api/session-mode` → `mode`; `/api/layouts`
+  → `layouts`; `/api/role|deepseek|models|usage*` → `usage`, `limits`) and `usePoll` refetches on a matching event;
+  `post()` and `finish()` (a finished long job) bump the topics locally at once (optimistic refresh) and the server
+  event confirms. Polling stays the fallback: the old interval `ms` runs while the stream is closed or unsupported, a
+  rare `max(ms, 30 s)` while it is open; `document.hidden` still skips the network.
+  `Test: panel/tests/test_events.py` (Bus, Watcher, `/api/events` stream and unsubscribe, POST publish, `on_change`,
+  the tree signature), `panel/tests/test_web_static.py::Static::test_the_page_reacts_to_sse_events_and_keeps_polling_as_fallback`.
 - **UI system** (`panel/web/style.css`, shared bricks in `panel/web/ui/kit.js`): one `:root` token block holds the
   colours (`--bg`, `--side`, `--line`, `--line-strong`, `--fg`, `--dim`, `--hover`, `--hover-strong`, `--accent`,
   `--accent-strong`, `--sel`, `--sel-border`, `--link`, statuses `--ok`/`--warn`/`--bad`/`--status-*`), spacing

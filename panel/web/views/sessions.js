@@ -1,5 +1,5 @@
 // Раздел «Сессии»: слева категории и агенты со статусами, справа слоты по схеме (и карточка агента, если открыта). Состояние (схема, слоты, свёрнутые, карточка) — в адресе.
-import { html, usePoll, navigate, parseHash, dec, enc, post, fmtIdle, statusClass, statusLabel, useLocal, startDrag, clamp, Chev, isPaletteKey } from '/ui/kit.js';
+import { html, usePoll, watchTopics, navigate, parseHash, dec, enc, post, fmtIdle, statusClass, statusLabel, useLocal, startDrag, clamp, Chev, isPaletteKey } from '/ui/kit.js';
 import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks';
 import { Agent } from '/views/agent.js';
 import { runAction, PROVIDERS } from '/ui/actions.js';
@@ -315,13 +315,13 @@ export function Sessions({ route, onTitle }) {
     if (!limOpen) return;
     let dead = false;
     const go = async () => { if (document.hidden) return; try { const r = await fetch('/api/limits'); if (!dead && r.ok) setLimData(await r.json()); } catch { } };
-    go(); const t = setInterval(go, 60000); return () => { dead = true; clearInterval(t); };
+    go(); const t = setInterval(go, 60000); const off = watchTopics(['limits'], go); return () => { dead = true; clearInterval(t); off(); };
   }, [limOpen]);
   const [gm, setGm] = useState(null);                        // глобальный режим ящика: {ok, value, at, since, error}
   useEffect(() => {
     let dead = false;
     const go = async () => { if (document.hidden) return; try { const r = await fetch('/api/session-mode'); if (!dead && r.ok) setGm(await r.json()); } catch { } };
-    go(); const t = setInterval(go, 15000); return () => { dead = true; clearInterval(t); };
+    go(); const t = setInterval(go, 15000); const off = watchTopics(['mode'], go); return () => { dead = true; clearInterval(t); off(); };
   }, []);
   const setGlobalMode = async v => {
     if (gm && gm.value === v) return;

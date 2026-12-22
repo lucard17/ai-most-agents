@@ -1,5 +1,5 @@
 // Действие над агентом: показ (dry) → подтверждение → выполнение. ask=false — без показа и вопроса (безопасное «поднять»).
-import { html, post } from '/ui/kit.js';
+import { html, post, bump } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 
 // Ответ POST /api/action: долгое действие (поднять, перезапустить, закрыть) отвечает {job} — ждём результат у /api/job (прокси не держит запрос дольше минуты)
@@ -12,7 +12,7 @@ export async function finish(resp, maxMs = 300000) {
     const r = await fetch('/api/job?id=' + encodeURIComponent(j.job));
     if (!r.ok) return { rc: 1, out: 'задача потеряна: панель перезапускалась?' };
     const x = await r.json();
-    if (x.done) return x;
+    if (x.done) { if (!x.rc) bump(['tree']); return x; }     // действие кончилось — перезапросить дерево сразу
   }
   return { rc: 1, out: 'не дождались ответа за 5 минут; смотри журнал действий' };
 }

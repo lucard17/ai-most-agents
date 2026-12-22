@@ -11,6 +11,30 @@ def read(rel):
 
 
 class Static(unittest.TestCase):
+    def test_the_page_reacts_to_sse_events_and_keeps_polling_as_fallback(self):
+        kit = read("ui/kit.js")
+        self.assertIn("new EventSource('/api/events')", kit)
+        self.assertIn("export function topicsFor(url)", kit)
+        self.assertIn("if (p === '/api/attention') return ['tree', 'limits'];", kit)
+        self.assertIn("if (p === '/api/limits') return ['limits'];", kit)
+        self.assertIn("if (p === '/api/session-mode') return ['mode'];", kit)
+        self.assertIn("if (p === '/api/role' || p === '/api/deepseek' || p === '/api/models' || p.startsWith('/api/usage')) return ['usage', 'limits'];", kit)
+        self.assertIn("export function watchTopics(topics, fn, onState)", kit)
+        self.assertIn("export const bump = topics => evFire(topics || ['tree']);", kit)
+        self.assertIn("EV.es.addEventListener('change'", kit)
+        self.assertIn("slow ? Math.max(ms, 30000) : ms", kit)                 # SSE open → rare fallback, closed → the old cadence
+        self.assertIn("if (r.ok) bump(POST_TOPICS(url));", kit)              # optimistic refresh after a POST
+        self.assertIn("if (!x.rc) bump(['tree']);", read("ui/actions.js"))   # and when a long job is done
+        js = read("views/sessions.js")
+        self.assertIn("watchTopics(['limits'], go)", js)                     # the manual limits poll also hears events
+        self.assertIn("watchTopics(['mode'], go)", js)                       # and the inbox mode switch
+        with open(os.path.join(WEB, "..", "server.py"), encoding="utf-8") as f:
+            srv = f.read()
+        self.assertIn('if path == "/api/events":', srv)
+        self.assertIn('self.send_header("Content-Type", "text/event-stream; charset=utf-8")', srv)
+        self.assertIn('self.send_header("X-Accel-Buffering", "no")', srv)
+        self.assertIn("EVENTS.publish([", srv)
+
     def test_new_dialog_does_not_restyle_the_attention_window(self):
         css = read("style.css")
         selectors = re.findall(r"(?:^|\})\s*([^{}@]+)\{", css)
