@@ -14,7 +14,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from test_usage import NOW, T0, Usage, ans, line
 from test_usage_role import V1, make_database, title, turn
 
-from aia import cli, usage
+from aia import cli, limits, usage
 
 HOUR, DAY = 3600, 86400
 T1 = T0 + 400
@@ -640,6 +640,76 @@ class RoleCosts(ProviderCase):
         line = [l for l in text.splitlines() if l.startswith("mix ") and "deepseek" in l]
         self.assertEqual(len(line), 1)
         self.assertIn("money: USD", text)
+
+
+class RoleLimitPct(ProviderCase):
+    """`aia usage report`: the role's share of its subscription's limit windows, split by tokens inside the window."""
+
+    def setUp(self):
+        super().setUp()
+        self.providers_cfg()
+        self.recipe("alpha", "s1", "claude-minimax")
+        self.put("s1", [title("alpha"), turn(NOW - 1800, "m1", model="claude-x", inp=1000, out=0)])
+        self.recipe("beta", "s2", "claude-minimax")
+        self.put("s2", [title("beta"), turn(NOW - 600, "m2", model="claude-x", inp=3000, out=0)])
+        self.recipe("gamma", "s3", "claude-minimax")
+        self.put("s3", [title("gamma"), turn(NOW - 5 * HOUR, "m3", model="claude-x", inp=2000, out=0)])
+        self.update()
+        self.hist = limits.history_path()
+        os.makedirs(os.path.dirname(self.hist), exist_ok=True)
+
+    def snapshot(self, at=NOW - 60, w=None, wr=None):
+        with open(self.hist, "w") as f:
+            row = {"at": at, "alias": "minimax", "family": "minimax", "status": "ok",
+                   "w": w if w is not None else {"5h": 10.0, "week": 20.0},
+                   "wr": wr if wr is not None else {"5h": NOW + HOUR, "week": NOW + 3 * DAY}}
+            f.write(json.dumps(row) + "\n")
+
+    def test_the_role_share_of_each_window_is_used_percent_times_its_token_share(self):
+        self.snapshot()
+        rep = self.report(days=14, tz="UTC")
+        by = {r["role"]: {p["provider"]: p for p in r["providers"]} for r in rep["roles"]}
+        # 5h window: reset NOW+1h, start NOW-4h: alpha 1000 + beta 3000, gamma (NOW-5h) outside; used 10%
+        self.assertEqual(by["alpha"]["minimax"]["limit_pct"], {"5h": 2.5, "week": 3.33})
+        self.assertEqual(by["beta"]["minimax"]["limit_pct"], {"5h": 7.5, "week": 10.0})
+        self.assertEqual(by["gamma"]["minimax"]["limit_pct"], {"5h": 0.0, "week": 6.67})
+        # the tokens-per-percent link and window bounds of the same snapshot
+        con = sqlite3.connect(usage.db_path())
+        try:
+            sh = usage.limit_shares(con, NOW, days=14, cfg={})
+        finally:
+            con.close()
+        w5 = sh["minimax"]["5h"]
+        self.assertEqual((w5["used_percent"], w5["tokens"], w5["from"]), (10.0, 4000, int(NOW - 4 * HOUR)))
+        self.assertAlmostEqual(w5["tokens_per_pct"], 400.0)
+        self.assertEqual(w5["roles"]["alpha"]["tokens"], 1000)
+        self.assertAlmostEqual(w5["roles"]["alpha"]["pct"], 2.5)
+        self.assertEqual(w5["roles"].get("gamma"), None)                 # no tokens inside the 5h window
+        self.assertAlmostEqual(sh["minimax"]["week"]["tokens_per_pct"], 6000 / 20.0)
+        # text: the limit% column with the window values
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli.main(["usage", "report", "--tz", "UTC", "--days", "14"])
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("limit%", text)
+        self.assertTrue(any(l.startswith("alpha ") and "minimax" in l and "5h:2.50" in l and "week:3.33" in l
+                            for l in text.splitlines()), text)
+
+    def test_a_window_whose_reset_passed_and_a_missing_history_leave_no_limit_pct(self):
+        self.snapshot(wr={"5h": NOW - 10, "week": NOW + 3 * DAY})
+        rep = self.report(days=14, tz="UTC")
+        lp = {r["role"]: {p["provider"]: p for p in r["providers"]} for r in rep["roles"]}["alpha"]["minimax"].get("limit_pct")
+        self.assertEqual(set(lp), {"week"})                              # the 5h window is stale — not guessed
+        os.unlink(self.hist)
+        rep = self.report(days=14, tz="UTC")
+        self.assertFalse(any("limit_pct" in p for r in rep["roles"] for p in r["providers"]))
+
+    def test_a_snapshot_of_an_unknown_alias_is_skipped(self):
+        with open(self.hist, "w") as f:
+            f.write(json.dumps({"at": NOW - 60, "alias": "nope", "w": {"5h": 5.0}, "wr": {"5h": NOW + HOUR}}) + "\n")
+        rep = self.report(days=14, tz="UTC")
+        self.assertFalse(any("limit_pct" in p for r in rep["roles"] for p in r["providers"]))
 
 
 if __name__ == "__main__":

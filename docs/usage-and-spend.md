@@ -127,13 +127,23 @@ Commands:
   `cost_usd_subagents` — only where a priced model took part — and `providers`: the role's answers split by subscription
   (provider, family, requests, subagent_requests, tokens, subagent_tokens, eq, eq_subagents, share_pct of the role,
   `cost_usd` where priced); `total` sums `cost_usd` / `cost_usd_subagents`; the text adds the `cost_usd` column and
-  the "by role and provider" table.
+  the "by role and provider" table. Where a limits-history snapshot exists for the subscription, the provider entry
+  also carries `limit_pct`: window key (`5h`, `week`, `month`, `<N>m`) → the role's estimated **percent of that
+  subscription's limit window** (2 decimals): the newest snapshot's `used_percent` (when its reset time is still ahead)
+  is split among roles by their tokens (input+output+cache write+read, sub-agents included) on that subscription inside
+  the window (`resets_at - window length` .. now): `used_percent × role_tokens / alias_tokens` — equivalently
+  `role_tokens / tokens_per_pct` of the window (`tokens_per_pct` = window tokens per 1%). A window whose reset has
+  passed or that has no tokens in the window is omitted; no history — no `limit_pct` key. The text adds the `limit%`
+  column (`5h:2.50 week:3.33`); the panel's «Расходы» dashboard gets the same rows through its `aia usage report` data.
   `Test: tests/test_usage.py::Cli::test_update_report_rebuild`,
   `tests/test_usage.py::Cli::test_report_without_a_database_says_so`,
   `tests/test_usage.py::Cli::test_bad_arguments`,
   `tests/test_usage_provider.py::RoleCosts::test_report_roles_carry_cost_and_provider_breakdown`,
   `tests/test_usage_provider.py::RoleCosts::test_an_unpriced_role_has_no_money_keys`,
-  `tests/test_usage_provider.py::RoleCosts::test_the_text_shows_the_money_column_and_the_breakdown`.
+  `tests/test_usage_provider.py::RoleCosts::test_the_text_shows_the_money_column_and_the_breakdown`,
+  `tests/test_usage_provider.py::RoleLimitPct::test_the_role_share_of_each_window_is_used_percent_times_its_token_share`,
+  `tests/test_usage_provider.py::RoleLimitPct::test_a_window_whose_reset_passed_and_a_missing_history_leave_no_limit_pct`,
+  `tests/test_usage_provider.py::RoleLimitPct::test_a_snapshot_of_an_unknown_alias_is_skipped`.
 - `aia usage providers [--days N] [--json]` — spend by provider (subscription alias) and by family from the same
   database: `providers` (provider, family, requests, subagent_requests, sessions, tokens of the parent answers, `eq`,
   `eq_subagents`, `share_pct`, `cost_usd` where a priced model took part, models of the parent answers), `families`

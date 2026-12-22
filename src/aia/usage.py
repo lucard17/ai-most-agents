@@ -23,6 +23,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import statistics
 import sys
@@ -1027,12 +1028,98 @@ def _new_prov() -> dict:
             "sub_tokens": [0] * 5, "eq": 0.0, "eq_subagents": 0.0, "cost": None}
 
 
+WINDOW_SECS = {"5h": 5 * HOUR, "week": 7 * DAY, "month": 30 * DAY}
+
+
+def _window_secs(key):
+    """Length of a limit window key in seconds (5h, week, month, <N>m), None for an unknown key."""
+    if key in WINDOW_SECS:
+        return WINDOW_SECS[key]
+    m = re.fullmatch(r"(\d+)m", str(key or ""))
+    return int(m.group(1)) * 60 if m else None
+
+
+def limit_shares(con: sqlite3.Connection, now: float, days: int = 14, cfg: dict | None = None,
+                 history: str | None = None) -> dict:
+    """How much of each subscription's limit window its roles have spent: {alias: {window: {...}}}.
+
+    From the newest limits-history snapshot of the alias (within `days`, not before the alias anchor) and each window
+    (5h, week, month, <N>m) whose reset time is still ahead: the window covers `resets_at - window length` .. `now`;
+    its `used_percent` is split among the roles by their tokens (input+output+cache write+read, sub-agents included) on
+    that subscription inside the window: `pct = used_percent * role_tokens / alias_tokens`. `tokens_per_pct` is the
+    same window's tokens per one percent (role tokens / tokens_per_pct = the same share). A window whose reset has
+    passed, has no reset time or no tokens in the window is skipped. No history or a bad database -> {}; never raises."""
+    from . import limits
+    cfg = config.load() if cfg is None else cfg
+    try:
+        rows = limits._history_rows(history or limits.history_path(), now - days * DAY)
+    except Exception:
+        return {}
+    if not rows:
+        return {}
+    try:
+        anch = limits.anchors(cfg)
+    except Exception:
+        anch = {}
+    role_of = {sid: atitle or title or UNNAMED for sid, title, atitle in
+               con.execute("SELECT sid,title,atitle FROM files WHERE side=0")}
+    by: dict = {}
+    for r in rows:
+        if isinstance(r.get("alias"), str):
+            by.setdefault(r["alias"], []).append(r)
+    out: dict = {}
+    for alias, snaps in sorted(by.items()):
+        a0 = anch.get(alias, 0)
+        snaps = [r for r in snaps if r["at"] >= a0]
+        if not snaps:
+            continue
+        last = max(snaps, key=lambda r: r["at"])
+        w = last.get("w") if isinstance(last.get("w"), dict) else {}
+        wr = last.get("wr") if isinstance(last.get("wr"), dict) else {}
+        wins: dict = {}
+        for key, used in w.items():
+            secs = _window_secs(key)
+            usedv = limits._num(used)
+            reset = limits._num(wr.get(key))
+            if not secs or usedv is None or reset is None or reset <= now:
+                continue
+            start = max(reset - secs, a0)
+            if start >= now:
+                continue
+            per: dict = {}
+            total = 0
+            for sid, inp, o, cw1h, cw5m, cr in con.execute(
+                    "SELECT sid,inp,out,cw1h,cw5m,cr FROM events "
+                    "WHERE COALESCE(NULLIF(provider,''),?) = ? AND ts >= ? AND ts <= ?",
+                    (UNKNOWN_PROVIDER, alias, start, now)):
+                tok = (inp or 0) + (o or 0) + (cw1h or 0) + (cw5m or 0) + (cr or 0)
+                if tok <= 0:
+                    continue
+                total += tok
+                role = role_of.get(sid) or UNNAMED
+                per[role] = per.get(role, 0) + tok
+            if total <= 0:
+                continue
+            wins[key] = {
+                "used_percent": usedv, "resets_at": int(reset), "from": int(start), "tokens": total,
+                "tokens_per_pct": (total / usedv) if usedv > 0 else None,
+                "roles": {role: {"tokens": t, "pct": usedv * t / total} for role, t in sorted(per.items())},
+            }
+        if wins:
+            out[alias] = wins
+    return out
+
+
 def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = None, now: float | None = None,
-            w: dict | None = None, pr: Pricing | None = None) -> dict:
+            w: dict | None = None, pr: Pricing | None = None, cfg: dict | None = None) -> dict:
     now = state.now() if now is None else now
     pr = pr or Pricing()
     base = w = w or weights()
     since = now - days * DAY
+    try:
+        shares = limit_shares(con, now, days, cfg)
+    except Exception:
+        shares = {}
     role_of = {}
     for sid, title, atitle in con.execute("SELECT sid,title,atitle FROM files WHERE side=0"):
         role_of[sid] = atitle or title or UNNAMED
@@ -1115,6 +1202,9 @@ def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = N
                       "share_pct": 100 * (pv["eq"] + pv["eq_subagents"]) / pshare if pshare else 0.0}
             if pv["cost"] is not None:
                 pr_row["cost_usd"] = pv["cost"]
+            if pname in shares:
+                wi = shares[pname]
+                pr_row["limit_pct"] = {k: round((wi[k]["roles"].get(name) or {}).get("pct", 0.0), 2) for k in wi}
             provs.append(pr_row)
         row["providers"] = provs
         rows.append(row)
@@ -1780,14 +1870,16 @@ def _text(rep: dict, top: int) -> str:
         lines.append("%-30s %7.1f %6d %6d %6d %9d %10s %9s" % (
             r["role"][:30], r["share_pct"], r["wakes"], r["wakes_1h"], r["wakes_6h"], r["cold_n"],
             _fmt_dur(r["median_idle"]), ("%.4f" % cost) if cost is not None else "-"))
-    lines += ["", "by role and provider:", "%-28s %-16s %7s %7s %12s %8s %9s" % (
-        "role", "provider", "reqs", "subs", "tokens", "share%", "cost_usd")]
+    lines += ["", "by role and provider:", "%-28s %-16s %7s %7s %12s %8s %9s %-18s" % (
+        "role", "provider", "reqs", "subs", "tokens", "share%", "cost_usd", "limit%")]
     for r in rep["roles"][:top]:
         for p in r.get("providers") or []:
             toks = sum(p["tokens"].values()) + sum(p["subagent_tokens"].values())
-            lines.append("%-28s %-16s %7d %7d %12d %8.1f %9s" % (
+            lp = p.get("limit_pct") or {}
+            lpt = " ".join("%s:%.2f" % (k, v) for k, v in lp.items()) or "-"
+            lines.append("%-28s %-16s %7d %7d %12d %8.1f %9s %-18s" % (
                 r["role"][:28], p["provider"][:16], p["requests"], p["subagent_requests"], toks, p["share_pct"],
-                ("%.4f" % p["cost_usd"]) if "cost_usd" in p else "-"))
+                ("%.4f" % p["cost_usd"]) if "cost_usd" in p else "-", lpt))
     t = rep["total"]
     lines += ["", "wake causes: " + ", ".join("%s %d" % kv for kv in sorted(t["causes"].items(), key=lambda kv: -kv[1])),
               "cold writes: " + ", ".join("%s %d (%.1f%% of limit)" % (k, v["n"], v["share_pct"])
@@ -1960,7 +2052,7 @@ def main(argv: list) -> int:
             return 1
         con = sqlite3.connect(db_path(), timeout=BUSY_TIMEOUT)
         try:
-            rep = compute(con, days, tz, spec)
+            rep = compute(con, days, tz, spec, cfg=cfg)
         finally:
             con.close()
         print(json.dumps(rep, indent=1) if as_json else _text(rep, top))
