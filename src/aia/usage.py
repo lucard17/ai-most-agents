@@ -1115,13 +1115,14 @@ def limit_shares(con: sqlite3.Connection, now: float, days: int = 14, cfg: dict 
 
 
 def compute(con: sqlite3.Connection, days: int, tz=None, tz_spec: str | None = None, now: float | None = None,
-            w: dict | None = None, pr: Pricing | None = None, cfg: dict | None = None) -> dict:
+            w: dict | None = None, pr: Pricing | None = None, cfg: dict | None = None,
+            history: str | None = None) -> dict:
     now = state.now() if now is None else now
-    pr = pr or Pricing()
+    pr = pr or Pricing(cfg)
     base = w = w or weights()
     since = now - days * DAY
     try:
-        shares = limit_shares(con, now, days, cfg)
+        shares = limit_shares(con, now, days, cfg, history)
     except Exception:
         shares = {}
     role_of = {}
@@ -1748,13 +1749,16 @@ def compare_view(con: sqlite3.Connection, days: int, now: float | None = None, w
 
 def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, cause: str | None = None,
               cold: bool = False, wake: bool = False, part: str = "all", tz=None, tz_spec: str | None = None,
-              now: float | None = None, w: dict | None = None, pr: Pricing | None = None) -> dict:
+              now: float | None = None, w: dict | None = None, pr: Pricing | None = None,
+              cfg: dict | None = None, history: str | None = None) -> dict:
     """Everything the page of one role shows. Every figure is an SQL aggregate or one page of rows: a role with
     hundreds of thousands of answers is never loaded into memory. `part='feed'` answers only the event feed.
-    Where a priced model took part, `cost_usd` appears next to the weighted figures; otherwise the key is absent."""
+    Where a priced model took part, `cost_usd` appears next to the weighted figures; otherwise the key is absent.
+    `providers` splits the role by subscription alias like the report (`cost_usd`, `limit_pct`) — see
+    `compute`."""
     now = state.now() if now is None else now
     w = w or weights()
-    pr = pr or Pricing()
+    pr = pr or Pricing(cfg)
     con.create_function("fam", 1, lambda m: pr.key(m), deterministic=True)
     since = now - days * DAY
     rs, rp = _of_role(name)
@@ -1809,6 +1813,49 @@ def role_view(con: sqlite3.Connection, name: str, days: int, offset: int = 0, ca
         "SELECT COUNT(*) FROM events WHERE %s AND side=0 AND gap<%d" % (where, WAKE), wp).fetchone()[0]
     out["models"] = [{"model": m or "(unknown)", "requests": n} for m, n in con.execute(
         "SELECT model,COUNT(*) FROM events WHERE %s AND side=0 GROUP BY model ORDER BY 2 DESC LIMIT 20" % where, wp)]
+    # ---- the role by subscription alias: the report's provider rows (cost, limit_pct), over the role's events only
+    try:
+        shares = limit_shares(con, now, days, cfg, history)
+    except Exception:
+        shares = {}
+    pvmap: dict = {}
+    for pname, fam, side, fk, b, n, *raw in con.execute(
+            "SELECT COALESCE(NULLIF(provider,''),?),COALESCE(NULLIF(family,''),?),side,fam(model),"
+            "CAST(ts/%d AS INTEGER),COUNT(*),%s FROM events WHERE %s GROUP BY 1,2,3,4,5" % (BUCKET, SUMS, where),
+            [UNKNOWN_PROVIDER, UNKNOWN_PROVIDER] + wp):
+        pv = pvmap.setdefault(pname, {"family": UNKNOWN_PROVIDER, "requests": 0, "subagent_requests": 0,
+                                      "tokens": [0] * 5, "sub_tokens": [0] * 5, "eq": 0.0, "eq_subagents": 0.0,
+                                      "cost": None})
+        if fam != UNKNOWN_PROVIDER and pv["family"] == UNKNOWN_PROVIDER:
+            pv["family"] = fam
+        s = [x or 0 for x in raw]
+        eq = _eq(s, pr.weights(fk, w))
+        usd = pr.cost(fk, s[0], s[1], s[4], s[2] + s[3], b * BUCKET) if fk else None
+        if side:
+            pv["subagent_requests"] += n
+            pv["eq_subagents"] += eq
+            pv["sub_tokens"] = [x + y for x, y in zip(pv["sub_tokens"], s)]
+        else:
+            pv["requests"] += n
+            pv["eq"] += eq
+            pv["tokens"] = [x + y for x, y in zip(pv["tokens"], s)]
+        if usd is not None:
+            pv["cost"] = (pv["cost"] or 0.0) + usd
+    pshare = eq_main + eq_side
+    prows = []
+    for pname, pv in sorted(pvmap.items(),
+                            key=lambda kv: (-(kv[1]["cost"] or 0.0), -(kv[1]["eq"] + kv[1]["eq_subagents"]), kv[0])):
+        pr_row = {"provider": pname, "family": pv["family"], "requests": pv["requests"],
+                  "subagent_requests": pv["subagent_requests"], "tokens": _toks(*pv["tokens"]),
+                  "subagent_tokens": _toks(*pv["sub_tokens"]), "eq": pv["eq"], "eq_subagents": pv["eq_subagents"],
+                  "share_pct": 100 * (pv["eq"] + pv["eq_subagents"]) / pshare if pshare else 0.0}
+        if pv["cost"] is not None:
+            pr_row["cost_usd"] = pv["cost"]
+        if pname in shares:
+            wi = shares[pname]
+            pr_row["limit_pct"] = {k: round((wi[k]["roles"].get(name) or {}).get("pct", 0.0), 2) for k in wi}
+        prows.append(pr_row)
+    out["providers"] = prows
     # ---- by day and by hour of the zone: quarter-hour sums folded
     daily = {}
     d0 = dt.datetime.fromtimestamp(since, tz).date()

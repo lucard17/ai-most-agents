@@ -711,6 +711,27 @@ class RoleLimitPct(ProviderCase):
         rep = self.report(days=14, tz="UTC")
         self.assertFalse(any("limit_pct" in p for r in rep["roles"] for p in r["providers"]))
 
+    def test_role_view_carries_its_providers_with_limit_pct(self):
+        self.snapshot()
+        con = sqlite3.connect(usage.db_path())
+        try:
+            v = usage.role_view(con, "alpha", 14, now=NOW)
+        finally:
+            con.close()
+        by = {p["provider"]: p for p in v["providers"]}
+        self.assertEqual(set(by), {"minimax"})
+        self.assertEqual(by["minimax"]["limit_pct"], {"5h": 2.5, "week": 3.33})
+        self.assertEqual(by["minimax"]["requests"], 1)
+        self.assertEqual(by["minimax"]["tokens"]["input"], 1000)
+        self.assertNotIn("cost_usd", by["minimax"])                      # claude-x is unpriced
+        os.unlink(self.hist)
+        con = sqlite3.connect(usage.db_path())
+        try:
+            v2 = usage.role_view(con, "alpha", 14, now=NOW)
+        finally:
+            con.close()
+        self.assertNotIn("limit_pct", v2["providers"][0])                # no history — the spend stays
+
 
 class PeakSplit(ProviderCase):
     """The answers and weighted tokens split into peak / off-peak (`usage.peak_utc`) in the reports."""
@@ -801,6 +822,21 @@ class PeakSplit(ProviderCase):
         self.assertEqual(code, 0)
         self.assertIn("off-peak: 1 answers", out.getvalue())
         self.assertIn("(50.0% off-peak)", out.getvalue())
+
+    def test_role_view_providers_carry_the_cost_of_priced_models(self):
+        con = sqlite3.connect(usage.db_path())
+        try:
+            a = usage.role_view(con, "alpha", 14, now=self.LATER)
+            b = usage.role_view(con, "beta", 14, now=self.LATER)
+        finally:
+            con.close()
+        pa = {p["provider"]: p for p in a["providers"]}["minimax"]
+        self.assertNotIn("cost_usd", pa)                                 # claude-x is unpriced
+        pb = {p["provider"]: p for p in b["providers"]}["deepseek"]
+        # deepseek-flash peak: 2000 miss * 0.30 / 1M; off-peak (05:30 was not used — beta: 02:30+60 is peak, 23:00+60 is off)
+        expected = (2000 * 0.30 + 2000 * 0.30 * 0.5) / 1e6
+        self.assertAlmostEqual(pb["cost_usd"], expected)
+        self.assertAlmostEqual(a["summary"].get("cost_usd", 0.0), 0.0)
 
     def test_the_text_shows_the_off_peak_columns_and_the_total_line(self):
         os.environ["AIA_NOW"] = str(self.LATER)

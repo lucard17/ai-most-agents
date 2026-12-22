@@ -454,6 +454,23 @@ class Static(unittest.TestCase):
         for sel in (".pv-grid{", ".pv-card{", ".pv-head{", ".pv-use{", ".pv-models{"):
             self.assertIn(sel, css, sel)
 
+    def test_role_spend_shows_money_and_the_percent_of_the_subscription_limit(self):
+        usage = read("views/usage.js")
+        self.assertIn("/api/usage-roles?days=${days}", usage)             # roles block on the «Расходы» tab
+        self.assertIn("function Roles({ days })", usage)
+        self.assertIn("% подписки", usage)
+        self.assertIn("limitPct(x.p.limit_pct)", usage)
+        self.assertIn("'cost_usd' in x.p", usage)
+        agent = read("views/agent.js")
+        self.assertIn("r.providers", agent)                                # the agent card takes its providers from /api/role
+        self.assertIn("limitStr(p.limit_pct)", agent)
+        self.assertIn("'cost_usd' in p", agent)
+        self.assertIn("доля роли в лимите подписки", agent)
+        with open(os.path.join(WEB, "..", "server.py"), encoding="utf-8") as f:
+            srv = f.read()
+        self.assertIn('if path == "/api/usage-roles":', srv)
+        self.assertIn('"usage-roles"', srv)                                # and its cache drops on a usage event
+
     def test_ui_system_tokens_live_in_the_root_and_rules_use_them(self):
         css = read("style.css")
         root = css[css.index(":root{"):css.index("}", css.index(":root{"))]

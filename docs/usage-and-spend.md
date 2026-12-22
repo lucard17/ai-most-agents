@@ -293,9 +293,13 @@ A local page with the usage numbers, served on `127.0.0.1` only (`--port`, defau
   `dashboard.py`); it carries metadata only: role names, counts, token numbers, model and tool names; a role name is
   escaped. A click on a role opens its page `#/role/<name>` of the same document; data from
   `GET /api/role?name=…&days=…&offset=…[&cause=…][&cold=1][&wake=1][&part=feed]` (JSON, pages of 100, the feed of
-  turns/sessions/compactions/tools/models); bad parameters are a JSON 400, missing/bad `name` too. A database of an
-  older schema is rebuilt in the background and the page says so.
-  `Test: tests/test_usage_dashboard.py::Page::test_the_page_is_one_document_with_nothing_external`,
+  turns/sessions/compactions/tools/models); `role_view` also carries `providers`: the role's answers split by
+  subscription alias like the report (`provider`, `family`, requests, tokens, sub-agents, `cost_usd` where priced,
+  `limit_pct` — the same `limit_shares` windows as `aia usage report`); bad parameters are a JSON 400, missing/bad
+  `name` too. A database of an older schema is rebuilt in the background and the page says so.
+  `Test: tests/test_usage_provider.py::RoleLimitPct::test_role_view_carries_its_providers_with_limit_pct`,
+  `tests/test_usage_provider.py::PeakSplit::test_role_view_providers_carry_the_cost_of_priced_models`,
+  `tests/test_usage_dashboard.py::Page::test_the_page_is_one_document_with_nothing_external`,
   `tests/test_usage_dashboard.py::Page::test_a_role_name_cannot_break_out_of_the_page`,
   `tests/test_usage_role.py::Api::test_missing_or_bad_parameters_are_400_json`,
   `tests/test_usage_role.py::Api::test_too_many_parameters_are_a_400_not_a_crash`.
@@ -479,6 +483,21 @@ windows and their resets, balances, slots, anchor), the recent part keeps every 
   `panel/tests/test_usage_providers.py::Route::test_route_answers_the_providers_view`,
   `panel/tests/test_usage_providers.py::Route::test_bad_days_is_400`,
   `panel/tests/test_web_static.py::Static::test_the_usage_tab_shows_providers_and_subscriptions_with_one_period`.
+- **Role spend** (`panel/collectors/usage_roles.py`, `/api/usage-roles?days=N`, the **Роли за N д** table of the
+  «Расходы» tab): the same numbers as `aia usage report` — `usage.compute` over the read-only `usage.db` (days clamped
+  1..30, default 3; answer kept 60 s, dropped on a `usage` event): per role and subscription alias requests, tokens,
+  `cost_usd` where a priced model took part and `limit_pct` (the role's percent of the subscription's limit windows);
+  no database, a busy one or an older schema gives an empty list, never an error; a bad days is a 400. The agent card
+  shows the same per-provider rows (`providers` of `/api/role`, `role_view`) in its «Расход за N д» block: provider,
+  $ and the `%` of the subscription windows. The panel still has no token counting of its own — both read the usage
+  database through the `aia` package.
+  `Test: panel/tests/test_usage_roles.py::Collector::test_roles_carry_money_and_the_percent_of_their_subscriptions_limit`,
+  `panel/tests/test_usage_roles.py::Collector::test_without_history_there_is_no_limit_pct_but_the_spend_stays`,
+  `panel/tests/test_usage_roles.py::Collector::test_no_database_is_an_empty_list`,
+  `panel/tests/test_usage_roles.py::Collector::test_days_are_clamped`,
+  `panel/tests/test_usage_roles.py::Route::test_route_answers_roles_and_clamps_days`,
+  `panel/tests/test_usage_roles.py::Route::test_bad_days_is_400`,
+  `panel/tests/test_web_static.py::Static::test_role_spend_shows_money_and_the_percent_of_the_subscription_limit`.
 - **One provider in detail** (`/api/usage-provider?alias=…&days=N`, `collectors/usage_providers.provider` → 
   `usage.provider_view`): the card's header click opens the models and UTC days with the peak / off-peak money; the open
   alias is in the address (`#/usage?p=go`); alias must match `[A-Za-z0-9._()-]{1,60}`, bad alias or days is a 400.

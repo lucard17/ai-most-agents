@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_compare as cusagecmp, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, usage_compare as cusagecmp, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents
 import store
 import urllib.request
 
@@ -406,7 +406,7 @@ def on_change(topics):
                 _cache.pop(k, None)
             if "limits" in topics and name == "limits":
                 _cache.pop(k, None)
-            if ("usage" in topics or "limits" in topics) and name in ("ds", "role", "usage-providers", "usage-provider", "usage-compare", "models"):
+            if ("usage" in topics or "limits" in topics) and name in ("ds", "role", "usage-providers", "usage-provider", "usage-roles", "usage-compare", "models"):
                 _cache.pop(k, None)
             if "mode" in topics and name == "session-mode":
                 _cache.pop(k, None)
@@ -525,6 +525,12 @@ class H(BaseHTTPRequestHandler):
                     return self._send(400, "bad days", "text/plain")
                 return self._send(200, cached(("usage-provider", alias, days), 60,
                                               lambda: json.dumps(cusageprov.provider(alias, days))))
+            if path == "/api/usage-roles":                  # расход ролей за период: $ и % от подписки — те же числа, что aia usage report
+                try:
+                    days = min(max(int(q.get("days", "3")), 1), 30)
+                except ValueError:
+                    return self._send(400, "bad days", "text/plain")
+                return self._send(200, cached(("usage-roles", days), 60, lambda: json.dumps(cusageroles.data(days), ensure_ascii=False)))
             if path == "/api/usage-compare":                # DeepSeek по подпискам: $ peak/off-peak и связь с % лимита
                 try:
                     days = min(max(int(q.get("days", "3")), 1), 30)

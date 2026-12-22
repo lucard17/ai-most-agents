@@ -7,6 +7,7 @@ import { ModelSpend } from '/ui/models.js';
 import { LimitRow, fmtAnchor } from '/ui/limits.js';
 
 const usd = v => v == null ? '—' : '$' + v.toFixed(v < 1 ? 3 : 2);
+const limitPct = lp => { const ks = Object.keys(lp || {}); return ks.length ? ks.map(k => k + ' ' + Number(lp[k]).toFixed(1) + '%').join(' · ') : ''; };
 const DAYS = [1, 3, 7, 14, 30];
 const dayStr = t => new Date(t * 1000).toISOString().slice(0, 10);
 
@@ -115,6 +116,29 @@ export function Models({ days }) {
   return d && d.by_model ? html`<${ModelSpend} byModel=${d.by_model} series=${d.series_by_model} days=${days} />` : html`<div class="dim">загрузка…</div>`;
 }
 
+// Роли за период: те же числа, что `aia usage report` — по подпискам $ (модели с ценой) и % от лимита подписки
+// (доля роли в окнах лимита по снимкам aia limits /api/usage-roles).
+function Roles({ days }) {
+  const d = usePoll(`/api/usage-roles?days=${days}`, 60000, null);
+  const roles = (d && d.roles) || [];
+  if (!roles.length) return null;
+  const rows = roles.flatMap(r => {
+    const ps = r.providers || [];
+    return ps.length ? ps.map((p, i) => ({ r, p, first: i === 0 })) : [{ r, p: null, first: true }];
+  });
+  return html`<h3 style="margin:14px 14px 0">Роли за ${days} д <small class="dim">$ по прайсу и оценка % от лимита подписки — как в aia usage report</small></h3>
+    <div class="pv-scroll"><table class="pv-tab">
+      <thead><tr><th>роль</th><th>подписка</th><th>отв.</th><th>$</th><th>% подписки</th></tr></thead>
+      <tbody>${rows.map(x => html`<tr>
+        <td>${x.first ? html`<b>${x.r.role}</b>` : html`<span class="dim">${x.r.role}</span>`}</td>
+        <td>${x.p ? x.p.provider : '—'}</td>
+        <td>${x.p ? x.p.requests + (x.p.subagent_requests ? ' (+' + x.p.subagent_requests + ')' : '') : '—'}</td>
+        <td>${x.p && 'cost_usd' in x.p ? usd(x.p.cost_usd) : '—'}</td>
+        <td title="доля роли в лимите подписки: used_percent × токены роли в окне / токены подписки">${x.p ? (limitPct(x.p.limit_pct) || '—') : '—'}</td>
+      </tr>`)}</tbody>
+    </table></div>`;
+}
+
 export function Usage({ route }) {
   const q = +(route && route.params && route.params.d), days = DAYS.includes(q) ? q : 3;
   const open = (route && route.params && route.params.p) || '';
@@ -123,6 +147,7 @@ export function Usage({ route }) {
   return html`<div style="flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto">
     <div class="seg" style="margin:10px 14px 0">${DAYS.map(n => html`<span class=${'chip' + (n === days ? ' on' : '')} onClick=${() => setDays(n)}>${n} д</span>`)}</div>
     <${Providers} days=${days} open=${open} onToggle=${toggle} />
+    <${Roles} days=${days} />
     <${Compare} days=${days} />
     <${DeepSeek} />
     <div style="margin:10px 14px 0"><${Models} days=${days} /></div>

@@ -200,14 +200,16 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `quick-open` to the parent. `style.css`: `#qa-bg`, `#qa`, `#qa .qa-it`, `.qa-tag`, `.qa-sub`, `.qa-hint`.
   `Test: panel/tests/test_web_static.py::Static::test_quick_access_palette_opens_on_ctrl_alt_p_and_runs_items`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
-  compactions, spend, wake-ups, params, actions), **Конструктор** (form "new agent": role or directory → dry launch →
-  `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with spend by provider for the
-  chosen period — `GET /api/usage-providers?days=N` + `GET /api/limits` — family totals, a click on a card opens its
-  detail (`GET /api/usage-provider?alias=…&days=N`, `#/usage?p=<alias>`: models, UTC days, peak / off-peak money),
-  then **DeepSeek по подпискам** (`GET /api/usage-compare?days=N`: priced models compared by subscription with the
-  peak / off-peak money and the limit yield per 1% of each window), the DeepSeek block, the
-  by-model chart, then `aia dashboard` in an iframe behind nginx `usage.localhost`), **Внимание** overlay
-  (`/api/attention`).
+  compactions, spend — per subscription the $ where priced and the role's percent of that subscription's limit
+  windows from `/api/role` (`providers`), wake-ups, params, actions), **Конструктор** (form "new agent": role or
+  directory → dry launch → `aia tab open … --new`), **Расходы** (providers and subscriptions: limit cards merged with
+  spend by provider for the chosen period — `GET /api/usage-providers?days=N` + `GET /api/limits` — family totals, a
+  click on a card opens its detail (`GET /api/usage-provider?alias=…&days=N`, `#/usage?p=<alias>`: models, UTC days,
+  peak / off-peak money), the **Роли за N д** table (`GET /api/usage-roles?days=N`: the same numbers as `aia usage
+  report` — per role and subscription $ and `limit_pct`), then **DeepSeek по подпискам**
+  (`GET /api/usage-compare?days=N`: priced models compared by subscription with the peak / off-peak money and the
+  limit yield per 1% of each window), the DeepSeek block, the by-model chart, then `aia dashboard` in an iframe
+  behind nginx `usage.localhost`), **Внимание** overlay (`/api/attention`).
 - The list also carries a live background session (`claude --bg`) that has no tmux window: its item comes from the live
   session files of `~/.claude/sessions` (mark and status as from them, `mux: bg`), its slot is a note instead of a
   terminal (`aia tab attach <name>`) with a «Во вкладку» button (`id="bg-to-tab"`: `aia up <name>`, which stops the
@@ -424,7 +426,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 
 GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?name=<name>` (card: session, inbox, params, `inbox_mode`), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
-(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/usage-compare?days=N` (priced models by subscription with the limit-percent yield), `/api/attention` (waiting, unread, desktop notifications, and `limits` — subscriptions failing for `limits.alert_after` consecutive polls),
+(`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-roles?days=N` (role spend for the period: the same numbers as `aia usage report` — per role and subscription $ and `limit_pct`; days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/usage-compare?days=N` (priced models by subscription with the limit-percent yield), `/api/attention` (waiting, unread, desktop notifications, and `limits` — subscriptions failing for `limits.alert_after` consecutive polls),
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
 allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/session-mode` (`{"value": "auto"|"chat"|"cli"}`, a bad value is a 400), `/api/groups`, `/api/layouts` (the
 page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
