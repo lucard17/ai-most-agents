@@ -11,7 +11,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import SID, Isolated
 
-from aia import cli, config, recipe, session, session_edit
+from aia import cli, config, home, recipe, session, session_edit
 
 
 def out_of(fn, *a):
@@ -113,6 +113,47 @@ class T(Isolated):
         rc, out = out_of(cli.main, ["session", "move", "ghost", "pb"])
         self.assertEqual(rc, 1)
         self.assertIn("recipe", out)
+
+    def test_name_of_sid_uses_the_recipe_then_the_harness_map_then_the_title(self):
+        recipe._write({"name": "s1", "session_id": SID, "cwd": self.project, "launcher": "claude-pa"})
+        self.assertEqual(session.name_of_sid(SID), "s1")
+        self.assertEqual(session.of_sid(SID).name, "s1")
+        self.write(os.environ["AIA_CODEX_SESSIONS"], json.dumps({"cx-role": "aa000000-0000-0000-0000-000000000001"}))
+        self.assertEqual(session.name_of_sid("aa000000-0000-0000-0000-000000000001"), "cx-role")
+        t = "bb000000-0000-0000-0000-000000000002"
+        self.named(t, "by-title")
+        self.assertEqual(session.name_of_sid(t), "by-title")
+        self.assertEqual(session.name_of_sid(""), "")
+        self.assertIsNone(session.of_sid("cc000000-0000-0000-0000-000000000003"))
+
+    def test_roles_returns_each_harness_wake_list_and_nothing_for_claude(self):
+        self.assertIn("mc-role", session.roles("mcode"))
+        self.assertIn("cx-role", session.roles("codex"))
+        self.assertIn("oc-role", session.roles("opencode"))
+        self.assertEqual(session.roles("claude"), {})
+        self.assertEqual(session.roles("nope"), {})
+
+    def test_recipe_names_and_ephemeral_names_read_the_data_dir(self):
+        recipe._write({"name": "s1", "session_id": SID, "cwd": self.project, "launcher": "claude-pa"})
+        recipe._write({"name": "s2", "cwd": self.project, "ephemeral": True})
+        self.assertIn("s1", session.recipe_names())
+        self.assertIn("s2", session.recipe_names())
+        self.assertIn("s2", session.ephemeral_names())
+        self.assertNotIn("s1", session.ephemeral_names())
+
+    def test_on_start_moves_the_home_pin_after_clear_and_pins_a_launcher_home(self):
+        os.makedirs(os.path.dirname(self.pins(SID)), exist_ok=True)
+        self.write(self.pins(SID), "work/home\n")
+        recipe._write({"name": "s3", "session_id": SID, "cwd": self.project, "launcher": "claude-pa"})
+        new = "dd000000-1111-2222-3333-444444444444"
+        self.named(new, "s3")
+        self.assertFalse(session.on_start(self.cfg, new, "clear", {}))
+        self.assertTrue(os.path.exists(self.pins(new)))
+        self.assertFalse(os.path.exists(self.pins(SID)))
+        fresh = "ee000000-1111-2222-3333-444444444444"
+        target = os.path.join(self.tmp, "launch-home")
+        self.assertTrue(session.on_start(self.cfg, fresh, "", {"AIA_HOME_PIN": target}))
+        self.assertEqual(home.home_of(self.cfg, fresh), target)
 
     def test_session_forget_removes_the_name_from_the_panel_registry(self):
         db = os.path.join(self.tmp, "panel.db")

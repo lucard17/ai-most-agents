@@ -108,49 +108,49 @@ def provider_defaults():
 
 
 def recipe_launcher(name: str) -> str:
-    """The launcher recorded in the session's recipe ("" — none). A background session's process is the daemon's spare:
-    its environment has no AIA_LAUNCHER, so the recipe is the one place the provider is known for it."""
+    """The launcher recorded in the session's recipe ("" — none) — `session.get(name).recipe`. A background session's
+    process is the daemon's spare: its environment has no AIA_LAUNCHER, so the recipe is the one place the provider is
+    known for it."""
     try:
         if SRC not in sys.path:
             sys.path.insert(0, SRC)
-        from aia import recipe
-        rec = recipe.read(name) or {}
-        launcher = rec.get("launcher")
+        from aia import session
+        launcher = session.get(name).recipe.get("launcher")
         return launcher if isinstance(launcher, str) else ""
     except Exception:
         return ""
 
 
 def mcode_roles():
-    """mcode-роли, известные мосту (записи wake.list с `adapter = "mcode"`): {имя: {cwd, model, args, tui}} — `aia.mcode.roles`
-    (по env `AIA_MCODE_WAKE_LIST` или конфигу). Пусто при любой ошибке — без ролей."""
+    """mcode-роли, известные мосту (записи wake.list с `adapter = "mcode"`): {имя: {cwd, model, args, tui}} —
+    `session.roles("mcode")` (по env `AIA_MCODE_WAKE_LIST` или конфигу). Пусто при любой ошибке — без ролей."""
     try:
         if SRC not in sys.path:
             sys.path.insert(0, SRC)
-        from aia import mcode
-        return mcode.roles()
+        from aia import session
+        return session.roles("mcode")
     except Exception:
         return {}
 
 
 def codex_roles():
-    """Codex-роли моста (записи wake.list с `adapter = "codex"`): `aia.codex.roles`. Пусто при любой ошибке."""
+    """Codex-роли моста (записи wake.list с `adapter = "codex"`): `session.roles("codex")`. Пусто при любой ошибке."""
     try:
         if SRC not in sys.path:
             sys.path.insert(0, SRC)
-        from aia import codex
-        return codex.roles()
+        from aia import session
+        return session.roles("codex")
     except Exception:
         return {}
 
 
 def opencode_roles():
-    """OpenCode V2-роли моста (записи wake.list с `adapter = "opencode"`): `aia.opencode.roles`. Пусто при любой ошибке."""
+    """OpenCode V2-роли моста (записи wake.list с `adapter = "opencode"`): `session.roles("opencode")`. Пусто при любой ошибке."""
     try:
         if SRC not in sys.path:
             sys.path.insert(0, SRC)
-        from aia import opencode
-        return opencode.roles()
+        from aia import session
+        return session.roles("opencode")
     except Exception:
         return {}
 
@@ -165,12 +165,12 @@ def _ensure_path():
 
 
 def session_show(name):
-    """The session editor's form data (`aia.session_edit.show`), in process; LookupError when the name has no recipe."""
+    """The session's form data (`session.get(name).show()`), in process; LookupError when the name has no recipe."""
     _ensure_path()
     if SRC not in sys.path:
         sys.path.insert(0, SRC)
-    from aia import session_edit
-    return session_edit.show(name)
+    from aia import session
+    return session.get(name).show()
 
 
 def edit_keys():
@@ -233,13 +233,13 @@ def identity_check(name):
 
 
 def recipe_names():
-    """Имена сессий, у которых есть рецепт (в том числе ещё не запускавшихся копий): «Поднять» работает и для них."""
+    """Имена сессий, у которых есть рецепт (в том числе ещё не запускавшихся копий): «Поднять» работает и для них —
+    `session.recipe_names()`."""
     try:
         if SRC not in sys.path:
             sys.path.insert(0, SRC)
-        from aia import state
-        d = state.data_dir("recipes")
-        return {fn[:-5] for fn in os.listdir(d) if fn.endswith(".json") and NAME.match(fn[:-5])}
+        from aia import session
+        return session.recipe_names()
     except Exception:
         return set()
 
@@ -247,24 +247,12 @@ def recipe_names():
 def ephemeral_names():
     """Имена одноразовых сессий — рецепт с `"ephemeral": true` (`aia up|tab open|bg --ephemeral`, review-сессии, воркеры).
     Такие панель не держит в дереве после остановки: `build_tree` забывает их запись реестра (рецепт, транскрипт и расход
-    остаются). Ошибка чтения — пустое множество, не исключение."""
+    остаются). `session.ephemeral_names()`; ошибка чтения — пустое множество, не исключение."""
     try:
         if SRC not in sys.path:
             sys.path.insert(0, SRC)
-        from aia import state
-        d = state.data_dir("recipes")
-        out = set()
-        for fn in os.listdir(d):
-            if not (fn.endswith(".json") and NAME.match(fn[:-5])):
-                continue
-            try:
-                with open(os.path.join(d, fn), encoding="utf-8") as f:
-                    r = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if isinstance(r, dict) and r.get("ephemeral") is True:
-                out.add(fn[:-5])
-        return out
+        from aia import session
+        return session.ephemeral_names()
     except Exception:
         return set()
 

@@ -1,8 +1,8 @@
 """Claude Code hooks: `aia hook stop|stop-failure|session-start|budget|rm-home` with the hook JSON on stdin.
 
 stop          — compact spec: execute this session's self-compaction request, if any. A payload with `turn_id` is a
-                Codex Stop hook: the ask-guard and reply-shape checks first (block), then `compact.fire` and
-                `restart.fire_self` of the mapped session.
+                Codex Stop hook: the ask-guard and reply-shape checks first (block), then the session's pending
+                self-compaction and self-restart (`session.fire_pending`).
 stop-failure  — a turn failed with an API error (Claude Code StopFailure): a limit-class failure is reported to
                 `limits.notify_role`'s ai-most inbox (role, error class, subscription; per-role cooldown).
 session-start — home spec: tell the session its pinned home.
@@ -20,7 +20,7 @@ import re
 import sys
 import time
 
-from . import bash_lint, claude, compact, config, home, procs, recipe, rm_home, session_settings, state, tiers
+from . import bash_lint, claude, config, home, procs, rm_home, session, session_settings, state, tiers
 
 
 def _emit(event: str, text: str) -> None:
@@ -38,9 +38,7 @@ def stop(data: dict) -> None:
             print(json.dumps({"decision": "block", "reason": reason}))
             return
         sid = data.get("session_id") or ""
-        compact.fire(sid)
-        from . import restart
-        restart.fire_self(sid)
+        session.fire_pending(sid)
         return
     # the question guard first: if the turn does not end, nothing that waits for its end may start
     from . import ask_guard
@@ -52,22 +50,7 @@ def stop(data: dict) -> None:
     if reason:
         print(json.dumps({"decision": "block", "reason": reason}))
         return
-    compact.fire(data.get("session_id") or "")
-    from . import restart
-    restart.fire_self(data.get("session_id") or "")
-
-
-def _old_sid_for_clear(sid: str) -> str:
-    """The session id the recipe still names for this session (the conversation before /clear), or ""."""
-    name = claude.session_title(sid) or ""
-    if not name:
-        try:
-            _, name = recipe.observed_ident(procs.claude_ancestor())
-        except Exception:
-            name = ""
-    rec = recipe.read(name) if name else None
-    old = (rec or {}).get("session_id") or ""
-    return old if old and old != sid else ""
+    session.fire_pending(data.get("session_id") or "")
 
 
 def session_start(data: dict) -> None:
@@ -75,26 +58,16 @@ def session_start(data: dict) -> None:
     if not sid:
         return
     cfg = config.load(data.get("cwd") or None)
-    if data.get("source") == "clear":
-        # /clear gives the same process a NEW session id: the home pin of the previous conversation follows it, or the
-        # wake-up that comes right after would find no home (the recipe itself is re-recorded below)
-        try:
-            old = _old_sid_for_clear(sid)
-            if old:
-                moved = home.rebind(cfg, old, sid)
-                state.log("home", "clear %s -> %s: pin %s" % (old[:8], sid[:8], moved or "not moved"))
-        except Exception as e:  # a hook must never break the session
-            state.log("home", "clear rebind %s: %r" % (sid, e))
+    # /clear gives the same process a NEW session id: the home pin of the previous conversation follows it, or the
+    # wake-up that comes right after would find no home (the recipe itself is re-recorded below); a launcher's
+    # `--home` pins a home when none exists
+    try:
+        pinned = session.on_start(cfg, sid, data.get("source") or "", dict(os.environ))
+    except Exception as e:  # a hook must never break the session
+        state.log("home", "session start %s: %r" % (sid, e))
+        pinned = False
     h = home.home_of(cfg, sid)
-    by = ""
-    if not h and os.environ.get("AIA_HOME_PIN"):
-        # the launcher (`aia tab open|bg --home <dir>`) named a home for this session: pin it unless one exists
-        try:
-            home.set_home(cfg, sid, os.environ["AIA_HOME_PIN"])
-            h = home.home_of(cfg, sid)
-            by = " (pinned by the launcher's --home)"
-        except OSError as e:
-            state.log("home", "launcher pin %s: %r" % (sid, e))
+    by = " (pinned by the launcher's --home)" if pinned else ""
     from . import restart
     title = claude.session_title(sid) or ""  # read once for the note and the recipe
     note = restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ), title)
@@ -107,8 +80,8 @@ def session_start(data: dict) -> None:
                               "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current." + note)
     try:
         pid = procs.claude_ancestor()
-        recipe.record(cfg, sid, data.get("cwd") or os.getcwd(), pid,
-                      "background" if procs.in_background() else "interactive", dict(os.environ), title)
+        session.record(cfg, sid, data.get("cwd") or os.getcwd(), pid,
+                       "background" if procs.in_background() else "interactive", dict(os.environ), title)
     except Exception as e:  # a hook must never break the session
         state.log("recipe", "record %s: %r" % (sid, e))
 
@@ -125,7 +98,7 @@ def prompt(data: dict) -> None:
     from . import session_config
     try:  # the recipe of an older version, or one that disagrees with the environment: rewritten from the session itself
         if data.get("session_id"):
-            recipe.refresh(config.load(data.get("cwd") or None), data["session_id"])
+            session.refresh(config.load(data.get("cwd") or None), data["session_id"])
     except Exception as e:  # a hook never breaks the prompt
         state.log("recipe", "refresh: %r" % e)
     text = session_config.handle(data)
@@ -278,17 +251,9 @@ def stop_failure(data: dict) -> None:
     from . import deliver, limits
     cfg = config.load(data.get("cwd") or None)
     sid = str(data.get("session_id") or "")
-    rec = None
-    try:
-        rec = recipe.find_by_sid(sid) if sid else None
-    except Exception:
-        rec = None
-    name = str((rec or {}).get("name") or "")
-    if not name:
-        try:
-            name = claude.session_title(sid) or ""
-        except Exception:
-            name = ""
+    s = session.of_sid(sid) if sid else None
+    name = s.name if s else ""
+    rec = (s.recipe or None) if s else None
     if not name:
         name = os.path.basename(str(data.get("cwd") or "").rstrip("/")) or "?"
     target = limits.notify_role(cfg)

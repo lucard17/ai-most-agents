@@ -10,11 +10,15 @@ Harnesses: `claude` (interactive and background), `mcode`, `codex`, `opencode` (
 """
 from __future__ import annotations
 
+import json
+import os
+import re
 from typing import Optional
 
 from . import claude, config, providers, recipe
 
 HARNESSES = ("claude", "mcode", "codex", "opencode")
+RECIPE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
 
 
 def _adapters():
@@ -54,6 +58,173 @@ def harness(cfg: dict, name: str) -> str:
 def get(name: str, cfg: Optional[dict] = None) -> "Session":
     """The session `name` — the facade of one named session."""
     return Session(name, cfg)
+
+
+def name_of_sid(sid: str, cfg: Optional[dict] = None) -> str:
+    """The name of the session running as `sid`: the recorded recipe carrying the id, else the wake-list role mapped
+    to it (mcode/codex/opencode), else its Claude title; "" when nothing knows it. The recipe is checked first — a scan
+    of the small files, no transcript is read on the common path."""
+    if not sid:
+        return ""
+    try:
+        rec = recipe.find_by_sid(sid) or {}
+    except Exception:
+        rec = {}
+    if rec.get("name"):
+        return str(rec["name"])
+    for _harness, mod in _adapters():
+        fn = getattr(mod, "role_of_session", None)
+        if not fn:
+            continue
+        try:
+            role = fn(sid) or ""
+        except Exception:
+            role = ""
+        if role:
+            return role
+    try:
+        return claude.session_title(sid) or ""
+    except Exception:
+        return ""
+
+
+def of_sid(sid: str, cfg: Optional[dict] = None) -> Optional["Session"]:
+    """The session running as `sid` (a `Session`), or None when nothing knows the id."""
+    name = name_of_sid(sid, cfg)
+    return Session(name, cfg) if name else None
+
+
+def roles(harness: str, cfg: Optional[dict] = None) -> dict:
+    """The wake-list roles of a non-Claude harness (`mcode`, `codex`, `opencode`): {name: entry}; {} for `claude`, an
+    unknown harness or an unreadable list."""
+    mod = dict(_adapters()).get(harness)
+    if mod is None:
+        return {}
+    try:
+        return mod.roles(cfg if cfg is not None else config.load()) or {}
+    except Exception:
+        return {}
+
+
+def recipe_names() -> set:
+    """Names that have a recipe (including copies never started): «поднять» works for them too."""
+    try:
+        from . import state
+        d = state.data_dir("recipes")
+        return {fn[:-5] for fn in os.listdir(d) if fn.endswith(".json") and RECIPE_NAME.match(fn[:-5])}
+    except Exception:
+        return set()
+
+
+def ephemeral_names() -> set:
+    """Names of one-shot sessions — recipe with `"ephemeral": true` (`aia up|tab open|bg --ephemeral`, review sessions,
+    workers). The panel forgets them from the tree once stopped; recipe, transcript and usage stay."""
+    try:
+        from . import state
+        d = state.data_dir("recipes")
+        out = set()
+        for fn in os.listdir(d):
+            if not (fn.endswith(".json") and RECIPE_NAME.match(fn[:-5])):
+                continue
+            try:
+                with open(os.path.join(d, fn), encoding="utf-8") as f:
+                    r = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(r, dict) and r.get("ephemeral") is True:
+                out.add(fn[:-5])
+        return out
+    except Exception:
+        return set()
+
+
+# the CLI's entry points for the session verbs — thin callers of the same domain ---------------------------------
+
+def main(argv: list) -> int:
+    """`aia session show|set|move|copy …`."""
+    from . import session_edit
+    return session_edit.main(argv)
+
+
+def cli_up(argv: list) -> int:
+    """`aia up …`."""
+    from . import sessions
+    return sessions.up(argv)
+
+
+def cli_close(argv: list) -> int:
+    """`aia close …`."""
+    from . import sessions
+    return sessions.close(argv)
+
+
+def cli_restart(argv: list) -> int:
+    """`aia restart ls|ask|answer|run …`."""
+    from . import restart
+    return restart.main(argv)
+
+
+def cli_forget(argv: list) -> int:
+    """`aia forget …`."""
+    from . import cli_forget
+    return cli_forget.main(argv)
+
+
+# what the Claude Code hooks ask the domain to do on a session's own turn ----------------------------------------
+
+def _old_sid_for_clear(sid: str) -> str:
+    """The session id the recipe still names for this session (the conversation before /clear), or ""."""
+    name = name_of_sid(sid) or ""
+    if not name:
+        try:
+            from . import procs
+            _, name = recipe.observed_ident(procs.claude_ancestor())
+        except Exception:
+            name = ""
+    rec = recipe.read(name) if name else None
+    old = (rec or {}).get("session_id") or ""
+    return old if old and old != sid else ""
+
+
+def on_start(cfg: dict, sid: str, source: str = "", env: Optional[dict] = None) -> bool:
+    """SessionStart bookkeeping before the hook speaks: after `/clear` the previous conversation's home pin follows the
+    new id; a launcher's `AIA_HOME_PIN` pins a home when none exists. Returns True when the home was pinned by the
+    launcher (the hook says so). Never raises."""
+    from . import home, state
+    env = os.environ if env is None else env
+    if source == "clear":
+        try:
+            old = _old_sid_for_clear(sid)
+            if old:
+                moved = home.rebind(cfg, old, sid)
+                state.log("home", "clear %s -> %s: pin %s" % (old[:8], sid[:8], moved or "not moved"))
+        except Exception as e:  # a hook must never break the session
+            state.log("home", "clear rebind %s: %r" % (sid, e))
+    if not home.home_of(cfg, sid) and env.get("AIA_HOME_PIN"):
+        try:
+            home.set_home(cfg, sid, env["AIA_HOME_PIN"])
+            return bool(home.home_of(cfg, sid))
+        except OSError as e:
+            state.log("home", "launcher pin %s: %r" % (sid, e))
+    return False
+
+
+def record(cfg: dict, sid: str, cwd: str, pid, kind: str = "interactive", env: Optional[dict] = None,
+           title: Optional[str] = None) -> str:
+    """Record the recipe of the session running as `pid` (SessionStart hook). Returns the file, or ""."""
+    return recipe.record(cfg, sid, cwd, pid, kind, env, title)
+
+
+def refresh(cfg: dict, sid: str) -> bool:
+    """Rewrite the recipe of the calling session from its own environment when it disagrees (UserPromptSubmit)."""
+    return recipe.refresh(cfg, sid)
+
+
+def fire_pending(sid: str) -> None:
+    """Stop hook: execute this session's pending self-compaction and self-restart requests, if any."""
+    from . import compact, restart
+    compact.fire(sid)
+    restart.fire_self(sid)
 
 
 class Session:
@@ -117,12 +288,10 @@ class Session:
     # lifecycle -------------------------------------------------------------------------------------------------------
 
     def up(self, argv: list) -> int:
-        from . import sessions
-        return sessions.up(argv)
+        return cli_up(argv)
 
     def close(self, argv: list) -> int:
-        from . import sessions
-        return sessions.close(argv)
+        return cli_close(argv)
 
     def restart(self, force: bool = False, wait: float = 0, then: str = "", model: str = "") -> int:
         from . import restart

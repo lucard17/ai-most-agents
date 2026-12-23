@@ -45,10 +45,19 @@ Everything the builder (or a wrapper) generates — profile files, inline `--set
 **A named session is one domain.** Which harness runs it (`claude`, `mcode`, `codex`, `opencode`) and every lifecycle
 operation over it — inspect/configure (`show`, `set`), `move` to another provider, `copy`, `up`, `close`, `restart`,
 `forget` — have one caller-facing home: `session.get(name)` (or `aia session show|set|move|copy …`). The CLI commands
-`aia up|close|restart|forget` and the hooks stay the same names and delegate there; the implementations still live in
-`sessions`, `tab`, `restart`, `session_edit`, `providers`/`session_move`, `cli_forget`. Harness detection is written
-once, in `session.role_harness` / `session.live_harness` / `session.harness` (live row first, then the wake-list role).
+`aia up|close|restart|forget|session` are routed by `src/aia/cli.py` through `session` (`cli_up`, `cli_close`,
+`cli_restart`, `cli_forget`, `main`); the implementations still live in `sessions`, `tab`, `restart`, `session_edit`,
+`providers`/`session_move`, `cli_forget`. Harness detection is written once, in `session.role_harness` /
+`session.live_harness` / `session.harness` (live row first, then the wake-list role); `session.roles(harness)` lists a
+non-Claude harness's wake-list roles.
 
+- **Who runs as `sid`**: `session.name_of_sid(sid)` (the recipe carrying the id, else the adapter's session map, else
+  the Claude title) and `session.of_sid(sid)` (a `Session` or None); `session.recipe_names()` / `session.ephemeral_names()`
+  read the recipe folder. The panel's action layer (`panel/collectors/actions.py`: `session_show`, `recipe_launcher`,
+  `mcode_roles|codex_roles|opencode_roles`, `recipe_names`, `ephemeral_names`) calls these instead of the modules.
+- **Hooks** (`src/aia/hooks.py`) ask the domain for their lifecycle work: `session.on_start(cfg, sid, source, env)` (after
+  `/clear` the home pin follows the new id; a launcher's `AIA_HOME_PIN` pins a home), `session.record` / `session.refresh`
+  (recipe of the running process), `session.fire_pending(sid)` (Stop: pending self-compaction and self-restart).
 - `aia session move <name> <provider> [--model M] [--dry] [--json]` is the same all-or-nothing change as
   `aia session set <name> provider=<provider> model=<M|default>`: the transcript and sidecar follow the provider now,
   the next start runs on its launcher; `model` defaults to the provider's own default.
@@ -56,7 +65,11 @@ once, in `session.role_harness` / `session.live_harness` / `session.harness` (li
   part of it.
 - Test: `tests/test_session_domain.py::T::test_role_harness_names_the_adapter_of_each_wake_list_entry`,
   `test_harness_prefers_a_live_claude_row_over_a_role_entry`, `test_move_validates_and_dry_runs_like_set_provider_model`,
-  `test_cli_session_move_prints_the_set_result`, `test_session_forget_removes_the_name_from_the_panel_registry`.
+  `test_cli_session_move_prints_the_set_result`, `test_session_forget_removes_the_name_from_the_panel_registry`,
+  `test_name_of_sid_uses_the_recipe_then_the_harness_map_then_the_title`,
+  `test_roles_returns_each_harness_wake_list_and_nothing_for_claude`,
+  `test_recipe_names_and_ephemeral_names_read_the_data_dir`,
+  `test_on_start_moves_the_home_pin_after_clear_and_pins_a_launcher_home`.
 
 ## Parts of the launch line and their sources
 

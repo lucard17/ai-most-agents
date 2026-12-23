@@ -49,9 +49,9 @@ import sys
 
 from . import __version__
 
-MODULES = {"home": "cli_home", "compact": "compact", "clear": "compact:clear_main", "tab": "tab", "idle": "idle", "sleep": "sleep", "offpeak": "offpeak", "restart": "restart",
-           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node", "transcript": "transcript", "limits": "limits",
-           "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check", "forget": "cli_forget", "codex-hooks": "codex_hooks", "session-config": "session_config"}
+MODULES = {"home": "cli_home", "compact": "compact", "clear": "compact:clear_main", "tab": "tab", "idle": "idle", "sleep": "sleep", "offpeak": "offpeak", "restart": "session:cli_restart",
+           "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session", "node": "node", "transcript": "transcript", "limits": "limits",
+           "identity": "identity_tool", "up": "session:cli_up", "close": "session:cli_close", "provider": "sessions:provider", "check": "sessions:check", "forget": "session:cli_forget", "codex-hooks": "codex_hooks", "session-config": "session_config"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")
 

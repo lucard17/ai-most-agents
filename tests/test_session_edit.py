@@ -681,7 +681,7 @@ class Cli(Base):
 
     def test_registered_in_the_main_cli(self):
         from aia import cli as main_cli
-        self.assertEqual(main_cli.MODULES["session"], "session_edit")
+        self.assertEqual(main_cli.MODULES["session"], "session")   # the domain module routes `aia session …`
         rc, out = 0, io.StringIO()
         with redirect_stdout(out):
             rc = main_cli.main(["session", "show", "probe", "--json"])
