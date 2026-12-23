@@ -102,11 +102,11 @@ class Static(unittest.TestCase):
         self.assertIn("if (T[idx].tabs.includes(name))", js)              # already a tab here → just select it
         self.assertIn("applyDrop(idx, name)", js)                         # otherwise like dropping the agent into the slot
         self.assertIn("class=${'k add' + (addOpen ? ' on' : '')}", js)
-        self.assertIn('title="добавить агента вкладкой в этот слот"', js)
+        self.assertIn('title="добавить агента или документ вкладкой в этот слот"', js)
         self.assertLess(js.index("${addBtn}"), js.index("class=${'k info'"))   # next to ⓘ, before it
         self.assertIn('class="menu addmenu"', js)
         self.assertIn('class="addq"', js)
-        self.assertIn('placeholder="поиск агента"', js)                   # search/filter over the list
+        self.assertIn('placeholder="поиск агента или /путь/к/документу"', js)   # search/filter over the list, or a document path
         self.assertIn("const addList = agents.filter(", js)
         self.assertIn("pickAdd(i.name)", js)
         self.assertIn("}>${addBtn}${addPop}слот ${idx + 1}: пусто", js)   # an empty slot offers «+» too
@@ -290,7 +290,7 @@ class Static(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertNotIn("Ctx({ i: it, show: prefs })", js)                        # no separate ctx under the name
         self.assertIn('<b>${it && it.mark ? it.mark + \' \' : \'\'}${InboxMode({ i: it, show: prefs })}${n}</b><span class="mt tm"><${Meta} i=${it} show=${prefs} />', js)
-        self.assertLess(js.index('<span class="tcol"><b>'), js.index('<span class="mt tm"><${Meta} i=${it} show=${prefs} />'))  # all badges: second row under the name
+        self.assertLess(js.index('<span class="tcol">'), js.index('<span class="mt tm"><${Meta} i=${it} show=${prefs} />'))  # all badges: second row under the name
         self.assertLess(js.index("<${Meta} i=${i} />"), js.index('class="mx node"'))  # the remote node plate goes last, under everything else
 
     def test_the_info_window_exists_only_in_a_slot(self):
@@ -542,6 +542,30 @@ class Static(unittest.TestCase):
             for bad in ("padding", "height", "font-size", "width"):
                 self.assertNotIn(bad, rule, sel + bad)                     # neither overrides the shared square size
         self.assertIn(".panel.empty .k.add{position:absolute;top:var(--sp-3);right:var(--sp-3)}", css)
+
+
+    def test_document_tabs_live_in_the_slot_tab_strip_and_open_from_a_doc_link(self):
+        js = read("views/sessions.js")
+        for s in ("const DOC_P = 'doc~';", "const docTok = p => DOC_P + b64u(", "const isDoc = t =>", "const docPathOf = t =>",
+                  "const docLabel = t =>", "function DocTab({ path, onOpenDoc })", "import { md } from '/ui/md.js';",
+                  "fetch('/api/doc?path=' + enc(path))", "const docLink = route.params.doc ? dec(route.params.doc) : '';",
+                  "if (docLink) place(docTok(docLink));", "const addIsDoc = addRaw.startsWith('/') || addRaw.startsWith('~/');",
+                  "открыть документ: ${addRaw}", "dtab ? html`<${DocTab} key=${name} path=${docPathOf(name)} onOpenDoc=${p => onAdd(docTok(p))} />`",
+                  "infoOpen && !dtab && html`<div class=\"slotcard\"", "dangerouslySetInnerHTML=${{ __html: md(d.content, d.path) }}",
+                  "a.getAttribute('data-doc')"):
+            self.assertIn(s, js, s)
+        self.assertIn("!isDoc(menu.n) && html`<div class=\"menu-it\"", js)                 # doc tabs skip agent-only menu items
+        mjs = read("ui/md.js")
+        for s in ("export const esc = s =>", "export function resolve(base, href)", "export function md(src, base = '')",
+                  "data-doc=", "md-code", "md-tbl"):
+            self.assertIn(s, mjs, s)
+        css = read("style.css")
+        for sel in (".doc{", ".doc-meta{", ".doc-pre{", ".md pre.md-code{", ".dot.docd{"):
+            self.assertIn(sel, css, sel)
+        with open(os.path.join(WEB, "..", "server.py"), encoding="utf-8") as f:
+            srv = f.read()
+        self.assertIn('if path == "/api/doc":', srv)
+        self.assertIn('cdoc.read(unquote(q.get("path", "")))', srv)
 
 
 if __name__ == "__main__":

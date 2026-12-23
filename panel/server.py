@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents
+from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents, doc as cdoc
 import store
 import urllib.request
 
@@ -559,6 +559,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps(actions.provider_defaults()))
             if path == "/api/roles":                        # roles for the «new agent» form: *.md of the aia tab.agent_dirs
                 return self._send(200, json.dumps(actions.list_roles(), ensure_ascii=False))
+            if path == "/api/doc":                          # документ вкладки: текст из домашнего каталога, без кэша
+                return self._send(200, json.dumps(cdoc.read(unquote(q.get("path", ""))), ensure_ascii=False))
             if path == "/api/actions":                      # журнал действий панели
                 return self._send(200, json.dumps({"actions": registry.recent(DB, 50)}, ensure_ascii=False))
             if path == "/api/agents":                       # для агентов: кто жив, где, в каком статусе (только чтение)

@@ -298,3 +298,19 @@ body.dragging .dropz{display:flex}
 .addmenu .it-a:hover{background:var(--sel)}.addmenu .it-a .nm{overflow:hidden;text-overflow:ellipsis}
 .menu .empty-msg{cursor:default;color:var(--dim)}.menu .empty-msg:hover{background:transparent}
 .card.params>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:var(--sp-3)}.card.params>summary::-webkit-details-marker{display:none}.card.params[open]>summary .chev{transform:rotate(90deg)}
+/* Вкладка документа: панель просмотра (md рендером, остальное моноширинно) в слоте вместо терминала */
+.doc{flex:1;min-height:0;display:flex;flex-direction:column;overflow:auto;background:var(--bg);color:var(--fg)}
+.doc-meta{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap;padding:var(--sp-2) var(--sp-4);background:var(--side);border-bottom:1px solid var(--line);color:var(--dim);font-size:var(--fs-sm)}
+.doc-meta .p{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono)}
+.doc-err{padding:var(--sp-5) var(--sp-6);color:var(--dim)}.doc-err.bad{color:var(--bad)}
+.doc-pre{flex:1;margin:0;padding:var(--sp-5) var(--sp-6);font:var(--fs-md)/1.4 var(--font-mono);white-space:pre-wrap;word-break:break-word}
+.md{padding:var(--sp-5) var(--sp-6);line-height:1.5;font-size:var(--fs-base);min-width:0}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:1em 0 .4em;line-height:1.25;color:var(--strong)}.md h1{font-size:var(--fs-3xl)}.md h2{font-size:var(--fs-xl);border-bottom:1px solid var(--line);padding-bottom:3px}.md h3{font-size:var(--fs-lg)}.md h4,.md h5,.md h6{font-size:var(--fs-base)}
+.md p{margin:.55em 0}.md ul,.md ol{margin:.55em 0;padding-left:1.5em}.md li{margin:.15em 0}
+.md a{color:var(--link);text-decoration:underline}
+.md code{padding:0 4px;border-radius:var(--r-0);background:var(--hover);font-family:var(--font-mono);font-size:.92em;white-space:pre-wrap}
+.md pre.md-code{margin:.6em 0;padding:var(--sp-4) var(--sp-5);background:var(--side);border:1px solid var(--line);border-radius:var(--r-0);overflow:auto;font:var(--fs-md)/1.35 var(--font-mono)}.md pre.md-code code{padding:0;background:none;font-size:inherit;white-space:pre}
+.md blockquote{margin:.6em 0;padding:0 var(--sp-5);border-left:3px solid var(--line-strong);color:var(--dim)}
+.md hr{margin:1em 0;border:0;border-top:1px solid var(--line)}
+.md table.md-tbl{margin:.6em 0;border-collapse:collapse}.md table.md-tbl th,.md table.md-tbl td{padding:3px var(--sp-4);border:1px solid var(--line);text-align:left}.md table.md-tbl th{color:var(--dim);font-weight:normal}
+.dot.docd{background:var(--link)}

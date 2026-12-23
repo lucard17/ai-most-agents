@@ -149,6 +149,21 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   active. An empty slot shows the same `+` button (top-right corner). `style.css`: `.ph .k.add`,
   `.panel.empty .k.add`, `.menu.addmenu`, `.addmenu .addq/.list/.it-a`.
   `Test: panel/tests/test_web_static.py::Static::test_the_slot_panel_has_an_add_agent_button`.
+- **Document tabs in a slot** (`panel/web/views/sessions.js`, `panel/web/ui/md.js`, `panel/collectors/doc.py`,
+  `GET /api/doc?path=…`): a document is a slot tab like an agent — its token in `o=` is `doc~<base64url(abs path)>`
+  (alphabet without `+ ! *`, so `parseSlot`/`showSlot` keep it), the tab label is the file name (📄) and the body is
+  a viewer instead of the terminal. `DocTab` fetches `/api/doc?path=…` (polled every 10 s while visible and by ↻),
+  renders `*.md`/`*.markdown` with the small escaping renderer `ui/md.js` (headings, lists, quotes, fenced code,
+  GFM tables, inline code/bold/italic/strike/links) and other text monospace; a relative markdown link becomes an
+  in-panel link (`data-doc` → `resolve`) that opens the target as a new tab of the same slot (`addToSlot`). Doc
+  tabs close, pin, drag/reorder and move between slots and take part in saved layouts. Adding: the slot's `+` menu
+  accepts a document path (a query starting with `/` or `~/`) as the first entry; a link
+  `#/sessions?doc=<abs or ~/path>` (encoded) puts the document into a slot on load (`docLink` →
+  `place(docTok(path))`, like `a=<agent>` for the card) and `doc=` disappears into the state `o=`. The server
+  reads only a regular text file whose real path is inside the panel user's home directory (`~` expands to it,
+  symlinks out are refused), refuses binaries (NUL byte) and files over 2 MB, answers 200
+  `{path, name, size, mtime, content}` or `{error, path, name, size?, mtime?}`; no cache.
+  `Test: panel/tests/test_doc.py`, `panel/tests/test_web_static.py::Static::test_document_tabs_live_in_the_slot_tab_strip_and_open_from_a_doc_link`.
 - **Zen mode** of **Сессии** (`z=1` in the address, kept by every state write in `writeState`): only the slots stay —
   the left navigation (`#nav`, `app.js`) and the `#side` panel with its gutter (`views/sessions.js`) get `.zen-hide`
   (`display:none`) and are not unmounted, so the sidebar/tree state is kept; everything else in the URL
@@ -435,7 +450,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 
 ### Panel API (agents use only the read-only GETs)
 
-GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?name=<name>` (card: session, inbox, params, `inbox_mode`), `/api/session-config?name=<name>` (the configuration form's data), `/api/role?name=<name>&days=N`
+GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?name=<name>` (card: session, inbox, params, `inbox_mode`), `/api/session-config?name=<name>` (the configuration form's data), `/api/doc?path=<abs>` (a text document under the panel user's home for a document tab: `{path, name, size, mtime, content}` or `{error, …}`), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
 (`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-roles?days=N` (role spend for the period: the same numbers as `aia usage report` — per role and subscription $ and `limit_pct`; days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/provider-sessions` (`{alias: [name, …]}` — live sessions standing on each provider now: the tree's live items whose launcher is the provider's launcher), `/api/attention` (waiting, unread, desktop notifications, and `limits` — subscriptions failing for `limits.alert_after` consecutive polls),
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
