@@ -53,6 +53,10 @@ class Collector(unittest.TestCase):
         self.assertEqual(by["minimax"]["models"], [{"model": "claude-x", "requests": 2}])
         self.assertNotIn("cost_usd", by["minimax"])
         self.assertIn("cost_usd", by["deepseek"])
+        self.assertIn("output_cost_usd", by["deepseek"])
+        self.assertGreater(by["deepseek"]["output_cost_usd"], 0)
+        self.assertLessEqual(by["deepseek"]["output_cost_usd"], by["deepseek"]["cost_usd"])
+        self.assertNotIn("output_cost_usd", by["minimax"])               # claude-x is unpriced
         self.assertEqual([f["family"] for f in v["families"]], ["deepseek", "minimax", "claude"])   # by share: priced weights first
         self.assertEqual([p["provider"] for p in v["providers"]], ["deepseek", "minimax", "claude"])
         self.assertEqual(v["total"]["requests"], 4)
@@ -117,6 +121,21 @@ class Route(unittest.TestCase):
         self.assertEqual(st, 400)
         self.assertEqual(body, "bad days")
         self.assertEqual(self.seen, [])
+
+    def test_provider_sessions_route_answers_the_live_sessions_by_provider(self):
+        old_tree, old_fn = self.server.build_tree, self.server.actions.provider_sessions
+        tree = {"groups": [{"name": "g", "items": [{"name": "alpha"}]}]}
+        seen = []
+        self.server.build_tree = lambda: tree
+        self.server.actions.provider_sessions = lambda t: seen.append(t) or {"go": ["alpha"]}
+        try:
+            req = urllib.request.Request("http://127.0.0.1:%d/api/provider-sessions" % self.port,
+                                         headers={"Host": "localhost"})
+            with urllib.request.urlopen(req) as r:
+                st, body = r.status, json.loads(r.read())
+        finally:
+            self.server.build_tree, self.server.actions.provider_sessions = old_tree, old_fn
+        self.assertEqual((st, body, seen), (200, {"go": ["alpha"]}, [tree]))
 
 
 if __name__ == "__main__":

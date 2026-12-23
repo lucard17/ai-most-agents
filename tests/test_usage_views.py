@@ -165,6 +165,19 @@ class ProviderView(Views):
         self.assertEqual([d["requests"] for d in days], [1, 3])     # m5 on the earlier day; the rest on the same day
         self.assertEqual([d["subagent_requests"] for d in days], [0, 1])
 
+    def test_the_output_part_of_each_money_row_is_the_price_of_output_tokens_only(self):
+        v = self.view("go")
+        peak_out = 100_000 * 1.20 / 1e6
+        off_out = 100_000 * 1.20 / 1e6 / 2
+        expected = peak_out + off_out + off_out + 1000 * 1.20 / 1e6 / 2     # m1 peak; m2, x1 sub, m5 off-peak
+        self.assertAlmostEqual(v["output_cost_usd"], expected, places=9)
+        models = {m["model"]: m for m in v["models"]}
+        self.assertAlmostEqual(models["deepseek-v4.1-flash"]["output_cost_usd"], expected, places=9)
+        self.assertNotIn("output_cost_usd", models["claude-x"])
+        self.assertAlmostEqual(sum(d["output_cost_usd"] for d in v["by_day"]), expected, places=9)
+        provs = {p["provider"]: p for p in self.providers(now=NOW)["providers"]}
+        self.assertAlmostEqual(provs["go"]["output_cost_usd"], expected, places=9)
+
     def test_only_the_period_is_counted(self):
         # a moment one day after the last event: the 1-day period holds nothing (independent of the wall clock, whose
         # peak/off-peak placement would otherwise decide whether the fixtures land inside the last 24 hours)

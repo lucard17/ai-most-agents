@@ -18,6 +18,7 @@ class Static(unittest.TestCase):
         self.assertIn("if (p === '/api/attention') return ['tree', 'limits'];", kit)
         self.assertIn("if (p === '/api/limits') return ['limits'];", kit)
         self.assertIn("if (p === '/api/session-mode') return ['mode'];", kit)
+        self.assertIn("p === '/api/provider-sessions'", kit)                 # live sessions by provider follow the tree topic
         self.assertIn("if (p === '/api/role' || p === '/api/deepseek' || p === '/api/models' || p.startsWith('/api/usage')) return ['usage', 'limits'];", kit)
         self.assertIn("export function watchTopics(topics, fn, onState)", kit)
         self.assertIn("export const bump = topics => evFire(topics || ['tree']);", kit)
@@ -432,12 +433,15 @@ class Static(unittest.TestCase):
         self.assertIn("navigate('/usage', { d: n, p: open })", js)                        # period and open provider in the address
         self.assertIn("/api/usage-providers?days=${days}", js)
         self.assertIn("/api/usage-provider?alias=", js)                                   # a card opens its detail
-        self.assertIn("/api/usage-compare?days=${days}", js)                              # DeepSeek by subscription
-        self.assertIn("tokens_per_pct", js)                                               # and the limit yield per 1%
-        self.assertIn("value_multiple", js)                                               # value for the price
-        self.assertIn("fmtAnchor", js)                                                    # the subscription anchor
+        self.assertNotIn("/api/usage-compare", js)                                        # the DeepSeek-by-subscription block is gone
+        self.assertNotIn("function Compare", js)
+        self.assertIn("output_cost_usd", js)                                              # money of output tokens in each provider card
+        self.assertIn("/api/provider-sessions", js)                                       # live sessions on each provider
+        self.assertIn("pv-sess", js)
+        self.assertIn("encodeURIComponent(n)", js)
         self.assertIn("params.p) || ''", js)
         self.assertIn("usePoll('/api/limits', 60000, null)", js)
+        self.assertIn("usePoll('/api/provider-sessions', 60000, null)", js)
         self.assertIn("export function Providers", js)
         self.assertIn("ProviderCard", js)
         self.assertIn("/ui/limits.js", js)                                                # the same limit row as in Sessions
@@ -451,7 +455,7 @@ class Static(unittest.TestCase):
         self.assertNotIn("seg", models)                                                   # Models has no period chips of its own
         self.assertNotIn("setDays", models)
         css = read("style.css")
-        for sel in (".pv-grid{", ".pv-card{", ".pv-head{", ".pv-use{", ".pv-models{"):
+        for sel in (".pv-grid{", ".pv-card{", ".pv-head{", ".pv-use{", ".pv-models{", ".pv-sess{"):
             self.assertIn(sel, css, sel)
 
     def test_role_spend_shows_money_and_the_percent_of_the_subscription_limit(self):

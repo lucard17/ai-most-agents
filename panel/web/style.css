@@ -217,7 +217,7 @@ body.dragging .dropz{display:flex}
 .pv-head{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap}.pv-card .pv-alias{color:var(--fg);font-size:var(--fs-base);text-transform:none;letter-spacing:0}
 .pv-fams{display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:center;font-size:var(--fs-sm)}
 .pv-use{display:flex;flex-direction:column;gap:var(--sp-1);border-top:1px solid var(--line);padding-top:var(--sp-2);font-size:var(--fs-md)}
-.pv-models{display:flex;gap:var(--sp-2);flex-wrap:wrap;font-size:var(--fs-sm)}
+.pv-models{display:flex;gap:var(--sp-2);flex-wrap:wrap;font-size:var(--fs-sm)}.pv-sess{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center;font-size:var(--fs-sm)}.pv-sess a{text-decoration:none}
 .pv-click{cursor:pointer}.pv-detail{display:flex;flex-direction:column;gap:var(--sp-2);margin-top:var(--sp-1)}
 .pv-scroll{margin:var(--sp-3) var(--sp-7) 0;overflow:auto;flex:none}
 .pv-tab{border-collapse:collapse;font-size:var(--fs-sm);font-variant-numeric:tabular-nums;white-space:nowrap}.pv-tab th{color:var(--dim);font-weight:normal;text-align:right;padding:var(--sp-1) var(--sp-4);border-bottom:1px solid var(--line)}.pv-tab td{text-align:right;padding:var(--sp-1) var(--sp-4);border-bottom:1px solid var(--line)}.pv-tab th:nth-child(-n+2),.pv-tab td:nth-child(-n+2){text-align:left}

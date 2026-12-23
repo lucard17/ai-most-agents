@@ -1,10 +1,9 @@
-"""The /api/usage-provider and /api/usage-compare routes and their collectors: one subscription in detail (models,
-days, peak / off-peak) and the priced models compared by subscription with the limit-percent link. Read-only; no
-database is an empty view; bad arguments are 400."""
+"""The /api/usage-provider route and its collector: one subscription in detail (models, days, peak / off-peak
+money). Read-only; no database is an empty view; bad arguments are 400."""
 import json, os, shutil, sqlite3, sys, tempfile, threading, unittest, urllib.error, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
-from collectors import usage_providers as U, usage_compare as C
+from collectors import usage_providers as U
 from aia import usage
 
 T = 1_800_000_000
@@ -44,6 +43,8 @@ class Collectors(unittest.TestCase):
         self.assertAlmostEqual(v["cost_usd"], v["peak_cost_usd"] + v["offpeak_cost_usd"], places=9)
         self.assertEqual(len(v["by_day"]), 1)
         self.assertEqual(v["by_day"][0]["requests"], 2)
+        self.assertIn("output_cost_usd", v)
+        self.assertAlmostEqual(v["output_cost_usd"], sum(m.get("output_cost_usd", 0.0) for m in v["models"]), places=9)
         json.dumps(v)
         # a provider with no events is an empty view, not an error
         empty = U.provider("nope", 3, self.p, now=T, cfg={})
@@ -57,45 +58,16 @@ class Collectors(unittest.TestCase):
         self.assertEqual((v["days"], v["requests"]), (30, 0))
         self.assertEqual(U.provider("go", 0, self.p, cfg={})["days"], 1)
 
-    def test_compare_collector_merges_the_comparison_and_the_limit_link(self):
-        make_db(self.p)
-        hist = os.path.join(self.d, "hist.jsonl")
-        with open(hist, "w") as f:
-            for r in ({"at": T - 1000, "alias": "go", "family": "go", "status": "ok",
-                       "w": {"5h": 1, "week": 40}, "wr": {"5h": 500000, "week": 900000}},
-                      {"at": T - 500, "alias": "go", "family": "go", "status": "ok",
-                       "w": {"5h": 2, "week": 41}, "wr": {"5h": 500000, "week": 900000}}):
-                f.write(json.dumps(r) + "\n")
-        cfg = {"usage": {"prices": {"deepseek-flash": {"hit": 0.006, "miss": 0.30, "out": 1.20}},
-                         "price_aliases": {"deepseek-v4.1-flash": "deepseek-flash"},
-                         "off_peak_factor": 0.5, "peak_utc": {"hours": [], "weekdays": []}}}
-        v = C.data(3, db_path=self.p, now=T, cfg=cfg, history=hist)
-        provs = {p["provider"]: p for p in v["providers"]}
-        self.assertIn("go", provs)
-        self.assertEqual(provs["go"]["models"][0]["model"], "deepseek-v4.1-flash")
-        self.assertEqual(len(v["limits"]), 1)
-        w = {x["key"]: x for x in v["limits"][0]["windows"]}
-        self.assertEqual(w["5h"]["pairs"], 1)
-        self.assertEqual(w["week"]["delta_pct"], 1.0)
-        self.assertIsNotNone(w["week"]["tokens_per_pct"])
-        json.dumps(v)
-
-    def test_compare_without_database_or_history_is_an_empty_view(self):
-        v = C.data(3, db_path=os.path.join(self.d, "none.db"), now=T, cfg={}, history=os.path.join(self.d, "none"))
-        self.assertEqual((v["providers"], v["limits"]), ([], []))
-
 
 class Routes(unittest.TestCase):
     def setUp(self):
         import server
         self.server = server
-        self.saved = (server.cached, server.cusageprov.provider, server.cusagecmp.data)
+        self.saved = (server.cached, server.cusageprov.provider)
         server.cached = lambda key, ttl, fn: fn()
-        self.seen, self.seen_cmp = [], []
+        self.seen = []
         server.cusageprov.provider = lambda alias, days: self.seen.append((alias, days)) or {
             "provider": alias, "days": days, "models": [], "by_day": []}
-        server.cusagecmp.data = lambda days: self.seen_cmp.append(days) or {
-            "days": days, "generated": T, "providers": [], "total": None, "limits": []}
         self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.port = self.httpd.server_address[1]
@@ -103,7 +75,7 @@ class Routes(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
-        self.server.cached, self.server.cusageprov.provider, self.server.cusagecmp.data = self.saved
+        self.server.cached, self.server.cusageprov.provider = self.saved
 
     def get(self, path, qs=""):
         req = urllib.request.Request("http://127.0.0.1:%d%s%s" % (self.port, path, qs), headers={"Host": "localhost"})
@@ -130,12 +102,6 @@ class Routes(unittest.TestCase):
             self.assertEqual(st, 400, qs)
         self.assertEqual(self.seen, [])
 
-    def test_compare_route_passes_days(self):
-        st, body = self.get("/api/usage-compare", "?days=7")
-        self.assertEqual(st, 200)
-        self.assertEqual(body["days"], 7)
-        self.assertEqual(self.seen_cmp, [7])
-        self.get("/api/usage-compare")
-        self.assertEqual(self.seen_cmp[-1], 3)
-        st, _ = self.get("/api/usage-compare", "?days=x")
-        self.assertEqual(st, 400)
+    def test_the_removed_compare_route_is_a_404(self):
+        st, _ = self.get("/api/usage-compare", "?days=7")
+        self.assertEqual(st, 404)

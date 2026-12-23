@@ -21,6 +21,18 @@ class T(unittest.TestCase):
     def test_providers_are_the_config_keys(self):
         self.assertEqual(actions.providers(), ["claude", "go", "tesla"])
 
+    def test_provider_sessions_lists_live_sessions_by_the_providers_launcher(self):
+        tree = {"groups": [{"name": "g", "items": [
+            {"name": "a", "launcher": "claude-go", "live": True, "status": "простой"},
+            {"name": "b", "launcher": "claude-tesla", "live": True, "status": "работает"},
+            {"name": "c", "launcher": "codex", "status": "простой"},
+            {"name": "d", "launcher": "claude-go", "live": False, "status": "не запущен"},
+            {"name": "e", "launcher": "", "status": "простой"},
+            {"name": "f", "launcher": "mcode", "status": "простой"},
+        ]}]}
+        self.assertEqual(actions.provider_sessions(tree),
+                         {"go": ["a"], "tesla": ["b"], "codex": ["c"], "mcode": ["f"]})
+
     def test_up_and_restart_argv(self):
         A = actions.AIA
         self.assertEqual(actions.build("up", "deployer", "go", True, N), [A, "up", "deployer", "--provider", "go", "--dry"])

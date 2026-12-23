@@ -150,6 +150,12 @@ class Pricing:
         usd = (cr * p["hit"] + (inp + cw) * p["miss"] + out * p["out"]) / 1e6
         return usd if self.peak(ts) else usd * self.factor
 
+    def output_cost(self, key: str, out=0, ts: float = 0) -> float:
+        """USD of the output tokens only at `ts` (peak / off-peak applied) — the `out` part of `cost`."""
+        p = self.prices[key]
+        usd = out * p["out"] / 1e6
+        return usd if self.peak(ts) else usd * self.factor
+
     def sql_eq(self, w: dict) -> str:
         """The weighted sum over events as an SQL expression (grouped queries); needs `fam(model)` registered."""
         def one(x):
@@ -1438,7 +1444,8 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
     """Spend by provider (the subscription alias of the session's recipe) and by family over the last `days` days.
     Events of a session with no recipe, or of a launcher no provider names, are `(unknown)`. As in the role summary,
     `tokens` are the parent answers', sub-agent answers count in `eq_subagents` and in `share_pct`; `cost_usd` appears
-    only where a priced model took part; `peak_requests` / `offpeak_requests` (and the sub-agent counts) and
+    only where a priced model took part, with `output_cost_usd` — the part spent on output tokens (both sides, peak /
+    off-peak applied); `peak_requests` / `offpeak_requests` (and the sub-agent counts) and
     `offpeak_share_pct` (weighted tokens, `usage.peak_utc`) split the answers by the peak schedule; `models` lists the
     parent answers' models."""
     now = state.now() if now is None else now
@@ -1451,8 +1458,8 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
     def entry(table: dict, key):
         return table.setdefault(key, {"family": UNKNOWN_PROVIDER, "sids": set(), "tokens": [0] * 5, "requests": 0,
                                       "subagent_requests": 0, "eq": 0.0, "eq_subagents": 0.0, "cost": None,
-                                      "peak_requests": 0, "off_requests": 0, "peak_sub": 0, "off_sub": 0,
-                                      "peak_eq": 0.0, "off_eq": 0.0, "peak_eq_sub": 0.0, "off_eq_sub": 0.0,
+                                      "out_cost": None, "peak_requests": 0, "off_requests": 0, "peak_sub": 0,
+                                      "off_sub": 0, "peak_eq": 0.0, "off_eq": 0.0, "peak_eq_sub": 0.0, "off_eq_sub": 0.0,
                                       "models": {}})
     provs: dict = {}
     for p, f, side, model, fk, pk, n, *raw in con.execute(
@@ -1487,6 +1494,7 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
                 "WHERE ts>=? AND fam(model)<>'' GROUP BY 1,2,3" % (BUCKET, SUMS), (UNKNOWN_PROVIDER, since)):
             v = entry(provs, p)
             v["cost"] = (v["cost"] or 0.0) + pr.cost(f, inp or 0, o or 0, cr or 0, (cw1h or 0) + (cw5m or 0), b * BUCKET)
+            v["out_cost"] = (v["out_cost"] or 0.0) + pr.output_cost(f, o or 0, b * BUCKET)
     grand = sum(v["eq"] + v["eq_subagents"] for v in provs.values())
 
     def share(eq, eq_side):
@@ -1505,6 +1513,7 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
              "models": [{"model": m, "requests": n} for m, n in sorted(v["models"].items(), key=lambda kv: (-kv[1], kv[0]))]}
         if v["cost"] is not None:
             r["cost_usd"] = v["cost"]
+            r["output_cost_usd"] = v["out_cost"]
         rows.append(r)
     rows.sort(key=lambda r: (-r["share_pct"], r["provider"]))
     fams: dict = {}
@@ -1564,12 +1573,12 @@ def providers_view(con: sqlite3.Connection, days: int, now: float | None = None,
 
 def _blank_split():
     return {"requests": 0, "subagent_requests": 0, "tokens": [0] * 5, "sub_tokens": [0] * 5, "eq": 0.0,
-            "eq_subagents": 0.0, "cost": None, "peak_cost": None, "off_cost": None,
+            "eq_subagents": 0.0, "cost": None, "peak_cost": None, "off_cost": None, "out_cost": None,
             "peak_requests": 0, "off_requests": 0, "peak_sub": 0, "off_sub": 0,
             "peak_eq": 0.0, "off_eq": 0.0, "peak_eq_sub": 0.0, "off_eq_sub": 0.0}
 
 
-def _add_split(acc: dict, n: int, s: list, eq: float, usd, peak: bool, side: int) -> None:
+def _add_split(acc: dict, n: int, s: list, eq: float, usd, peak: bool, side: int, out_usd=None) -> None:
     if side:
         acc["subagent_requests"] += n
         acc["eq_subagents"] += eq
@@ -1586,6 +1595,8 @@ def _add_split(acc: dict, n: int, s: list, eq: float, usd, peak: bool, side: int
         acc["cost"] = (acc["cost"] or 0.0) + usd
         k = "peak_cost" if peak else "off_cost"
         acc[k] = (acc[k] or 0.0) + usd
+    if out_usd is not None:
+        acc["out_cost"] = (acc["out_cost"] or 0.0) + out_usd
 
 
 def _pub_split(acc: dict) -> dict:
@@ -1600,6 +1611,7 @@ def _pub_split(acc: dict) -> dict:
         r["cost_usd"] = acc["cost"]
         r["peak_cost_usd"] = acc["peak_cost"] or 0.0
         r["offpeak_cost_usd"] = acc["off_cost"] or 0.0
+        r["output_cost_usd"] = acc["out_cost"] or 0.0
     return r
 
 
@@ -1608,9 +1620,9 @@ def provider_view(con: sqlite3.Connection, provider: str, days: int, now: float 
     """One subscription (provider alias) over the last `days` days: the figures of `providers_view` for it plus the
     breakdown by model and by UTC day, with the answers and the money split into peak / off-peak (`usage.peak_utc`).
     `tokens` of a row are the parent answers', `subagent_tokens` the sub-agents'; `cost_usd` counts every priced
-    answer and its split (peak / off-peak) appears only where a model has a price. A provider with no events is an empty
-    view, not an error. `anchor` (the subscription's anchor date, unix) cuts everything before it: the analytics is of
-    the current subscription period only."""
+    answer and its split (peak / off-peak) and its output-token part (`output_cost_usd`) appear only where a model
+    has a price. A provider with no events is an empty view, not an error. `anchor` (the subscription's anchor date,
+    unix) cuts everything before it: the analytics is of the current subscription period only."""
     now = state.now() if now is None else now
     w = w or weights()
     pr = pr or Pricing()
@@ -1633,10 +1645,11 @@ def provider_view(con: sqlite3.Connection, provider: str, days: int, now: float 
         eq = _eq(s, pr.weights(fk, w))
         ts0 = b * BUCKET
         usd = pr.cost(fk, s[0], s[1], s[4], s[2] + s[3], ts0) if fk else None
+        out_usd = pr.output_cost(fk, s[1], ts0) if fk else None
         peak = pr.peak(ts0)
         name = model or "(unknown)"
         for acc in (tot, models.setdefault(name, _blank_split()), alldays.setdefault(int(ts0 // DAY * DAY), _blank_split())):
-            _add_split(acc, n, s, eq, usd, peak, side)
+            _add_split(acc, n, s, eq, usd, peak, side, out_usd)
     sessions = con.execute("SELECT COUNT(DISTINCT sid) FROM events WHERE COALESCE(NULLIF(provider,''),?)=? AND ts>=? AND side=0",
                            (UNKNOWN_PROVIDER, provider, since)).fetchone()[0]
     day_sids = {int(d): c for d, c in con.execute(

@@ -25,6 +25,37 @@ def providers():
         return ["claude"]
 
 
+def provider_sessions(tree):
+    """{алиас: [имя, …]} — какие живые сессии стоят сейчас на каждом провайдере: лаунчер сессии равен лаунчеру
+    провайдера (`providers` конфига aia; у алиаса без записи — он сам, напр. codex). Остановленные (`live: False`)
+    не считаются; лаунчер без алиаса (mcode, обёртка-учётка) идёт своим ключом — карточки у него может и не быть."""
+    try:
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import config, providers as aia_providers
+        cfg = config.load()
+    except Exception:
+        return {}
+    by_launcher = {}
+    for alias in providers():
+        try:
+            l = aia_providers.resolve(cfg, alias) or alias
+        except Exception:
+            l = alias
+        by_launcher.setdefault(l, []).append(alias)
+    out = {}
+    for g in (tree or {}).get("groups", []):
+        for it in g.get("items", []):
+            if it.get("live") is False or it.get("status") == "не запущен":
+                continue
+            l, nm = it.get("launcher") or "", it.get("name")
+            if not l or not nm:
+                continue
+            for alias in by_launcher.get(l, [l]):
+                out.setdefault(alias, []).append(nm)
+    return out
+
+
 def identities():
     """Имена учёток-обёрток — `aia.providers.identities` (исполняемые файлы в PATH с защищённым префиксом + список `identities` конфига);
     только имена, содержимое обёрток не читается."""

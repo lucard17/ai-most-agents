@@ -464,8 +464,8 @@ price; a subscription with a monthly window is bounded by it, so its weekly wind
 panel shows the price under the windows and the «отдача $/$» column of the limit yield table. The
 yield analytics is of the current subscription period only: `provider_view(anchor=…)`, `compare_view(anchors={alias:
 unix})` and `limits.correlate` cut the events and history lines before the anchor of that alias (the panel takes the
-anchors from the config for `/api/usage-provider` and `/api/usage-compare`); providers without an anchor keep the whole
-period. The history is compacted: past 256 KB, lines older than 48 h are kept only when their state changed (status,
+anchors from the config for `/api/usage-provider`); providers without an anchor keep the whole period. The history is
+compacted: past 256 KB, lines older than 48 h are kept only when their state changed (status,
 windows and their resets, balances, slots, anchor), the recent part keeps every sample — the change points
 `correlate` joins stay.
 `Test: tests/test_limits.py::Anchor::test_anchor_is_parsed_into_the_row_and_the_history_line`,
@@ -485,16 +485,21 @@ windows and their resets, balances, slots, anchor), the recent part keeps every 
   read-only over `usage.db` via `usage.providers_view` (days clamped 1..30, default 3; answer kept 60 s); no database,
   a busy one or an older schema gives an empty breakdown, never an error. The tab asks it together with `/api/limits`
   and draws one card per subscription alias: its limit row (windows, balances, journal spend, slots; shared with
-  «Сессии» via `ui/limits.js`), then requests with sub-agents, sessions, tokens, share and money where priced, and
-  the models inside the provider; family totals stand above the cards. `(unknown)` (events without a recipe) is a card
-  of its own; a subscription with no answers in the period keeps its card with its limits only. One period selector
-  for the cards and the by-model chart lives in the address (`#/usage?d=7`); the DeepSeek balance block and the
-  `aia dashboard` frame stay below.
+  «Сессии» via `ui/limits.js`), then requests with sub-agents, sessions, tokens, share and money where priced (the
+  tokens line also names the money of the output tokens — `output_cost_usd`, the output part of the price, sub-agents
+  included, peak / off-peak applied), the models inside the provider, and the live sessions standing on the provider
+  now (`/api/provider-sessions`: `{alias: [name, …]}` from the tree's live items whose launcher is that provider's
+  launcher; names link to the session card in «Сессии»); family totals stand above the cards. `(unknown)` (events
+  without a recipe) is a card of its own; a subscription with no answers in the period keeps its card with its limits
+  only. One period selector for the cards and the by-model chart lives in the address (`#/usage?d=7`); the DeepSeek
+  balance block and the `aia dashboard` frame stay below.
   `Test: panel/tests/test_usage_providers.py::Collector::test_reads_providers_and_families_read_only`,
   `panel/tests/test_usage_providers.py::Collector::test_no_database_is_an_empty_breakdown`,
   `panel/tests/test_usage_providers.py::Collector::test_an_old_schema_is_an_empty_breakdown_not_an_error`,
   `panel/tests/test_usage_providers.py::Route::test_route_answers_the_providers_view`,
   `panel/tests/test_usage_providers.py::Route::test_bad_days_is_400`,
+  `panel/tests/test_usage_providers.py::Route::test_provider_sessions_route_answers_the_live_sessions_by_provider`,
+  `panel/tests/test_actions.py::T::test_provider_sessions_lists_live_sessions_by_the_providers_launcher`,
   `panel/tests/test_web_static.py::Static::test_the_usage_tab_shows_providers_and_subscriptions_with_one_period`.
 - **Role spend** (`panel/collectors/usage_roles.py`, `/api/usage-roles?days=N`, the **Роли за N д** table of the
   «Расходы» tab): the same numbers as `aia usage report` — `usage.compute` over the read-only `usage.db` (days clamped
@@ -517,16 +522,8 @@ windows and their resets, balances, slots, anchor), the recent part keeps every 
   `Test: panel/tests/test_usage_detail.py::Collectors::test_provider_detail_lists_models_and_days_with_the_peak_split`,
   `panel/tests/test_usage_detail.py::Collectors::test_provider_without_database_is_empty_and_days_are_clamped`,
   `panel/tests/test_usage_detail.py::Routes::test_provider_route_passes_alias_and_days`,
-  `panel/tests/test_usage_detail.py::Routes::test_provider_route_bad_alias_or_days_is_400`.
-- **DeepSeek by subscription** (`/api/usage-compare?days=N`, `collectors/usage_compare.py`): `usage.compare_view`
-  over the usage database merged with `limits.correlate` for the same period — the tab shows one row per subscription
-  and model (answers, tokens, $, peak / off-peak $, $/answer, $/1k tokens, peak / off-peak share) and the limit
-  yield table (tokens and $ per 1% of each window, estimate for 100%, r); both tables are of the current subscription
-  month: each provider's anchor date (`limits.providers.<alias>.anchor`) cuts earlier events and history lines, and the
-  block names the anchors it used.
-  `Test: panel/tests/test_usage_detail.py::Collectors::test_compare_collector_merges_the_comparison_and_the_limit_link`,
-  `panel/tests/test_usage_detail.py::Collectors::test_compare_without_database_or_history_is_an_empty_view`,
-  `panel/tests/test_usage_detail.py::Routes::test_compare_route_passes_days`.
+  `panel/tests/test_usage_detail.py::Routes::test_provider_route_bad_alias_or_days_is_400`,
+  `panel/tests/test_usage_detail.py::Routes::test_the_removed_compare_route_is_a_404`.
 - **Spend by model** (`panel/collectors/models.py`, the usage tab): read-only over `usage.db` via `usage.models_view`;
   all roles together, top eight models plus "other"; no database or a busy one gives an empty breakdown, never an error.
   `Test: tests/test_usage_models.py::ByModel::test_the_top_eight_stay_and_the_rest_is_other`,

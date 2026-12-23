@@ -32,7 +32,7 @@ const EV = { es: null, open: false, subs: new Set(), state: new Set() };
 export function topicsFor(url) {
   if (!url) return [];
   const p = url.split('?')[0];
-  if (p === '/api/tree' || p === '/api/agents' || p === '/api/agent' || p === '/api/groups') return ['tree'];
+  if (p === '/api/tree' || p === '/api/agents' || p === '/api/agent' || p === '/api/groups' || p === '/api/provider-sessions') return ['tree'];
   if (p === '/api/attention') return ['tree', 'limits'];
   if (p === '/api/limits') return ['limits'];
   if (p === '/api/session-mode') return ['mode'];
