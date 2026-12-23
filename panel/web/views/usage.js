@@ -1,6 +1,7 @@
 // Раздел «Расходы»: провайдеры и подписки (лимиты aia limits + расход из usage.db за период, $ выходных токенов и
-// живые сессии на провайдере), роли за период, блок DeepSeek (баланс и расход за 24 ч), расход по моделям и
-// готовый дашборд aia в рамке. Период — d=N, открытый провайдер — p=<алиас> в адресе (#/usage?d=N&p=go).
+// живые сессии на провайдере; карточка по умолчанию развёрнута с подробностями — модели, дни, peak / off-peak,
+// клик сворачивает её: свёрнутый провайдер — p=<алиас> в адресе, #/usage?d=N&p=go), блок DeepSeek (баланс и расход
+// за 24 ч), расход по моделям, дашборд aia в рамке и в самом низу — роли (агенты) за период.
 import { html, usePoll, navigate, Chev } from '/ui/kit.js';
 import { Lines, fmtTok } from '/ui/chart.js';
 import { ModelSpend } from '/ui/models.js';
@@ -58,7 +59,7 @@ function ProviderCard({ x, days, open, onToggle, sessions }) {
   const models = (p && p.models) || [];
   const on = sessions && sessions[alias];
   return html`<div class="card pv-card">
-    <div class="pv-head pv-click" title="подробнее: модели, дни, peak / off-peak" onClick=${onToggle}><${Chev} open=${open} /><b class="pv-alias">${alias}</b>${fam && fam !== alias ? html`<span class="tag badge">${fam}</span>` : null}
+    <div class="pv-head pv-click" title="подробности (модели, дни, peak / off-peak) — клик сворачивает / разворачивает" onClick=${onToggle}><${Chev} open=${open} /><b class="pv-alias">${alias}</b>${fam && fam !== alias ? html`<span class="tag badge">${fam}</span>` : null}
       ${p ? html`<span class="lp badge" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}</div>
     ${l ? html`<${LimitRow} r=${l} name=${false} />` : html`<div class="dim">лимитов нет: подписка не из aia limits</div>`}
     ${p ? html`<div class="pv-use">
@@ -73,7 +74,7 @@ function ProviderCard({ x, days, open, onToggle, sessions }) {
   </div>`;
 }
 
-export function Providers({ days, open, onToggle }) {
+export function Providers({ days, collapsed, onToggle }) {
   const spend = usePoll(`/api/usage-providers?days=${days}`, 60000, null);
   const lims = usePoll('/api/limits', 60000, null);
   const sess = usePoll('/api/provider-sessions', 60000, null);
@@ -81,7 +82,7 @@ export function Providers({ days, open, onToggle }) {
   const fams = (spend && spend.families) || [], tot = (spend && spend.total) || null, rows = byAlias(lims, spend);
   return html`<h3 style="margin:14px 14px 0">Провайдеры и подписки <small class="dim">лимиты подписок (aia limits) и расход за ${days} д по базе aia usage</small></h3>
     ${fams.length ? html`<div class="pv-fams" style="margin:6px 14px 0">${fams.map(f => html`<span class="lp badge" title=${'провайдеры: ' + f.providers.join(', ')}>${f.family} ${f.share_pct.toFixed(1)}%${'cost_usd' in f ? ' · ' + usd(f.cost_usd) : ''}</span>`)}${tot && tot.requests ? html`<span class="dim">всего ${tot.requests} отв.${tot.subagent_requests ? ' (+' + tot.subagent_requests + ' суб-агентов)' : ''}${tot.cost_usd != null ? ' · ' + usd(tot.cost_usd) : ''}</span>` : null}</div>` : null}
-    <div class="cards pv-grid">${rows.map(x => html`<${ProviderCard} key=${x.alias} x=${x} days=${days} open=${open === x.alias} onToggle=${() => onToggle(x.alias)} sessions=${sess || {}} />`)}</div>
+    <div class="cards pv-grid">${rows.map(x => html`<${ProviderCard} key=${x.alias} x=${x} days=${days} open=${collapsed !== x.alias} onToggle=${() => onToggle(x.alias)} sessions=${sess || {}} />`)}</div>
     ${!rows.length ? html`<div class="dim" style="margin:8px 14px 0">данных нет: подписок в конфиге нет, база расхода не читается</div>` : null}
     ${spend && !spend.error && tot && !tot.requests ? html`<div class="dim" style="margin:6px 14px 0">за ${days} д ответов не было</div>` : null}`;
 }
@@ -117,14 +118,14 @@ function Roles({ days }) {
 
 export function Usage({ route }) {
   const q = +(route && route.params && route.params.d), days = DAYS.includes(q) ? q : 3;
-  const open = (route && route.params && route.params.p) || '';
-  const setDays = n => navigate('/usage', { d: n, p: open });
-  const toggle = a => navigate('/usage', { d: days, p: open === a ? '' : a });
+  const collapsed = (route && route.params && route.params.p) || '';
+  const setDays = n => navigate('/usage', { d: n, p: collapsed });
+  const toggle = a => navigate('/usage', { d: days, p: collapsed === a ? '' : a });
   return html`<div style="flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto">
     <div class="seg" style="margin:10px 14px 0">${DAYS.map(n => html`<span class=${'chip' + (n === days ? ' on' : '')} onClick=${() => setDays(n)}>${n} д</span>`)}</div>
-    <${Providers} days=${days} open=${open} onToggle=${toggle} />
-    <${Roles} days=${days} />
+    <${Providers} days=${days} collapsed=${collapsed} onToggle=${toggle} />
     <${DeepSeek} />
     <div style="margin:10px 14px 0"><${Models} days=${days} /></div>
-    <iframe class="term" style="min-height:70vh" src="http://usage.localhost/" title="Расход агентов (aia dashboard)"></iframe></div>`;
+    <iframe class="term" style="min-height:70vh" src="http://usage.localhost/" title="Расход агентов (aia dashboard)"></iframe>
+    <${Roles} days=${days} /></div>`;
 }

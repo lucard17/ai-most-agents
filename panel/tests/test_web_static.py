@@ -430,9 +430,10 @@ class Static(unittest.TestCase):
     def test_the_usage_tab_shows_providers_and_subscriptions_with_one_period(self):
         js = read("views/usage.js")
         self.assertIn("const DAYS = [1, 3, 7, 14, 30];", js)                              # one period for providers and models
-        self.assertIn("navigate('/usage', { d: n, p: open })", js)                        # period and open provider in the address
+        self.assertIn("navigate('/usage', { d: n, p: collapsed })", js)                   # period and the collapsed provider in the address
+        self.assertIn("open=${collapsed !== x.alias}", js)                                # a card is expanded by default
         self.assertIn("/api/usage-providers?days=${days}", js)
-        self.assertIn("/api/usage-provider?alias=", js)                                   # a card opens its detail
+        self.assertIn("/api/usage-provider?alias=", js)                                   # a card shows its detail (models, days, peak)
         self.assertNotIn("/api/usage-compare", js)                                        # the DeepSeek-by-subscription block is gone
         self.assertNotIn("function Compare", js)
         self.assertIn("output_cost_usd", js)                                              # money of output tokens in each provider card
@@ -451,6 +452,7 @@ class Static(unittest.TestCase):
         self.assertIn("usePoll('/api/deepseek', 60000, null)", js)                        # DeepSeek block stays
         self.assertIn("ModelSpend", js)                                                   # and the by-model spend
         self.assertIn("usage.localhost", js)                                              # and the dashboard frame
+        self.assertGreater(js.index("<${Roles} days=${days} />"), js.index("usage.localhost"))   # agents (roles) at the very bottom
         models = js[js.index("export function Models"):js.index("export function Usage")]
         self.assertNotIn("seg", models)                                                   # Models has no period chips of its own
         self.assertNotIn("setDays", models)
