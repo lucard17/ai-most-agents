@@ -40,6 +40,24 @@ deliberate change: before, the old line's `--agent` came back as it was, now a r
 Everything the builder (or a wrapper) generates — profile files, inline `--settings` snapshots, `--model` that came from
 `settings.model` — is *derived*: the recorder does not record it, and a return builds it again from the declared state.
 
+## One domain — `src/aia/session.py`
+
+**A named session is one domain.** Which harness runs it (`claude`, `mcode`, `codex`, `opencode`) and every lifecycle
+operation over it — inspect/configure (`show`, `set`), `move` to another provider, `copy`, `up`, `close`, `restart`,
+`forget` — have one caller-facing home: `session.get(name)` (or `aia session show|set|move|copy …`). The CLI commands
+`aia up|close|restart|forget` and the hooks stay the same names and delegate there; the implementations still live in
+`sessions`, `tab`, `restart`, `session_edit`, `providers`/`session_move`, `cli_forget`. Harness detection is written
+once, in `session.role_harness` / `session.live_harness` / `session.harness` (live row first, then the wake-list role).
+
+- `aia session move <name> <provider> [--model M] [--dry] [--json]` is the same all-or-nothing change as
+  `aia session set <name> provider=<provider> model=<M|default>`: the transcript and sidecar follow the provider now,
+  the next start runs on its launcher; `model` defaults to the provider's own default.
+- The domain does not include rebalance/spend rules (limits, `go-rebalance`): those are a layer above the session, not
+  part of it.
+- Test: `tests/test_session_domain.py::T::test_role_harness_names_the_adapter_of_each_wake_list_entry`,
+  `test_harness_prefers_a_live_claude_row_over_a_role_entry`, `test_move_validates_and_dry_runs_like_set_provider_model`,
+  `test_cli_session_move_prints_the_set_result`, `test_session_forget_removes_the_name_from_the_panel_registry`.
+
 ## Parts of the launch line and their sources
 
 | Part | Comes from | Notes |

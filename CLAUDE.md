@@ -30,7 +30,7 @@ of git.
   checks the anchor against the world; `/self-restart` restarts the same session (`aia restart self [--no-wake]`);
   `/session-config` from a shell is `aia session-config [args…]` (Codex roles: skill + `{data}/codex-settings/<role>.json`,
   reply-shape included); `/session-config reply-shape` also applies to Codex.
-- **Session settings** (`docs/session-settings.md`): `aia session show|set <name> key=value…` — keys `provider
+- **Session settings** (`docs/session-settings.md`): `aia session show|set <name> key=value…` (and `aia session move <name> <provider> [--model M]` — the same as `set provider=… model=…`; the session domain lives in `src/aia/session.py`, `docs/session-lifecycle.md`) — keys `provider
   identity model window tiers ping.mode ping.action ping.pct ping.tokens ping.lead ping.growth ping.period inbox_mode home
   reply_shape cwd args`; "restart" keys act at the next start, the rest immediately; `/session-config` — the same from
   inside a session; `tiers` = advice / require / autocompact in % of the window; the idle ping — `ping.tokens` (token

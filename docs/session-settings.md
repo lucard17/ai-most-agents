@@ -143,6 +143,9 @@ apply at the next start (`$ai-most-agents:self-restart`). Settings stay in `{dat
 
 ## `aia session show|set` — the editor's engine
 
+`aia session move <name> <provider> [--model M] [--dry] [--json]` — the same as `set provider=<provider> model=<M|default>`
+(see `docs/session-lifecycle.md`, «One domain»).
+
 `session_edit` is the one place that validates and writes a session's whole configuration; the CLI and the panel use it.
 Editable keys and when each acts:
 

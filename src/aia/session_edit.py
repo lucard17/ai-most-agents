@@ -42,16 +42,9 @@ class NoSession(LookupError):
 # show ----------------------------------------------------------------------------------------------------------------
 
 def _harness_role(name: str) -> str:
-    """The non-Claude harness owning this wake-list role (opencode|codex|mcode), "" if none."""
-    from . import codex, mcode, opencode
-    cfg = config.load()
-    for harness, mod in (("opencode", opencode), ("codex", codex), ("mcode", mcode)):
-        try:
-            if mod.role(cfg, name) is not None:
-                return harness
-        except Exception:
-            continue
-    return ""
+    """The non-Claude harness owning this wake-list role (mcode|codex|opencode), "" if none."""
+    from . import session
+    return session.role_harness(config.load(), name)
 
 
 def _context(name: str):
@@ -563,18 +556,38 @@ def copy(src: str, dst: str, dry: bool = False) -> dict:
 USAGE = """usage:
   aia session show <name> [--json]
   aia session set <name> <key>=<value>... [--dry] [--json]     key=default clears; tiers=20,35,50; home=off unpins
+  aia session move <name> <provider> [--model M] [--dry] [--json]  same as set provider=<provider> model=<M|default>:
+                                                               the transcript follows the provider now, the next start uses it
   aia session copy <from> <to> [--dry] [--json]                a new named session from the recipe of <from> (role, identity,
                                                                provider, flags, settings; fresh conversation, new home)
 keys: %s
 Exit: 0 done, 1 refused or invalid (copy: no recipe, name taken or bad), 2 usage. `restart` keys act at the next start of the session.""" % " ".join(KEYS)
 
 
+def _report(res: dict, dry: bool, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        for k, v in res["errors"].items():
+            print("aia session: %s: %s" % (k, v), file=sys.stderr)
+        if res["errors"] and res["written"]:
+            print("written before the failure: " + " ".join(res["written"]), file=sys.stderr)
+        for k, v in res["applied"].items():
+            print("%s%s = %s%s" % ("(dry) " if dry else "", k, "default" if v is None else v,
+                                   "  (acts at the next start)" if WHEN[k] == "restart" else ""))
+        if res["restart"] and not res["errors"]:
+            print("restart to apply: " + " ".join(res["restart"]))
+    return 1 if res["errors"] else 0
+
+
 def main(argv: List[str]) -> int:
-    if len(argv) < 2 or argv[0] not in ("show", "set", "copy"):
+    if len(argv) < 2 or argv[0] not in ("show", "set", "move", "copy"):
         print(USAGE, file=sys.stderr if argv else sys.stdout)
         return 2
     if argv[0] == "copy":
         return _copy_main(argv[1:])
+    if argv[0] == "move":
+        return _move_main(argv[1:])
     cmd, name, rest = argv[0], argv[1], argv[2:]
     as_json = "--json" in rest
     dry = "--dry" in rest
@@ -598,19 +611,33 @@ def main(argv: List[str]) -> int:
     except NoSession as e:
         print("aia session: %s" % e, file=sys.stderr)
         return 1
-    if as_json:
-        print(json.dumps(res, ensure_ascii=False))
-    else:
-        for k, v in res["errors"].items():
-            print("aia session: %s: %s" % (k, v), file=sys.stderr)
-        if res["errors"] and res["written"]:
-            print("written before the failure: " + " ".join(res["written"]), file=sys.stderr)
-        for k, v in res["applied"].items():
-            print("%s%s = %s%s" % ("(dry) " if dry else "", k, "default" if v is None else v,
-                                   "  (acts at the next start)" if WHEN[k] == "restart" else ""))
-        if res["restart"] and not res["errors"]:
-            print("restart to apply: " + " ".join(res["restart"]))
-    return 1 if res["errors"] else 0
+    return _report(res, dry, as_json)
+
+
+def _move_main(argv: List[str]) -> int:
+    as_json = "--json" in argv
+    dry = "--dry" in argv
+    model, pos, i = None, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--model":
+            model = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 1
+        elif a.startswith("--model="):
+            model = a.split("=", 1)[1]
+        elif a not in ("--json", "--dry"):
+            pos.append(a)
+        i += 1
+    if len(pos) != 2 or any(a.startswith("-") for a in pos) or model == "":
+        print(USAGE, file=sys.stderr)
+        return 2
+    from . import session
+    try:
+        res = session.get(pos[0]).move(pos[1], model, dry)
+    except NoSession as e:
+        print("aia session: %s" % e, file=sys.stderr)
+        return 1
+    return _report(res, dry, as_json)
 
 
 def _copy_main(argv: List[str]) -> int:

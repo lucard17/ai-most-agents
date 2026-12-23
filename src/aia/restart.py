@@ -531,13 +531,15 @@ def _until_idle(name: str, seconds: float, poll: float):
 
 def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
     cfg = config.load()
-    from . import mcode as _mc, codex as _cx, opencode as _oc
-    if not claude.by_name(name) and _mc.role(cfg, name) is not None:
-        return _mcode_restart(cfg, name, force, wait, then, None, False, model)
-    if not claude.by_name(name) and _cx.role(cfg, name) is not None:
-        return _codex_restart(cfg, name, force, wait, then, None, False, model)
-    if not claude.by_name(name) and _oc.role(cfg, name) is not None:
-        return _opencode_restart(cfg, name, force, wait, then, None, False, model)
+    from . import session
+    if not claude.by_name(name):
+        h = session.role_harness(cfg, name)
+        if h == "mcode":
+            return _mcode_restart(cfg, name, force, wait, then, None, False, model)
+        if h == "codex":
+            return _codex_restart(cfg, name, force, wait, then, None, False, model)
+        if h == "opencode":
+            return _opencode_restart(cfg, name, force, wait, then, None, False, model)
     row, err = _until_idle(name, wait, cfg["compact"]["poll"]) if wait else _row(name)
     if not row:
         return _fail(err)

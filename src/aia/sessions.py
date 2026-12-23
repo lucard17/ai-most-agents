@@ -26,7 +26,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, codex, config, launch, mcode, opencode, procs, providers, recipe, session_settings, tab, terminal
+from . import claude, codex, config, launch, mcode, opencode, procs, providers, recipe, session, session_settings, tab, terminal
 
 NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
 
@@ -445,15 +445,13 @@ def up(argv: List[str]) -> int:
         return 2
     row = _row(name)
     if not row:
-        mrec = mcode.role(cfg, name)
-        if mrec is not None:
-            return mcode_open(cfg, name, mrec, prov, model, dry, extra)
-        crec = codex.role(cfg, name)
-        if crec is not None:
-            return codex_open(cfg, name, crec, prov, model, dry, extra)
-        orec = opencode.role(cfg, name)
-        if orec is not None:
-            return opencode_open(cfg, name, orec, prov, model, dry, extra)
+        h = session.role_harness(cfg, name)
+        if h == "mcode":
+            return mcode_open(cfg, name, mcode.role(cfg, name), prov, model, dry, extra)
+        if h == "codex":
+            return codex_open(cfg, name, codex.role(cfg, name), prov, model, dry, extra)
+        if h == "opencode":
+            return opencode_open(cfg, name, opencode.role(cfg, name), prov, model, dry, extra)
     from_bg = None
     if row:
         if row.get("kind") != "background":                 # an interactive session is already in a tab
@@ -573,11 +571,12 @@ def close(argv: List[str]) -> int:
     cfg = config.load()
     row = _row(name)
     if not row:
-        if mcode.role(cfg, name) is not None or mcode.windows(cfg, name):
+        h = session.live_harness(cfg, name) or session.role_harness(cfg, name)
+        if h == "mcode":
             return mcode_close(cfg, name, yes, force)
-        if codex.role(cfg, name) is not None or codex.windows(cfg, name):
+        if h == "codex":
             return codex_close(cfg, name, yes, force)
-        if opencode.role(cfg, name) is not None or opencode.windows(cfg, name):
+        if h == "opencode":
             return opencode_close(cfg, name, yes, force)
         _say("%s is not live" % name)
         return 1
