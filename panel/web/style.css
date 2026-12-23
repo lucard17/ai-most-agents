@@ -213,8 +213,12 @@ body.dragging .dropz{display:flex}
 .lim-i.bad{color:var(--warn-text-alt)}.lim-h{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap}.lim-h b{color:var(--fg)}
 .lim-w,.lim-b{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-1);color:var(--dim);font-size:var(--fs-sm)}.lim-b.bad{color:var(--warn-text-alt)}
 .lp{padding:0 var(--sp-2);border-radius:var(--r-0);background:var(--sel)}.lp.w{background:var(--warn-bg);color:var(--bright)}.lp.c{background:var(--bad-bg);color:var(--bright)}.lp small{opacity:.75}
-.pv-grid{grid-template-columns:repeat(auto-fit,minmax(330px,1fr));margin:var(--sp-4) var(--sp-7) 0}.pv-card{gap:var(--sp-2)}.pv-card .lim-i{padding:var(--sp-2) 0;border-bottom:0}
-.pv-head{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap}.pv-card .pv-alias{color:var(--fg);font-size:var(--fs-base);text-transform:none;letter-spacing:0}
+.pv-list{display:flex;flex-direction:column;gap:var(--sp-2);margin:var(--sp-3) var(--sp-7) 0}.pv-row{padding:var(--sp-3) var(--sp-4);gap:var(--sp-2)}.pv-row.dragging{opacity:.5}.pv-row .lim-i{padding:var(--sp-2) 0;border-bottom:0}
+.pv-sort{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap;margin:var(--sp-2) var(--sp-7) 0;font-size:var(--fs-sm)}
+.pv-grip{cursor:grab;color:var(--dim);user-select:none;padding:0 var(--sp-1);font-size:var(--fs-sm)}.pv-row.dragging .pv-grip,.pv-grip:active{cursor:grabbing}
+.pv-head{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap}.pv-row .pv-alias{color:var(--fg);font-size:var(--fs-base);text-transform:none;letter-spacing:0}
+.pv-sum{margin-left:auto;color:var(--dim);font-size:var(--fs-sm);font-variant-numeric:tabular-nums}.pv-sessn{font-size:var(--fs-sm)}
+.pv-row-b{display:flex;flex-direction:column;gap:var(--sp-2);border-top:1px solid var(--line);padding-top:var(--sp-2)}
 .pv-fams{display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:center;font-size:var(--fs-sm)}
 .pv-use{display:flex;flex-direction:column;gap:var(--sp-1);border-top:1px solid var(--line);padding-top:var(--sp-2);font-size:var(--fs-md)}
 .pv-models{display:flex;gap:var(--sp-2);flex-wrap:wrap;font-size:var(--fs-sm)}.pv-sess{display:flex;flex-direction:column;gap:var(--sp-1);font-size:var(--fs-sm)}.pv-sess-n{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center}.pv-sess a{text-decoration:none}

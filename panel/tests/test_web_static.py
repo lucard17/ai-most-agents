@@ -430,8 +430,13 @@ class Static(unittest.TestCase):
     def test_the_usage_tab_shows_providers_and_subscriptions_with_one_period(self):
         js = read("views/usage.js")
         self.assertIn("const DAYS = [1, 3, 7, 14, 30];", js)                              # one period for providers and models
-        self.assertIn("navigate('/usage', { d: n, p: collapsed })", js)                   # period and the collapsed provider in the address
-        self.assertIn("open=${collapsed !== x.alias}", js)                                # a card is expanded by default
+        self.assertIn("const expanded = p ? p.split(',').filter(Boolean) : [];", js)      # expanded providers are listed in the address
+        self.assertIn("open=${expanded.includes(x.alias)}", js)                           # a row is collapsed by default
+        self.assertIn("expanded.filter(x => x !== a) : [...expanded, a]", js)             # expanding one does not collapse another
+        self.assertIn("const SORTS = [['spend', 'по расходу'], ['alias', 'по имени'], ['week', 'по неделе'], ['requests', 'по ответам'], ['manual', 'вручную']];", js)
+        self.assertIn("so: (patch.so != null ? patch.so : sort) === 'spend' ? '' :", js)  # sort key in the address
+        self.assertIn("useLocal('ui.provOrder', [])", js)                                 # manual order kept in the browser
+        self.assertIn("draggable=${true}", js)                                            # manual drag of a row by its grip
         self.assertIn("/api/usage-providers?days=${days}", js)
         self.assertIn("/api/usage-provider?alias=", js)                                   # a card shows its detail (models, days, peak)
         self.assertNotIn("/api/usage-compare", js)                                        # the DeepSeek-by-subscription block is gone
@@ -444,7 +449,7 @@ class Static(unittest.TestCase):
         self.assertIn("usePoll('/api/limits', 60000, null)", js)
         self.assertIn("usePoll('/api/provider-sessions', 60000, null)", js)
         self.assertIn("export function Providers", js)
-        self.assertIn("ProviderCard", js)
+        self.assertIn("ProviderRow", js)
         self.assertIn("/ui/limits.js", js)                                                # the same limit row as in Sessions
         self.assertIn("p.models", js)                                                     # models inside the provider
         self.assertIn("'cost_usd' in p", js)
@@ -457,7 +462,7 @@ class Static(unittest.TestCase):
         self.assertNotIn("seg", models)                                                   # Models has no period chips of its own
         self.assertNotIn("setDays", models)
         css = read("style.css")
-        for sel in (".pv-grid{", ".pv-card{", ".pv-head{", ".pv-use{", ".pv-models{", ".pv-sess{", ".pv-sess-n{"):
+        for sel in (".pv-list{", ".pv-row{", ".pv-sort{", ".pv-grip{", ".pv-row-b{", ".pv-head{", ".pv-use{", ".pv-models{", ".pv-sess{", ".pv-sess-n{"):
             self.assertIn(sel, css, sel)
 
     def test_role_spend_shows_money_and_the_percent_of_the_subscription_limit(self):

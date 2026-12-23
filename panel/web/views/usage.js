@@ -1,11 +1,15 @@
 // Раздел «Расходы»: провайдеры и подписки (лимиты aia limits + расход из usage.db за период, $ выходных токенов и
-// живые сессии на провайдере; карточка по умолчанию развёрнута с подробностями — модели, дни, peak / off-peak,
-// клик сворачивает её: свёрнутый провайдер — p=<алиас> в адресе, #/usage?d=N&p=go), блок DeepSeek (баланс и расход
-// за 24 ч), расход по моделям, дашборд aia в рамке и в самом низу — роли (агенты) за период.
-import { html, usePoll, navigate, Chev } from '/ui/kit.js';
+// живые сессии на провайдере) — СТРОКА на провайдера, по умолчанию свёрнута (имя, семья, доля, окна %, ответы, $,
+// сессии); клик разворачивает подробности (модели, дни, peak / off-peak) и не сворачивает другие строки — открытые
+// перечислены в адресе `p=<алиас>,<алиас>`; сортировка (`so=` в адресе: spend по расходу, alias по имени, week по
+// недельному окну, requests по ответам, manual — вручную перетаскиванием, порядок в localStorage `ui.provOrder`).
+// Затем блок DeepSeek (баланс и расход за 24 ч), расход по моделям, дашборд aia в рамке и в самом низу — роли
+// (агенты) за период.
+import { html, usePoll, navigate, useLocal, Chev } from '/ui/kit.js';
+import { useState } from 'preact/hooks';
 import { Lines, fmtTok } from '/ui/chart.js';
 import { ModelSpend } from '/ui/models.js';
-import { LimitRow } from '/ui/limits.js';
+import { LimitRow, fmtPct } from '/ui/limits.js';
 
 const usd = v => v == null ? '—' : '$' + v.toFixed(v < 1 ? 3 : 2);
 const limitPct = lp => { const ks = Object.keys(lp || {}); return ks.length ? ks.map(k => k + ' ' + Number(lp[k]).toFixed(1) + '%').join(' · ') : ''; };
@@ -53,36 +57,79 @@ function ProviderDetail({ alias, days }) {
   </div>`;
 }
 
-function ProviderCard({ x, days, open, onToggle, sessions }) {
+// Порядок строк: по расходу (по умолчанию), по имени, по недельному окну, по ответам или вручную (перетаскивание).
+const SORTS = [['spend', 'по расходу'], ['alias', 'по имени'], ['week', 'по неделе'], ['requests', 'по ответам'], ['manual', 'вручную']];
+const weekPct = x => { const w = ((x.lim && x.lim.windows) || []).find(w => w.key === 'week'); return w ? w.used_percent : -1; };
+function sortRows(rows, sort, order) {
+  const by = {
+    spend: (a, b) => ((b.p && b.p.cost_usd) || 0) - ((a.p && a.p.cost_usd) || 0) || a.alias.localeCompare(b.alias),
+    alias: (a, b) => a.alias.localeCompare(b.alias),
+    week: (a, b) => weekPct(b) - weekPct(a) || a.alias.localeCompare(b.alias),
+    requests: (a, b) => ((b.p && b.p.requests) || 0) - ((a.p && a.p.requests) || 0) || a.alias.localeCompare(b.alias),
+    manual: (a, b) => { const ia = order.indexOf(a.alias), ib = order.indexOf(b.alias); return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib) || a.alias.localeCompare(b.alias); },
+  };
+  return rows.slice().sort(by[sort] || by.spend);
+}
+
+// Строка подписки: свёрнута по умолчанию — имя, семья, доля, окна %, ответы, $, сессии; клик разворачивает подробности
+// (лимиты, токены, модели, живые сессии, модели и дни peak / off-peak). Строки раскрываются независимо друг от друга.
+// Грип ⋮⋮ тянет строку на другое место — порядок становится ручным.
+function ProviderRow({ x, days, open, onToggle, sessions, dragName, onDragStart, onDragEnd, onDragOver, onDrop }) {
   const { alias, p, lim: l } = x;
   const fam = (p && p.family) || (l && l.family) || '';
   const models = (p && p.models) || [];
   const on = sessions && sessions[alias];
-  return html`<div class="card pv-card">
-    <div class="pv-head pv-click" title="подробности (модели, дни, peak / off-peak) — клик сворачивает / разворачивает" onClick=${onToggle}><${Chev} open=${open} /><b class="pv-alias">${alias}</b>${fam && fam !== alias ? html`<span class="tag badge">${fam}</span>` : null}
-      ${p ? html`<span class="lp badge" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}</div>
-    ${l ? html`<${LimitRow} r=${l} name=${false} />` : html`<div class="dim">лимитов нет: подписка не из aia limits</div>`}
-    ${p ? html`<div class="pv-use">
-      <div>${p.requests} отв.${p.subagent_requests ? ' · +' + p.subagent_requests + ' суб-агентов' : ''} · ${p.sessions} сесс.${'cost_usd' in p ? ' · ' + usd(p.cost_usd) : ''}</div>
-      <div class="dim" title="вход и выход — токены ответов; выход $ — деньги выходных токенов всех ответов провайдера (с субагентами, peak / off-peak по прайсу)">токены: вход ${fmtTok(p.tokens.input)} · выход ${fmtTok(p.tokens.output)}${'output_cost_usd' in p ? ' (' + usd(p.output_cost_usd) + ')' : ''} · кэш ↺ ${fmtTok(p.tokens.cache_read)} · запись ${fmtTok(p.tokens.cache_write_1h + p.tokens.cache_write_5m)}</div>
-      ${models.length ? html`<div class="pv-models">${models.slice(0, 6).map(m => html`<span class="lp badge" title=${m.requests + ' ответов'}>${m.model} · ${m.requests}</span>`)}${models.length > 6 ? html`<span class="dim">+ ещё ${models.length - 6}</span>` : null}</div>` : null}
-    </div>` : html`<div class="dim">за ${days} д ответов нет</div>`}
-    ${on !== undefined ? html`<div class="pv-sess"><span class="dim">сейчас на провайдере:</span><span class="pv-sess-n">${on.length
-      ? on.map(n => html`<a class="sc" href=${`#/sessions?s=2h&a=${encodeURIComponent(n)}`} title="открыть сессию">${n}</a>`)
-      : html`<span class="dim">сессий нет</span>`}</span></div>` : null}
-    ${open ? html`<${ProviderDetail} alias=${alias} days=${days} />` : null}
+  const ws = (l && l.windows) || [];
+  return html`<div class=${'card pv-row' + (open ? ' open' : '') + (dragName === alias ? ' dragging' : '')}
+      onDragOver=${e => { if (dragName && dragName !== alias) { e.preventDefault(); onDragOver(alias); } }}
+      onDrop=${e => { e.preventDefault(); onDrop(alias); }}>
+    <div class="pv-head pv-click" title="подробности — клик разворачивает / сворачивает" onClick=${onToggle}>
+      <span class="pv-grip" draggable=${true} title="перетащить строку — ручной порядок (по умолчанию — порядок, каким разложили)"
+        onClick=${e => e.stopPropagation()}
+        onDragStart=${e => { e.stopPropagation(); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', alias); } catch { } onDragStart(alias); }}
+        onDragEnd=${onDragEnd}>⋮⋮</span>
+      <${Chev} open=${open} /><b class="pv-alias">${alias}</b>
+      ${fam && fam !== alias ? html`<span class="tag badge">${fam}</span>` : null}
+      ${p ? html`<span class="lp badge" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}
+      ${ws.map(w => html`<span class=${'lp badge' + (w.used_percent >= 80 ? (w.used_percent >= 95 ? ' c' : ' w') : '')} title=${w.key + ': ' + fmtPct(w.used_percent) + (w.resets_at ? ', сброс ' + new Date(w.resets_at * 1000).toLocaleString('ru-RU') : '')}>${w.key} ${fmtPct(w.used_percent)}</span>`)}
+      ${l && l.status === 'error' ? html`<span class="lp badge c" title=${l.error || 'ошибка'}>ошибка</span>` : null}
+      ${p ? html`<span class="pv-sum">${p.requests} отв.${p.subagent_requests ? ' (+' + p.subagent_requests + ' суб)' : ''}${'cost_usd' in p ? ' · ' + usd(p.cost_usd) : ''}${'output_cost_usd' in p ? ' · выход ' + usd(p.output_cost_usd) : ''}</span>` : html`<span class="dim">за ${days} д ответов нет</span>`}
+      ${on ? html`<span class="dim pv-sessn" title="живых сессий на провайдере сейчас">${on.length} сесс.</span>` : null}
+    </div>
+    ${open ? html`<div class="pv-row-b">
+      ${l ? html`<${LimitRow} r=${l} name=${false} />` : html`<div class="dim">лимитов нет: подписка не из aia limits</div>`}
+      ${p ? html`<div class="pv-use">
+        <div>${p.requests} отв.${p.subagent_requests ? ' · +' + p.subagent_requests + ' суб-агентов' : ''} · ${p.sessions} сесс.${'cost_usd' in p ? ' · ' + usd(p.cost_usd) : ''}</div>
+        <div class="dim" title="вход и выход — токены ответов; выход $ — деньги выходных токенов всех ответов провайдера (с субагентами, peak / off-peak по прайсу)">токены: вход ${fmtTok(p.tokens.input)} · выход ${fmtTok(p.tokens.output)}${'output_cost_usd' in p ? ' (' + usd(p.output_cost_usd) + ')' : ''} · кэш ↺ ${fmtTok(p.tokens.cache_read)} · запись ${fmtTok(p.tokens.cache_write_1h + p.tokens.cache_write_5m)}</div>
+        ${models.length ? html`<div class="pv-models">${models.slice(0, 6).map(m => html`<span class="lp badge" title=${m.requests + ' ответов'}>${m.model} · ${m.requests}</span>`)}${models.length > 6 ? html`<span class="dim">+ ещё ${models.length - 6}</span>` : null}</div>` : null}
+      </div>` : null}
+      ${on !== undefined ? html`<div class="pv-sess"><span class="dim">сейчас на провайдере:</span><span class="pv-sess-n">${on.length
+        ? on.map(n => html`<a class="sc" href=${`#/sessions?s=2h&a=${encodeURIComponent(n)}`} title="открыть сессию">${n}</a>`)
+        : html`<span class="dim">сессий нет</span>`}</span></div>` : null}
+      <${ProviderDetail} alias=${alias} days=${days} />
+    </div>` : null}
   </div>`;
 }
 
-export function Providers({ days, collapsed, onToggle }) {
+export function Providers({ days, expanded, onToggle, sort, onSort, order, onOrder }) {
   const spend = usePoll(`/api/usage-providers?days=${days}`, 60000, null);
   const lims = usePoll('/api/limits', 60000, null);
   const sess = usePoll('/api/provider-sessions', 60000, null);
+  const [drag, setDrag] = useState(null);                 // какая строка тащится; сброс на drop / dragend
   if (!spend && !lims) return html`<div class="dim" style="margin:10px 14px 0">загрузка…</div>`;
-  const fams = (spend && spend.families) || [], tot = (spend && spend.total) || null, rows = byAlias(lims, spend);
+  const fams = (spend && spend.families) || [], tot = (spend && spend.total) || null;
+  const rows = sortRows(byAlias(lims, spend), sort, order);
+  const move = (from, to) => {
+    const names = rows.map(x => x.alias), i = names.indexOf(from), j = names.indexOf(to);
+    if (i < 0 || j < 0 || i === j) return;
+    names.splice(j, 0, names.splice(i, 1)[0]);
+    onOrder(names);
+  };
   return html`<h3 style="margin:14px 14px 0">Провайдеры и подписки <small class="dim">лимиты подписок (aia limits) и расход за ${days} д по базе aia usage</small></h3>
     ${fams.length ? html`<div class="pv-fams" style="margin:6px 14px 0">${fams.map(f => html`<span class="lp badge" title=${'провайдеры: ' + f.providers.join(', ')}>${f.family} ${f.share_pct.toFixed(1)}%${'cost_usd' in f ? ' · ' + usd(f.cost_usd) : ''}</span>`)}${tot && tot.requests ? html`<span class="dim">всего ${tot.requests} отв.${tot.subagent_requests ? ' (+' + tot.subagent_requests + ' суб-агентов)' : ''}${tot.cost_usd != null ? ' · ' + usd(tot.cost_usd) : ''}</span>` : null}</div>` : null}
-    <div class="cards pv-grid">${rows.map(x => html`<${ProviderCard} key=${x.alias} x=${x} days=${days} open=${collapsed !== x.alias} onToggle=${() => onToggle(x.alias)} sessions=${sess || {}} />`)}</div>
+    <div class="pv-sort"><span class="dim">сортировка:</span>${SORTS.map(([k, l]) => html`<span class=${'chip' + (sort === k ? ' on' : '')} onClick=${() => onSort(k)}>${l}</span>`)}</div>
+    <div class="pv-list">${rows.map(x => html`<${ProviderRow} key=${x.alias} x=${x} days=${days} open=${expanded.includes(x.alias)} onToggle=${() => onToggle(x.alias)} sessions=${sess || {}}
+      dragName=${drag} onDragStart=${setDrag} onDragEnd=${() => setDrag(null)} onDragOver=${setDrag} onDrop=${a => { const from = drag; setDrag(null); if (from) move(from, a); }} />`)}</div>
     ${!rows.length ? html`<div class="dim" style="margin:8px 14px 0">данных нет: подписок в конфиге нет, база расхода не читается</div>` : null}
     ${spend && !spend.error && tot && !tot.requests ? html`<div class="dim" style="margin:6px 14px 0">за ${days} д ответов не было</div>` : null}`;
 }
@@ -118,12 +165,21 @@ function Roles({ days }) {
 
 export function Usage({ route }) {
   const q = +(route && route.params && route.params.d), days = DAYS.includes(q) ? q : 3;
-  const collapsed = (route && route.params && route.params.p) || '';
-  const setDays = n => navigate('/usage', { d: n, p: collapsed });
-  const toggle = a => navigate('/usage', { d: days, p: collapsed === a ? '' : a });
+  const p = (route && route.params && route.params.p) || '';
+  const expanded = p ? p.split(',').filter(Boolean) : [];
+  const so = (route && route.params && route.params.so) || '';
+  const sort = SORTS.some(s => s[0] === so) ? so : 'spend';
+  const [order, setOrder] = useLocal('ui.provOrder', []);           // ручной порядок строк (грипом ⋮⋮), в браузере
+  const go = (patch) => navigate('/usage', {
+    d: patch.d != null ? patch.d : days,
+    p: (patch.p != null ? patch.p : expanded).join(','),
+    so: (patch.so != null ? patch.so : sort) === 'spend' ? '' : (patch.so != null ? patch.so : sort),
+  });
+  const toggle = a => go({ p: expanded.includes(a) ? expanded.filter(x => x !== a) : [...expanded, a] });
+  const onOrder = names => { setOrder(names); go({ so: 'manual' }); };
   return html`<div style="flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto">
-    <div class="seg" style="margin:10px 14px 0">${DAYS.map(n => html`<span class=${'chip' + (n === days ? ' on' : '')} onClick=${() => setDays(n)}>${n} д</span>`)}</div>
-    <${Providers} days=${days} collapsed=${collapsed} onToggle=${toggle} />
+    <div class="seg" style="margin:10px 14px 0">${DAYS.map(n => html`<span class=${'chip' + (n === days ? ' on' : '')} onClick=${() => go({ d: n })}>${n} д</span>`)}</div>
+    <${Providers} days=${days} expanded=${expanded} onToggle=${toggle} sort=${sort} onSort=${k => go({ so: k })} order=${order} onOrder=${onOrder} />
     <${DeepSeek} />
     <div style="margin:10px 14px 0"><${Models} days=${days} /></div>
     <iframe class="term" style="min-height:70vh" src="http://usage.localhost/" title="Расход агентов (aia dashboard)"></iframe>

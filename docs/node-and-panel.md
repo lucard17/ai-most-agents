@@ -206,9 +206,12 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   spend by provider for the chosen period — `GET /api/usage-providers?days=N` + `GET /api/limits` — family totals, the
   tokens line with the output-money part (`output_cost_usd`) and the live sessions standing on the provider now
   (`GET /api/provider-sessions`: `{alias: [name, …]}`, names link to the agent card in «Сессии»; `usePoll` follows the
-  `tree` topic, 60 s), a card is expanded by default showing its detail (`GET /api/usage-provider?alias=…&days=N`:
-  models, UTC days, peak / off-peak money); a click collapses it (`#/usage?p=<alias>` — the collapsed provider in the
-  address), then the DeepSeek block, the by-model chart, `aia dashboard` in an iframe behind nginx `usage.localhost`,
+  `tree` topic, 60 s), one row per provider, collapsed by default (alias, family, share, limit windows %, answers, $, output $,
+  live sessions count); a click expands its detail (`GET /api/usage-provider?alias=…&days=N`: models, UTC days,
+  peak / off-peak money) without collapsing the others — the expanded ones are listed in the address
+  (`#/usage?p=<alias>,<alias>`); sorting by spend (default) / alias / week window / requests / manual (`so=` in the
+  address), manual order by dragging the ⋮⋮ grip (kept in the browser `localStorage ui.provOrder`); then the DeepSeek
+  block, the by-model chart, `aia dashboard` in an iframe behind nginx `usage.localhost`,
   and at the very bottom the **Роли за N д** table (`GET /api/usage-roles?days=N`: the same numbers as
   `aia usage report` — per role and subscription $ and `limit_pct`)), **Внимание** overlay (`/api/attention`).
 - The list also carries a live background session (`claude --bg`) that has no tmux window: its item comes from the live
