@@ -74,6 +74,16 @@ function sortRows(rows, sort, order) {
 // Строка подписки: свёрнута по умолчанию — имя, семья, доля, окна %, ответы, $, сессии; клик разворачивает подробности
 // (лимиты, токены, модели, живые сессии, модели и дни peak / off-peak). Строки раскрываются независимо друг от друга.
 // Грип ⋮⋮ тянет строку на другое место — порядок становится ручным.
+// Окна лимитов в свёрнутой строке — колонками таблицы: процент и время сброса рядом, без наведения.
+const WIN_COLS = ['5h', 'week', 'month'];
+const fmtReset = ts => {
+  const d = new Date(ts * 1000), now = new Date();
+  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  return (d - now) < 864e5 && d.getDate() === now.getDate() ? hm : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + hm;
+};
+const winCell = w => w ? html`<span class=${'lp badge' + (w.used_percent >= 80 ? (w.used_percent >= 95 ? ' c' : ' w') : '')}
+    title=${w.key + ': ' + fmtPct(w.used_percent) + (w.resets_at ? ', сброс ' + new Date(w.resets_at * 1000).toLocaleString('ru-RU') : '')}>${w.key} ${fmtPct(w.used_percent)}</span>${w.resets_at ? html`<span class="pv-reset dim">↺ ${fmtReset(w.resets_at)}</span>` : null}` : null;
+
 function ProviderRow({ x, days, open, onToggle, sessions, dragName, onDragStart, onDragEnd, onDragOver, onDrop }) {
   const { alias, p, lim: l } = x;
   const fam = (p && p.family) || (l && l.family) || '';
@@ -88,13 +98,13 @@ function ProviderRow({ x, days, open, onToggle, sessions, dragName, onDragStart,
         onClick=${e => e.stopPropagation()}
         onDragStart=${e => { e.stopPropagation(); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', alias); } catch { } onDragStart(alias); }}
         onDragEnd=${onDragEnd}>⋮⋮</span>
-      <${Chev} open=${open} /><b class="pv-alias">${alias}</b>
-      ${fam && fam !== alias ? html`<span class="tag badge">${fam}</span>` : null}
-      ${p ? html`<span class="lp badge" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}
-      ${ws.map(w => html`<span class=${'lp badge' + (w.used_percent >= 80 ? (w.used_percent >= 95 ? ' c' : ' w') : '')} title=${w.key + ': ' + fmtPct(w.used_percent) + (w.resets_at ? ', сброс ' + new Date(w.resets_at * 1000).toLocaleString('ru-RU') : '')}>${w.key} ${fmtPct(w.used_percent)}</span>`)}
-      ${l && l.status === 'error' ? html`<span class="lp badge c" title=${l.error || 'ошибка'}>ошибка</span>` : null}
-      ${p ? html`<span class="pv-sum">${p.requests} отв.${p.subagent_requests ? ' (+' + p.subagent_requests + ' суб)' : ''}${'cost_usd' in p ? ' · ' + usd(p.cost_usd) : ''}${'output_cost_usd' in p ? ' · выход ' + usd(p.output_cost_usd) : ''}</span>` : html`<span class="dim">за ${days} д ответов нет</span>`}
-      ${on ? html`<span class="dim pv-sessn" title="живых сессий на провайдере сейчас">${on.length} сесс.</span>` : null}
+      <span class="pv-name"><${Chev} open=${open} /><b class="pv-alias">${alias}</b></span>
+      <span class="pv-c">${fam && fam !== alias ? html`<span class="tag badge">${fam}</span>` : null}</span>
+      <span class="pv-c">${p ? html`<span class="lp badge" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}</span>
+      ${WIN_COLS.map(k => html`<span class="pv-c pv-win">${winCell(ws.find(w => w.key === k))}</span>`)}
+      <span class="pv-c">${ws.filter(w => !WIN_COLS.includes(w.key)).map(winCell)}${l && l.status === 'error' ? html`<span class="lp badge c" title=${l.error || 'ошибка'}>ошибка</span>` : null}</span>
+      ${p ? html`<span class="pv-sum">${p.requests} отв.${p.subagent_requests ? ' (+' + p.subagent_requests + ' суб)' : ''}${'cost_usd' in p ? ' · ' + usd(p.cost_usd) : ''}${'output_cost_usd' in p ? ' · выход ' + usd(p.output_cost_usd) : ''}</span>` : html`<span class="pv-sum dim">за ${days} д ответов нет</span>`}
+      <span class="dim pv-sessn" title="живых сессий на провайдере сейчас">${on ? on.length + ' сесс.' : ''}</span>
     </div>
     ${open ? html`<div class="pv-row-b">
       ${l ? html`<${LimitRow} r=${l} name=${false} />` : html`<div class="dim">лимитов нет: подписка не из aia limits</div>`}
