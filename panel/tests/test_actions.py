@@ -33,6 +33,25 @@ class T(unittest.TestCase):
         self.assertEqual(actions.provider_sessions(tree),
                          {"go": ["a"], "tesla": ["b"], "codex": ["c"], "mcode": ["f"]})
 
+    def test_ephemeral_names_reads_the_recipe_mark(self):
+        old = os.environ.get("AIA_DATA_DIR")
+        d = tempfile.mkdtemp()
+        os.environ["AIA_DATA_DIR"] = d
+        try:
+            os.makedirs(os.path.join(d, "recipes"))
+            with open(os.path.join(d, "recipes", "worker-1.json"), "w") as f:
+                json.dump({"name": "worker-1", "ephemeral": True, "args": []}, f)
+            with open(os.path.join(d, "recipes", "keeper.json"), "w") as f:
+                json.dump({"name": "keeper", "args": []}, f)
+            with open(os.path.join(d, "recipes", "broken.json"), "w") as f:
+                f.write("{not json")
+            self.assertEqual(actions.ephemeral_names(), {"worker-1"})
+        finally:
+            if old is None:
+                os.environ.pop("AIA_DATA_DIR", None)
+            else:
+                os.environ["AIA_DATA_DIR"] = old
+
     def test_up_and_restart_argv(self):
         A = actions.AIA
         self.assertEqual(actions.build("up", "deployer", "go", True, N), [A, "up", "deployer", "--provider", "go", "--dry"])

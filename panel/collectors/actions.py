@@ -244,6 +244,31 @@ def recipe_names():
         return set()
 
 
+def ephemeral_names():
+    """Имена одноразовых сессий — рецепт с `"ephemeral": true` (`aia up|tab open|bg --ephemeral`, review-сессии, воркеры).
+    Такие панель не держит в дереве после остановки: `build_tree` забывает их запись реестра (рецепт, транскрипт и расход
+    остаются). Ошибка чтения — пустое множество, не исключение."""
+    try:
+        if SRC not in sys.path:
+            sys.path.insert(0, SRC)
+        from aia import state
+        d = state.data_dir("recipes")
+        out = set()
+        for fn in os.listdir(d):
+            if not (fn.endswith(".json") and NAME.match(fn[:-5])):
+                continue
+            try:
+                with open(os.path.join(d, fn), encoding="utf-8") as f:
+                    r = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(r, dict) and r.get("ephemeral") is True:
+                out.add(fn[:-5])
+        return out
+    except Exception:
+        return set()
+
+
 def build(action, name, provider="", dry=True, names=(), model="", changes=None, force=False, to=""):
     """argv команды (None — действие внутреннее) или ValueError с причиной отказа."""
     if action not in ACTIONS:

@@ -27,7 +27,7 @@ FAKE = textwrap.dedent('''\
     with open(os.path.join(T, "envs"), "a") as f:  # the markers a fake was started with
         f.write(json.dumps(["%(tool)s", sorted(k for k in os.environ if k.startswith(("CLAUDE", "PLAN_")))]) + "\\n")
     with open(os.path.join(T, "env_values"), "a") as f:  # selected values for assertions that need them
-        f.write(json.dumps(["%(tool)s", {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "TZ")}]) + "\\n")
+        f.write(json.dumps(["%(tool)s", {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "TZ", "AIA_EPHEMERAL")}]) + "\\n")
     world_path = os.path.join(T, "world.json")
     world = json.load(open(world_path)) if os.path.exists(world_path) else {}
     def save():
@@ -149,7 +149,7 @@ class Isolated(unittest.TestCase):
                 "AIMOST_OPENCODE_BIN", "AIMOST_STATE_DIR",
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
                 "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME",
-                "AIA_SYSTEMCTL", "AIA_HOME_PIN", "AIA_MAIN_CLAUDE_DIR", "AIA_MAIN_CLAUDE_JSON",
+                "AIA_SYSTEMCTL", "AIA_HOME_PIN", "AIA_EPHEMERAL", "AIA_MAIN_CLAUDE_DIR", "AIA_MAIN_CLAUDE_JSON",
                 # the provider of the session running the tests must not decide what a return does
                 "AIA_LAUNCHER", "ANTHROPIC_BASE_URL",
                 # never the machine's own provider profiles

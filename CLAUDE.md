@@ -39,7 +39,9 @@ of git.
   builder `launch.build` — layers provider profile → role tiers → session settings → explicit flags; one `--settings`;
   `aia launch show <name>`; `aia providers limits <provider>`; the return recipe `{data}/recipes/<name>.json`
   (`aia recipe show|set|off`); `aia restart ls|ask|answer|run <name> [--provider P] [--dry]`; `aia up <name>
-  [--provider P] [--dry]`, `aia close <name> [--yes]`, `aia tab open|bg|attach|ls`; `aia session copy <from> <to>`;
+  [--provider P] [--dry] [--ephemeral]`, `aia close <name> [--yes]`, `aia tab open|bg|attach|ls [--ephemeral]`,
+  `aia forget <name>… | --match GLOB [--stopped]` (names out of the panel registry; one-shot `--ephemeral` sessions are
+  forgotten by the panel once not live); `aia session copy <from> <to>`;
   `aia check` (a live session runs around its own wrapper); `aia identity ls|check|fix|undo` — the account wrapper
   contract (AIA_INNER / AIA_IDENTITY); external launcher wrappers are their own scripts that hand
   `claude --settings <profile>` or env.

@@ -252,7 +252,7 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
 
 ## `aia tab` commands
 
-- `aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--identity <wrapper>] [--session <s>] [--no-verify] [-- <claude args>]`
+- `aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--identity <wrapper>] [--session <s>] [--no-verify] [--ephemeral] [-- <claude args>]`
   — opens the session in a tmux tab of the `agents` session. Without `--new`/`--resume` it resumes the most recent
   transcript named `<name>` in the session's directory; a role whose recipe names a conversation (`session_id`) and
   has no such transcript there takes the recipe's session and opens it in the transcript's own directory.
@@ -264,12 +264,21 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
   panel's «Новый агент» uses it. The line typed is `AIA_INNER=<provider> AIA_IDENTITY=<identity> <identity> …`.
   `Test: tests/test_tab.py::Open::test_resumes_last_session_of_the_name_from_role_dir_with_bars`,
   `tests/test_tab.py::Open::test_role_with_a_recipe_resumes_its_conversation_from_another_directory`.
-- `aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]` — a background session
+- `aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] [--ephemeral] ["<prompt>"]` — a background session
   (`claude --bg`); with `--resume` the prompt defaults to `/wake-up`, the home pin moves to the new session id. The
   recipe's own `args` (the person's extras) are carried; a `--model` of the recipe is replaced by the call's or the
   session's model. The
   model name: latin letters of any case, digits and `. _ / ~ : @ + [ ] -`, starting with a letter, digit or `~`, up to
   101 characters, no spaces; `Test: tests/test_tab.py::Background::test_model_and_tiers`.
+- `--ephemeral` (`aia tab open`, `aia tab bg`, `aia up`) — a one-shot session: the launcher exports `AIA_EPHEMERAL=1`
+  into the session; `recipe.record` sees it in the SessionStart hook's environment and marks the recipe `ephemeral: true`
+  (a later start of the same name keeps the mark). The panel forgets a stopped ephemeral agent from its registry — no
+  «не запущен» stand-in; a live one is shown as any agent; the recipe, transcript and usage stay. `aia forget <name>… |
+  --match GLOB [--stopped]` removes names from the panel registry by hand.
+  `Test: tests/test_tab.py::Open::test_ephemeral_flag_exports_the_marker_and_a_recipe_mark_keeps_it`,
+  `tests/test_tab.py::Background::test_bg_ephemeral_flag_sets_the_marker_in_the_session_environment`,
+  `tests/test_sessions.py::Up::test_ephemeral_flag_is_passed_to_tab_open_before_the_extras`,
+  `tests/test_recipe.py::Record::test_ephemeral_mark_comes_from_the_environment_and_stays`, `tests/test_forget.py`.
 - `aia tab attach <name>` — a background session in a new tab (`claude attach <name>`).
 - `aia tab ls` — tabs of the multiplexer sessions: live state, pid, status.
 

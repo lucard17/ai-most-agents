@@ -304,6 +304,11 @@ def build_tree():
     mroles = actions.mcode_roles()                        # mcode-роли моста (wake.list): одна запись на имя, ниже
     croles = actions.codex_roles()                        # Codex-роли моста (wake.list)
     oroles = actions.opencode_roles()                     # OpenCode-роли моста (wake.list)
+    eph = actions.ephemeral_names()                       # одноразовые (ephemeral в рецепте): не живёт — из реестра прочь, «не запущен» не висит
+    for n in sorted(eph):
+        if n not in present and n in known:
+            registry.forget(DB, n)
+            known.pop(n, None)
     for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶; mcode/codex/opencode-роль — следующей петлёй
         if n not in present and n not in mroles and n not in croles and n not in oroles:
             items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "seen": a["seen"]})

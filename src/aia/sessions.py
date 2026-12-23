@@ -1,9 +1,10 @@
 """aia up | close | provider | check — bring a named session up, stop it cleanly, see its provider, find wrong wrappers.
 
-  aia up <name> [--provider P] [--model M] [--dry] [-- <extra args for aia tab open>]
+  aia up <name> [--provider P] [--model M] [--dry] [--ephemeral] [-- <extra args for aia tab open>]
         a live background session is moved into a tmux tab: `claude stop`, then `tab open --resume <its conversation>`;
         a live interactive name is refused; records the provider in the recipe; a session without a role file is opened
-        from its recipe (cwd, conversation id, args); --model overrides a recipe's --model; opens it in the tmux
+        from its recipe (cwd, conversation id, args); --model overrides a recipe's --model; --ephemeral makes it a
+        one-shot session (AIA_EPHEMERAL=1: the panel forgets it from the tree once it is not live); opens it in the tmux
         session `agents`; then checks the wrapper. An `mcode` role (the ai-most wake list entry for the name with
         `adapter = "mcode"`) opens a tmux window named after it running `mcode` in the entry's `--cwd`, resuming the
         session mapped for the role (`--model` overrides the entry's; `--provider` is for Claude only; busy check: the
@@ -82,8 +83,8 @@ def check_wrapper(name: str, timeout: float = 20) -> int:
 # up ------------------------------------------------------------------------------------------------------------------
 
 def _take(argv: List[str]):
-    """-> (positional, provider|None, dry, after `--`, model|None) ."""
-    pos, prov, dry, rest, model, i = [], None, False, [], None, 0
+    """-> (positional, provider|None, dry, after `--`, model|None, ephemeral)."""
+    pos, prov, dry, rest, model, ephem, i = [], None, False, [], None, False, 0
     while i < len(argv):
         a = argv[i]
         if a == "--":
@@ -97,10 +98,12 @@ def _take(argv: List[str]):
             i += 1
         elif a == "--dry":
             dry = True
+        elif a == "--ephemeral":
+            ephem = True
         else:
             pos.append(a)
         i += 1
-    return pos, prov, dry, rest, model
+    return pos, prov, dry, rest, model, ephem
 
 
 def _recipe_claude_args(rec: dict) -> List[str]:
@@ -424,7 +427,7 @@ def opencode_close(cfg: dict, name: str, yes: bool = True, force: bool = False) 
 
 
 def up(argv: List[str]) -> int:
-    pos, prov, dry, extra, model = _take(argv)
+    pos, prov, dry, extra, model, ephem = _take(argv)
     cfg = config.load()
     if len(pos) != 1:
         print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
@@ -481,6 +484,8 @@ def up(argv: List[str]) -> int:
             return 1
         args = [name] + more
         _say("no role %r — starting from its recipe: %s" % (name, " ".join(more)))
+    if ephem and "--ephemeral" not in args:               # a one-shot: rides to tab open before the `--` extras
+        args = [args[0], "--ephemeral"] + args[1:]
     if dry:
         if from_bg:
             why = "" if claude.is_idle(from_bg) else " — %s, its turn is cut" % claude.busy_why(from_bg)

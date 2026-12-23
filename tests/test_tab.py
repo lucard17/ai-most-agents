@@ -115,6 +115,18 @@ class Open(Base):
         self.assertIn("--home", err)
         self.assertEqual(self.new_tab_calls(), [])
 
+    def test_ephemeral_flag_exports_the_marker_and_a_recipe_mark_keeps_it(self):
+        rc, _, err = run(["open", "reviewer", "--no-verify", "--ephemeral"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("AIA_EPHEMERAL=1 claude", self.tab_command("reviewer"))
+        from aia import recipe
+        recipe._write({"name": "ops", "session_id": SID_A, "cwd": self.project, "agent": "ops",
+                       "kind": "interactive", "args": [], "ephemeral": True})
+        rc, _, err = run(["open", "ops", "--no-verify"])      # a recipe marked ephemeral keeps the flag without the option
+        self.assertEqual(rc, 0, err)
+        self.assertIn("AIA_EPHEMERAL=1 claude", self.tab_command("ops"))
+        self.assertEqual(self.tab_command("reviewer").count("AIA_EPHEMERAL=1"), 1)
+
     def test_resumes_last_session_of_the_name_from_role_dir_with_bars(self):  # oracle 1, 2
         self.session_file(self.project, SID_A, "reviewer", age=100)
         self.session_file(self.project, SID_B, "reviewer", age=50)   # most recent of this name
@@ -507,6 +519,14 @@ class Attach(Base):
 class Background(Base):
     def bg_calls(self):
         return [c[1:] for c in self.calls("claude") if "--bg" in c]
+
+    def test_bg_ephemeral_flag_sets_the_marker_in_the_session_environment(self):
+        rc, _, err = run(["bg", "reviewer", "--name", "reviewer-e", "--ephemeral", "/inbox"])
+        self.assertEqual(rc, 0, err)
+        calls = self.calls("claude")
+        vals = self.env_values("claude")
+        idx = next(i for i, c in enumerate(calls) if "--bg" in c)
+        self.assertEqual(vals[idx].get("AIA_EPHEMERAL"), "1")
 
     def test_bg_of_a_provider_session_carries_the_provider(self):
         """tab.py bg used to call the tiers without the program: the provider's address and model were dropped."""

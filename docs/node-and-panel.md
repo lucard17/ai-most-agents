@@ -220,6 +220,13 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   helpers (the ai-most wake courier runs in `~/.local/state/aimost/wake` and is named `wake-<hex>`) live a moment and the
   panel neither shows nor registers them; `/api/agent/new` does not count their names as taken.
   `Test: panel/tests/test_sess_index.py`.
+- One-shot sessions (`--ephemeral` on `aia up` / `aia tab open|bg`: `AIA_EPHEMERAL=1` in the session's environment;
+  `recipe.record` marks the recipe `ephemeral: true`; review sessions and harness workers start with the flag): `build_tree`
+  forgets a stopped ephemeral agent from the registry — no «не запущен» stand-in under its name (a live one is shown as
+  any agent; the recipe, transcript and usage stay); `aia forget <name>… | --match GLOB [--stopped]` and the «Убрать из
+  списка» action remove names by hand.
+  `Test: panel/tests/test_mcode.py::Registry::test_a_stopped_ephemeral_session_is_forgotten_from_the_registry`,
+  `panel/tests/test_actions.py::T::test_ephemeral_names_reads_the_recipe_mark`, `tests/test_forget.py`.
 - Actions are an allow-list (`up`, `restart`, `compact`, `close`, `forget`, `config`, `copy`), names must be known agents, providers
   config keys; every action is logged; commands run without a shell; `POST /api/action` takes `model` for `up` and
   `restart` (passed as `--model`; refused for other actions and for remote agents; a bad model string is refused) and

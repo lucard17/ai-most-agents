@@ -50,6 +50,22 @@ class Record(Isolated):
         self.assertEqual((rec["agent"], rec["args"], rec["session_id"]), (None, [D], SID))
         self.assertEqual(rec["command"], "cd %s && claude %s -n workbench --resume %s" % (shlex.quote(self.project), D, SID))
 
+    def test_ephemeral_mark_comes_from_the_environment_and_stays(self):
+        old = os.environ.get("AIA_EPHEMERAL")
+        os.environ["AIA_EPHEMERAL"] = "1"
+        try:
+            self.launched(["-n", "worker-7"])
+        finally:
+            if old is None:
+                os.environ.pop("AIA_EPHEMERAL", None)
+            else:
+                os.environ["AIA_EPHEMERAL"] = old
+        self.assertTrue(recipe.read("worker-7").get("ephemeral"))
+        self.launched(["-n", "worker-7"])                     # a later start of the same name keeps the mark
+        self.assertTrue(recipe.read("worker-7").get("ephemeral"))
+        self.launched(["-n", "plain-9"])
+        self.assertNotIn("ephemeral", recipe.read("plain-9"))
+
     def test_settings_survive_record_and_refresh(self):
         self.launched(["-n", "probe"])
         recipe.set_settings("probe", {"window": 700000, "ping": {"pct": 60}})

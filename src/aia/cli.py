@@ -25,6 +25,8 @@
   aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
                                        mcode/codex roles (wake-list entries with adapter = mcode|codex) are raised and closed
                                        as their own tmux windows (codex: with AIMOST_ROLE and the mapped session resumed)
+  aia forget <name>… | --match GLOB [--stopped] [--dry]   remove names from the panel's known-agents registry (the tree no
+                                       longer shows them as «не запущен»; recipe, transcript, usage stay)
   aia provider <name>                  launcher of the session's recipe and whether a person set it
   aia identity ls|check|fix|undo …     bring an identity wrapper to the AIA_INNER contract (fix shows a diff; --yes writes, with a backup)
   aia check                            live sessions started around their wrapper (exit 1 if any)
@@ -49,7 +51,7 @@ from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "clear": "compact:clear_main", "tab": "tab", "idle": "idle", "sleep": "sleep", "offpeak": "offpeak", "restart": "restart",
            "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session_edit", "node": "node", "transcript": "transcript", "limits": "limits",
-           "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check", "codex-hooks": "codex_hooks", "session-config": "session_config"}
+           "identity": "identity_tool", "up": "sessions:up", "close": "sessions:close", "provider": "sessions:provider", "check": "sessions:check", "forget": "cli_forget", "codex-hooks": "codex_hooks", "session-config": "session_config"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")
 

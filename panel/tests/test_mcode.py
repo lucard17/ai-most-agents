@@ -197,6 +197,24 @@ class Registry(unittest.TestCase):
         self.names()
         self.assertIn("c", self.registry.agents(self.server.DB))
 
+    def test_a_stopped_ephemeral_session_is_forgotten_from_the_registry(self):
+        import json as _json
+        d = tempfile.mkdtemp()
+        os.environ["AIA_DATA_DIR"] = d
+        self.addCleanup(os.environ.pop, "AIA_DATA_DIR", None)
+        os.makedirs(os.path.join(d, "recipes"))
+        with open(os.path.join(d, "recipes", "worker-7.json"), "w") as f:
+            f.write(_json.dumps({"name": "worker-7", "ephemeral": True, "args": []}))
+        self.registry.touch(self.server.DB, ["worker-7"])
+        self.registry.touch(self.server.DB, ["keeper"])
+        self.assertNotIn("worker-7", self.names())                 # stopped ephemeral: no "не запущен" stand-in
+        self.assertNotIn("worker-7", self.registry.agents(self.server.DB))
+        self.assertIn("keeper", self.names())                      # ordinary stopped agent stays
+        self.registry.touch(self.server.DB, ["worker-7"])
+        self.server.sess_index = lambda: {"worker-7": {}}
+        self.server.tmux_items = lambda idx: [{"name": "worker-7", "mark": "", "status": "простой", "mux": "tmux", "model": "m"}]
+        self.assertEqual(self.names().count("worker-7"), 1)        # live ephemeral is shown as usual
+
     def test_claude_role_name_reused_by_mcode_window_still_shown(self):
         self.registry.touch(self.server.DB, ["x"])                  # known Claude role, not running
         self.server.tmux_items = lambda idx: [{"name": "x", "mark": "", "status": "—", "mux": "tmux", "launcher": "mcode", "window": "@9", "model": "M"}]

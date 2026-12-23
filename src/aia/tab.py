@@ -1,8 +1,8 @@
 """Named sessions in a multiplexer tab or in the background (tab spec): `aia tab open|bg|attach|ls`.
 
-  aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--identity <wrapper>] [--session <s>] [--no-verify] [-- <claude args>…]
+  aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--identity <wrapper>] [--session <s>] [--no-verify] [--ephemeral] [-- <claude args>…]
   aia tab open <name> --cwd <dir> …        a session without a role: `claude -n <name>` in that directory
-  aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] ["<prompt>"]
+  aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] [--ephemeral] ["<prompt>"]
                                               background (`claude --bg`); with --resume the prompt defaults to /wake-up
                                               and the home pin moves to the new session id
   aia tab attach <name> [--session <s>]    a background session in a new tab named after it (`claude attach <name>`)
@@ -10,6 +10,9 @@
 
 The tab command runs through `bash -ic`, so the user's shell wrappers around `claude` apply. Without --resume and
 --new, `open` resumes the most recent transcript named <name> in the project of the session's directory.
+`--ephemeral` exports `AIA_EPHEMERAL=1` into the session (`recipe.record` marks the recipe `ephemeral: true`; the panel
+forgets such a session from the tree once it is not live — a one-shot worker). A recipe that is already ephemeral keeps
+the mark on its next start.
 Codes: 0 started; 1 refused (already live, did not appear, multiplexer failure); 2 usage.
 """
 
@@ -216,7 +219,7 @@ def launch_args(cfg: dict, role: str, name: str) -> List[str]:
 def cmd_open(argv: List[str]) -> int:
     cfg = config.load()
     first = name = sid = sess = cwd = home_dir = provider = ident_arg = ""
-    mode, verify_on, extra = "auto", True, []
+    mode, verify_on, ephem, extra = "auto", True, False, []
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -245,6 +248,8 @@ def cmd_open(argv: List[str]) -> int:
             i += 1
         elif a == "--no-verify":
             verify_on = False
+        elif a == "--ephemeral":
+            ephem = True
         elif a == "--":
             extra = argv[i + 1:]
             break
@@ -309,6 +314,7 @@ def cmd_open(argv: List[str]) -> int:
             print("aia tab: archived the prefix of %s before the last compaction: %s" % (sid, arch), file=sys.stderr)
     args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
     rec = recipe.read(name)
+    ephem = ephem or bool((rec or {}).get("ephemeral"))
     identity = None
     if args and providers.is_identity(cfg, args[0]):  # the role's launch line starts with an account wrapper
         identity, args[0] = args[0], "claude"
@@ -340,8 +346,9 @@ def cmd_open(argv: List[str]) -> int:
     _launch_check(built)
     args = launch.compose(identity, program, kept + built.args) if program else kept + built.args
     # the tab stays after the session ends: what it ended with is visible
-    # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
-    command = "cd %s && %s%s%s; exec bash" % (shlex.quote(wd), launch.unset_prefix(identity),
+    # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec); --ephemeral — as AIA_EPHEMERAL
+    command = "cd %s && %s%s%s%s; exec bash" % (shlex.quote(wd), launch.unset_prefix(identity),
+                                              "AIA_EPHEMERAL=1 " if ephem else "",
                                               ("AIA_HOME_PIN=%s " % shlex.quote(home_dir)) if home_dir else "",
                                               launch.shell_join(args))
     err = adapter.open_tab(target, name, wd, command)
@@ -414,7 +421,7 @@ def _root_of(wd: str) -> str:
 def cmd_bg(argv: List[str]) -> int:
     cfg = config.load()
     role = name = prompt = resume = model = home_dir = ""
-    verify_on = True
+    verify_on, ephem = True, False
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -431,6 +438,8 @@ def cmd_bg(argv: List[str]) -> int:
             i += 1
         elif a == "--no-verify":
             verify_on = False
+        elif a == "--ephemeral":
+            ephem = True
         elif a.startswith("-"):
             raise Fail("unknown flag %s" % a, 2)
         elif not role:
@@ -465,6 +474,7 @@ def cmd_bg(argv: List[str]) -> int:
     refuse_live(name)
     wd = role_workdir(cfg, role)
     brec = recipe.read(name) or {}
+    ephem = ephem or bool(brec.get("ephemeral"))
     program = brec.get("launcher") or "claude"  # the provider of this session, not plain claude
     run_program, run_env = launch.runner(brec.get("identity") or None, program)  # an account wrapper runs it (AIA_INNER)
     cdir = providers.claude_dir_for(cfg, program)  # a provider's own config dir for its background supervisor
@@ -483,9 +493,10 @@ def cmd_bg(argv: List[str]) -> int:
     _launch_check(built)
     args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + ["--agent", role, "-n", name] + built.args + [prompt]
     try:
-        # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec)
+        # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec); --ephemeral — as AIA_EPHEMERAL
+        benv = dict(run_env, **({"AIA_HOME_PIN": home_dir} if home_dir else {}), **({"AIA_EPHEMERAL": "1"} if ephem else {}))
         p = claude.run(args, timeout=60, cwd=wd, program=run_program, env_drop=(cfg.get("restart") or {}).get("env_drop") or [],
-                       env_add=dict(run_env, **({"AIA_HOME_PIN": home_dir} if home_dir else {})) or None)
+                       env_add=benv or None)
     except (OSError, subprocess.SubprocessError) as e:
         raise Fail("claude --bg failed: %s" % e)
     if p.returncode != 0:

@@ -156,6 +156,21 @@ class Up(Base):
         self.assertEqual(recipe.read("plain")["launcher"], "claude-go")
         self.assertIn("wrapper check passed", out)
 
+    def test_ephemeral_flag_is_passed_to_tab_open_before_the_extras(self):
+        seen = []
+
+        def opened(argv):
+            seen.append(argv)
+            return 0
+        self.recipe("plain")
+        with mock.patch.object(tab, "cmd_open", side_effect=opened), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["plain", "--ephemeral", "--", "--no-verify"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--ephemeral", seen[0])
+        self.assertEqual(seen[0][0], "plain")
+        self.assertIn("--no-verify", seen[0])
+
     def test_no_role_up_puts_the_session_model_in_place_of_the_recipes_and_the_explicit_one_wins(self):
         self.config({"terminal": {"adapter": "tmux"}}, user=True)
         for flag, want in ((None, "m-sess"), ("m-call", "m-call")):

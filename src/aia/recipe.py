@@ -17,7 +17,9 @@ File: `{data}/recipes/<name>.json`, schema version 1:
    on a provider nothing names — no launcher is recorded and `command` is a comment, not a claim of plain claude),
    "command" (the same as one shell line, without environment), "user_set" ([fields]), "updated" (ISO time),
    "settings" (optional per-session overrides — tiers, window, model, idle ping; read and validated in `session_settings`),
-   "applied_model" (optional: the model the editor last put on the session, kept after it is cleared — a restart drops a live `--model` equal to it)}
+   "applied_model" (optional: the model the editor last put on the session, kept after it is cleared — a restart drops a live `--model` equal to it),
+   "ephemeral" (optional true: a one-shot session — launched with `--ephemeral` (`AIA_EPHEMERAL=1` in its own environment); the
+   panel forgets it from the tree once it is not live, the recipe and its transcript stay)}
 """
 
 from __future__ import annotations
@@ -267,6 +269,12 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
         cdir = os.path.abspath(os.path.expanduser(cdir.strip()))
         if cdir != os.path.abspath(os.path.expanduser("~/.claude")):
             rec["claude_dir"] = cdir  # observed: the provider's own config dir the session ran in
+    ep = cenv.get("AIA_EPHEMERAL") if isinstance(cenv, dict) else None
+    if ep is not None:  # a one-shot session: the launcher exported AIA_EPHEMERAL; stays for the recipe's life
+        if str(ep).strip().lower() in ("1", "true", "yes", "on"):
+            rec["ephemeral"] = True
+    elif old.get("ephemeral"):
+        rec["ephemeral"] = True
     if ident and "identity" not in user_set:  # the account wrapper the process came through (names only)
         rec["identity"] = ident
     for f in user_set:
