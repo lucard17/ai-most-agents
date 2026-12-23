@@ -66,9 +66,9 @@ function ProviderCard({ x, days, open, onToggle, sessions }) {
       <div class="dim" title="вход и выход — токены ответов; выход $ — деньги выходных токенов всех ответов провайдера (с субагентами, peak / off-peak по прайсу)">токены: вход ${fmtTok(p.tokens.input)} · выход ${fmtTok(p.tokens.output)}${'output_cost_usd' in p ? ' (' + usd(p.output_cost_usd) + ')' : ''} · кэш ↺ ${fmtTok(p.tokens.cache_read)} · запись ${fmtTok(p.tokens.cache_write_1h + p.tokens.cache_write_5m)}</div>
       ${models.length ? html`<div class="pv-models">${models.slice(0, 6).map(m => html`<span class="lp badge" title=${m.requests + ' ответов'}>${m.model} · ${m.requests}</span>`)}${models.length > 6 ? html`<span class="dim">+ ещё ${models.length - 6}</span>` : null}</div>` : null}
     </div>` : html`<div class="dim">за ${days} д ответов нет</div>`}
-    ${on !== undefined ? html`<div class="pv-sess"><span class="dim">сейчас на провайдере:</span>${on.length
+    ${on !== undefined ? html`<div class="pv-sess"><span class="dim">сейчас на провайдере:</span><span class="pv-sess-n">${on.length
       ? on.map(n => html`<a class="sc" href=${`#/sessions?s=2h&a=${encodeURIComponent(n)}`} title="открыть сессию">${n}</a>`)
-      : html`<span class="dim">сессий нет</span>`}</div>` : null}
+      : html`<span class="dim">сессий нет</span>`}</span></div>` : null}
     ${open ? html`<${ProviderDetail} alias=${alias} days=${days} />` : null}
   </div>`;
 }

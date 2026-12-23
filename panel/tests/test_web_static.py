@@ -455,7 +455,7 @@ class Static(unittest.TestCase):
         self.assertNotIn("seg", models)                                                   # Models has no period chips of its own
         self.assertNotIn("setDays", models)
         css = read("style.css")
-        for sel in (".pv-grid{", ".pv-card{", ".pv-head{", ".pv-use{", ".pv-models{", ".pv-sess{"):
+        for sel in (".pv-grid{", ".pv-card{", ".pv-head{", ".pv-use{", ".pv-models{", ".pv-sess{", ".pv-sess-n{"):
             self.assertIn(sel, css, sel)
 
     def test_role_spend_shows_money_and_the_percent_of_the_subscription_limit(self):
