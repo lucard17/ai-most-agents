@@ -398,7 +398,8 @@ count, `lo` — `last_ok`); lines older than `limits.history_days` (30) are drop
 when the file passes `HISTORY_MAX_BYTES` (4 MB). A failure writes `{state}/limits.log` on its first poll and at the
 alert threshold, and a recovery logs how many polls failed (`limits.alert_after`, default 3 — consecutive failed polls
 of one subscription before the panel's «Внимание» shows it). `--json` prints `{at, subscriptions: [...]}`; bad arguments
-exit 2. `contrib/systemd/aia-limits.{service,timer}` samples the limits every 5 minutes so the history is dense.
+exit 2. `contrib/systemd/aia-dispatch.timer` runs `aia dispatch once` every 5 minutes (`docs/dispatch.md`); its limits
+step calls `limits.collect(..., refresh=True)` so the history is dense.
 `Test: tests/test_limits.py::CacheAndHistory::test_a_fresh_cache_is_served_and_refresh_polls_again`,
 `tests/test_limits.py::CacheAndHistory::test_a_changed_subscription_list_bypasses_the_cache`,
 `tests/test_limits.py::CacheAndHistory::test_every_poll_appends_history_and_old_lines_are_trimmed`,

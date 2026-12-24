@@ -1,0 +1,106 @@
+"""aia dispatch — the session dispatcher's one scheduled pass.
+
+  aia dispatch once [--dry-run] [--json]   one pass: limits sample, idle compaction, nightly sleep
+
+The pass runs the same three jobs the separate timers did, with the same rules and thresholds:
+  limits  `aia limits --refresh`  — poll the subscriptions, append the history, notify thresholds/resets;
+  idle    `aia idle once`         — compact idle sessions (cache window / token threshold);
+  sleep   `aia sleep once`        — inside `sleep.window`, nudge the roles with a persistent home to /sleep.
+One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `aia dispatch once`. A failing step is
+logged and never hides the others. Every pass writes one summary line to `dispatch.log`; the steps keep their own
+detailed logs (`limits.log`, `idle.log`, `sleep.log`). `--dry-run` passes dry to idle and sleep and skips the limits
+poll (nothing written, nothing delivered).
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from typing import Optional
+
+from . import config, idle, limits, sleep, state
+
+C = "dispatch"
+STEPS = ("limits", "idle", "sleep")
+
+
+def _log(msg: str) -> None:
+    state.log(C, msg)
+
+
+def once(cfg: Optional[dict] = None, dry: bool = False, now: Optional[float] = None) -> dict:
+    """One pass of the dispatcher. Returns {"at", "dry", "steps": {limits|idle|sleep: {"count", "error"?,
+    "skipped"?}}, "duration_ms"}. Never raises: a step's exception is its `error`, the other steps still run."""
+    cfg = config.load() if cfg is None else cfg
+    t0 = time.time()
+    out = {"at": int(state.now() if now is None else now), "dry": bool(dry), "steps": {}}
+
+    def step(name, fn):
+        try:
+            out["steps"][name] = fn()
+        except Exception as e:  # one step's surprise never hides the other two
+            msg = "%s: %s" % (type(e).__name__, e)
+            out["steps"][name] = {"count": 0, "error": msg}
+            _log("%s: error %s" % (name, msg))
+
+    def _limits():
+        if dry:
+            return {"count": 0, "skipped": "dry-run"}
+        rows = limits.collect(cfg, refresh=True, now=now)
+        return {"count": len(rows)}
+
+    def _idle():
+        return {"count": idle._pass(cfg, dry, None)}
+
+    def _sleep():
+        n = sleep._pass(cfg, dry)
+        if n < 0:
+            return {"count": 0, "error": "bad sleep.window"}
+        return {"count": n}
+
+    step("limits", _limits)
+    step("idle", _idle)
+    step("sleep", _sleep)
+    out["duration_ms"] = int((time.time() - t0) * 1000)
+    _log("pass%s: %s (%.1fs)" % (" dry" if dry else "", ", ".join(summary_line(out["steps"], name) for name in STEPS),
+                                 (time.time() - t0)))
+    return out
+
+
+def summary_line(steps: dict, name: str) -> str:
+    """One step's part of the pass line: `idle 2`, `limits error (…: …)`, `limits skipped (dry-run)`."""
+    s = steps.get(name) or {}
+    if s.get("error"):
+        return "%s error (%s)" % (name, s["error"])
+    if s.get("skipped"):
+        return "%s skipped (%s)" % (name, s["skipped"])
+    return "%s %d" % (name, int(s.get("count") or 0))
+
+
+USAGE = "aia dispatch once [--dry-run] [--json]"
+
+
+def main(argv: list) -> int:
+    cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd in ("-h", "--help", "help") and not rest:
+        print(__doc__.strip())
+        return 0
+    if cmd != "once":
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    dry = as_json = False
+    for a in rest:
+        if a == "--dry-run":
+            dry = True
+        elif a == "--json":
+            as_json = True
+        else:
+            print(USAGE, file=sys.stderr)
+            return 2
+    res = once(dry=dry)
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        for name in STEPS:
+            print("%s: %s" % (name, summary_line(res["steps"], name).split(" ", 1)[1]))
+    return 1 if any((res["steps"].get(n) or {}).get("error") for n in STEPS) else 0

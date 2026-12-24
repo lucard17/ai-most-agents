@@ -1,0 +1,12 @@
+# Example user unit: one pass of the session dispatcher — limits sample, idle compaction, nightly sleep (the same rules
+# as `aia limits --refresh`, `aia idle once`, `aia sleep once`). Replaces the three separate units
+# aia-idle.service, aia-limits.service and aia-sleep.service. Not installed by anything.
+# Install: copy both aia-dispatch.* files to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user disable --now aia-idle.timer aia-limits.timer aia-sleep.timer
+#   systemctl --user enable --now aia-dispatch.timer
+[Unit]
+Description=aia dispatch: one pass — limits sample, idle compaction, nightly sleep
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/aia dispatch once

@@ -13,8 +13,9 @@ of git.
 - `panel/` — the panel at `http://agents.localhost` (port 8767): Sessions, Attention, Spend; server, collectors, `web/`,
   its own tests and `panel/CLAUDE.md`; `panel/electron/` — the desktop app shell (Electron window, tray, global
   Ctrl+Alt+P; `deploy/install-panel-electron.sh`).
-- `deploy/` — panel systemd units, nginx, `install.sh`/`uninstall.sh`; `contrib/systemd/` — `aia-idle.timer`,
-  `aia-limits.timer`, `aia-sleep.timer`; `deploy/container/` — running a role in a container.
+- `deploy/` — panel systemd units, nginx, `install.sh`/`uninstall.sh`; `contrib/systemd/` — `aia-dispatch.timer`
+  (`aia dispatch once`: limits + idle + sleep in one pass) plus the old `aia-idle.timer`, `aia-limits.timer`,
+  `aia-sleep.timer` kept to roll back; `deploy/container/` — running a role in a container.
 - `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `self-clear`, `self-compact`,
   `self-restart`, `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint`.
 - `docs/` — **the behaviour canon**: each part is ruled by a document with `Test:` lines; when code and document
@@ -64,12 +65,15 @@ of git.
   and force, `aia session-config` (`{data}/opencode-settings/<role>.json`), sleep, panel collector, `aia usage`
   events and `aia stats` rows from `opencode.db`; OpenCode has no Stop/PostToolUse hooks: budget tiers are stored,
   not delivered; `/self-restart` unsupported there.
-- **Idle compaction** (`aia idle set|unset|ls|once|check`, `aia-idle.timer` every 5 min): triggers — the cache window
+- **Session dispatcher pass** (`aia dispatch once [--dry-run] [--json]`, `aia-dispatch.timer` every 5 min): one pass
+  runs limits sample + idle compaction + nightly sleep in that order, same rules and thresholds as the three commands;
+  a failing step is logged and never hides the others; one summary line per pass in `dispatch.log` (`docs/dispatch.md`).
+- **Idle compaction** (`aia idle set|unset|ls|once|check`, run by `aia dispatch once`): triggers — the cache window
   (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`
   (default `idle.compact_pct` % of the session window — 50 %, so 500000 on 1M; `idle.compact_tokens` is an explicit
   absolute override); not again until the context grew by `ping.growth` (50000); modes
   off|remind|force (`idle-compact:` in the role); state — marks/done/base/last in the state dir, log `idle.log`.
-- **Sleep** (`aia sleep once|ls [--dry-run]`, `aia-sleep.timer`): inside `sleep.window` (03:00–05:00) roles with a
+- **Sleep** (`aia sleep once|ls [--dry-run]`, run by `aia dispatch once`): inside `sleep.window` (03:00–05:00) roles with a
   persistent home get `/sleep`: a live one is nudged, a closed Claude/mcode one is resumed in the background when
   `relaunch = "on"`; a Codex role is nudged in the inbox with `$ai-most-agents:sleep` while live idle, and a closed
   one runs `codex exec resume <id> $ai-most-agents:sleep` with `relaunch = "on"`; one run per role per night

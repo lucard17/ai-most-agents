@@ -133,7 +133,7 @@ class Texts(unittest.TestCase):
         skill = self.read("skills", "offpeak", "SKILL.md")
         self.assertTrue(skill.startswith("---\nname: offpeak\ndescription: "))
         for needed in ("aia offpeak --json", "aimost remind add", "next_offpeak.remind_at", "Interactive or short work",
-                       "do it now", "finish it", "aia-sleep.timer", "docs/off-peak.md"):
+                       "do it now", "finish it", "aia-dispatch.timer", "docs/off-peak.md"):
             self.assertIn(needed, skill, needed)
         doc = self.read("docs", "off-peak.md")
         for needed in ("usage.peak_utc", "aia offpeak", "offpeak_share_pct", "aimost remind add",

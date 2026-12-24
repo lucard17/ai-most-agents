@@ -174,7 +174,8 @@ Stop hook or context-budget source in the engine. A role compacts by hand — `/
 ### Commands and exit codes
 
 - `aia idle ls` — live sessions: mode (source), context %, cache expiry, status; pending refusals.
-- `aia idle once [--dry-run]` — the scheduled pass with the config threshold; always 0.
+- `aia idle once [--dry-run]` — the scheduled pass with the config threshold; always 0. The user timer runs it as the
+  idle step of `aia dispatch once` (`contrib/systemd/aia-dispatch.timer`, every 5 minutes; `docs/dispatch.md`).
 - `aia idle check [--tokens <N>] [--dry-run]` — the same pass for an external timer with its own threshold: exit 0 —
   no session crossed it; 10 — at least one acted (dry-run: would act); 2 — no threshold at all (no CLI `--tokens`,
   no config `compact_pct` / `compact_tokens` (an explicit `compact_tokens: 0` turns the token trigger off), no live

@@ -50,9 +50,9 @@ The Claude Code plugin carries it as the skill `/offpeak` (`skills/offpeak/SKILL
    check: at any hour, in peak too. The rule never blocks such work and does not delay it to night.
 3. **Night work is not stopped at dawn** — a task started at night runs to the end of its stage or turn; the morning
    peak is no reason to interrupt it.
-4. **Night timers and the queue** — the existing timers stay as they are: `aia-sleep.timer` runs `/sleep` inside
-   `sleep.window` (03:00–05:00 local, `docs/hooks-and-work-home.md`), `aia-idle.timer` compacts idle sessions around
-   the clock, `aia-limits.timer` polls the subscription limits. The queue for night work is the reminder
+4. **Night timers and the queue** — the timers stay as they are, now one user timer: `aia-dispatch.timer` runs
+   `aia dispatch once` every 5 minutes (`docs/dispatch.md`): `/sleep` inside `sleep.window` (03:00–05:00 local,
+   `docs/hooks-and-work-home.md`), idle compaction around the clock, and the subscription limits poll. The queue for night work is the reminder
    (`aimost remind`, `ai-most`): a reminder at an off-peak time is the wake-up, and the role's home keeps the list of
    what was queued. `aia` stores no queue of its own; `aia offpeak` gives the time to put into the reminder.
 

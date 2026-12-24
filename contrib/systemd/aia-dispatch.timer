@@ -1,0 +1,12 @@
+# Example user timer: runs aia-dispatch.service every 5 minutes. It replaces the three timers aia-idle.timer,
+# aia-limits.timer and aia-sleep.timer (keep their files to roll back: disable aia-dispatch.timer and enable them again).
+[Unit]
+Description=aia dispatch every 5 minutes (limits, idle compaction, sleep in one pass)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

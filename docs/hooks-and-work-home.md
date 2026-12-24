@@ -268,12 +268,13 @@ refuses and names `aia restart run <role>`. `Test: tests/test_codex.py::SelfRest
 `codex.launch_argv` applies the session model and window at the next start, `aia hook budget` reads the tiers and
 `aia idle` the ping settings. `Test: tests/test_session_config.py::CodexConfig`.
 
-### Nightly sleep — `aia sleep` and `contrib/systemd/aia-sleep.*`
+### Nightly sleep — `aia sleep` (run by `aia dispatch once`)
 
 Roles with a persistent work home (the session id has a pin — `aia home`; an mcode role may name it with `--home <dir>`
 in its wake-list entry) run `/sleep` inside the night window (`sleep.window`, default `03:00-05:00` local time, may
-cross midnight). `aia sleep once [--dry-run]` is one pass; the user timer (`contrib/systemd/aia-sleep.timer`, every 5
-minutes) runs it and the pass does nothing outside the window. One run per role per night (`sleep/done.json` in the
+cross midnight). `aia sleep once [--dry-run]` is one pass; the user timer (`contrib/systemd/aia-dispatch.timer`, every 5
+minutes) runs it as one step of `aia dispatch once` (`docs/dispatch.md`) and the pass does nothing outside the window.
+One run per role per night (`sleep/done.json` in the
 durable data dir). A live idle role is nudged through the ai-most dispatcher (`aimost inbox put <role> … --from
 aia-sleep`), else its pane; a closed Claude role is resumed in the background with `--resume <id> /ai-most-agents:sleep`
 when its wake-list entry has `relaunch = "on"` (as a wake raises a closed role); a closed mcode role runs

@@ -21,7 +21,7 @@ beyond that. The schedule is `usage.peak_utc` of the config (the same rule as th
      waiting for the hour.
 4. **Started at night — finish it.** A task launched in off-peak runs to the end of its stage or turn; the morning peak
    is no reason to stop it.
-5. **Timers.** `aia-sleep.timer` runs `/sleep` inside `sleep.window`; `aia-idle.timer` and `aia-limits.timer` run
-   around the clock; a reminder is the queue that wakes the role at an off-peak time.
+5. **Timers.** `aia-dispatch.timer` runs one dispatcher pass every 5 minutes: `/sleep` inside `sleep.window`, idle
+   compaction and the limits poll (`docs/dispatch.md`); a reminder is the queue that wakes the role at an off-peak time.
 
 The full rule is `docs/off-peak.md` of ai-most-agents.
