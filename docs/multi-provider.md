@@ -107,8 +107,11 @@ and no `claude_dir` `CLAUDE_CONFIG_DIR` is unset (the main `~/.claude`).
   when the same session id exists in several config dirs (an old copy left in the main dir stops growing after a move),
   `session_title` and `boundaries` find a transcript in any of them.
 - `claude.agents()` runs `claude agents --json` once per config dir (with `CLAUDE_CONFIG_DIR`; the main dir drops it)
-  and merges the rows, each carrying `_dir`; `live`, `by_name`, `by_sid` work on the merged list. `claude.stop(row)`
-  runs `claude stop` in the row's config dir.
+  and merges the rows, each carrying `_dir`; a fresh interactive session that the command does not list yet (no first
+  turn) is added from the dir's own session registry (`<config dir>/sessions/<pid>.json`, `kind: interactive`, alive
+  pid with the same `procStart`; row carries `_registry: true`; dead/reused pids and background spares are skipped);
+  `live`, `by_name`, `by_sid` work on the merged list. `claude.stop(row)` runs `claude stop` in the row's config dir.
+  `Test: tests/test_claude_dirs.py::Dirs::test_a_fresh_interactive_session_not_in_agents_json_comes_from_the_registry`.
 - `tab.last_session(name, wd)` searches the project of `wd` in every config dir; `tab.cmd_bg` and
   `compact.relaunch_bg` add `CLAUDE_CONFIG_DIR` to the launcher's env for a provider with its own dir.
 - `recipe.record` keeps the observed `claude_dir` (normalized `CLAUDE_CONFIG_DIR`, absent for the main one); it is not

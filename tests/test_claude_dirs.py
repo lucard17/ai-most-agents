@@ -69,6 +69,36 @@ class Dirs(Isolated):
         self.assertEqual(calls[0]["dir"], None)          # main: the variable is dropped
         self.assertEqual(calls[1]["dir"], self.prov)     # provider: its own dir
 
+    def test_a_fresh_interactive_session_not_in_agents_json_comes_from_the_registry(self):
+        d = os.path.join(self.tmp, "prov2", "claude")
+        os.makedirs(os.path.join(d, "sessions"))
+        os.environ["AIA_CLAUDE_CONFIG_DIRS"] = os.pathsep.join([self.main, d])
+        fresh = "33333333-3333-4333-8333-333333333333"
+        self.proc(4242, 1, ["claude", "-n", "fresh"], start="1000")
+        self.write(os.path.join(d, "sessions", "4242.json"), json.dumps({
+            "pid": 4242, "sessionId": fresh, "name": "fresh", "cwd": self.project, "kind": "interactive",
+            "status": "idle", "startedAt": 123, "procStart": "1000"}))
+        # a dead pid, a reused pid (other process start), a background spare and a non-uuid record are skipped
+        self.write(os.path.join(d, "sessions", "4243.json"), json.dumps({
+            "pid": 4243, "sessionId": "44444444-4444-4444-8444-444444444444", "name": "dead", "kind": "interactive",
+            "status": "idle", "procStart": "1000"}))
+        self.proc(4244, 1, ["claude"], start="2000")
+        self.write(os.path.join(d, "sessions", "4244.json"), json.dumps({
+            "pid": 4244, "sessionId": "55555555-5555-4555-8555-555555555555", "name": "reused", "kind": "interactive",
+            "status": "idle", "procStart": "1000"}))
+        self.proc(4245, 1, ["claude", "bg-spare"], start="1000")
+        self.write(os.path.join(d, "sessions", "4245.json"), json.dumps({
+            "pid": 4245, "sessionId": "66666666-6666-4666-8666-666666666666", "name": "spare", "kind": "bg",
+            "status": "idle", "procStart": "1000"}))
+        names = [(r["name"], r["_dir"]) for r in claude.agents()]
+        self.assertIn(("fresh", d), names)
+        self.assertNotIn("dead", [n for n, _ in names])
+        self.assertNotIn("reused", [n for n, _ in names])
+        self.assertNotIn("spare", [n for n, _ in names])
+        row = claude.by_name("fresh")[0]
+        self.assertTrue(row["_registry"])
+        self.assertEqual((row["kind"], row["sessionId"], row["pid"]), ("interactive", fresh, 4242))
+
     def test_stop_runs_in_the_rows_config_dir(self):
         claude.stop({"id": "p1", "sessionId": SID2, "_dir": self.prov})
         claude.stop({"id": "m1", "sessionId": SID1, "_dir": self.main})

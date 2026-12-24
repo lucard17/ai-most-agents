@@ -68,9 +68,48 @@ def config_dirs(cfg=None) -> List[str]:
     return providers.claude_dirs(cfg)
 
 
+def _registry_rows(d: str) -> list:
+    """Live interactive sessions of the config dir `d` from Claude Code's own session registry
+    (`<config dir>/sessions/<pid>.json`): a fresh session is NOT in `claude agents --json` until its first turn, but
+    its registry record is written at start — an alive pid with the same process start (`procStart`) is a live session.
+    Rows mirror the `agents --json` shape (`_registry: True`); a dead pid, a reused pid or a non-interactive record is
+    skipped. Only `interactive` records: background spares live there too but are not user sessions."""
+    from . import procs
+    out = []
+    try:
+        names = os.listdir(os.path.join(d, "sessions"))
+    except OSError:
+        return out
+    for fn in names:
+        if not fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(d, "sessions", fn), encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict) or rec.get("kind") != "interactive":
+            continue
+        pid, sid = rec.get("pid"), rec.get("sessionId")
+        if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(sid, str) or not UUID.match(sid):
+            continue
+        if not procs.alive(pid):
+            continue
+        want, got = rec.get("procStart"), procs.start(pid)
+        if isinstance(want, str) and want and got and want != got:
+            continue  # the pid was reused by another process
+        row = {k: rec.get(k) for k in ("pid", "cwd", "startedAt", "sessionId", "name", "status") if rec.get(k) is not None}
+        row["kind"] = "interactive"
+        row["_dir"] = d
+        row["_registry"] = True
+        out.append(row)
+    return out
+
+
 def agents(rows: Optional[list] = None) -> list:
     """Live sessions of every config dir, merged; each row carries `_dir` — the config dir it came from. A provider's
-    own dir has its own supervisor: `claude agents --json` runs once per dir with `CLAUDE_CONFIG_DIR`."""
+    own dir has its own supervisor: `claude agents --json` runs once per dir with `CLAUDE_CONFIG_DIR`. A fresh
+    interactive session that the command does not list yet is taken from the dir's session registry (`_registry`)."""
     if rows is not None:
         return rows
     out: list = []
@@ -89,6 +128,14 @@ def agents(rows: Optional[list] = None) -> list:
                 r = dict(r)
                 r["_dir"] = d
                 out.append(r)
+        seen_pid = {r.get("pid") for r in out if r.get("pid")}
+        seen_sid = {r.get("sessionId") for r in out if r.get("sessionId")}
+        for r in _registry_rows(d):
+            if r["pid"] in seen_pid or r["sessionId"] in seen_sid:
+                continue
+            out.append(r)
+            seen_pid.add(r["pid"])
+            seen_sid.add(r["sessionId"])
     return out
 
 
