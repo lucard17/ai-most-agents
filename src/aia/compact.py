@@ -682,7 +682,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         extras = restart.recipe_extras(cfg, rec, program, name, bool(model))
         rest, vals = launch.split_settings(extras)
         built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
-                             requested_window=claude.session_setting(sid), settings=session_settings.of(name), cwd=cwd,
+                             settings=session_settings.of(name), cwd=cwd,
                              extra_args=[x for v in vals for x in ("--settings", v)] + rest +
                              (["--model", model] if model else []) +
                              ([prompt] if fresh else ["--resume", sid, prompt]))

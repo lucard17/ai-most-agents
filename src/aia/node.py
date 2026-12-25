@@ -27,7 +27,7 @@ import sys
 import time
 from typing import Dict, List, Optional
 
-from . import claude, config, procs
+from . import claude, config, effective, procs
 
 MAX_ITEMS = 200
 MAX_BYTES = 256 * 1024
@@ -139,7 +139,7 @@ def _item(wid: str, mark: str, name: str, si: Optional[dict], cfg: dict, now: fl
             u = claude.last_usage(path, tail=USAGE_TAIL)
             model = u["model"] if u["model"] and not u["model"].startswith("<") else model
             if u["tokens"]:
-                win, _ = claude.session_window(cfg, sid, pid, u["tokens"], u["model"])
+                win, _ = effective.window(cfg, sid, pid, u["tokens"], u["model"])
                 it["ctx"] = round(100 * u["tokens"] / win) if win else None
         it["model"] = _short_model(model) if model else ""
     return it

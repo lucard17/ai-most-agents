@@ -141,8 +141,9 @@ The guard runs first; a blocked stop does not start anything that waits for the 
 Tells the session its real context size at its thresholds.
 
 - Remembers the session's own process environment (`claude.remember_env`) for idle and stats whatever the thresholds.
-- Thresholds: the session recipe's `tiers` (`layer "session"`), else the environment `AIA_CONTEXT_TIERS`
-  (`<advice> <require> <autocompact>`), else config `context.default_tiers`. No thresholds: silent.
+- Thresholds (`effective.tiers`, order in `session-settings.md`): the session recipe's `tiers`, else the role row of
+  `context.tiers`, else the environment `AIA_CONTEXT_TIERS` (`<advice> <require> <autocompact>`), else config
+  `context.default_tiers`. No thresholds: silent. `Test: tests/test_effective.py::AllCallersAgree::test_role_row`.
   `Test: tests/test_tiers_budget.py::Budget::test_recipe_tiers_override_env`,
   `tests/test_tiers_budget.py::Budget::test_default_tiers_from_config`,
   `tests/test_tiers_budget.py::Budget::test_silent_without_thresholds`.

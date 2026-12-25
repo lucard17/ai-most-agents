@@ -40,7 +40,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, codex, config, deliver, locks, opencode, procs, session_settings, state
+from . import claude, codex, config, deliver, effective, locks, opencode, procs, session_settings, state
 
 C = "idle"
 MODES = ("off", "remind", "force")
@@ -232,7 +232,7 @@ def usage(cfg: dict, sid: str, pid=None, row: Optional[dict] = None) -> Optional
     u = claude.last_usage(path)
     if not u["tokens"]:
         return None
-    win, src = claude.session_window(cfg, sid, pid, u["tokens"], u["model"])
+    win, src = effective.window(cfg, sid, pid, u["tokens"], u["model"])
     return dict(u, window=win, window_source=src, pct=u["tokens"] * 100 // win, exp=u["ts"] + u["ttl"])
 
 
@@ -412,31 +412,27 @@ def _session_threshold(cfg: Optional[dict] = None) -> bool:
     return any(session_settings.ping_of(row.get("name") or "").get("tokens", 0) > 0 for row in _rows(cfg))
 
 
-def _token_threshold(ic: dict, ping: dict, window: int, override: Optional[int]) -> int:
+def _token_threshold(pg: dict, window: int, override: Optional[int]) -> int:
     """The session's token threshold: its own ping.tokens, else an explicit absolute threshold (CLI --tokens or config
     idle.compact_tokens; 0 turns the trigger off), else idle.compact_pct % (50) of the session's window — the old 100000
     on a 200000 window, now following 1M and 400k windows instead of firing at 10 % of them."""
-    if "tokens" in ping:
-        return ping["tokens"]  # the session's setting beats the CLI and the config
+    if pg["sources"]["tokens"] == "session":
+        return pg["tokens"]  # the session's setting beats the CLI and the config
     if override is not None:
         return override
-    ct = ic.get("compact_tokens")
-    if ct is not None:
-        return int(ct)
-    try:
-        pct = int(ic.get("compact_pct", 50))
-    except (TypeError, ValueError):
-        pct = 50
+    if pg["tokens"] is not None:  # `effective.ping`: idle.compact_tokens
+        return int(pg["tokens"])
+    pct = pg["tokens_pct"]
     return int(window) * pct // 100 if window and pct > 0 else 0
 
 
 def _threshold_available(cfg: dict) -> bool:
-    ic = cfg.get("idle") or {}
+    ic = effective.idle_config(cfg)
     ct = ic.get("compact_tokens")
     if ct is not None:
         return int(ct) > 0 if isinstance(ct, (int, float)) else False
     try:
-        return int(ic.get("compact_pct", 50)) > 0
+        return int(ic["compact_pct"]) > 0
     except (TypeError, ValueError):
         return False
 
@@ -459,7 +455,7 @@ def check(cfg: dict, dry: bool, tokens: Optional[int]) -> int:
         return 0
 
 
-def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], ic: dict, marks: dict, done: dict, base: dict, last: dict,
+def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], marks: dict, done: dict, base: dict, last: dict,
          now: float) -> int:
     """One session of the pass: 1 — acted on it (with dry: would), 0 — not."""
     name, sid = row["name"], row["sessionId"]
@@ -469,23 +465,15 @@ def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], ic: dict, marks: d
     mode, _ = mode_of(cfg, row, marks)
     if mode == "off":
         return 0
-    if is_codex:
-        ping = session_settings.ping_in(session_settings.codex_of(name))
-    elif harness == "opencode":
-        ping = session_settings.ping_in(session_settings.opencode_of(name))
-    else:
-        ping = session_settings.ping_of(name)
-    pct = ping.get("pct", ic.get("pct", 70))
-    lead = ping.get("lead", ic.get("lead", 600))
-    grow = ping.get("growth", ic.get("min_growth", 50000))
-    period = ping.get("period", 0)
+    pg = effective.ping(cfg, name, harness)
+    pct, lead, grow, period = pg["pct"], pg["lead"], pg["growth"], pg["period"]
     if period > 0 and name in last and now - last[name] < period:
         return 0
     u = usage(cfg, sid, row.get("pid"), row)
     # first the triggers (silently: nearly every session, every pass), then busyness (logged)
     if not u:
         return 0
-    tok = _token_threshold(ic, ping, u.get("window") or 0, thr)
+    tok = _token_threshold(pg, u.get("window") or 0, thr)
     b = base.get(name)
     if b is not None and u["tokens"] < b:   # it compacted (or shrank): the new, smaller context is the floor
         b = base[name] = u["tokens"]
@@ -519,7 +507,7 @@ def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], ic: dict, marks: d
                 "state") or "?") if bg else "busy (%s)" % row.get("status"), what))
         return 0
     act = "remind" if mode == "force" and bg else mode
-    action = "compact" if no_cache else (ping.get("action") or (cfg.get("compact") or {}).get("action")
+    action = "compact" if no_cache else (pg["action"] or (cfg.get("compact") or {}).get("action")
                                          or "compact")
     if action not in ("compact", "clear"):
         action = "compact"
@@ -562,7 +550,6 @@ def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], ic: dict, marks: d
 def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
     """One pass over the live sessions; thr — an explicit token threshold (CLI --tokens), None — the config's rule.
     Returns how many sessions were acted on (with dry: would be)."""
-    ic = cfg["idle"]
     marks, done, base, last = (_load("marks.json"), _load("done.json"), _load("base.json"), _load("last.json"))
     now = state.now()
     acted = 0
@@ -576,7 +563,7 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
         name = row.get("name") or "?"
         try:      # decide and type under the session's lock; never wait (the pass comes again in 5 minutes)
             with locks.session(name, 0, "idle pass over " + name):
-                acted += _row(cfg, row, dry, thr, ic, marks, done, base, last, now)
+                acted += _row(cfg, row, dry, thr, marks, done, base, last, now)
         except locks.Busy as e:
             _log("skip %s: session busy this pass (%s)" % (name, e))
         except Exception as e:      # one session's surprise never stops the others

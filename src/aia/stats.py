@@ -22,7 +22,7 @@ import subprocess
 import sys
 from typing import Optional
 
-from . import claude, codex, config, deliver, opencode, procs, session_settings, state, tiers
+from . import claude, codex, config, deliver, effective, opencode, procs, session_settings, state, tiers
 
 KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV)
 FROM_PROCESS, FROM_TABLE, FROM_NONE = "process", "table", "none"
@@ -54,9 +54,9 @@ def thresholds(cfg: dict, row: dict) -> tuple:
                 return env, FROM_PROCESS
     if kind == "background":
         name = row.get("name") or ""
-        t = session_settings.tiers_of(name) or tiers.get(cfg, name)
+        t, _ = effective.tiers(cfg, name, fallback=False)
         if t:
-            return {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": str(t[2]), tiers.ENV: "%d %d %d" % t}, FROM_TABLE
+            return {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": str(t[2]), tiers.ENV: "%d %d %d" % tuple(t)}, FROM_TABLE
     return {}, FROM_NONE
 
 
@@ -197,7 +197,7 @@ def _codex_rows(cfg: dict, since: float, show_all: bool, bridge: Optional[str], 
             continue
         seen.add(sid)
         r = scan_codex(path, since)
-        t = session_settings.tiers_in(session_settings.codex_of(name)) or tiers.get(cfg, name)
+        t, _ = effective.tiers(cfg, name, harness="codex", fallback=False)
         tok, window = r["tokens"], r["window"]
         pct = round(100 * tok / window) if tok is not None and window else None
         row = {"name": name, "harness": "codex", "session_id": sid, "alive": live, "autocompact_pct": None,
@@ -262,7 +262,7 @@ def _opencode_rows(cfg: dict, since: float, show_all: bool, bridge: Optional[str
         seen.add(sid)
         r = scan_opencode(cfg, sid, since)
         st = session_settings.opencode_of(name)
-        t = session_settings.tiers_in(st) or tiers.get(cfg, name)
+        t, _ = effective.tiers(cfg, name, settings=st, harness="opencode", fallback=False)
         win = session_settings.window_in(st)
         wsrc = "session" if win else "none"
         if not win:
@@ -305,7 +305,7 @@ def collect(cfg: dict, since: float, show_all: bool) -> list:
         except (KeyError, ValueError):
             ac = None
         tok = r["tokens"]
-        window, wsrc = claude.session_window(cfg, sid, pid, tok or 0, r["model"])
+        window, wsrc = effective.window(cfg, sid, pid, tok or 0, r["model"])
         pct = round(100 * tok / window) if tok is not None else None
         thr = autocompact_threshold(window, ac)
         warn = bool(thr and any(t >= thr for t in r["since_cb"][:-1]))
@@ -351,9 +351,6 @@ def table(rows: list, since: float) -> str:
     tm = sum(x["compacts_today"]["manual"] for x in rows)
     out.append("sessions %d · with ⚠ %d · compactions today: auto %d, manual %d"
                % (len(rows), sum(x["warn"] for x in rows), ta, tm))
-    if any(x["window_source"] == "legacy" for x in rows):
-        out.append("window from AIA_CONTEXT_WINDOW / idle.window is deprecated: set `context.windows` or "
-                   "`/session-config window <N>` (the legacy sources go in a later release)")
     return "\n".join(out)
 
 

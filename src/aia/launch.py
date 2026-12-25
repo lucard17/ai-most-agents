@@ -2,7 +2,7 @@
 of assembling them: a second `--settings` REPLACES the first, so the layers must be merged into ONE.
 
 Layers, later = more specific = wins:  provider profile  ->  role tiers row (thresholds, 5th value = window)  ->
-session settings (recipe `settings`: thresholds, window and model)  ->  recipe (`requested_window`)  ->  explicit flags
+session settings (recipe `settings`: thresholds, window and model)  ->  explicit flags
 (`extra_args`). The model layers: provider profile -> session `model` -> an explicit `--model`; only the session one is
 emitted by the builder (`--model <m>`), the others are already on the command line.
 
@@ -21,7 +21,7 @@ import os
 import shlex
 from typing import List, Optional, Sequence
 
-from . import claude, providers, session_settings, tiers
+from . import claude, effective, providers, session_settings, tiers
 
 BYPASS = "--dangerously-skip-permissions"
 WINDOW = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
@@ -510,7 +510,7 @@ def real_bypass(cfg: dict, rec: Optional[dict]) -> Optional[bool]:
     return True if on else None
 
 
-def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int] = None,
+def build(cfg: dict, name: str, program: str, *,
           settings: Optional[dict] = None, extra_args: Sequence[str] = (), bypass: Optional[bool] = None,
           via_shell: bool = False, strict: bool = False, have: Sequence[str] = (), cwd: str = "") -> Launch:
     """`extra_args` — the caller's flags (the explicit layer): every `--settings` in them is merged into the one, the
@@ -546,15 +546,14 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
     if model:
         b.layer("model", model, mlayer)
     # thresholds: percentages of the applied window; the session's own setting wins over the role row
-    t = session_settings.tiers_in(settings)
-    tlayer = "session"
-    if not t:
-        t, tlayer = tiers.get(cfg, name), "tiers"
+    t, tsrc = effective.tiers(cfg, name, settings=settings or {}, fallback=False)
+    tlayer = {"session": "session", "role": "tiers"}.get(tsrc, "tiers")
     if t:
+        t = tuple(t)
         env_over["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = str(t[2])
         env_over[tiers.ENV] = "%d %d %d" % t
         b.layer("thresholds", "%d %d %d" % t, tlayer)
-    # window: session setting > request (recipe) > tiers row > the model's ceiling > the profile's own
+    # window: session setting > tiers row > the model's ceiling > the profile's own
     ceil, csrc = ceiling_of(cfg, program, profile, model)
     if ceil:
         b.layer("ceiling", str(ceil), csrc)
@@ -563,8 +562,6 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
     sw = session_settings.window_in(settings)
     if sw:
         window, layer = sw, "session"
-    elif requested_window and _int(requested_window):
-        window, layer = int(requested_window), "recipe"
     elif tiers.window(cfg, name):
         window, layer = tiers.window(cfg, name), "tiers"
     elif ceil and csrc == "table":

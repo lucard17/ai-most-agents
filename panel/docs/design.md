@@ -95,7 +95,7 @@ Goal: see the agents of another machine (server, container) in the same list, wi
   `restart|close`, `name@node`, `node=<n>`, return code; output is not stored). The panel supplies no command of its own; what `restart` and `close` do is the operator's.
 - **Not yet.** Spend and charts (the node will serve usage), compact/start/forget for remote agents, a long-lived connection instead of a poll per interval.
 - **Debt.** `node.py` re-implements the reading that `server.py` does (`sess_index`, `tmux_items`, `ctx_pct`, `log_model`); the two should be folded
-  onto `aia.node` once the format settles (TODO). The node's context % uses the engine's window rules (`claude.session_window`), the panel's own uses `collectors/window.py`.
+  onto `aia.node` once the format settles (TODO). The node's context % uses the engine's window rules (`claude.session_window`), and so does the panel (`collectors/agent.session_window`).
 
 ## MiniMax Code in the list (16.12.2026, step 1: read only)
 `tmux_items` asks tmux for `#{pane_current_command}`; a window running `minimax-code` and not matched to a Claude session gets

@@ -228,7 +228,7 @@ class Remind(Base):
         self.agents(self.i("x6", "idle", sid(6)))
         run("once")
         self.assertEqual(self.acted(), [])
-        self.config({"idle": {"window": 400000}})
+        self.config({"context": {"windows": [["*", 400000]]}})
         run("once")  # 75 % of 400k
         self.assertEqual(len(self.acted()), 1)
 

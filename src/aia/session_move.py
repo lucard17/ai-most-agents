@@ -201,9 +201,8 @@ def _window_warnings(cfg: dict, name: str, launcher: str, model: str) -> List[st
     preset = _int((providers.provider_object(cfg, base[len("claude-"):]) or {}).get("window"))
     rec = recipe.read(name) or {}
     sw = session_settings.window_in(rec.get("settings"))
-    rw = claude.session_setting(rec.get("session_id") or "")
     tw = tiers.window(cfg, name)
-    want, layer = (sw, "session") if sw else (rw, "recipe") if rw else (tw, "tiers") if tw else (None, "")
+    want, layer = (sw, "session") if sw else (tw, "tiers") if tw else (None, "")
     if model and not ceil and (want or own):
         out.append("window: %s has no known ceiling (aia.max_context) for model %s — the window is not checked"
                    % (launcher, model))

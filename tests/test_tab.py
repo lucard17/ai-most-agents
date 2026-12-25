@@ -618,8 +618,8 @@ class Background(Base):
         self.provider("go", aia={"max_context": {"m-flash": 400000}})
         from aia import recipe
         recipe._write({"name": "reviewer-9", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
-                       "kind": "background", "args": [], "launcher": self.launcher("claude-go"), "user_set": ["launcher"]})
-        claude.set_session_setting(SID_A, 900000)
+                       "kind": "background", "args": [], "launcher": self.launcher("claude-go"), "user_set": ["launcher"],
+                       "settings": {"window": 900000}})
         rc, _, err = run(["bg", "reviewer", "--name", "reviewer-9", "--resume", SID_A])
         self.assertEqual(rc, 0, err)
         args = self.bg_calls()[0]

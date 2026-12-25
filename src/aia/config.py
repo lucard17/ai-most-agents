@@ -52,7 +52,6 @@ DEFAULTS = {
     "idle": {
         "pct": 70,
         "lead": 600,
-        "window": 0,
         # token threshold outside the cache window: a share of the session's window (50 % — the old 100000 on a 200000
         # window); `compact_tokens` is an explicit absolute threshold instead (0 turns the token trigger off)
         "compact_pct": 50,

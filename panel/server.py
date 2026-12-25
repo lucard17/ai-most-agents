@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, window as cwindow, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents, doc as cdoc
+from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents, doc as cdoc
 import store
 import urllib.request
 
@@ -134,7 +134,8 @@ def proc_info(pid):
 
 
 def ctx_pct(sid, window=1_000_000):
-    """Доля занятого окна контекста: токены последнего ответа (input + cache) из хвоста журнала; окно 1M, как в aia stats."""
+    """Доля занятого окна контекста: токены последнего ответа (input + cache) из хвоста журнала; окно — число или функция
+    от токенов (окно движка `claude.session_window`)."""
     def f():
         paths = []
         for pd in _projects_dirs():
@@ -161,7 +162,7 @@ def ctx_pct(sid, window=1_000_000):
                 continue
             t = (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
             if t:
-                return round(100 * t / window)
+                return round(100 * t / (window(t) if callable(window) else window))
         return None
     return cached(("ctx", sid), 30, f)
 
@@ -225,7 +226,7 @@ def _enrich(it, si):
         launcher = pi["launcher"]
         if not launcher and it.get("mux") == "bg":      # a background session's spare has the daemon's environment: no AIA_LAUNCHER
             launcher = actions.recipe_launcher(it["name"])
-        it.update(model=pi["model"] or (log_model(si["sid"]) if si.get("sid") else ""), launcher=launcher, ctx=ctx_pct(si["sid"], cwindow.context_window(si["pid"])["tokens"]) if si.get("sid") else None,
+        it.update(model=pi["model"] or (log_model(si["sid"]) if si.get("sid") else ""), launcher=launcher, ctx=ctx_pct(si["sid"], lambda t, _m=pi["model"] or (log_model(si["sid"]) if si.get("sid") else ""): agent_card.session_window(si["sid"], si["pid"], _m, t)["tokens"]) if si.get("sid") else None,
                   idle=int(time.time() - si["updated"] / 1000) if si.get("updated") else None, unread=unread(it["name"]))
     return it
 
@@ -376,7 +377,7 @@ def probe():
     """Отпечатки тем для SSE-сторожа (events.Watcher): свежий снимок источников; сбой одного — нет его темы."""
     out = {}
     try:
-        out["tree"] = _tree_sig(build_tree()) + "|" + _stat_sig([NOTIF_LOG])
+        out["tree"] = _tree_sig(cached("tree", 2, build_tree)) + "|" + _stat_sig([NOTIF_LOG])
     except Exception:
         pass
     now = time.time()

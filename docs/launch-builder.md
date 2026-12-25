@@ -18,7 +18,7 @@ overrides, explicit flags — and the builder merges them into one `--settings` 
 2. **role tiers row** — `context.tiers` in the config: `[[name glob, advice, require, autocompact, (window)], …]`,
    first matching row by the session name.
 3. **session settings** — the recipe `settings` (`tiers`, `window`; see [`session-settings.md`](session-settings.md)),
-   layer `session`; the legacy per-session window file enters as layer `recipe`.
+   layer `session` (the old per-session window file, layer `recipe`, was removed: nothing wrote it).
 4. **explicit flags** — the caller's own `extra_args`: `--model`, `--settings`, `--resume`, prompts.
 
 ## Model and ceilings
@@ -46,7 +46,7 @@ overrides, explicit flags — and the builder merges them into one `--settings` 
   `tests/test_launch.py::ClaudeRules::test_plain_claude_uses_the_same_rules`,
   `tests/test_launch.py::ClaudeRules::test_the_rule_agrees_with_the_session_window_rules`,
   `tests/test_launch.py::ClaudeRules::test_launch_show_writes_the_source_of_the_ceiling`.
-- Window precedence: session `settings.window` (`session`) → legacy per-session file (`recipe`) → role tiers row
+- Window precedence: session `settings.window` (`session`) → role tiers row
   5th value (`tiers`) → the model's ceiling from a gateway table (`provider`) → the profile's own
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS`. A gateway table ceiling is also its default window (the builder sets
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS`). A rule ceiling only checks and displays: Claude Code's own window stands (layer

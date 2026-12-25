@@ -312,7 +312,7 @@ def observed_args(cfg: dict, pid: Optional[int], program: str, cwd: str = "", na
     name = name or _flag(argv, "-n") or _flag(argv, "--name")
     benv = []  # what the builder writes into `env` now: for the program of this session and for each configured one
     for prog in [program] + [p for p in restart._provider_programs(cfg, True) if p != program]:
-        built = lb.build(cfg, name, prog, requested_window=(claude.session_setting(sid) if sid else None) or None,
+        built = lb.build(cfg, name, prog,
                          settings=session_settings.of(name) if name else None, cwd=cwd)
         try:
             benv.append(json.loads(built.settings).get("env") or {} if built.settings else {})

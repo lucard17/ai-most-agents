@@ -58,19 +58,26 @@ def agents(c):
         return {n: {"seen": s, "category": cat} for n, s, cat in c.execute("SELECT name, seen, category FROM agents")}
 
 
+TOUCH_EVERY = 30      # seconds: `seen` is rewritten no more often than this (a probe every second must not write panel.db)
+
+
 def touch(c, live_names, seed=(), now=None):
     """Отметить живых. seed (имена сессий, где агенты стоят сейчас) — только пока реестр пуст."""
     t = int(now or time.time())
     with LOCK:
         empty = c.execute("SELECT COUNT(*) FROM agents").fetchone()[0] == 0
+        changed = False
         for n in live_names:
             if G.AGENT.match(n or ""):
-                c.execute("INSERT INTO agents(name, seen) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen", (n, t))
+                cur = c.execute("INSERT INTO agents(name, seen) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET seen=excluded.seen "
+                                "WHERE seen < excluded.seen - ?", (n, t, TOUCH_EVERY))
+                changed = cur.rowcount > 0 or changed
         if empty:
             for n in seed:
                 if G.AGENT.match(n or ""):
-                    c.execute("INSERT OR IGNORE INTO agents(name, seen) VALUES(?,0)", (n,))
-        c.commit()
+                    changed = c.execute("INSERT OR IGNORE INTO agents(name, seen) VALUES(?,0)", (n,)).rowcount > 0 or changed
+        if changed:
+            c.commit()
 
 
 def forget(c, name):

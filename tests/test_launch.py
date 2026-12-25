@@ -76,12 +76,6 @@ class Layers(Base):
         self.assertEqual(got["window"], ("500000", "tiers"))
         self.assertEqual(got["thresholds"], ("15 25 35", "tiers"))
 
-    def test_requested_window_beats_the_tiers_row(self):
-        self.profile()
-        b = launch.build(self.cfg([["big", 15, 25, 35, 500000]]), "big", "claude-go", requested_window=300000)
-        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "300000")
-        self.assertEqual({l["key"]: l["layer"] for l in b.layers}["window"], "recipe")
-
     def test_extra_args_ride_after_settings(self):
         self.profile()
         b = launch.build(self.cfg([["big", 1, 2, 3]]), "big", "claude-go", extra_args=["--resume", "S1"])
@@ -479,7 +473,7 @@ class CompatProvider(Base):
         self.assertNotIn("aia", s)                                       # ceilings never reach the settings
 
     def test_a_bigger_requested_window_is_clamped_to_the_objects_ceiling(self):
-        b = launch.build(self.mini(), "big", "claude-minimax", requested_window=1000000, bypass=True)
+        b = launch.build(self.mini(), "big", "claude-minimax", settings={"window": 1000000}, bypass=True)
         self.assertTrue(any("ceiling of DeepSeek-Flash" in w for w in b.warnings), b.warnings)
         self.assertEqual(json.loads(b.settings)["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "400000")
 
@@ -515,13 +509,6 @@ class SessionSettings(Base):
                          settings={"window": 800000}, bypass=True)
         self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "800000")
         self.assertEqual({l["key"]: (l["value"], l["layer"]) for l in b.layers}["window"], ("800000", "session"))
-
-    def test_session_window_beats_the_legacy_requested_window(self):
-        self.profile()
-        b = launch.build(self.cfg([["big", 15, 25, 35, 500000]]), "big", "claude-go",
-                         settings={"window": 800000}, requested_window=300000, bypass=True)
-        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "800000")
-        self.assertEqual({l["key"]: l["layer"] for l in b.layers}["window"], "session")
 
     def test_session_window_above_the_ceiling_is_clamped_with_a_warning(self):
         self.profile()

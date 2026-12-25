@@ -403,12 +403,12 @@ def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Opti
         out = [out[0]] + _without_model(out[1:])
     # the builder sees the WHOLE assembled line (the role's `--model` picks the window ceiling, as it did before)
     have = out[1:] + (["--model", model] if model else [])
-    fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
+    fresh = lb.build(cfg, name, program, via_shell=True, have=have,
                      settings=session_settings.of(name), cwd=cwd).args  # an error is the caller's to check (`run`); the hook never refuses
     # a `--settings` of the person's (or of the role's launch line) joins the fresh one in ONE merge (a second replaces the first)
     core, vals = lb.split_settings(out)
     if vals and (fresh or len(vals) > 1):
-        fresh = lb.build(cfg, name, program, via_shell=True, have=have, requested_window=claude.session_setting(sid),
+        fresh = lb.build(cfg, name, program, via_shell=True, have=have,
                          settings=session_settings.of(name), cwd=cwd,
                          extra_args=[x for v in vals for x in ("--settings", v)]).args
         out = core

@@ -20,7 +20,7 @@ import re
 import sys
 import time
 
-from . import bash_lint, claude, config, home, procs, rm_home, session, session_settings, state, tiers
+from . import bash_lint, claude, config, effective, home, procs, recipe, rm_home, session, state
 
 
 def _emit(event: str, text: str) -> None:
@@ -109,19 +109,6 @@ def prompt(data: dict) -> None:
         _emit("UserPromptSubmit", text)
 
 
-def thresholds(cfg: dict) -> tuple:
-    raw = os.environ.get(tiers.ENV, "")
-    try:
-        a, r, c = (int(x) for x in raw.split())
-        return a, r, c
-    except ValueError:
-        pass
-    d = cfg.get("context", {}).get("default_tiers")
-    if isinstance(d, (list, tuple)) and len(d) >= 2:
-        return int(d[0]), int(d[1]), int(d[2]) if len(d) > 2 else 0
-    return ()
-
-
 def _budget_codex(cfg: dict, data: dict) -> None:
     """Codex PostToolUse hook payload: context share from its rollout; thresholds from the role's tiers or config."""
     from . import codex
@@ -134,8 +121,7 @@ def _budget_codex(cfg: dict, data: dict) -> None:
     if not tokens or not window:
         return
     role = codex.role_of_session(sid) or codex.calling_role(cfg)
-    from . import session_settings
-    t = session_settings.tiers_in(session_settings.codex_of(role)) or tiers.get(cfg, role) or thresholds(cfg)
+    t, _src = effective.tiers(cfg, role, harness="codex")
     if not t:
         return
     pct = 100 * tokens // window
@@ -173,13 +159,15 @@ def budget(data: dict) -> None:
     # environment says about the window is kept for idle and stats whatever the thresholds are
     pid = procs.claude_ancestor()
     claude.remember_env(sid, pid)
-    t = session_settings.tiers_in(session_settings.by_sid(sid)) or thresholds(cfg)  # recipe wins over env/default
+    rec = recipe.find_by_sid(sid) or {}
+    # session > role > the process's own env > config default
+    t, _src = effective.tiers(cfg, str(rec.get("name") or ""), settings=rec.get("settings") or {})
     if not t:
         return
     u = claude.last_usage(path, 512 * 1024)
     if not u["tokens"]:
         return
-    window, _ = claude.session_window(cfg, sid, pid, u["tokens"], u["model"], own_env=True)
+    window, _ = effective.window(cfg, sid, pid, u["tokens"], u["model"], own_env=True)
     pct = 100 * u["tokens"] // window
     level = 2 if pct >= t[1] else 1 if pct >= t[0] else 0
     mark = os.path.join(state.state_dir("budget"), sid)

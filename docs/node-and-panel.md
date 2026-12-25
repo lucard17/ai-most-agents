@@ -386,13 +386,18 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   categories save). `Test: panel/tests/test_mcode.py`,
   `panel/tests/test_mcode.py::Registry::test_a_stopped_mcode_role_in_the_registry_is_shown_once_as_mcode`,
   `panel/tests/test_builder_api.py`, `tests/test_mcode.py`.
-- Context percent (`ctx` in the tree and the card, the red limit line of the chart): the window is taken as Claude
-  Code itself takes it — the env of the process's `--settings` flags (several are merged in order, a later one wins),
-  else `CLAUDE_CODE_MAX_CONTEXT_TOKENS` of its environment, else a `[1m]` model, else `AIA_CONTEXT_WINDOW`, else
-  1 000 000 (`collectors/window.py`); `aia`'s `procs.proc_env` merges several `--settings` flags the same way.
-  `Test: panel/tests/test_window.py::T::test_settings_env_wins_over_process_environ`,
-  `panel/tests/test_window.py::T::test_later_settings_win_over_earlier`,
-  `tests/test_session_window.py::EachSource::test_process_settings_last_wins`.
+- Context percent (`ctx` in the tree and the card, the red limit line of the chart, the card's window line): the panel
+  shows the core's window — `claude.session_window` (session setting under the model ceiling, process, `[1m]`,
+  `context.windows`, legacy, model rule), asked through `collectors/agent.session_window`; the panel has no resolver of
+  its own, so the tree, the chart and the card give one value with its source. A card reads the settings file of the
+  session's own config dir (`providers.claude_dir_for` of the recipe's launcher), not always `~/.claude`. The SSE probe
+  reads the tree through the 2 s cache and `registry.touch` rewrites `panel.db` only when a row is older than 30 s.
+  `Test: panel/tests/test_card_window.py::CardWindow::test_card_window_equals_the_core_with_a_settings_window_above_the_model_ceiling`,
+  `panel/tests/test_card_window.py::CardWindow::test_ctx_percent_takes_the_window_from_a_function_of_the_tokens`,
+  `panel/tests/test_card_window.py::SettingsDir::test_a_provider_config_dir_settings_file_is_read`,
+  `panel/tests/test_card_window.py::Probe::test_two_probes_in_the_cache_window_build_the_tree_once`,
+  `panel/tests/test_card_window.py::Probe::test_touch_does_not_rewrite_an_unchanged_row`.
+  `Test: tests/test_session_window.py::EachSource::test_process_settings_last_wins`.
 - Serving: user services `agents-web.service` (panel), `ttyd-agents.service` (terminals, `127.0.0.1:7682`),
   `tmux-agents.service` (the tmux session `agents`, clean environment), `aia-dashboard.service`; nginx site
   `agents.localhost` proxies `/term/` to ttyd and everything else to the panel server (which itself proxies `/api/role` to

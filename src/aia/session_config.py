@@ -29,7 +29,7 @@ import subprocess
 import sys
 from typing import List, Optional
 
-from . import claude, codex, config, deliver, home, idle, opencode, recipe, session_settings, tiers
+from . import claude, codex, config, deliver, effective, home, idle, opencode, recipe, session_settings
 
 COMMAND = re.compile(r"^\s*/(ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
 PREFIX = "⚙️ /session-config: "
@@ -138,28 +138,23 @@ def _compact_show(cfg: dict, name: str, sid: str) -> str:
 
 
 def _tiers_show(cfg: dict, name: str) -> str:
-    st = session_settings.tiers_of(name) if name else None
-    if st:
-        return "/".join(str(x) for x in st) + " % (session)"
-    t = tiers.get(cfg, name) if name else None
-    if t:
-        return "/".join(str(x) for x in t) + " %"
-    return os.environ.get(tiers.ENV) or "Claude Code's default"
+    return effective.describe_tiers(cfg, name)
+
+
+def _ping_line(cfg: dict, name: str, harness: str, row: dict) -> str:
+    mode, source = idle.mode_of(cfg, row, idle._load("marks.json"))
+    pg = effective.ping(cfg, name, harness)
+    parts = ["mode=%s (%s)" % (mode, source)]
+    for k in session_settings.PING_RANGES:
+        v = pg[k]
+        if k == "tokens" and v is None:
+            v = "%d%% window" % pg["tokens_pct"]
+        parts.append("%s=%s (%s)" % (k, v, pg["sources"][k]))
+    return "ping: " + ", ".join(parts)
 
 
 def _ping_show(cfg: dict, name: str, sid: str) -> str:
-    ic = cfg.get("idle") or {}
-    row = claude.by_sid(sid) or {"name": name}
-    mode, source = idle.mode_of(cfg, row, idle._load("marks.json"))
-    p = session_settings.ping_of(name)
-    parts = ["mode=%s (%s)" % (mode, source)]
-    ct = ic.get("compact_tokens")
-    tok_default = ct if ct is not None else "%d%% window" % int(ic.get("compact_pct", 50))
-    defaults = (("pct", ic.get("pct", 70)), ("tokens", tok_default),
-                ("lead", ic.get("lead", 600)), ("growth", ic.get("min_growth", 50000)), ("period", 0))
-    for k, v in defaults:
-        parts.append("%s=%s (%s)" % (k, p[k] if k in p else v, "session" if k in p else "config"))
-    return "ping: " + ", ".join(parts)
+    return _ping_line(cfg, name, "claude", claude.by_sid(sid) or {"name": name})
 
 
 def _window_of(cfg: dict, sid: str) -> tuple:
@@ -169,7 +164,7 @@ def _window_of(cfg: dict, sid: str) -> tuple:
     path = claude.transcript(sid)
     u = claude.last_usage(path) if path else {"tokens": 0, "model": ""}
     pid = (claude.by_sid(sid) or {}).get("pid") or procs.claude_ancestor()
-    w, src = claude.session_window(cfg, sid, pid, u["tokens"], u["model"], own_env=True)
+    w, src = effective.window(cfg, sid, pid, u["tokens"], u["model"], own_env=True)
     return w, src, "" if u["model"] else " (no answer yet)"
 
 
@@ -243,27 +238,11 @@ def _compact_show_h(cfg: dict, role: str, harness: str) -> str:
 
 
 def _tiers_show_h(cfg: dict, role: str, harness: str) -> str:
-    st = session_settings.tiers_in(_h_settings(harness)(role))
-    if st:
-        return "/".join(str(x) for x in st) + " % (session)"
-    t = tiers.get(cfg, role) if role else None
-    if t:
-        return "/".join(str(x) for x in t) + " %"
-    return os.environ.get(tiers.ENV) or "Claude Code's default"
+    return effective.describe_tiers(cfg, role, harness)
 
 
 def _ping_show_h(cfg: dict, role: str, harness: str) -> str:
-    ic = cfg.get("idle") or {}
-    mode, source = idle.mode_of(cfg, _h_row(role, harness), idle._load("marks.json"))
-    p = session_settings.ping_in(_h_settings(harness)(role))
-    parts = ["mode=%s (%s)" % (mode, source)]
-    ct = ic.get("compact_tokens")
-    tok_default = ct if ct is not None else "%d%% window" % int(ic.get("compact_pct", 50))
-    defaults = (("pct", ic.get("pct", 70)), ("tokens", tok_default),
-                ("lead", ic.get("lead", 600)), ("growth", ic.get("min_growth", 50000)), ("period", 0))
-    for k, v in defaults:
-        parts.append("%s=%s (%s)" % (k, p[k] if k in p else v, "session" if k in p else "config"))
-    return "ping: " + ", ".join(parts)
+    return _ping_line(cfg, role, harness, _h_row(role, harness))
 
 
 def _window_line_h(cfg: dict, sid: str, role: str, harness: str) -> str:
@@ -530,7 +509,7 @@ def handle(data: dict) -> Optional[str]:
             return say(err)
         if rest == ["default"]:
             session_settings.set_value(name, "tiers", None)
-            return say("context thresholds: " + _tiers_show(cfg, name) + ".")
+            return say("context thresholds: " + _tiers_show(cfg, name) + ". " + effective.restart_note(name))
         vals = [int(x) if re.fullmatch(r"\d+", x) else None for x in rest]
         if len(rest) != 3 or any(v is None for v in vals):
             return say("tiers are three percentages from 1 to 100, rising (advice <= require <= autocompact) or "
@@ -539,7 +518,7 @@ def handle(data: dict) -> Optional[str]:
             session_settings.set_value(name, "tiers", vals)
         except ValueError as e:
             return say("%s. Now — %s." % (e, _tiers_show(cfg, name)))
-        return say("context thresholds: " + _tiers_show(cfg, name) + ".")
+        return say("context thresholds: " + _tiers_show(cfg, name) + ". " + effective.restart_note(name))
     if what == "window":
         if not claude.UUID.match(sid):
             return say("no valid session id in the hook input — nothing to set.")
@@ -549,15 +528,13 @@ def handle(data: dict) -> Optional[str]:
         lo, hi = claude.WINDOW_MIN, claude.WINDOW_MAX
         if rest == ["default"]:
             session_settings.set_value(name, "window", None)
-            claude.set_session_setting(sid, None)  # the legacy state file must not answer after a reset
         else:
             n = int(rest[0]) if len(rest) == 1 and re.fullmatch(r"\d+", rest[0]) else 0
             if not lo <= n <= hi:
                 return say("window is a number of tokens from %d to %d, or default: /session-config window <N>|default. "
                            "Now — %s." % (lo, hi, _window_line(cfg, sid)))
             session_settings.set_value(name, "window", n)
-            claude.set_session_setting(sid, None)
-        return say(_window_line(cfg, sid) + ".")
+        return say(_window_line(cfg, sid) + ". " + effective.restart_note(name))
     return say("unknown %r. There is: %s." % (what, USAGE))
 
 

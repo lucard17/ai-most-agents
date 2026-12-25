@@ -22,16 +22,13 @@ import shlex
 import sys
 from typing import Dict, List, Optional
 
-from . import claude, config, deliver, home, idle, launch, procs, providers, recipe, reply_shape, session_config, \
+from . import claude, config, deliver, effective, home, idle, launch, procs, providers, recipe, reply_shape, session_config, \
     session_settings, tiers
 
 KEYS = ("provider", "identity", "model", "window", "tiers", "ping.mode", "ping.action", "ping.pct", "ping.tokens", "ping.lead", "ping.growth",
         "ping.period", "inbox_mode", "home", "reply_shape", "cwd", "args")
 RESTART_KEYS = ("provider", "identity", "model", "window", "tiers", "cwd", "args")
 WHEN = {k: ("restart" if k in RESTART_KEYS else "now") for k in KEYS}
-# the config key behind each numeric ping default (`idle` section)
-PING_CONFIG = {"pct": ("pct", 70), "tokens": ("compact_tokens", None), "lead": ("lead", 600),
-               "growth": ("min_growth", 50000), "period": (None, 0)}
 SETTINGS_KEYS = frozenset(session_settings.KEYS)
 
 
@@ -121,7 +118,6 @@ def show(name: str) -> dict:
     settings = session_settings.of(name)
     program = rec.get("launcher") or "claude"
     built = launch.build(cfg, name, program, bypass=launch.real_bypass(cfg, rec),
-                         requested_window=claude.session_setting(rec.get("session_id") or "") or None,
                          settings=settings)
     pid = _live_pid(row)
     live_env = procs.proc_env(pid, (launch.WINDOW, tiers.ENV)) if pid else {}
@@ -194,27 +190,26 @@ def show(name: str) -> dict:
     wraw = str(wl["value"]) if wl else ""  # "Claude Code" (layer rule/default): no window of ours is set
     want_w = int(wraw) if wraw.isdigit() else None
     live_w = _ints(live_env.get(launch.WINDOW, ""))
-    src = {"session": "session", "recipe": "recipe", "tiers": "role", "provider": "provider"}
+    src = {"session": "session", "tiers": "role", "provider": "provider"}
     keys["window"] = _entry(want_w, own_window, (src.get(wl["layer"], "default") if wl and want_w else "default"),
                             "window",
                             bool(pid and want_w != (live_w[0] if live_w and len(live_w) == 1 else None)),
                             rng=(claude.WINDOW_MIN, claude.WINDOW_MAX),
                             live=live_w[0] if pid and live_w and len(live_w) == 1 else None)
-    tl = _layer(built, "thresholds")
     own_tiers = session_settings.tiers_in(settings)
-    cfg_tiers = (cfg.get("context") or {}).get("default_tiers")
-    want_t = _ints(tl["value"]) if tl else None
+    want_t, wsrc_t = effective.tiers(cfg, name, settings=settings, fallback=False)  # what a launch sets
     detail_t = None
     if want_t:
-        value_t, src_t = want_t, src.get(tl["layer"], "role")
-    elif isinstance(cfg_tiers, (list, tuple)) and len(cfg_tiers) == 3 and all(isinstance(x, int) for x in cfg_tiers):
-        value_t, src_t = list(cfg_tiers), "config"
+        value_t, src_t = want_t, wsrc_t
     else:
+        dflt, _src = effective.tiers(cfg, name, settings=settings, env=False)  # the hook's built-in default
         value_t, src_t = None, "default"
-        if isinstance(cfg_tiers, (list, tuple)) and 2 <= len(cfg_tiers) and all(isinstance(x, int) for x in cfg_tiers):
-            # the hook's built-in default: advice and require only (no autocompact tier) — not a launch setting
-            detail_t = "default %s (advice/require; no autocompact tier)" % "/".join(str(x) for x in cfg_tiers)
+        if dflt:
             src_t = "config"
+            if dflt[2]:
+                value_t = dflt
+            else:  # advice and require only (no autocompact tier) — not a launch setting
+                detail_t = "default %s (advice/require; no autocompact tier)" % "/".join(str(x) for x in dflt[:2])
     live_t = _ints(live_env.get(tiers.ENV, "")) if pid else None
     live_t = live_t if live_t and len(live_t) == 3 else None
     keys["tiers"] = _entry(value_t, list(own_tiers) if own_tiers else None, src_t, "tiers",
@@ -222,7 +217,6 @@ def show(name: str) -> dict:
                                 (want_t or live_env.get(tiers.ENV))), rng=(1, 100), live=live_t, detail=detail_t)
 
     # idle compaction ping
-    ic = cfg.get("idle") or {}
     own_ping = session_settings.ping_in(settings)
     irow = dict(row or {})
     irow.setdefault("name", name)
@@ -235,12 +229,12 @@ def show(name: str) -> dict:
     keys["ping.action"] = _entry(own_ping.get("action", (cfg.get("compact") or {}).get("action", "compact")),
                                  own_ping.get("action"), "session" if "action" in own_ping else "default",
                                  "ping.action", choices=list(session_settings.PING_ACTIONS))
-    for k, (ckey, default) in PING_CONFIG.items():
-        v = ic.get(ckey, default) if ckey else default
+    pg = effective.ping(cfg, name)
+    for k in session_settings.PING_RANGES:
+        v = pg[k]
         if k == "tokens" and v is None:  # default: compact_pct % (50) of the session window
-            v = "%d%% window" % int(ic.get("compact_pct", 50))
-        keys["ping." + k] = _entry(own_ping.get(k, v), own_ping.get(k),
-                                   "session" if k in own_ping else ("config" if ckey else "default"), "ping." + k,
+            v = "%d%% window" % pg["tokens_pct"]
+        keys["ping." + k] = _entry(v, own_ping.get(k), pg["sources"][k], "ping." + k,
                                    rng=session_settings.PING_RANGES[k])
 
     # inbox mode, home pin, reply shape: effective at once
@@ -439,8 +433,6 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
 
         def settings():
             session_settings.set_values(name, items)
-            if "window" in items and claude.UUID.match(sid or ""):
-                claude.set_session_setting(sid, None)  # the legacy state file must not answer after this
             if "ping.mode" in items:
                 idle.clear_mark(name)
             return ""
@@ -566,7 +558,7 @@ keys: %s
 Exit: 0 done, 1 refused or invalid (copy: no recipe, name taken or bad), 2 usage. `restart` keys act at the next start of the session.""" % " ".join(KEYS)
 
 
-def _report(res: dict, dry: bool, as_json: bool) -> int:
+def _report(res: dict, dry: bool, as_json: bool, name: str = "") -> int:
     if as_json:
         print(json.dumps(res, ensure_ascii=False))
     else:
@@ -579,6 +571,8 @@ def _report(res: dict, dry: bool, as_json: bool) -> int:
                                    "  (acts at the next start)" if WHEN[k] == "restart" else ""))
         if res["restart"] and not res["errors"]:
             print("restart to apply: " + " ".join(res["restart"]))
+        if not dry and any(k in res["applied"] for k in ("window", "tiers")):
+            print(effective.restart_note(name))
     return 1 if res["errors"] else 0
 
 
@@ -613,7 +607,7 @@ def main(argv: List[str]) -> int:
     except NoSession as e:
         print("aia session: %s" % e, file=sys.stderr)
         return 1
-    return _report(res, dry, as_json)
+    return _report(res, dry, as_json, name)
 
 
 def _move_main(argv: List[str]) -> int:

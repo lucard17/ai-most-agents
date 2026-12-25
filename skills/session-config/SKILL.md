@@ -27,5 +27,4 @@ What the settings are (per-session overrides live in the session's recipe):
   (`advice <= require <= autocompact`). `default` drops the override and the role row answers.
 - `window <N>|default` — this session's context window in tokens (1000 to 10000000); the percent in the budget hook,
   `aia idle` and `aia stats` is of it. `default` drops it and the next source answers: the process's
-  `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, a `[1m]` model, config `context.windows` (`[[model glob, tokens]]`), the legacy
-  `AIA_CONTEXT_WINDOW` / `idle.window`, the model name. The plain `/session-config` shows `context window: N (from <source>)`.
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, a `[1m]` model, config `context.windows` (`[[model glob, tokens]]`), the model name. The plain `/session-config` shows `context window: N (from <source>)`.

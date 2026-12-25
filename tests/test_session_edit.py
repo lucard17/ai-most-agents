@@ -444,12 +444,6 @@ class Apply(Base):
         self.assertIn("inbox_mode", r["errors"])
         self.assertIsNone(self.own().get("settings"))
 
-    def test_window_clears_the_legacy_state_file(self):
-        from aia import claude
-        claude.set_session_setting(SID, 300000)
-        session_edit.apply("probe", {"window": 500000})
-        self.assertEqual(claude.session_setting(SID), 0)
-
     def test_session_config_still_writes_the_same_values(self):
         """`/session-config` and the editor share the writers: what one sets the other reads."""
         from aia import session_config

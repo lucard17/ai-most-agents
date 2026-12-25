@@ -39,14 +39,10 @@ class Base(Isolated):
         return pid
 
     def set_session(self, n):
-        claude.set_session_setting(SID, n)
+        self.recipe_for("probe", settings={"window": n})
 
     def table(self, rows):
         self.config({"context": {"windows": rows}})
-        self.cfg = config.load(self.project)
-
-    def legacy_cfg(self, n):
-        self.config({"idle": {"window": n}})
         self.cfg = config.load(self.project)
 
     def recipe_for(self, name="probe", sid=SID, **extra):
@@ -83,11 +79,6 @@ class EachSource(Base):
     def test_recipe_window_with_no_known_ceiling_is_unchanged(self):
         self.recipe_for("probe", settings={"window": 1000000})
         self.assertEqual(self.sw(model="sonnet"), (1000000, "session"))
-
-    def test_recipe_window_beats_the_legacy_state_file(self):
-        self.set_session(400000)
-        self.recipe_for("probe", settings={"window": 600000})
-        self.assertEqual(self.sw(), (600000, "session"))
 
     def test_process_environ(self):
         pid = self.claude_proc(env={SLOT: "253952"})
@@ -138,31 +129,27 @@ class EachSource(Base):
         self.table([["claude-opus-*", 400000]])
         self.assertEqual(self.sw(), (200000, "model"))
 
-    def test_legacy_process_environ(self):
-        pid = self.claude_proc(env={LEGACY: "300000"})
-        self.assertEqual(self.sw(pid), (300000, "legacy"))
-
-    def test_legacy_own_environ_only_when_inside(self):
-        os.environ[LEGACY] = "1000000"
-        self.assertEqual(self.sw(), (200000, "model"))  # a daemon's own env is not the session's
-        self.assertEqual(self.sw(own_env=True), (1000000, "legacy"))
-
-    def test_legacy_idle_window_config(self):
-        self.legacy_cfg(400000)
-        self.assertEqual(self.sw(), (400000, "legacy"))
-
     def test_model_rule(self):
         self.assertEqual(self.sw(tokens=100000), (200000, "model"))
         self.assertEqual(self.sw(tokens=100000, model="claude-opus-5"), (1_000_000, "model"))
         self.assertEqual(self.sw(tokens=300000), (1_000_000, "model"))
 
     def test_invalid_values_skip_to_the_next_source(self):
-        claude.set_session_setting(SID, 0)
         self.table([["claude-sonnet-5*", -5]])
-        pid = self.claude_proc(env={SLOT: "0", LEGACY: "abc"})
+        pid = self.claude_proc(env={SLOT: "0"})
         self.assertEqual(self.sw(pid), (200000, "model"))
-        pid = self.claude_proc(env={SLOT: "junk", LEGACY: "300000"}, pid=701)
-        self.assertEqual(self.sw(pid), (300000, "legacy"))
+        pid = self.claude_proc(env={SLOT: "junk"}, pid=701)
+        self.assertEqual(self.sw(pid), (200000, "model"))
+
+    def test_the_removed_legacy_sources_answer_nothing(self):
+        # AIA_CONTEXT_WINDOW, idle.window and the `window/<sid>` file had no writer left: nobody reads them
+        pid = self.claude_proc(env={LEGACY: "300000"})
+        os.environ[LEGACY] = "300000"
+        self.config({"idle": {"window": 400000}})
+        self.cfg = config.load(self.project)
+        self.write(os.path.join(self.tmp, "state", "window", SID), "500000")
+        self.assertEqual(self.sw(pid), (200000, "model"))
+        self.assertEqual(self.sw(pid, own_env=True), (200000, "model"))
 
     def test_no_pid_skips_process_sources(self):
         self.claude_proc(env={SLOT: "253952"}, argv=["claude", "--model", "x[1m]"])
@@ -184,23 +171,8 @@ class AdjacentOrder(Base):
         self.table([["claude-sonnet-5*", 400000]])
         self.assertEqual(self.sw(pid), (1_000_000, "model-1m"))
 
-    def test_config_beats_legacy(self):
-        self.table([["claude-sonnet-5*", 400000]])
-        pid = self.claude_proc(env={LEGACY: "1000000"})
-        self.legacy_cfg(900000)
-        self.assertEqual(self.sw(pid, own_env=True), (400000, "config"))
-
-    def test_legacy_env_beats_legacy_config(self):
-        pid = self.claude_proc(env={LEGACY: "300000"})
-        self.legacy_cfg(900000)
-        self.assertEqual(self.sw(pid), (300000, "legacy"))
-
-    def test_legacy_beats_model_rule(self):
-        self.legacy_cfg(400000)
-        self.assertEqual(self.sw(model="claude-opus-5"), (400000, "legacy"))
-
-    def test_slot_beats_legacy_and_table(self):
-        pid = self.claude_proc(env={SLOT: "253952", LEGACY: "1000000"})
+    def test_slot_beats_the_table(self):
+        pid = self.claude_proc(env={SLOT: "253952"})
         self.table([["claude-sonnet-5*", 1000000]])
         self.assertEqual(self.sw(pid), (253952, "process"))
 
@@ -220,8 +192,8 @@ def run_budget():
 class OwnEnv(Base):
     """The hook's own environment fills what /proc does not say, and idle and stats read it back."""
 
-    def test_no_ancestor_own_slot_beats_own_legacy(self):
-        os.environ[SLOT], os.environ[LEGACY] = "253952", "1000000"
+    def test_no_ancestor_own_slot(self):
+        os.environ[SLOT] = "253952"
         self.assertEqual(self.sw(None, own_env=True), (253952, "process"))
 
     def test_own_env_fills_a_slot_the_process_does_not_say(self):
@@ -247,15 +219,14 @@ class OwnEnv(Base):
         os.environ[SLOT] = "253952"
         self.assertEqual(self.sw(None), (200000, "model"))
 
-    def test_the_cache_keeps_three_values_only(self):
-        os.environ.update({SLOT: "253952", LEGACY: "400000", "ANTHROPIC_MODEL": "x[1m]", "SECRET_TOKEN": "s3cret"})
+    def test_the_cache_keeps_two_values_only(self):
+        os.environ.update({SLOT: "253952", "ANTHROPIC_MODEL": "x[1m]", "SECRET_TOKEN": "s3cret"})
         try:
             self.sw(None, own_env=True)
             raw = self.read(os.path.join(self.tmp, "state", "window", SID + ".env.json"))
         finally:
             os.environ.pop("SECRET_TOKEN")
-        self.assertEqual(json.loads(raw), {"slot": 253952, "model_1m": True, "legacy": 400000,
-                                         "pid": 0, "start": ""})
+        self.assertEqual(json.loads(raw), {"slot": 253952, "model_1m": True, "pid": 0, "start": ""})
 
     def test_idle_and_stats_read_what_the_hook_saw(self):
         pid = self.claude_proc()  # its environ says nothing: the variable came from a settings file
@@ -265,27 +236,23 @@ class OwnEnv(Base):
                                  "pid": pid}]
         self.save_world()
         os.environ["AIA_CONTEXT_TIERS"] = "20 35 50"
-        os.environ[LEGACY] = "400000"
+        os.environ[SLOT] = "400000"
         self.assertEqual(idle.usage(self.cfg, SID, pid)["window_source"], "model")  # before the hook ran
         self.assertIn("Context 31 %", run_budget())
-        os.environ.pop(LEGACY)  # the daemon's own environment has nothing
+        os.environ.pop(SLOT)  # the daemon's own environment has nothing
         u = idle.usage(self.cfg, SID, pid)
-        self.assertEqual((u["window"], u["window_source"]), (400000, "legacy"))
+        self.assertEqual((u["window"], u["window_source"]), (400000, "process"))
         out = io.StringIO()
         with redirect_stdout(out):
             stats.main(["--since", "2026-11-27", "--json"])
         row = json.loads(out.getvalue())[0]
-        self.assertEqual((row["window"], row["window_source"]), (400000, "legacy"))
+        self.assertEqual((row["window"], row["window_source"]), (400000, "process"))
 
-    def test_the_cache_is_per_session_and_below_config_and_slot(self):
-        os.environ[LEGACY] = "400000"
+    def test_the_cache_is_per_session(self):
+        os.environ["ANTHROPIC_MODEL"] = "x[1m]"
         self.sw(None, own_env=True)
-        os.environ.pop(LEGACY)
+        os.environ.pop("ANTHROPIC_MODEL")
         self.assertEqual(self.sw(None, sid="22222222-2222-3333-4444-555555555555"), (200000, "model"))
-        self.table([["claude-sonnet-5*", 300000]])
-        self.assertEqual(self.sw(None), (300000, "config"))
-        pid = self.claude_proc(env={SLOT: "172000"})
-        self.assertEqual(self.sw(pid), (172000, "process"))
 
     def test_argv_model_beats_anthropic_model(self):
         pid = self.claude_proc(["claude", "--model", "sonnet"], {"ANTHROPIC_MODEL": "x[1m]"})
@@ -327,11 +294,11 @@ class KeptValues(Base):
 
     def test_the_cache_answers_while_the_instance_is_the_same(self):
         pid = self.claude_proc(pid=700)
-        self.hook_saw(pid, **{LEGACY: "400000"})
-        self.assertEqual(self.sw(pid), (400000, "legacy"))
+        self.hook_saw(pid, **{SLOT: "400000"})
+        self.assertEqual(self.sw(pid), (400000, "process"))
 
     def test_a_bg_spare_pid_has_the_daemons_environment_not_the_sessions(self):
-        spare = self.claude_proc(["claude", "bg-spare"], {SLOT: "99000", LEGACY: "99000"}, pid=800)
+        spare = self.claude_proc(["claude", "bg-spare"], {SLOT: "99000"}, pid=800)
         self.assertEqual(self.sw(spare), (200000, "model"))  # nothing kept yet: the daemon's slot is not the session's
         pid = self.claude_proc(pid=700)
         self.hook_saw(pid, **{SLOT: "253952"})
@@ -363,24 +330,12 @@ class KeptValues(Base):
 
     def test_the_cache_is_written_without_thresholds(self):
         self.transcript(SID, [answer(1000)])
-        os.environ[LEGACY] = "400000"
+        os.environ[SLOT] = "400000"
         self.assertEqual(run_budget(), "")
-        self.assertEqual(json.loads(self.read(self.cache_file()))["legacy"], 400000)
+        self.assertEqual(json.loads(self.read(self.cache_file()))["slot"], 400000)
 
 
 class Safety(Base):
-    def test_a_sid_that_escapes_the_folder_is_refused(self):
-        claude.set_session_setting("../escaped", 500000)
-        claude.set_session_setting("a/b", 500000)
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "escaped")))
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "window", "a")))
-        os.makedirs(os.path.join(self.tmp, "state", "window"), exist_ok=True)
-        self.write(os.path.join(self.tmp, "state", "escaped"), "500000")
-        self.assertEqual(claude.session_setting("../escaped"), 0)
-        os.environ[LEGACY] = "400000"
-        self.sw(None, sid="../x", own_env=True)
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "x.env.json")))
-
     def test_a_hand_written_out_of_range_value_is_ignored(self):
         for bad in ("5", "99999999999", "0", "-1", "abc"):
             self.write(os.path.join(self.tmp, "state", "window", SID), bad)
@@ -388,12 +343,11 @@ class Safety(Base):
 
 
 class Scenarios(Base):
-    """The spec: a slot beats the machine-wide legacy variable in the hook, idle and stats alike — 50 %."""
+    """The spec: a slot beats the model rule in the hook, idle and stats alike — 50 %."""
 
     def setUp(self):
         super().setUp()
-        os.environ[LEGACY] = "1000000"  # the machine-wide variable of the caller (the hook's own env)
-        self.pid = self.claude_proc(env={SLOT: "253952", LEGACY: "1000000"})
+        self.pid = self.claude_proc(env={SLOT: "253952"})
         self.transcript(SID, [{"type": "custom-title", "customTitle": "probe"}, answer(127000)])
         self.world["agents"] = [{"kind": "interactive", "name": "probe", "status": "idle", "sessionId": SID,
                                  "pid": self.pid}]
@@ -413,7 +367,7 @@ class Scenarios(Base):
             sys.stdin = old
         self.assertIn("Context 50 %", json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"])
 
-    def test_hook_without_claude_ancestor_uses_legacy_own_env(self):
+    def test_hook_without_claude_ancestor_uses_the_model_rule(self):
         os.environ["AIA_CONTEXT_TIERS"] = "20 35 50"
         old = sys.stdin
         sys.stdin = io.StringIO(json.dumps({"session_id": SID, "hook_event_name": "PostToolUse"}))
@@ -423,7 +377,7 @@ class Scenarios(Base):
                 hooks.main(["budget"])
         finally:
             sys.stdin = old
-        self.assertEqual(out.getvalue(), "")  # 12 % of 1M: below the first threshold
+        self.assertIn("Context 63 %", out.getvalue())  # no slot of its own: the model rule, 127000 of 200000
 
     def test_idle_says_50(self):
         u = idle.usage(self.cfg, SID, self.pid)
@@ -437,7 +391,6 @@ class Scenarios(Base):
         self.assertEqual((row["window"], row["pct"], row["window_source"]), (253952, 50, "process"))
 
     def test_model_table(self):
-        os.environ.pop(LEGACY)
         self.transcript("s2", [answer(170000)])
         self.table([["claude-sonnet-5*", 1000000]])
         w, src = claude.session_window(self.cfg, "s2", None, 170000, "claude-sonnet-5-5")
@@ -451,21 +404,6 @@ class Scenarios(Base):
         with redirect_stdout(out):
             stats.main(["--since", "2026-11-27", "--json"])
         self.assertEqual(json.loads(out.getvalue())[0]["window_source"], "session")
-
-    def test_stats_table_has_source_column_and_legacy_deprecation_line(self):
-        def table():
-            out = io.StringIO()
-            with redirect_stdout(out):
-                stats.main(["--since", "2026-11-27"])
-            return out.getvalue()
-        t = table()
-        self.assertIn("window", t.splitlines()[0])
-        self.assertIn("process", t)
-        self.assertNotIn("deprecated", t)
-        self.proc(self.pid, 1, ["claude", "-n", "probe"], {LEGACY: "400000"})
-        t = table()
-        self.assertIn("legacy", t)
-        self.assertEqual(t.count("deprecated"), 1)
 
 
 class SessionConfigWindow(Base):
@@ -486,17 +424,7 @@ class SessionConfigWindow(Base):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "window", SID)))
         self.assertIn("context window: 200000 (from model) (no answer yet)", self.say("/session-config window default"))
         self.assertNotIn("window", session_settings.of("probe"))
-        self.assertEqual(claude.session_setting(SID), 0)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "window", SID)))
-
-    def test_default_also_removes_the_legacy_state_file(self):
-        from aia import session_settings
-        claude.set_session_setting(SID, 400000)
-        self.assertIn("context window: 400000 (from session)", self.say("/session-config"))
-        self.say("/session-config window default")
-        self.assertEqual(session_settings.of("probe"), {})
-        self.assertEqual(claude.session_setting(SID), 0)
-        self.assertIn("context window: 200000 (from model)", self.say("/session-config"))
 
     def test_default_falls_to_the_next_source(self):
         self.table([["claude-sonnet-5*", 400000]])

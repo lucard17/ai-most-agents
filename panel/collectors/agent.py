@@ -1,6 +1,6 @@
 """Карточка одного агента: сессия (pid, версия, когда запущена, статус), лента ящика (от кого, когда, непрочитанное).
 Расход и пробуждения — не здесь: их даёт дашборд aia (server.py, /api/role)."""
-from collectors import window, params, inbox_mode
+from collectors import params, inbox_mode
 import glob, json, os, sys, time
 
 _SRC = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src")
@@ -42,6 +42,22 @@ def _claude_dirs():
         return [os.path.expanduser("~/.claude")]
 
 
+def session_window(sid, pid, model="", tokens=None):
+    """The context window of a session as {"tokens", "source"} — the core's `claude.session_window`, the one rule for the
+    tree, the chart line and the card. `tokens` — the last answer's context (None: read from the transcript)."""
+    try:
+        if _SRC not in sys.path:
+            sys.path.insert(0, _SRC)
+        from aia import claude, config
+        if tokens is None:
+            path = claude.transcript(sid) if sid else None
+            tokens = (claude.last_usage(path).get("tokens") or 0) if path else 0
+        n, src = claude.session_window(config.load(), sid or "", pid, tokens, model or "")
+        return {"tokens": n, "source": src}
+    except Exception:
+        return {"tokens": 1_000_000, "source": "default"}
+
+
 def session_json(name):
     files = []
     for d in _claude_dirs():
@@ -70,7 +86,9 @@ def _params(name, item, sess, mcode, win):
         ex = params.extras_for(name, (sess or {}).get("sid") or (rec or {}).get("session_id"))
         if win and win.get("tokens"):
             ex["window"] = "%s (%s)" % (format(win["tokens"], ","), win.get("source"))
-        files = params.read_settings_files(params.settings_paths(argv, (sess or {}).get("cwd") or (rec or {}).get("cwd")))
+        from aia import config, providers
+        cdir = providers.claude_dir_for(config.load(), (rec or {}).get("launcher") or "claude")
+        files = params.read_settings_files(params.settings_paths(argv, (sess or {}).get("cwd") or (rec or {}).get("cwd"), cdir))
         return params.build(name, item, sess, argv, env, rec, files, ex, mcode)
     except Exception as e:
         return {"source": "none", "by_recipe": False, "groups": [], "error": type(e).__name__}
@@ -116,7 +134,7 @@ def card(name, item=None, mcode=None):
         out.update(pid=j.get("pid"), sid=j.get("sessionId"), cwd=j.get("cwd"), version=j.get("version"), status=j.get("status"),
                    started_ago=int(now - j["startedAt"] / 1000) if j.get("startedAt") else None,
                    status_ago=int(now - j["statusUpdatedAt"] / 1000) if j.get("statusUpdatedAt") else None,
-                   window=window.context_window(j.get("pid")))
+                   window=session_window(j.get("sessionId"), j.get("pid"), (item or {}).get("model") or ""))
         sess = {k: out[k] for k in ("pid", "sid", "cwd", "version", "started_ago", "status_ago")}
     out["params"] = _params(name, item, sess, mcode, out.get("window"))
     out["identity"] = _identity(name)

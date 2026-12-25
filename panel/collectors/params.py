@@ -233,8 +233,10 @@ def read_settings_files(paths):
     return out
 
 
-def settings_paths(argv, cwd):
-    ps = [os.path.expanduser("~/.claude/settings.json")]
+def settings_paths(argv, cwd, claude_dir=None):
+    """Settings files in the order Claude Code reads them; `claude_dir` — the session's own CLAUDE_CONFIG_DIR (a provider's
+    `claude/` folder), else the main `~/.claude`."""
+    ps = [os.path.join(os.path.expanduser(claude_dir or "~/.claude"), "settings.json")]
     if cwd:
         ps += [os.path.join(cwd, ".claude", "settings.json"), os.path.join(cwd, ".claude", "settings.local.json")]
     argv = list(argv or [])
@@ -430,18 +432,17 @@ def extras_for(name, sid):
     try:
         if _SRC not in sys.path:
             sys.path.insert(0, _SRC)
-        from aia import claude, config, home, idle, launch, recipe, session_settings, tiers
+        from aia import claude, config, effective, home, idle, launch, recipe, session_settings
         cfg = config.load()
         rec = recipe.read(name) or {}
         built = launch.build(cfg, name, rec.get("launcher") or "claude", bypass=launch.real_bypass(cfg, rec),
-                             requested_window=claude.session_setting(rec.get("session_id") or "") or None,
                              settings=session_settings.of(name))
         out["layers"], out["launch_warnings"], out["launch_errors"] = built.layers, built.warnings, built.errors
         if sid:
             out["home"] = home.home_of(cfg, sid)
-        t = session_settings.tiers_of(name) or tiers.get(cfg, name)
-        d = (cfg.get("context") or {}).get("default_tiers")
-        out["tiers"] = " ".join(map(str, t)) if t else ("по умолчанию: " + " ".join(map(str, d)) if d else None)
+        t, tsrc = effective.tiers(cfg, name, env=False)      # the core's one order: session > role > config
+        nums = " ".join(map(str, (t if t[2] else t[:2]))) if t else ""
+        out["tiers"] = (nums if tsrc in ("session", "role") else "по умолчанию: " + nums) if t else None
         p = session_settings.ping_of(name)
         row = dict(claude.by_sid(sid) or {}) if sid else {}
         row.setdefault("name", name)

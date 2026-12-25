@@ -339,7 +339,7 @@ def cmd_open(argv: List[str]) -> int:
         # the session's own model, or the call's `--model`, replaces the role's launch line's one: two `--model` would
         # make the builder take the first for the window ceiling
         kept = launch.without_model(kept)
-    built = launch.build(cfg, name, program, requested_window=claude.session_setting(sid) if sid else None,
+    built = launch.build(cfg, name, program,
                          settings=settings,
                          extra_args=[x for v in own for x in ("--settings", v)] + (["--resume", sid] if sid else []) + list(extra),
                          have=kept, via_shell=True, cwd=wd)
@@ -486,7 +486,6 @@ def cmd_bg(argv: List[str]) -> int:
     extras = restart.recipe_extras(cfg, brec, program, name, bool(model) or bool(session_settings.model_of(name)))
     rest, vals = launch.split_settings(extras)
     built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
-                         requested_window=claude.session_setting(resume) if resume else None,
                          settings=session_settings.of(name), cwd=wd,
                          extra_args=[x for v in vals for x in ("--settings", v)] + rest +
                          (["--resume", resume] if resume else []) + (["--model", model] if model else []))

@@ -51,9 +51,16 @@ Launch builder (`launch.build`) layers, later wins:
 4. explicit flags (`extra_args`), including an explicit `--settings` (it is merged last and wins).
 
 - Thresholds: the session's `tiers` wins over the role row (`layer "session"`), and is emitted as `AIA_CONTEXT_TIERS`
-  plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`. The budget hook reads the session `tiers` first, then the process env
-  (`AIA_CONTEXT_TIERS`), then `context.default_tiers`.
-  `Test: tests/test_launch.py::test_session_tiers_override_the_role_row`, `tests/test_tiers_budget.py::test_recipe_tiers_override_env`.
+  plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`.
+- **The one order of thresholds** (`effective.tiers(cfg, name|sid)` → `(advice, require, autocompact), source`; the budget
+  hook, the Codex hook, `aia stats`, the launch builder, `aia session show` and `/session-config` all ask it): session
+  `tiers` (`session`) → the role row of `context.tiers` (`role`) → the process's own `AIA_CONTEXT_TIERS` (`process`) →
+  `context.default_tiers` (`config`; two values: no autocompact tier) → none (`Claude Code default`). The builder asks
+  with `fallback=False` (only session and role: it emits what the session or the role set); a show asks with
+  `env=False` (the caller's environment is not the session's). The same words print everywhere
+  (`effective.describe_tiers`: `20/35/50 % (session)`).
+  `Test: tests/test_effective.py::TiersOrder`, `tests/test_effective.py::AllCallersAgree`,
+  `tests/test_launch.py::test_session_tiers_override_the_role_row`, `tests/test_tiers_budget.py::test_recipe_tiers_override_env`.
 - Model: an explicit `--model` of the very call (`aia up|restart run|tab open|tab bg --model`) → the session's `model` (`layer "session"`) → the role's launch line / provider profile. Every path that
   starts a session applies it when the call has no `--model` of its own: `restart.return_command` (the recipe's
   old `--model` is replaced, once), `compact.relaunch_bg`, `tab.cmd_open` (the role's launch line's `--model` is
@@ -74,7 +81,7 @@ Launch builder (`launch.build`) layers, later wins:
   `tests/test_compact.py` (`test_relaunch_bg_uses_the_session_model`),
   `tests/test_tab.py` (`test_the_session_model_is_added_and_beats_the_roles_launch_line`),
   `tests/test_sessions.py` (`test_no_role_up_puts_the_session_model_in_place_of_the_recipes_and_the_explicit_one_wins`).
-- Window precedence: `settings.window` (`layer "session"`) → legacy per-session state file (`"recipe"`) → role tiers row
+- Window precedence: `settings.window` (`layer "session"`) → role tiers row
   window (`"tiers"`) → model ceiling from the profile table (`"provider"`) → the profile's own
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS`. An OAuth subscription or plain Claude Code has no table: its ceiling comes from
   the static rules `claude.session_window` knows (`launch.rule_ceiling`) and only checks and displays — Claude Code's
@@ -90,10 +97,12 @@ Launch builder (`launch.build`) layers, later wins:
 
 ## One window source
 
-`claude.session_window` is the one place that resolves a session's context window: session `settings.window`
-(source `session`), legacy per-session state file (`session`), process `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (`process`),
-a `[1m]` model (`model-1m`), config `context.windows` (`config`), legacy `AIA_CONTEXT_WINDOW` / `idle.window` (`legacy`),
-the model name rule (`model`). The budget hook, `aia idle` and `aia stats` all ask it.
+`effective.window` (the body is `claude.session_window`) is the one place that resolves a session's context window:
+session `settings.window` (source `session`), process `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (`process`),
+a `[1m]` model (`model-1m`), config `context.windows` (`config`), the model name rule (`model`). The budget hook,
+`aia idle`, `aia stats` and every show ask it. Removed (nothing wrote them): the `{state}/window/<sid>` file as a
+setting, `AIA_CONTEXT_WINDOW`, `idle.window` — they answer nothing now.
+`Test: tests/test_session_window.py::test_the_removed_legacy_sources_answer_nothing`,
 A `settings.window` above the model's ceiling is capped at it, as the launch builder caps it (`launch.ceiling_of`: the
 launcher from the recipe, the model from `settings.model`, else the observed one): Claude Code really runs on the
 ceiling, so the tiers count from it. Without a known ceiling, or under it, the window stands.
@@ -103,7 +112,9 @@ ceiling, so the tiers count from it. Without a known ceiling, or under it, the w
 
 ## Idle compaction ping
 
-Effective options of one session: config `idle` defaults (`pct` 70, `lead` 600, `compact_pct` 50,
+Effective options of one session (`effective.ping(cfg, name)`: the `idle` section over `config.DEFAULTS`, the one place
+the defaults live; idle, `/session-config ping` and `aia session show` all ask it —
+`Test: tests/test_effective.py::Ping`): config `idle` defaults (`pct` 70, `lead` 600, `compact_pct` 50,
 `min_growth` 50000, `period` 0; `compact_tokens` unset — an explicit absolute threshold) overridden by the session's
 `ping` keys (`tokens` over `compact_pct`/`compact_tokens`, `growth` over `min_growth`).
 
@@ -131,7 +142,10 @@ explains and changes nothing.
 - `/session-config` — show name, home, recipe, idle compaction mode and source, session ping keys (if any), inbox mode,
   reply shape, context window with source, context thresholds.
 - `tiers <a> <r> <c>|default` — session thresholds; `default` drops the override, the role row answers again.
-- `window <N>|default` — session window (also clears the legacy state file); `default` drops it.
+- `window <N>|default` — session window; `default` drops it. After `window` or `tiers` (here and in
+  `aia session set`) the reply says: "takes effect in Claude Code after a restart: aia restart run <name>" — the hooks
+  (budget, idle, stats) use the new value at once, Claude Code itself reads both at its start (`WHEN` = `restart`).
+  `Test: tests/test_effective.py::RestartNote`.
 - `compact off|remind|force|default` — alias of the ping mode.
 - `ping` — show effective ping options with sources; `ping off|remind|force|default` — mode;
   `ping <pct|tokens|lead|growth|period> <N>|default` — one option.
