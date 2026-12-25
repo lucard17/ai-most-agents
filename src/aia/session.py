@@ -16,6 +16,7 @@ import re
 from typing import Optional
 
 from . import claude, config, providers, recipe
+from . import harness as harness_table
 
 HARNESSES = ("claude", "mcode", "codex", "opencode")
 RECIPE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
@@ -28,31 +29,17 @@ def _adapters():
 
 def role_harness(cfg: dict, name: str) -> str:
     """The non-Claude harness whose wake-list entry (role) is `name`: mcode|codex|opencode, "" when none."""
-    for harness, mod in _adapters():
-        try:
-            if mod.role(cfg, name) is not None:
-                return harness
-        except Exception:  # a broken wake list must not hide the other harnesses
-            continue
-    return ""
+    return harness_table.role(cfg, name)
 
 
 def live_harness(cfg: dict, name: str) -> str:
     """The harness of the LIVE process named `name`: claude|mcode|codex|opencode, "" when nothing live carries it."""
-    if claude.by_name(name):
-        return "claude"
-    for harness, mod in _adapters():
-        try:
-            if mod.windows(cfg, name):
-                return harness
-        except Exception:
-            continue
-    return ""
+    return harness_table.live(cfg, name)
 
 
 def harness(cfg: dict, name: str) -> str:
     """Live first, then the wake-list role, else "" (an unknown name)."""
-    return live_harness(cfg, name) or role_harness(cfg, name)
+    return harness_table.find(cfg, name)
 
 
 def get(name: str, cfg: Optional[dict] = None) -> "Session":

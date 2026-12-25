@@ -28,7 +28,6 @@ import base64
 import json
 import os
 import re
-import shlex
 import sqlite3
 import time
 import urllib.error
@@ -36,7 +35,7 @@ import urllib.parse
 import urllib.request
 from typing import List, Optional, Tuple
 
-from . import config, terminal
+from . import config, terminal, tmuxscan, wakelist
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 DEFAULT_COMMAND = "opencode2"
@@ -48,12 +47,7 @@ READ_VALUE = {"--cwd", "-m", "--model", "--agent"}
 
 
 def wake_list_path(cfg: Optional[dict] = None) -> str:
-    env = os.environ.get("AIA_OPENCODE_WAKE_LIST")
-    if env:
-        return os.path.expanduser(env)
-    c = cfg if cfg is not None else config.load()
-    raw = str((c.get("opencode") or {}).get("wake_list") or DEFAULT_WAKE_LIST)
-    return config.expand(raw, c.get("_root") or os.getcwd())
+    return wakelist.path(cfg, "opencode")
 
 
 def map_path(cfg: Optional[dict] = None) -> str:
@@ -195,25 +189,13 @@ def _split_args(args: List[str]) -> Tuple[str, str, str, List[str]]:
 def roles(cfg: Optional[dict] = None) -> dict:
     """{role: {"cwd", "model", "agent", "args", "tui", "relaunch"}} for the wake-list entries with
     `adapter = "opencode"` ({} — unreadable)."""
-    try:
-        import tomllib
-        with open(wake_list_path(cfg), "rb") as f:
-            data = tomllib.load(f)
-    except (OSError, ValueError, ImportError):
-        return {}
-    entries = data.get("entry") if isinstance(data, dict) else None
     out = {}
-    for e in entries if isinstance(entries, list) else []:
-        if not isinstance(e, dict) or e.get("adapter") != "opencode":
+    for e in wakelist.entries(cfg, "opencode"):
+        if e.adapter != "opencode" or not NAME.match(e.name):
             continue
-        name = e.get("name")
-        if not isinstance(name, str) or not NAME.match(name):
-            continue
-        raw = e.get("args")
-        args = [str(a) for a in raw if isinstance(a, (str, int, float))] if isinstance(raw, list) else []
-        cwd, model, agent, tui = _split_args(args)
-        out.setdefault(name, {"cwd": cwd, "model": model, "agent": agent, "args": args, "tui": tui,
-                              "relaunch": str(e.get("relaunch") or "")})
+        cwd, model, agent, tui = _split_args(e.args)
+        out.setdefault(e.name, {"cwd": cwd, "model": model, "agent": agent, "args": e.args, "tui": tui,
+                                "relaunch": e.relaunch})
     return out
 
 
@@ -337,43 +319,20 @@ def _command_names(cmd: str) -> set:
 
 def windows(cfg: dict, name: str) -> List[dict]:
     """Live tmux windows named `name` whose pane runs opencode: [{tsession, wid, pid}] (browser views skipped)."""
-    adapter = terminal.get("tmux", cfg)
     cmds = _command_names(command(cfg))
-    out = adapter.run(["list-windows", "-a", "-F",
-                       "#{session_name}\t#{window_id}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}"]) or ""
-    out_list = []
-    for ln in out.splitlines():
-        p = (ln.split("\t") + ["", "", "", "", ""])[:5]
-        if p[0].startswith("view-") or p[2] != name or p[4] not in cmds:
-            continue
-        try:
-            pid = int(p[3])
-        except ValueError:
-            pid = 0
-        out_list.append({"tsession": p[0], "wid": p[1], "pid": pid})
-    return out_list
+    return tmuxscan.windows(cfg, name, lambda c: c in cmds)
 
 
 def open_tab(cfg: dict, name: str, argv: List[str], wd: str) -> Tuple[Optional[str], str]:
     """(error, tmux target): a new window named `name` in the role's tmux session, in `wd`, running `argv`."""
-    from . import tab
-    adapter = tab.pick_adapter(cfg)
-    target = tab.mux_session(cfg, name)
-    cmd = "cd %s && exec %s" % (shlex.quote(wd), shlex.join([str(a) for a in argv]))
-    err = adapter.open_tab(target, name, wd, cmd)
-    return (err or None), target
+    return tmuxscan.open_tab(cfg, name, argv, wd)
 
 
 def wait_live(cfg: dict, name: str, timeout: float) -> Optional[str]:
     """Wait for the role's window to appear; None — there, else the message for the person."""
-    end = time.time() + timeout
-    while True:
-        if windows(cfg, name):
-            return None
-        if time.time() >= end:
-            return ("opencode did not appear in a tmux window within %d s — look at the tab (launch error? the "
-                    "service did not start?)" % timeout)
-        time.sleep(min(1.0, max(timeout, 0.02)))
+    return tmuxscan.wait_live(lambda: windows(cfg, name), timeout,
+                              "opencode did not appear in a tmux window within %d s — look at the tab (launch error? "
+                              "the service did not start?)")
 
 
 # V2 background service ------------------------------------------------------------------------------------------------

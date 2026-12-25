@@ -28,7 +28,7 @@ import sys
 import time
 from typing import Optional
 
-from . import claude, codex, compact, config, deliver, home, locks, mcode, opencode, recipe, state
+from . import claude, codex, compact, config, deliver, home, locks, mcode, opencode, recipe, state, wakelist
 
 C = "sleep"
 CLAUDE_SKILL = "/ai-most-agents:sleep"
@@ -109,24 +109,10 @@ def _arg_value(args: list, flag: str) -> str:
     return ""
 
 
-def _wake_entries_path(path: str) -> dict:
-    """{role: {"adapter", "relaunch"}} of a wake list file."""
-    try:
-        import tomllib
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
-    except (OSError, ValueError, ImportError):
-        return {}
-    out = {}
-    for e in data.get("entry") if isinstance(data, dict) else []:
-        if isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"] not in out:
-            out[e["name"]] = {"adapter": str(e.get("adapter") or "claude"), "relaunch": str(e.get("relaunch") or "")}
-    return out
-
-
 def _wake_entries(cfg: dict) -> dict:
-    """{role: {"adapter", "relaunch"}} of the ai-most wake list — the registry's rule for raising a closed role."""
-    return _wake_entries_path(mcode.wake_list_path(cfg))
+    """{role: {"adapter", "relaunch"}} of the ai-most wake list (`wakelist`, the whole registry) — the rule for
+    raising a closed role."""
+    return {n: {"adapter": e.adapter, "relaunch": e.relaunch} for n, e in wakelist.by_name(cfg).items()}
 
 
 def roles(cfg: dict) -> list:
@@ -139,7 +125,6 @@ def roles(cfg: dict) -> list:
     creg = codex.roles(cfg)
     oreg = opencode.roles(cfg)
     mreg = mcode.roles(cfg)
-    codex_wake = _wake_entries_path(codex.wake_list_path(cfg))
     try:
         names = sorted(n[:-5] for n in os.listdir(state.data_dir("recipes")) if n.endswith(".json"))
     except OSError:
@@ -194,7 +179,7 @@ def roles(cfg: dict) -> list:
             continue
         out.append({"name": name, "kind": "codex", "sid": sid, "cwd": entry.get("cwd") or cfg["_root"],
                     "home": home_path, "live_codex": bool(codex.windows(cfg, name)), "entry": entry,
-                    "wake": codex_wake.get(name) or {}})
+                    "wake": wake.get(name) or {}})
         seen.add(name)
     for name, entry in sorted(oreg.items()):
         if name in seen:

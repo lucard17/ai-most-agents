@@ -118,9 +118,38 @@ evidence is kept in ai-most's work home.
 
 ## 2. Engine layer (`aia`)
 
-- [ ] `src/aia/<harness>.py`: read wake-list entries with `adapter = "<harness>"` (`args`: cwd, model, flags);
-      `role(s)`, `role(name)`, `launch_argv` (resume the mapped id; keep harness-specific flags such as
-      `--no-daemon` added once), `windows`, `open_tab`, status.
+### 2.0 The table: one subclass and one registry row (`src/aia/harness.py`)
+
+The engine knows a harness through `harness.py`, not through `if h == "codex"` chains. Adding one is:
+
+- [ ] `src/aia/<harness>.py` — the adapter module: `roles(cfg)` from `wakelist.entries(cfg, "<harness>")` (filter
+      `adapter == "<harness>"`; never open the wake-list file yourself), `session_id`, `role_of_session`,
+      `calling_role`, `launch_argv` (resume the mapped id; harness flags such as `--no-daemon` added once), `status`.
+      Tmux presence is `tmuxscan.windows(cfg, name, is_mine)` / `open_tab` / `wait_live` — the harness supplies only
+      `is_mine(pane_command)`, an optional pane env and the timeout message. Its `wake_list_path(cfg)` is
+      `wakelist.path(cfg, "<harness>")`.
+- [ ] One `Harness` subclass in `harness.py` (`name`, `caps`, overriding what the harness can do; for the standard
+      shape subclass `_Adapter` with `module_name`) and one row in `REGISTRY`. Everything the harness cannot do stays
+      the base default: an `unsupported` `Result` (`supported=False`) or an empty value, never an AttributeError.
+- [ ] `caps` — the matrix as data: `settings` (per-session settings store), `idle` (idle compaction rows), `hooks`
+      (the engine installs hooks into the harness), `stats` (context/usage from its own state), `archive`
+      (transcript archive), `then` (`restart --then`), `sleep` (night `/sleep`), `api-sleep` (sleep falls back to an
+      HTTP API), `compact` (the engine types or sends the self-compaction; without it the manual lines are printed).
+      Callers ask `h.supports("idle")`, not the harness name.
+- [ ] Precedence is not yours to decide: `harness.of(cfg, name)` — the live process first (a live Claude row, then a
+      live window of mcode, codex, opencode), then the wake-list role, an unknown name is Claude's; Claude wins ties.
+      Add the harness to `harness.ADAPTERS` (the order ties between non-Claude harnesses break).
+
+The wake list is read only by `wakelist.py` (`entries(cfg, harness)` — the one file of that harness; `entries(cfg)` —
+the whole registry; path rule: `$AIA_<H>_WAKE_LIST`, else config `<h>.wake_list`, else
+`~/.config/aimost/wake.list`; the first entry of a name wins; a missing or broken file is empty).
+
+Test: `tests/test_harness.py` (registry, caps, `of()` precedence incl. a stale Claude recipe of an mcode role,
+unsupported result), `tests/test_wakelist.py` (one parse, path rule, registry-wide read), `tests/test_tmuxscan.py`
+(window scan, `wait_live`), `tests/test_session_domain.py` (`role_harness`, `live_harness`).
+
+### 2.1 What is still done by hand (until the table owns it)
+
 - [ ] Session resolution from a shell: `calling_role` / `calling_session_id` (environment marker, `AIMOST_ROLE` +
       the session map, or cwd-of-role); `aia home show|set` and `aia restart run <role>` must use it.
 - [ ] `sessions.py` / `restart.py`: up, close, restart run for the harness role (same mapped id); never a provider
