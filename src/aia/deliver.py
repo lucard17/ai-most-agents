@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from typing import Optional
 
-from . import compact, locks, procs, terminal
+from . import compact, harness, locks, procs, terminal
 
 TYPE_WAIT = 5.0      # seconds to wait for the session's lock before the typing counts as busy
 
@@ -38,17 +38,9 @@ def inbox_put(role: str, text: str, sender: str = "aia", kind: str = "message", 
 
 
 def locate(cfg: dict, row: dict) -> Optional[dict]:
-    if row.get("harness") == "codex":
-        from . import codex
-        wins = codex.windows(cfg, row.get("name") or "")
-        if not wins or not wins[0].get("pane"):
-            return None
-        w = wins[0]
-        addr = {"adapter": "tmux", "server": "", "session": w["tsession"], "pane": w["pane"],
-                "seen": row.get("name") or ""}
-        if w.get("pid"):
-            addr["pid"], addr["start"] = str(w["pid"]), procs.start(w["pid"])
-        return addr
+    h = harness.get(row.get("harness") or "")
+    if h.locates_by_window:
+        return h.window_addr(cfg, row)
     pid = row.get("pid")
     if not pid:
         return None
@@ -79,22 +71,26 @@ def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
         return False
 
 
+def type_one(cfg: dict, addr: dict, line: str, log, harness_name: str = "", command: bool = False) -> str:
+    """Type ONE line into the pane once its input line is empty: "" typed, "busy" the input never became free, "failed"
+    the adapter did not type. Codex's TUI has its own submit keys; `command` (Codex) runs a bare slash command
+    through its popup. The caller holds the session's lock."""
+    adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
+    h = harness.get(harness_name)
+    if not h.pane_free(adapter, addr, cfg["compact"], log):
+        return "busy"
+    ok = h.pane_put(cfg, adapter, addr, line, command)
+    return "" if ok else "failed"
+
+
 def type_at(cfg: dict, addr: dict, lines: list, log, harness: str = "") -> bool:
     """The one "type into a free input" loop: for each line wait for an empty input line, then type it + Enter (the
-    caller holds the session's lock). Codex's TUI has its own submit keys. False — busy input or the typing failed."""
+    caller holds the session's lock). False — busy input or the typing failed."""
     import time
-    adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
-    cc = cfg["compact"]
-    if harness == "codex":
-        from . import codex
-        keys = codex.submit_keys(cfg)
-        free, put = terminal.input_free_codex, lambda line: terminal.type_codex_line(adapter, addr, line, keys)
-    else:
-        free, put = terminal.input_free, lambda line: terminal.type_line(adapter, addr, line)
     for i, line in enumerate(lines):
         if i:
-            time.sleep(cc["wake_delay"])
-        if not free(adapter, addr, cc["busy_tries"], cc["busy_pause"], log) or not put(line):
+            time.sleep(cfg["compact"]["wake_delay"])
+        if type_one(cfg, addr, line, log, harness):
             return False
     return True
 
@@ -114,8 +110,7 @@ def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aia", use_bridg
                                                                name, text, log):
             return "resume"
         return ""
-    if row.get("harness") == "opencode":
-        from . import opencode
-        st, _ = opencode.session_prompt(cfg, row.get("sessionId") or "", text, delivery="queue")
-        return "api" if 200 <= st < 300 else ""
+    via = harness.get(row.get("harness") or "").prompt(cfg, row, text)
+    if via is not None:
+        return via
     return "pane" if type_into(cfg, row, [text], log) else ""

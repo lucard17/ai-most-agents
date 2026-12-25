@@ -13,7 +13,7 @@ from unittest import mock
 
 from helpers import Isolated
 
-from aia import config, mcode, restart, sessions
+from aia import config, harness, mcode, restart, sessions
 
 
 def out_of(fn, *a):
@@ -402,8 +402,8 @@ class Restart(Base):
     def test_run_closes_and_reopens_with_model_override(self):
         self.journal([rec("assistant", "stop")])
         with mock.patch.object(mcode, "windows", return_value=[{"tsession": "agents", "wid": "@9", "pid": 1}]), \
-                mock.patch.object(sessions, "mcode_close", return_value=0) as cl, \
-                mock.patch.object(sessions, "mcode_open", return_value=0) as op:
+                mock.patch.object(harness.get("mcode"), "close", return_value=0) as cl, \
+                mock.patch.object(harness.get("mcode"), "up", return_value=0) as op:
             rc, out = out_of(restart.main, ["run", "mc-role", "--model", "minimax/M4"])
         self.assertEqual(rc, 0, out)
         self.assertIn("'mc-role' restarted (mcode)", out)
@@ -414,8 +414,8 @@ class Restart(Base):
     def test_a_failed_stop_does_not_open_again(self):
         self.journal([rec("assistant", "stop")])
         with mock.patch.object(mcode, "windows", return_value=[{"tsession": "agents", "wid": "@9", "pid": 1}]), \
-                mock.patch.object(sessions, "mcode_close", return_value=1), \
-                mock.patch.object(sessions, "mcode_open", return_value=0) as op:
+                mock.patch.object(harness.get("mcode"), "close", return_value=1), \
+                mock.patch.object(harness.get("mcode"), "up", return_value=0) as op:
             rc, out = out_of(restart.main, ["run", "mc-role"])
         self.assertEqual(rc, 1)
         self.assertIn("not stopped", out)

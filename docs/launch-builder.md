@@ -166,11 +166,11 @@ keeps the same names) and three builders over `launch.build`: `bg_plan` (a `clau
 `tab.cmd_open`, `tab.cmd_bg`, `compact.relaunch_bg`, `recipe` (the recorder). `--agent` is the recipe's (a `tab bg` call
 names the role), `-n` the session name, the settings the builder's one; the recipe's `--model` is dropped when the call or the
 session's own settings name a model — in EVERY launcher (the background relaunch kept it before). `launch_plan.wait_sid`
-is the one way to find the id of the session that came back (`idle=True`: a return in a pane; else a background resume).
+is the one way to find the id of the session that came back (`idle=True`: a return in a pane; `after=<old id>`: a `/clear`, until the recipe carries a new id — compact and idle; else a background resume). `deliver.type_one` is the one typing step of a line.
 `launch_plan` imports no module that imports it at the top: `recipe` takes it inside functions (the settings and the providers
 reach `recipe`), `restart`, `tab` and `compact` import it.
 `Test: tests/test_launch_plan.py` (`Program`, `ResumeOrFresh`, `SameLine::test_open_bg_return_and_relaunch_bg_agree`,
-`SameLine::test_the_session_model_replaces_the_recipes_model_in_a_relaunch`, `NewSessionId`).
+`SameLine::test_the_session_model_replaces_the_recipes_model_in_a_relaunch`, `NewSessionId`, `NewSessionId::test_after_waits_for_the_recipe_to_carry_a_new_id`, `TypeOneAndStale`).
 
 ## Callers
 

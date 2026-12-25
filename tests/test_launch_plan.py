@@ -204,6 +204,42 @@ class NewSessionId(unittest.TestCase):
         with mock.patch.object(home, "wait_sid_by_name", return_value=None):
             self.assertEqual(launch_plan.wait_sid("n", tries=1, poll=0), "")
 
+    def test_after_waits_for_the_recipe_to_carry_a_new_id(self):
+        seq = [{"session_id": "old"}, {"session_id": "new"}]
+        with mock.patch.object(recipe, "read", side_effect=seq):
+            self.assertEqual(launch_plan.wait_sid("n", after="old", seconds=5, poll=0.05), "new")
+        logs = []
+        with mock.patch.object(recipe, "read", return_value={"session_id": "old"}):
+            self.assertEqual(launch_plan.wait_sid("n", after="old", seconds=0, poll=0.05, log=logs.append), "")
+        self.assertEqual(len(logs), 1)
+
+
+class TypeOneAndStale(Isolated):
+    """deliver.type_one is the one typing step; home.context_stale words the same rule for the request and the pass."""
+
+    def test_type_one_says_busy_failed_or_typed_per_harness(self):
+        from aia import deliver, terminal
+        cfg = config.load()
+        addr = {"adapter": "tmux", "server": "", "session": "s", "pane": "%1"}
+        with mock.patch.object(terminal, "get", return_value=object()), \
+                mock.patch.object(terminal, "input_free", return_value=False):
+            self.assertEqual(deliver.type_one(cfg, addr, "/x", print), "busy")
+        with mock.patch.object(terminal, "get", return_value=object()), \
+                mock.patch.object(terminal, "input_free", return_value=True), \
+                mock.patch.object(terminal, "type_line", return_value=False):
+            self.assertEqual(deliver.type_one(cfg, addr, "/x", print), "failed")
+        with mock.patch.object(terminal, "get", return_value=object()), \
+                mock.patch.object(terminal, "input_free_codex", return_value=True), \
+                mock.patch.object(terminal, "type_codex_command", return_value=True) as cmd:
+            self.assertEqual(deliver.type_one(cfg, addr, "/compact", print, "codex", command=True), "")
+        self.assertEqual(cmd.call_args[0][2], "/compact")
+
+    def test_context_stale_words_the_fix_for_the_request(self):
+        cfg = config.load()
+        with mock.patch.object(home, "home_of", return_value="/h"), mock.patch.object(home, "context_age", return_value=None):
+            self.assertTrue(home.context_stale(cfg, "s").endswith("first"))
+            self.assertTrue(home.context_stale(cfg, "s", repeat=True).endswith("and repeat the request"))
+
 
 if __name__ == "__main__":
     unittest.main()

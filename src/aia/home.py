@@ -39,19 +39,24 @@ def context_age(home: str) -> Optional[float]:
         return None
 
 
-def context_stale(cfg: dict, sid: str) -> str:
+def context_stale(cfg: dict, sid: str, repeat: bool = False) -> str:
     """Why a typed compaction/clear of session `sid` must not happen: "" when it may (no pinned home, or its
     `context.md` is no older than `compact.context_max_age`), else the reason in one line. The rule of `aia compact
-    request` (exit 4): a reset over an absent or stale `context.md` loses the state."""
+    request` (exit 4): a reset over an absent or stale `context.md` loses the state. `repeat` words the fix for the
+    person who files the request (write it, then repeat the request) instead of the idle pass."""
     h = home_of(cfg, sid) if sid else None
     if not h:
         return ""
     age = context_age(h)
     ctx = os.path.join(h, "context.md")
     if age is None:
+        if repeat:
+            return ("no %s — write it (/pre-compact: facts, decisions with quotes, next step, what not to do) and "
+                    "repeat the request" % ctx)
         return "no %s — write it (/pre-compact) first" % ctx
     if age > cfg["compact"]["context_max_age"]:
-        return "%s not updated for %d min — rewrite it in place (/pre-compact) first" % (ctx, age // 60)
+        return "%s not updated for %d min — rewrite it in place (/pre-compact) %s" % (
+            ctx, age // 60, "and repeat the request" if repeat else "first")
     return ""
 
 

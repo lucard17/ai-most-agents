@@ -144,7 +144,17 @@ The wake list is read only by `wakelist.py` (`entries(cfg, harness)` — the one
 the whole registry; path rule: `$AIA_<H>_WAKE_LIST`, else config `<h>.wake_list`, else
 `~/.config/aimost/wake.list`; the first entry of a name wins; a missing or broken file is empty).
 
-Test: `tests/test_harness.py` (registry, caps, `of()` precedence incl. a stale Claude recipe of an mcode role,
+Reaching a live session is on the table too (stage E3): `locates_by_window` / `window_addr` (pane address from the role's
+window, not the process environment), `prompt` (an API of its own: `"api"`, `""`, or None = type into the pane),
+`pane_free` / `pane_put` (the submit keys of its TUI; `deliver.type_one` is the one typing step of a line — "" typed,
+"busy", "failed" — and `deliver.type_at` its loop; `compact`, `idle` and `deliver` type through them; restart's `/exit` and return command stay direct), `self_request`
+(`aia restart self` from a role of that harness, cap `self_request`). The rule: **one subclass + one registry row**; the
+gate `tests/test_harness_gate.py` fails when a module under `src/aia` calls `mcode.` / `codex.` / `opencode.`
+functions or compares a harness name string outside `harness.py`, the adapter modules, `wakelist.py`, `tmuxscan.py`
+and its short allowlist (each entry carries its reason; an entry with nothing left to allow also fails). A new need is a
+new Harness method, not a new entry.
+
+Test: `tests/test_harness_gate.py` (the gate, dead allowlist entries), `tests/test_harness.py` (registry, caps, `of()` precedence incl. a stale Claude recipe of an mcode role,
 unsupported result), `tests/test_wakelist.py` (one parse, path rule, registry-wide read), `tests/test_tmuxscan.py`
 (window scan, `wait_live`), `tests/test_session_domain.py` (`role_harness`, `live_harness`).
 

@@ -379,10 +379,26 @@ def plan(cfg: dict, name: str, rec: Optional[dict] = None, *, bg: bool = False, 
 
 # the id of the session that came back --------------------------------------------------------------------------------
 
-def wait_sid(name: str, *, seconds: float = 0, tries: int = 0, poll: float = 3, idle: bool = False) -> str:
-    """The session id of the live session called `name` once it has come back ("" — it did not). Two ways to wait, one
-    reading: `idle` — until exactly one row is idle with an id (a return typed into a pane), for up to `seconds`; else
-    until a row exists (a background resume: it appears after a while), `tries` reads `poll` seconds apart."""
+def wait_sid(name: str, *, seconds: float = 0, tries: int = 0, poll: float = 3, idle: bool = False,
+             after: str = "", log=None) -> str:
+    """The session id of the live session called `name` once it has come back ("" — it did not). Three ways to wait,
+    one reading each: `after` — until the recipe of `name` carries a session id other than `after` (a `/clear`: the
+    SessionStart hook re-records it), for up to `seconds`; `idle` — until exactly one row is idle with an id (a return
+    typed into a pane), for up to `seconds`; else until a row exists (a background resume: it appears after a while),
+    `tries` reads `poll` seconds apart."""
+    if after:
+        from . import recipe
+        end = time.time() + seconds
+        while True:
+            new = (recipe.read(name or "") or {}).get("session_id") or ""
+            if new and new != after:
+                return new
+            left = end - time.time()
+            if left <= 0:
+                if log:
+                    log("new session id not seen in %s s" % seconds)
+                return ""
+            time.sleep(min(poll, left))
     if not idle:
         return home.wait_sid_by_name(name, tries or 1, poll) or ""
     end = time.time() + seconds

@@ -13,7 +13,7 @@ from unittest import mock
 
 from helpers import Isolated
 
-from aia import codex, config, sessions
+from aia import codex, config, harness, sessions
 
 SID = "01a25545-3a54-7c41-b84b-7a2782274390"
 
@@ -85,7 +85,7 @@ class Roles(Base):
 
     def test_up_dry_shows_the_codex_tab_and_session(self):
         with mock.patch.object(codex, "windows", return_value=[]):
-            rc = sessions.codex_open(self.cfg, "cx-role", codex.role(self.cfg, "cx-role"), dry=True)
+            rc = sessions.open_role(self.cfg, harness.get("codex"), "cx-role", codex.role(self.cfg, "cx-role"), dry=True)
         self.assertEqual(rc, 0)
 
 
@@ -266,8 +266,8 @@ class SelfRestart(Base):
         wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]
         typed = []
         with mock.patch.object(codex, "windows", return_value=wins), \
-                mock.patch.object(sessions, "codex_close", return_value=0) as close, \
-                mock.patch.object(sessions, "codex_open", return_value=0) as open_, \
+                mock.patch.object(harness.get("codex"), "close", return_value=0) as close, \
+                mock.patch.object(harness.get("codex"), "up", return_value=0) as open_, \
                 mock.patch.object(deliver, "type_into", side_effect=lambda cfg, row, lines, log: typed.append(
                     (row, lines)) or True):
             rc, out, err = self.run_self()
@@ -285,8 +285,8 @@ class SelfRestart(Base):
         self.trust_hooks()
         wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]
         with mock.patch.object(codex, "windows", return_value=wins), \
-                mock.patch.object(sessions, "codex_close", return_value=0), \
-                mock.patch.object(sessions, "codex_open", return_value=0), \
+                mock.patch.object(harness.get("codex"), "close", return_value=0), \
+                mock.patch.object(harness.get("codex"), "up", return_value=0), \
                 mock.patch.object(deliver, "type_into", return_value=True) as typed:
             self.assertEqual(self.run_self("--no-wake")[0], 0)
             self.stop()
@@ -321,7 +321,8 @@ class SelfRestart(Base):
         wins = [{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]
         log = os.path.join(self.tmp, "systemd-run.log")
         fake = os.path.join(self.tmp, "systemd-run")
-        self.write(fake, '#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "%s"\n' % log)
+        # write then rename: the poll below must never read a half-written argument list
+        self.write(fake, '#!/bin/sh\nfor a in "$@"; do echo "$a"; done > "%s.tmp" && mv "%s.tmp" "%s"\n' % (log, log, log))
         os.chmod(fake, 0o755)
         os.environ["AIA_SYSTEMD_RUN"] = fake
         os.environ.pop("AIA_SYNC", None)

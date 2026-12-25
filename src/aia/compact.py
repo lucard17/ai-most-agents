@@ -144,18 +144,10 @@ def request(argv: list, action=None) -> int:
     adapter_name = terminal.detect(dict(os.environ), cfg["terminal"].get("adapter", ""), cpid or os.getpid())
     if not bg and not adapter_name and not opencode_harness:
         return _manual("the session is not in tmux", focus, wake, wake_word, action)
-    h = home.home_of(cfg, sid)
-    if h:
-        age = home.context_age(h)
-        ctx = os.path.join(h, "context.md")
-        if age is None:
-            print("aia compact: no %s — write it (/pre-compact: facts, decisions with quotes, next step, what not to "
-                  "do) and repeat the request" % ctx, file=sys.stderr)
-            return 4
-        if age > cc["context_max_age"]:
-            print("aia compact: %s not updated for %d min — rewrite it in place (/pre-compact) and repeat the request"
-                  % (ctx, age // 60), file=sys.stderr)
-            return 4
+    stale = home.context_stale(cfg, sid, repeat=True)
+    if stale:
+        print("aia compact: " + stale, file=sys.stderr)
+        return 4
     title = title or claude.session_title(sid)
     if not title:
         return _manual("the session has no name (/rename) — its pane cannot be identified", focus, wake, wake_word,
@@ -417,11 +409,8 @@ def _wait_compacted(sid: str, offset: int, cc: dict, log) -> bool:
 
 def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
     """Type /compact into the Codex TUI, wait for the compaction event, then type the wake-up skill mention."""
+    from . import deliver
     lg = lambda m: _log("type %s: %s (codex /compact)" % (sid, m))
-    if not terminal.input_free_codex(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
-        _log("type %s: codex input busy — /compact not typed" % sid)
-        return "busy"
-    keys = codex.submit_keys(cfg)
     rollout = codex.find_rollout(sid)
     offset = 0
     if rollout:
@@ -429,7 +418,11 @@ def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
             offset = os.path.getsize(rollout)
         except OSError:
             offset = 0
-    if not terminal.type_codex_command(adapter, req, "/compact"):
+    why = deliver.type_one(cfg, req, "/compact", lg, "codex", command=True)
+    if why == "busy":
+        _log("type %s: codex input busy — /compact not typed" % sid)
+        return "busy"
+    if why:
         _log("type %s: %s did not type (codex)" % (sid, req["adapter"]))
         return "failed"
     _log("type %s: typed /compact into %s %s (codex)" % (sid, req["session"], req["pane"]))
@@ -440,8 +433,7 @@ def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
         return "failed"
     time.sleep(float(cc.get("wake_delay") or 0))
     lg = lambda m: _log("type %s: %s (codex wake-up)" % (sid, m))
-    if terminal.input_free_codex(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
-            terminal.type_codex_line(adapter, req, codex.WAKE_SKILL + " " + req["focus"], codex.submit_keys(cfg)):
+    if not deliver.type_one(cfg, req, codex.WAKE_SKILL + " " + req["focus"], lg, "codex"):
         _log("type %s: wake-up queued (codex)" % sid)
     else:
         _log("type %s: wake-up not typed (codex)" % sid)
@@ -555,19 +547,20 @@ def _type_run(sid: str, delay: float = 0) -> int:
                 return done(_type_codex(cfg, req, adapter, sid, cc))
             if (req.get("action") or "compact") == "clear":
                 return done(_type_clear(cfg, req, adapter, sid, cc))
+            from . import deliver
             lg = lambda m: _log("type %s: %s (/compact)" % (sid, m))
-            if not terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
+            why = deliver.type_one(cfg, req, "/compact " + req["focus"], lg)
+            if why == "busy":
                 _log("type %s: input busy — /compact not typed" % sid)
                 return done("busy")
-            if not terminal.type_line(adapter, req, "/compact " + req["focus"]):
+            if why:
                 _log("type %s: %s did not type" % (sid, req["adapter"]))
                 return done("failed")
             _log("type %s: typed into %s %s" % (sid, req["session"], req["pane"]))
             if req.get("wake"):
                 time.sleep(cc["wake_delay"])  # /compact must leave the input line first, or the two glue together
                 lg = lambda m: _log("type %s: %s (/wake-up)" % (sid, m))
-                if terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
-                        terminal.type_line(adapter, req, "/wake-up " + req["focus"]):
+                if not deliver.type_one(cfg, req, "/wake-up " + req["focus"], lg):
                     _log("type %s: /wake-up queued" % sid)
                 else:
                     _log("type %s: /wake-up not typed" % sid)
@@ -577,44 +570,31 @@ def _type_run(sid: str, delay: float = 0) -> int:
         return done("busy")
 
 
-def _wait_new_sid(name: str, old_sid: str, cc: dict, log) -> str:
-    """After `/clear` the SessionStart hook re-records the recipe of `name` with the NEW session id: wait for it."""
-    from . import recipe
-    end = time.time() + float(cc.get("clear_timeout", 60))
-    poll = max(0.05, float(cc.get("poll") or 1))
-    while True:
-        rec = recipe.read(name or "") or {}
-        new = rec.get("session_id") or ""
-        if new and new != old_sid:
-            return new
-        left = end - time.time()
-        if left <= 0:
-            log("new session id not seen in %s s" % cc.get("clear_timeout", 60))
-            return ""
-        time.sleep(min(poll, left))
-
-
 def _type_clear(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
     """Type /clear into the pane, wait for the new session id (recipe rewritten by SessionStart:clear), type /wake-up."""
+    from . import deliver
     lg = lambda m: _log("type %s: %s (/clear)" % (sid, m))
-    if not terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
+    why = deliver.type_one(cfg, req, "/clear", lg)
+    if why == "busy":
         _log("type %s: input busy — /clear not typed" % sid)
         return "busy"
-    if not terminal.type_line(adapter, req, "/clear"):
+    if why:
         _log("type %s: %s did not type (/clear)" % (sid, req["adapter"]))
         return "failed"
     _log("type %s: typed /clear into %s %s" % (sid, req["session"], req["pane"]))
     if not req.get("wake"):
         return ""
-    new = _wait_new_sid(req.get("title") or "", sid, cc, lambda m: _log("type %s: %s" % (sid, m)))
+    from . import launch_plan
+    new = launch_plan.wait_sid(req.get("title") or "", after=sid, seconds=float(cc.get("clear_timeout", 60)),
+                               poll=max(0.05, float(cc.get("poll") or 1)),
+                               log=lambda m: _log("type %s: %s" % (sid, m)))
     if not new:
         _log("type %s: /wake-up not typed (no new session id)" % sid)
         return "failed"
     _log("type %s: new session id %s" % (sid, new))
     time.sleep(float(cc.get("wake_delay") or 0))
     lg = lambda m: _log("type %s: %s (/wake-up)" % (sid, m))
-    if terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
-            terminal.type_line(adapter, req, "/wake-up " + req["focus"]):
+    if not deliver.type_one(cfg, req, "/wake-up " + req["focus"], lg):
         _log("type %s: /wake-up queued" % sid)
         return ""
     _log("type %s: /wake-up not typed" % sid)

@@ -60,7 +60,7 @@ non-Claude harness's wake-list roles.
 `windows`, `status`, `role`, `up`, `close`, the `then` capability, `article_name` / `cwd_flag` for the messages. The three
 non-Claude harnesses share ONE implementation of `up` (`sessions.open_role`), of `close` (`sessions.close_role`) and of
 `restart run` (`restart._restart_role`); what differs is on the table (`up_prepare`: the launch argv and the dry line; the
-opencode V2 session creation). `sessions.<harness>_open|_close` stay the entry points the table calls by name. `aia up`
+opencode V2 session creation). `Harness.up|close` run `sessions.open_role|close_role`; tests patch those methods on the harness object. `aia up`
 looks only at the wake-list role when no Claude row is live. Test: `tests/test_mcode.py::Up`, `tests/test_codex.py`,
 `tests/test_opencode.py::Up`, `tests/test_restart.py`, `tests/test_sessions.py`.
 

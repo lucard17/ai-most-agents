@@ -243,11 +243,13 @@ def _force(cfg: dict, row: dict, log, action: str = "compact") -> bool:
 def _force_claude(cfg: dict, row: dict, log, action: str = "compact") -> bool:
     """/compact <focus> then /wake-up into the empty input line (or /clear, wait for the new id, then /wake-up)."""
     if action == "clear":
-        from . import compact
+        from . import launch_plan
         if not deliver.type_into(cfg, row, ["/clear"], log):
             return False
-        new = compact._wait_new_sid(row.get("name") or "", row.get("sessionId") or "", cfg["compact"],
-                                    lambda m: log("clear: " + m))
+        cc = cfg["compact"]
+        new = launch_plan.wait_sid(row.get("name") or "", after=row.get("sessionId") or "",
+                                   seconds=float(cc.get("clear_timeout", 60)),
+                                   poll=max(0.05, float(cc.get("poll") or 1)), log=lambda m: log("clear: " + m))
         if not new:
             log("/wake-up not typed (no new session id)")
             return True
@@ -275,10 +277,7 @@ def _force_codex(cfg: dict, row: dict, log) -> bool:
     addr = deliver.locate(cfg, row)
     if not addr:
         return False
-    adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
-    cc = cfg["compact"]
-    if not terminal.input_free_codex(adapter, addr, cc["busy_tries"], cc["busy_pause"], log) or \
-            not terminal.type_codex_command(adapter, addr, "/compact"):
+    if deliver.type_one(cfg, addr, "/compact", log, "codex", command=True):
         return False
     if not compact._wait_compacted(sid, offset, cfg["compact"], log):
         log("wake-up not typed (codex, no compaction event)")

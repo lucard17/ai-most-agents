@@ -496,42 +496,19 @@ def _self_path(sid: str) -> str:
     return os.path.join(state.state_dir(C), "self-%s.json" % sid)
 
 
-def _self_request_codex(cfg: dict, role: str, sid: str, argv: list) -> int:
-    """`aia restart self` from a Codex role: the request names the role; the Stop hook restarts its tmux window on the
-    same mapped session and types the wake-up skill mention."""
-    from . import codex, codex_hooks
-    if any(a not in ("--no-wake",) for a in argv):
-        print(__doc__)
-        return 2
-    if not codex.windows(cfg, role):
-        return _fail("no live tmux window for the Codex role %r — nothing to restart" % role, 1)
-    trusted = codex_hooks.trusted()
-    if trusted is False:
-        return _fail("the engine's Codex hooks are not trusted — trust them in `/hooks` (Stop self-compact/checks, "
-                     "PostToolUse context budget, PreToolUse bash-lint, UserPromptSubmit reply-shape; "
-                     "`aia codex-hooks check`), or run `aia restart run %s` from outside" % role, 1)
-    if trusted is None:
-        print("aia restart: cannot read [hooks.state] of %s on this Python — the Stop hook may not fire"
-              % codex.config_path(), file=sys.stderr)
-    then = "" if "--no-wake" in argv else codex.WAKE_SKILL
-    with open(_self_path(sid), "w", encoding="utf-8") as f:
-        json.dump({"sid": sid, "name": role, "then": then, "codex": True}, f)
-    _log("self %s (%s): requested (codex)" % (role, sid))
-    print("aia restart: request accepted — after this turn %r is restarted (same Codex session)%s. End the turn now."
-          % (role, (", then " + then) if then else ""))
-    return 0
-
-
 def self_request(argv: list) -> int:
     """`aia restart self [--no-wake]`: the calling session asks to be restarted after this turn (/self-restart)."""
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not sid:
-        from . import codex
+        from . import harness
         cfg = config.load()
-        role = codex.calling_role(cfg)
-        csid = (codex.calling_session_id(cfg) if role else "") or ""
-        if role and csid:
-            return _self_request_codex(cfg, role, csid, argv)
+        for h in harness.REGISTRY.values():
+            if not h.supports("self_request"):
+                continue
+            role = h.calling_role(cfg)
+            csid = (h.mod.calling_session_id(cfg) if role else "") or ""
+            if role and csid:
+                return h.self_request(cfg, role, csid, argv)
         return _fail("no CLAUDE_CODE_SESSION_ID — call it from a Claude Code or Codex session", 2)
     name = claude.session_title(sid) or ""
     if not name:

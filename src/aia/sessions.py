@@ -171,7 +171,7 @@ def _without_model(args: List[str]) -> List[str]:
 
 # roles of the other harnesses (mcode, codex, opencode: the ai-most wake list entries with that adapter) ---------------
 # One implementation over the harness table (`harness.py`): what differs per harness is a method or an attribute there.
-# `<harness>_open` / `<harness>_close` are the entry points (`Harness.up` / `.close` call them by name).
+# `Harness.up` / `.close` call `open_role` / `close_role`.
 
 def open_role(cfg: dict, h, name: str, entry: Optional[dict] = None, prov: Optional[str] = None,
               model: Optional[str] = None, dry: bool = False, extra: Optional[List[str]] = None) -> int:
@@ -253,30 +253,6 @@ def close_role(cfg: dict, h, name: str, yes: bool = True, force: bool = False) -
         return 1
     _say("%s stopped" % name)
     return 0
-
-
-def mcode_open(cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
-    return open_role(cfg, harness.get("mcode"), name, entry, prov, model, dry, extra)
-
-
-def mcode_close(cfg, name, yes=True, force=False) -> int:
-    return close_role(cfg, harness.get("mcode"), name, yes, force)
-
-
-def codex_open(cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
-    return open_role(cfg, harness.get("codex"), name, entry, prov, model, dry, extra)
-
-
-def codex_close(cfg, name, yes=True, force=False) -> int:
-    return close_role(cfg, harness.get("codex"), name, yes, force)
-
-
-def opencode_open(cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
-    return open_role(cfg, harness.get("opencode"), name, entry, prov, model, dry, extra)
-
-
-def opencode_close(cfg, name, yes=True, force=False) -> int:
-    return close_role(cfg, harness.get("opencode"), name, yes, force)
 
 
 def up(argv: List[str]) -> int:

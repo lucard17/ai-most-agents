@@ -15,7 +15,7 @@ from unittest import mock
 
 from helpers import Isolated
 
-from aia import config, opencode, restart, sessions
+from aia import config, harness, opencode, restart, sessions
 
 
 def out_of(fn, *a):
@@ -484,8 +484,8 @@ class Restart(V2Base):
 
     def test_run_closes_and_reopens_with_model_override(self):
         with mock.patch.object(opencode, "windows", return_value=[{"tsession": "agents", "wid": "@9", "pid": 1}]), \
-                mock.patch.object(sessions, "opencode_close", return_value=0) as cl, \
-                mock.patch.object(sessions, "opencode_open", return_value=0) as op:
+                mock.patch.object(harness.get("opencode"), "close", return_value=0) as cl, \
+                mock.patch.object(harness.get("opencode"), "up", return_value=0) as op:
             rc, out = out_of(restart.main, ["run", "oc-role", "--model", "opencode/big-pickle"])
         self.assertEqual(rc, 0, out)
         self.assertIn("'oc-role' restarted (opencode)", out)

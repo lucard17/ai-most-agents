@@ -153,6 +153,30 @@ class Harness:
         return 1
 
 
+    # --- E3: reaching a live session — its window, a prompt API, typing into its pane, `aia restart self`
+    locates_by_window = False  # the pane address comes from the role's tmux window (not from the process environment)
+
+    def window_addr(self, cfg: dict, row: dict) -> Optional[dict]:
+        """Pane address of the role's window (only where `locates_by_window`), or None."""
+        return None
+
+    def prompt(self, cfg: dict, row: dict, text: str) -> Optional[str]:
+        """Deliver `text` through the harness's own API: "api" accepted, "" refused, None — it has none (use the pane)."""
+        return None
+
+    def pane_free(self, adapter, addr: dict, cc: dict, log) -> bool:
+        from . import terminal
+        return terminal.input_free(adapter, addr, cc["busy_tries"], cc["busy_pause"], log)
+
+    def pane_put(self, cfg: dict, adapter, addr: dict, line: str, command: bool = False) -> bool:
+        from . import terminal
+        return terminal.type_line(adapter, addr, line)
+
+    def self_request(self, cfg: dict, role: str, sid: str, argv: list) -> int:
+        """`aia restart self` called from a role of this harness (Claude's own path stays in restart)."""
+        return 1
+
+
 class Claude(Harness):
     name = "claude"
     caps = frozenset({"settings", "idle", "hooks", "stats", "archive", "sleep", "compact"})
@@ -324,14 +348,14 @@ class _Adapter(Harness):
         return Result(False, "aimost inbox put failed")
 
 
-    # --- E2a: the shared up / close go through the entry points `sessions.<harness>_open|_close` (the seam the tests patch)
+    # --- E2a: the shared up / close (`sessions.open_role` / `close_role`); tests patch these methods on the instance
     def up(self, cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
         from . import sessions
-        return getattr(sessions, "%s_open" % self.name)(cfg, name, entry, prov, model, dry, extra)
+        return sessions.open_role(cfg, self, name, entry, prov, model, dry, extra)
 
     def close(self, cfg, name, yes=True, force=False) -> int:
         from . import sessions
-        return getattr(sessions, "%s_close" % self.name)(cfg, name, yes, force)
+        return sessions.close_role(cfg, self, name, yes, force)
 
 
 class Mcode(_Adapter):
@@ -371,7 +395,7 @@ class Mcode(_Adapter):
 class Codex(_Adapter):
     name = "codex"
     module_name = "codex"
-    caps = frozenset({"settings", "idle", "hooks", "stats", "then", "sleep", "compact"})
+    caps = frozenset({"settings", "idle", "hooks", "stats", "then", "sleep", "compact", "self_request"})
 
     def launch_argv(self, cfg, name, model="", extra=()):
         return self.mod.launch_argv(cfg, name, model=model, extra=extra)
@@ -435,6 +459,60 @@ class Codex(_Adapter):
         sid = self.mod.session_id(name)
         note = "session " + sid if sid else "new conversation"
         return argv, "(dry) %s [tmux, %s, cwd %s]" % (" ".join(shlex.quote(a) for a in argv), note, wd), note
+
+    # --- E3
+    locates_by_window = True
+
+    def window_addr(self, cfg, row):
+        from . import procs
+        wins = self.mod.windows(cfg, row.get("name") or "")
+        if not wins or not wins[0].get("pane"):
+            return None
+        w = wins[0]
+        addr = {"adapter": "tmux", "server": "", "session": w["tsession"], "pane": w["pane"],
+                "seen": row.get("name") or ""}
+        if w.get("pid"):
+            addr["pid"], addr["start"] = str(w["pid"]), procs.start(w["pid"])
+        return addr
+
+    def pane_free(self, adapter, addr, cc, log):
+        from . import terminal
+        return terminal.input_free_codex(adapter, addr, cc["busy_tries"], cc["busy_pause"], log)
+
+    def pane_put(self, cfg, adapter, addr, line, command=False):
+        from . import terminal
+        if command:
+            return terminal.type_codex_command(adapter, addr, line)
+        return terminal.type_codex_line(adapter, addr, line, self.mod.submit_keys(cfg))
+
+    def self_request(self, cfg, role, sid, argv):
+        """The request names the role; the Stop hook restarts its tmux window on the same mapped session and types
+        the wake-up skill mention."""
+        import json
+        import sys
+        from . import codex_hooks, restart
+        if any(a not in ("--no-wake",) for a in argv):
+            print(restart.__doc__)
+            return 2
+        codex = self.mod
+        if not codex.windows(cfg, role):
+            return restart._fail("no live tmux window for the Codex role %r — nothing to restart" % role, 1)
+        trusted = codex_hooks.trusted()
+        if trusted is False:
+            return restart._fail("the engine's Codex hooks are not trusted — trust them in `/hooks` (Stop "
+                                 "self-compact/checks, PostToolUse context budget, PreToolUse bash-lint, "
+                                 "UserPromptSubmit reply-shape; `aia codex-hooks check`), or run `aia restart run %s` "
+                                 "from outside" % role, 1)
+        if trusted is None:
+            print("aia restart: cannot read [hooks.state] of %s on this Python — the Stop hook may not fire"
+                  % codex.config_path(), file=sys.stderr)
+        then = "" if "--no-wake" in argv else codex.WAKE_SKILL
+        with open(restart._self_path(sid), "w", encoding="utf-8") as f:
+            json.dump({"sid": sid, "name": role, "then": then, "codex": True}, f)
+        restart._log("self %s (%s): requested (codex)" % (role, sid))
+        print("aia restart: request accepted — after this turn %r is restarted (same Codex session)%s. End the turn "
+              "now." % (role, (", then " + then) if then else ""))
+        return 0
 
 
 class Opencode(_Adapter):
@@ -542,6 +620,11 @@ class Opencode(_Adapter):
                 _say("could not set model %r on the session of %r through the V2 service — starting it as it is"
                      % (want_model, name))
         return mod.launch_argv(cfg, name, entry, extra or []), "", "session %s" % sid
+
+    # --- E3
+    def prompt(self, cfg, row, text):
+        st, _ = self.mod.session_prompt(cfg, row.get("sessionId") or "", text, delivery="queue")
+        return "api" if 200 <= st < 300 else ""
 
 
 REGISTRY = {h.name: h for h in (Claude(), Mcode(), Codex(), Opencode())}
