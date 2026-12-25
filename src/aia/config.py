@@ -52,6 +52,9 @@ DEFAULTS = {
         "verify_timeout": 40,
         "bg_args": ["--dangerously-skip-permissions"],
     },
+    "agent": {
+        "dirs": ["~/.config/ai-most-agents/agents"],  # folders of agents: <dir>/<name>/agent.json (docs/agent.md); first wins
+    },
     "idle": {
         "pct": 70,
         "lead": 600,
@@ -204,6 +207,7 @@ SCHEMA = {
     "tab.default_session": ("str", "tmux session used when none is named"),
     "tab.verify_timeout": ("int", "seconds to wait for a new tab's session to appear"),
     "tab.bg_args": ("list", "extra claude arguments for a background session"),
+    "agent.dirs": ("list", "folders of agents (<dir>/<name>/agent.json); the first one holding the name wins"),
     "idle.pct": ("num", "cache-window trigger: % of the window the context must reach"),
     "idle.lead": ("int", "seconds before the 1h cache expires to compact"),
     "idle.compact_pct": ("num", "token trigger as % of the session window"),

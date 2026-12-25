@@ -1,0 +1,275 @@
+"""agent — the layer above provider and session: one read-only view of an agent, assembled from what exists today
+(role file, harness, wake list, recipe, session settings, home, memory, the provider's plugins) plus an optional
+manifest `<agent.dirs>/<name>/agent.json` (docs/agent.md). L1 writes nothing anywhere.
+
+No manifest is a valid agent with every default (a flat role `.md` keeps working). The manifest's `session` dict is shown
+beside the effective settings as the layer "agent"; it does not take part in their resolution yet.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import List, Optional, Tuple
+
+from . import config, home, launch_plan, providers, recipe, wakelist
+
+VERSION = 1
+STATES = ("running", "asleep", "off")
+KEYS = {"version": int, "name": str, "description": str, "role": str, "place": str, "state": str, "sleep": bool,
+        "harness": str, "provider": str, "model": str, "session": dict, "plugins": dict, "secrets": list}
+NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def dirs(cfg: dict) -> List[str]:
+    """The folders of agents, in order of preference (`agent.dirs`, expanded)."""
+    raw = (cfg.get("agent") or {}).get("dirs")
+    raw = raw if isinstance(raw, list) and raw else config.DEFAULTS["agent"]["dirs"]
+    return [config.expand(str(d), cfg["_root"]) for d in raw if isinstance(d, str) and d]
+
+
+def folder(cfg: dict, name: str) -> Optional[str]:
+    """The agent's folder: the first dir holding `<name>/agent.json`, else the first holding the folder `<name>/`."""
+    if not NAME_OK.match(name or ""):
+        return None
+    found = None
+    for d in dirs(cfg):
+        f = os.path.join(d, name)
+        if os.path.isfile(os.path.join(f, "agent.json")):
+            return f
+        if found is None and os.path.isdir(f):
+            found = f
+    return found
+
+
+def manifest_path(cfg: dict, name: str) -> Optional[str]:
+    """The manifest file of `name` (the first dir that has `<name>/agent.json`), None if no dir has one."""
+    if not NAME_OK.match(name or ""):
+        return None
+    for d in dirs(cfg):
+        p = os.path.join(d, name, "agent.json")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _secret_problems(data: dict) -> List[str]:
+    """One error per manifest value that looks like a secret — the key path and the rule name, never the text."""
+    from . import cli_pack
+    out: List[str] = []
+
+    def walk(v, path):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, path + [str(k)])
+        elif isinstance(v, list):
+            for i, x in enumerate(v):
+                walk(x, path + [str(i)])
+        elif isinstance(v, str):
+            where = ".".join(path)
+            rule = cli_pack.scan_text(v.encode("utf-8")) or cli_pack.scan_text(
+                ("%s: %s" % (path[-1] if path else "", v)).encode("utf-8"))
+            if rule:
+                out.append("error: manifest value at %r looks like a secret (rule %s); keep names only" % (where, rule))
+
+    walk(data, [])
+    return out
+
+
+def load_manifest(cfg: dict, name: str) -> Tuple[Optional[dict], List[str]]:
+    """-> (manifest dict or None, problems). Problems are lines starting `error: ` or `warning: `. None with no
+    problems: there is no manifest (valid). A manifest that cannot be read gives None and an error."""
+    path = manifest_path(cfg, name)
+    if not path:
+        return None, []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        return None, ["error: %s is not readable JSON (%s)" % (path, type(e).__name__)]
+    if not isinstance(data, dict):
+        return None, ["error: %s is not a JSON object" % path]
+    problems: List[str] = []
+    if data.get("version") != VERSION:
+        problems.append("error: manifest `version` must be %d (got %r)" % (VERSION, data.get("version")))
+    for k, v in data.items():
+        if k not in KEYS:
+            problems.append("warning: unknown manifest key %r" % k)
+        elif not isinstance(v, KEYS[k]) or (KEYS[k] is int and isinstance(v, bool)):
+            problems.append("error: manifest key %r must be a %s" % (k, KEYS[k].__name__))
+    if isinstance(data.get("state"), str) and data["state"] not in STATES:
+        problems.append("error: manifest `state` must be one of %s" % "|".join(STATES))
+    if isinstance(data.get("secrets"), list) and not all(isinstance(x, str) for x in data["secrets"]):
+        problems.append("error: manifest `secrets` must list names (strings)")
+    if isinstance(data.get("plugins"), dict) and not all(isinstance(x, bool) for x in data["plugins"].values()):
+        problems.append("error: manifest `plugins` must map a name to true/false")
+    problems += _secret_problems(data)
+    return data, problems
+
+
+def names(cfg: dict) -> List[str]:
+    """Every agent name known anywhere: agent folders, role files, recipes, wake lists."""
+    from . import session
+    found = set()
+    for d in dirs(cfg):
+        try:
+            for n in os.listdir(d):
+                f = os.path.join(d, n)
+                if NAME_OK.match(n) and os.path.isdir(f) and (os.path.isfile(os.path.join(f, "agent.json"))
+                                                              or os.path.isfile(os.path.join(f, "agent.md"))):
+                    found.add(n)
+        except OSError:
+            pass
+    for d in cfg["tab"].get("agent_dirs") or []:
+        try:
+            for n in os.listdir(config.expand(d, cfg["_root"])):
+                if n.endswith(".md") and NAME_OK.match(n[:-3]):
+                    found.add(n[:-3])
+        except OSError:
+            pass
+    found |= session.recipe_names()
+    found |= set(wakelist.by_name(cfg))
+    return sorted(found)
+
+
+def _role(cfg: dict, name: str, man: Optional[dict], fdir: Optional[str], problems: List[str]) -> dict:
+    path = launch_plan.role_file(cfg, name)
+    out = {"path": path, "realpath": os.path.realpath(path) if path else None,
+           "description": launch_plan.role_field(cfg, name, "description") if path else "",
+           "model": launch_plan.role_field(cfg, name, "model") if path else "",
+           "manifest_role": None, "mismatch": False}
+    rel = (man or {}).get("role") if isinstance((man or {}).get("role"), str) else None
+    if rel is None and fdir and os.path.isfile(os.path.join(fdir, "agent.md")):
+        rel = "agent.md"
+    if rel:
+        mp = rel if os.path.isabs(rel) else os.path.join(fdir or "", rel)
+        out["manifest_role"] = mp
+        if not os.path.isfile(mp):
+            problems.append("manifest role file is missing: %s" % mp)
+        elif path and os.path.realpath(mp) != out["realpath"]:
+            out["mismatch"] = True
+            problems.append("role mismatch: the manifest's role is %s, the launched role file is %s" % (mp, path))
+    if not path and not (rel and os.path.isfile(out["manifest_role"] or "")):
+        problems.append("no role file for %r in tab.agent_dirs" % name)
+    return out
+
+
+def _session_rows(name: str, problems: List[str]) -> Optional[dict]:
+    """The effective rows `aia session show` computes: {key: {value, source, own}}; None without a recipe."""
+    from . import session_edit
+    try:
+        data = session_edit.show(name)
+    except session_edit.NoSession:
+        return None
+    except Exception as e:
+        problems.append("session settings unavailable (%s)" % type(e).__name__)
+        return None
+    return {k: {"value": e["value"], "source": e["source"], "own": e["own"]} for k, e in data["keys"].items()}
+
+
+def _plugins(cfg: dict, alias: str) -> dict:
+    """`enabledPlugins` of the provider's Claude config dir: {"dir", "enabled": {name: bool} | None}. Names only."""
+    from . import provider_dir
+    d = ""
+    if alias:
+        program = providers.resolve(cfg, alias) or alias
+        d = providers.claude_dir_for(cfg, program)
+    d = d or provider_dir.main_claude_dir()
+    out = {"dir": d, "enabled": None}
+    try:
+        with open(os.path.join(d, "settings.json"), encoding="utf-8") as f:
+            ep = json.load(f).get("enabledPlugins")
+    except (OSError, ValueError, AttributeError):
+        return out
+    if isinstance(ep, dict):
+        out["enabled"] = {str(k): bool(v) for k, v in sorted(ep.items())}
+    return out
+
+
+def _memory(name: str) -> dict:
+    p = os.path.join(os.path.expanduser("~/.claude/agent-memory"), name)
+    n = sum(len(fs) for _r, _d, fs in os.walk(p)) if os.path.isdir(p) else 0
+    return {"path": p, "exists": os.path.isdir(p), "files": n}
+
+
+def view(cfg: dict, name: str) -> dict:
+    """The assembled agent (JSON-able). `known` is False when nothing at all names it."""
+    from . import harness, session
+    problems: List[str] = []
+    man, mprob = load_manifest(cfg, name)
+    problems += mprob
+    mpath = manifest_path(cfg, name)
+    fdir = folder(cfg, name)
+    rec = recipe.read(name) if NAME_OK.match(name or "") else None
+    entry = wakelist.by_name(cfg).get(name) if NAME_OK.match(name or "") else None
+    role = _role(cfg, name, man, fdir, problems) if NAME_OK.match(name or "") else {"path": None, "manifest_role": None}
+    known = bool(role.get("path") or rec or mpath or entry)
+    out = {"name": name, "known": known, "folder": fdir}
+    if not known:
+        return out
+    h = harness.of(cfg, name)
+    live = None
+    try:
+        live = session.Session(name, cfg).live
+    except Exception:
+        live = None
+    rows = _session_rows(name, problems) if rec else None
+    sess = (man or {}).get("session") if isinstance((man or {}).get("session"), dict) else {}
+    provider = (rows or {}).get("provider", {}).get("value") or (man or {}).get("provider")
+    model = (rows or {}).get("model", {}).get("value") or (man or {}).get("model")
+    sid = (rec or {}).get("session_id") or ""
+    hpath = home.home_of(cfg, sid) if sid else None
+    desired = {}
+    for k, dflt in (("place", "local"), ("state", None), ("sleep", None)):
+        mv = (man or {}).get(k)
+        desired[k] = {"value": mv if mv is not None else dflt, "source": "manifest" if mv is not None else "default"}
+    out.update({
+        "manifest": {"path": mpath, "present": bool(mpath), "name": (man or {}).get("name"),
+                     "description": (man or {}).get("description"), "harness": (man or {}).get("harness"),
+                     "secrets": list((man or {}).get("secrets") or []) if isinstance((man or {}).get("secrets"), list) else []},
+        "role": role,
+        "harness": {"name": h.name, "wake": ({"adapter": entry.adapter, "relaunch": entry.relaunch, "file": entry.path}
+                                             if entry else None)},
+        "recipe": ({"cwd": rec.get("cwd"), "kind": rec.get("kind"), "args": recipe.args_of(rec.get("args")),
+                    "session_id": sid or None, "agent": rec.get("agent")} if rec else None),
+        "live": bool(live), "live_status": (live or {}).get("status"),
+        "launch": {"provider": provider, "model": model, "window": (rows or {}).get("window", {}).get("value")},
+        "session": rows,
+        "agent_layer": sess,
+        "home": {"path": hpath, "context": bool(hpath and os.path.isfile(os.path.join(hpath, "context.md")))},
+        "memory": _memory(name),
+        "plugins": dict(_plugins(cfg, str(provider) if provider else ""),
+                        manifest=(man or {}).get("plugins") if isinstance((man or {}).get("plugins"), dict) else {}),
+        "desired": desired,
+        "problems": problems,
+    })
+    return out
+
+
+def row(cfg: dict, name: str, live_names: Optional[set] = None) -> Optional[dict]:
+    """The light line of `aia agent ls` (no session settings, no plugins); None for a name nothing knows."""
+    from . import harness, session
+    if not NAME_OK.match(name or ""):
+        return None
+    rec = recipe.read(name)
+    entry = wakelist.by_name(cfg).get(name)
+    role = launch_plan.role_file(cfg, name)
+    mpath = manifest_path(cfg, name)
+    if not (role or rec or mpath or entry):
+        return None
+    man, _p = load_manifest(cfg, name)
+    prov = (man or {}).get("provider")
+    if not prov and rec:
+        program = rec.get("launcher") or "claude"
+        prov = next((a for a, p in providers.table(cfg).items()
+                     if p == program or os.path.basename(p) == os.path.basename(program)), program)
+    if live_names is None:
+        try:
+            live = bool(session.Session(name, cfg).live)
+        except Exception:
+            live = False
+    else:
+        live = name in live_names
+    return {"name": name, "harness": harness.role(cfg, name) or "claude", "provider": prov, "live": live,
+            "manifest": bool(mpath), "role": bool(role)}

@@ -34,6 +34,7 @@
   aia session show|set <name> …        a session's whole configuration: read it, change it (model, provider, identity, window, ping…)
   aia session copy <from> <to>         a new named session from a recipe (role, identity, provider, flags, settings)
   aia session-config [args…]           this session's settings in one command (the /session-config hook or a Codex role's skill)
+  aia agent show|ls|check [<name>] [--json]   an agent as one view: role, harness, recipe, settings, home, memory, plugins, manifest (read-only)
   aia recipe show|set|off [...]        the return recipe of a named session
   aia node tree --json                 this machine's agents as JSON for a panel that polls it over ssh (read-only)
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin); Codex roles use `stop` and `budget` too
@@ -52,7 +53,7 @@ from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "clear": "compact:clear_main", "tab": "tab", "idle": "idle", "sleep": "sleep", "dispatch": "dispatch", "offpeak": "offpeak", "restart": "session:cli_restart",
            "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session", "node": "node", "transcript": "transcript", "limits": "limits",
-           "identity": "identity_tool", "up": "session:cli_up", "close": "session:cli_close", "provider": "sessions:provider", "check": "sessions:check", "forget": "session:cli_forget", "codex-hooks": "codex_hooks", "session-config": "session_config", "config": "cli_config"}
+           "identity": "identity_tool", "up": "session:cli_up", "close": "session:cli_close", "provider": "sessions:provider", "check": "sessions:check", "forget": "session:cli_forget", "codex-hooks": "codex_hooks", "session-config": "session_config", "config": "cli_config", "agent": "cli_agent"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")
 
