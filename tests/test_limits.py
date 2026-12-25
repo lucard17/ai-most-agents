@@ -1046,3 +1046,79 @@ class NotifyAcrossFailedPoll(Case):
         self.poll(cfg, 1.0, 1798300000)
         self.assertEqual(len(sent), 2)
         self.assertIn("сброшено", sent[1])
+
+
+class Locking(Case):
+    """B2c: one poll at a time (lock `limits`), atomic writes without fixed-pattern temp files."""
+
+    def cfg(self):
+        keys = self.write("keys.env", "MINIMAX_SUB_KEY=%s\n" % KEY)
+        return {"providers": {"minimax": "claude-minimax"},
+                "minimax": {"key_file": keys, "key_var": "MINIMAX_SUB_KEY"},
+                "limits": {"minimax": {"url": self.base + "/v1/token_plan/remains"}}}
+
+    def route(self, delay=0.0):
+        import time
+
+        def slow(auth):
+            time.sleep(delay)
+            return (200, {"model_remains": [{"model_name": "g", "current_interval_remaining_percent": 90,
+                                              "current_weekly_remaining_percent": 80, "remains_time": 1000,
+                                              "weekly_remains_time": 2000}]})
+        Fake.routes["/v1/token_plan/remains"] = slow
+
+    def test_two_concurrent_collects_poll_once(self):
+        import subprocess
+        import sys
+        cfg_path = self.write("cfg.json", json.dumps(self.cfg()))
+        self.route(delay=1.0)
+        code = ("import json,sys; from aia import limits; "
+                "limits.collect(json.load(open(sys.argv[1])), refresh=True)")
+        env = dict(os.environ, PYTHONPATH=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+        procs = [subprocess.Popen([sys.executable, "-c", code, cfg_path], env=env, stderr=subprocess.PIPE) for _ in range(2)]
+        for p in procs:
+            p.communicate(timeout=60)
+            self.assertEqual(p.returncode, 0)
+        hits = [s for s in Fake.seen if s[0] == "/v1/token_plan/remains"]
+        self.assertEqual(len(hits), 1, "the second collect waits, sees the fresh cache and does not poll")
+
+    def test_a_busy_lock_returns_the_cache_and_does_not_poll(self):
+        import subprocess
+        import sys
+        cfg = self.cfg()
+        self.route()
+        first = limits.collect(cfg, refresh=True, now=NOW)
+        n = len(Fake.seen)
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        holder = subprocess.Popen([sys.executable, "-c",
+                                   "import sys,time; from aia import locks; l=locks.held('limits',0); l.__enter__(); "
+                                   "print('ok',flush=True); time.sleep(30)"],
+                                  env=dict(os.environ, PYTHONPATH=src), stdout=subprocess.PIPE)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), b"ok")
+        orig = limits.COLLECT_WAIT
+        limits.COLLECT_WAIT = 0.2
+        self.addCleanup(setattr, limits, "COLLECT_WAIT", orig)
+        rows = limits.collect(cfg, refresh=True, now=NOW + 5000)
+        self.assertEqual(len(Fake.seen), n, "no second poll while another process polls")
+        self.assertEqual(rows, first)
+
+    def test_writes_are_atomic_with_the_same_content_and_leave_no_pid_temp(self):
+        cfg = self.cfg()
+        self.route()
+        rows = limits.collect(cfg, refresh=True, now=NOW)
+        with open(limits.cache_path(), encoding="utf-8") as f:
+            raw = f.read()
+        self.assertEqual(raw, json.dumps({"at": int(NOW), "subscriptions": rows}, ensure_ascii=False))
+        with open(limits.history_path(), encoding="utf-8") as f:
+            self.assertTrue(f.read().endswith("\n"))
+        d = os.path.dirname(limits.cache_path())
+        self.assertEqual([n for n in os.listdir(d) if n.endswith(".tmp") and "." + str(os.getpid()) + "." in n], [])
+        import inspect
+        src = inspect.getsource(limits)
+        self.assertNotIn('"%s.%d.tmp"', src, "no fixed-pattern temp file in limits")
+        limits._write_notify({"a": "ы"})
+        with open(limits.notify_path(), encoding="utf-8") as f:
+            self.assertEqual(f.read(), json.dumps({"a": "ы"}, ensure_ascii=False))

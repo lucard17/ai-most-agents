@@ -11,7 +11,7 @@ import os
 import re
 from typing import Optional, Tuple
 
-from . import claude, recipe
+from . import claude, locks, recipe
 
 PING_MODES = ("off", "remind", "force")
 PING_ACTIONS = ("compact", "clear")   # what the scheduled reset does: /compact (a summary) or /clear (a fresh conversation)
@@ -99,19 +99,18 @@ def codex_of(name: str) -> dict:
 def _codex_write(name: str, s: dict) -> None:
     p = codex_path(name)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"name": name, "settings": s}, f, ensure_ascii=False)
-    os.replace(p + ".tmp", p)
+    locks.atomic_write(p, json.dumps({"name": name, "settings": s}, ensure_ascii=False))
 
 
 def codex_set_values(name: str, items: dict) -> None:
     """Set or remove (None) several settings keys of a Codex role in ONE write (KeyError if not a Codex role)."""
     if not _codex_role(name):
         raise KeyError(name)
-    s = codex_of(name)
-    for key, value in items.items():
-        _apply(s, key, value)
-    _codex_write(name, s)
+    with locks.held("settings-" + name, 5, "settings update of " + name):   # read-modify-write
+        s = codex_of(name)
+        for key, value in items.items():
+            _apply(s, key, value)
+        _codex_write(name, s)
 
 
 def codex_set_value(name: str, key: str, value_or_none) -> None:
@@ -148,19 +147,18 @@ def opencode_of(name: str) -> dict:
 def _opencode_write(name: str, s: dict) -> None:
     p = opencode_path(name)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"name": name, "settings": s}, f, ensure_ascii=False)
-    os.replace(p + ".tmp", p)
+    locks.atomic_write(p, json.dumps({"name": name, "settings": s}, ensure_ascii=False))
 
 
 def opencode_set_values(name: str, items: dict) -> None:
     """Set or remove (None) several settings keys of an OpenCode role in ONE write (KeyError if not an OpenCode role)."""
     if not _opencode_role(name):
         raise KeyError(name)
-    s = opencode_of(name)
-    for key, value in items.items():
-        _apply(s, key, value)
-    _opencode_write(name, s)
+    with locks.held("settings-" + name, 5, "settings update of " + name):   # read-modify-write
+        s = opencode_of(name)
+        for key, value in items.items():
+            _apply(s, key, value)
+        _opencode_write(name, s)
 
 
 def opencode_set_value(name: str, key: str, value_or_none) -> None:
@@ -268,18 +266,19 @@ def check(key: str, value_or_none):
 def set_values(name: str, items: dict) -> None:
     """Set or remove (None) several keys in ONE write; nothing is written when one of them is bad (ValueError).
     KeyError when the recipe does not exist."""
-    rec = recipe.read(name or "")
-    if not rec:
-        raise KeyError(name)
-    old = rec.get("settings")
-    s = copy.deepcopy(old) if isinstance(old, dict) else {}
-    for key, value in items.items():
-        _apply(s, key, value)
-    if "model" in items:
-        # remember the model the editor put on the session, also after it is cleared (see restart.return_command)
-        recipe.set_settings(name, s, applied_model=s.get("model") or model_in(old))
-    else:
-        recipe.set_settings(name, s)
+    with locks.held("recipe-" + (name or ""), 5, "settings update of %s" % name):   # read-modify-write of the recipe
+        rec = recipe.read(name or "")
+        if not rec:
+            raise KeyError(name)
+        old = rec.get("settings")
+        s = copy.deepcopy(old) if isinstance(old, dict) else {}
+        for key, value in items.items():
+            _apply(s, key, value)
+        if "model" in items:
+            # remember the model the editor put on the session, also after it is cleared (see restart.return_command)
+            recipe.set_settings(name, s, applied_model=s.get("model") or model_in(old))
+        else:
+            recipe.set_settings(name, s)
 
 
 def set_value(name: str, key: str, value_or_none) -> None:

@@ -143,6 +143,58 @@ non-Claude harness's wake-list roles.
 - A launch-time change is pending, not applied, until a start. `Test: tests/test_session_edit.py` (pending).
 - The panel never holds a request open for a restart: a long action is a job. `Test: panel/tests/test_builder_api.py::Api::test_long_action_answers_at_once_with_a_job_and_the_result_comes_later`.
 
+## Locks
+
+One module, `src/aia/locks.py`, holds every lock and every atomic write of the engine; callers do not call `fcntl` or write a
+state file whole themselves.
+
+- `held(key, wait=30, what="")` — an exclusive `flock` on `<state>/locks/<key>.lock` (key characters other than
+  `[A-Za-z0-9._-]` become `_`; keys stay readable: `session-<name>`, `limits`, `dispatch`). `wait > 0` polls every 0.05 s and
+  then raises `Busy`; `wait = 0` tries once. The holder writes `{pid, what, since}` into the file; `holder(key)` reads it, so a
+  refusal can say "restart of X is already running (pid 123, since 21:04)". Closing the fd releases the lock, so a crashed
+  process never leaves a stale one. `Busy` carries `key` and `holder`.
+- Reentrant inside one process: a nested `held` of a key the process already holds only counts and does not lock again (a
+  second `flock` on a second fd of the same file would wait for itself); the lock goes at the outer exit.
+- `session(name, …)` is `held("session-" + name, …)` — the one lock of a session for restart, close, compact typing, the idle
+  and sleep passes and panel actions.
+- `atomic_write(path, data, mode=0o600)` — a temp file in the same directory, fsync, `os.replace`; a failure removes the temp,
+  a reader sees the old file or the new one, never half. `atomic_write_json` adds `ensure_ascii=False`, indent 2 and a newline.
+- `update_json(path, fn, key=None, wait=30)` — read (missing or broken: `{}`), `fn(old)` (`None` means `old` was mutated),
+  atomic write, all under one lock, so parallel read-modify-write never loses an update.
+
+- Lifecycle commands: `aia restart run` (with or without `--provider`: one lock across the provider change, the restart and
+  the rollback), `aia up` and `aia close` take `session(name)` and wait `LOCK_WAIT` (10 s); a held lock — one stderr line
+  "session X is busy: … (restart of X pid 123, since 21:04)" and exit code 3. The nested `run` inside the provider path takes
+  the lock again (reentrant); a detached child (`aia compact type`) is never waited for under the lock.
+- Recipe and session settings: the recipe file is written with `atomic_write` (unique temp, same bytes: `indent=1`, UTF-8);
+  every read-modify-write of one recipe (`record`, `set_field`, `set_settings`, session-settings `set_values`) runs under
+  `held("recipe-<name>", 5)`; the Codex / OpenCode settings files are written atomically and updated under
+  `held("settings-<name>", 5)`.
+
+`Test: tests/test_locks.py::Held::test_a_second_process_gets_busy_with_wait_zero`,
+`tests/test_locks.py::Held::test_a_waiting_process_gets_the_lock_when_the_first_releases`,
+`tests/test_locks.py::Held::test_wait_runs_out_into_busy`,
+`tests/test_locks.py::Held::test_holder_names_the_pid_and_what`,
+`tests/test_locks.py::Held::test_reentrant_in_one_process_releases_only_on_the_outer_exit`,
+`tests/test_locks.py::Held::test_an_error_inside_releases_the_lock`,
+`tests/test_locks.py::Writes::test_atomic_write_leaves_no_temp_and_sets_the_mode`,
+`tests/test_locks.py::Writes::test_a_reader_never_sees_a_partial_file`,
+`tests/test_locks.py::Update::test_parallel_increments_are_not_lost`,
+`tests/test_locks_lifecycle.py::Commands::test_restart_run_of_a_held_session_exits_3_with_the_holder`,
+`tests/test_locks_lifecycle.py::Commands::test_restart_run_with_provider_of_a_held_session_exits_3`,
+`tests/test_locks_lifecycle.py::Commands::test_up_of_a_held_session_exits_3`,
+`tests/test_locks_lifecycle.py::Commands::test_close_of_a_held_session_exits_3`,
+`tests/test_locks_lifecycle.py::Commands::test_another_session_is_not_blocked`,
+`tests/test_locks_lifecycle.py::Commands::test_the_provider_path_holds_one_lock_across_the_nested_run`,
+`tests/test_locks_lifecycle.py::Writes::test_parallel_recipe_updates_lose_nothing`,
+`tests/test_locks_lifecycle.py::Writes::test_recipe_file_format_is_kept`,
+`tests/test_locks_lifecycle.py::Writes::test_set_field_waits_for_the_recipe_lock`.
+
+Background actors (delivery, compact typing child, idle and sleep passes) wait little or not at all (`wait` 0 to 5 s, the busy
+window for compact typing) and on `Busy` skip that session for this pass; the whole dispatcher pass is `held("dispatch", 0)`;
+idle and sleep state files go through `atomic_write` and `held("idle-state")` / `held("sleep-state")`. Rules and tests —
+`docs/idle-compaction.md` (Locks, background actors) and `docs/dispatch.md`.
+
 ## How the old line is read (done)
 
 One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, the owned set named once in `launch.OWNED`

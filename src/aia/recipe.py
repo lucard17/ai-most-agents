@@ -32,7 +32,7 @@ import shutil
 import time
 from typing import List, Optional, Tuple
 
-from . import state
+from . import locks, state
 
 VERSION = 1
 EDITABLE = ("cwd", "agent", "launcher", "identity", "args")
@@ -145,17 +145,17 @@ def _write(rec: dict, exclusive: bool = False, cfg: Optional[dict] = None) -> st
     rec = dict(rec, version=VERSION, updated=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     rec["command"] = command(rec, cfg)
     p = path(rec["name"])
-    tmp = "%s.%d.tmp" % (p, os.getpid()) if exclusive else p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(rec, f, ensure_ascii=False, indent=1)
-        f.write("\n")
+    text = json.dumps(rec, ensure_ascii=False, indent=1) + "\n"
     if exclusive:
+        tmp = "%s.%d.tmp" % (p, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
         try:
             os.link(tmp, p)
         finally:
             os.unlink(tmp)
         return p
-    os.replace(tmp, p)
+    locks.atomic_write(p, text)       # a unique temp and a rename: two writers never share a temp, a reader never sees half
     return p
 
 
@@ -212,76 +212,77 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     if not name or not NAME_OK.match(name) or not sid:
         return ""
     prev = old
-    old = read(name) or {}
-    if old and old.get("session_id") and old.get("session_id") != sid:
-        # another session starts under the name of a LIVE one (a rogue background wake, a duplicate tab): the recipe
-        # belongs to the live owner and is not overwritten (live 2026-12-20: failed wake jobs rewrote the session_id
-        # of live roles onto their dead attempts). A dead owner's recipe is refreshed as usual.
-        try:
-            row = claude.by_sid(old["session_id"])
-        except Exception:
-            row = None
-        if row and row.get("pid") and procs.alive(int(row["pid"])):
+    with locks.held("recipe-" + name, 5, "record of " + name):  # read-modify-write: one writer at a time
+        old = read(name) or {}
+        if old and old.get("session_id") and old.get("session_id") != sid:
+            # another session starts under the name of a LIVE one (a rogue background wake, a duplicate tab): the recipe
+            # belongs to the live owner and is not overwritten (live 2026-12-20: failed wake jobs rewrote the session_id
+            # of live roles onto their dead attempts). A dead owner's recipe is refreshed as usual.
             try:
-                from . import state as _state
-                _state.log("recipe", "record %s: recipe belongs to live session %s — %s not recorded"
-                           % (name, old["session_id"][:8], sid[:8]))
+                row = claude.by_sid(old["session_id"])
             except Exception:
-                pass
-            return path(name)
-    if isinstance(prev.get("settings"), dict) and not isinstance(old.get("settings"), dict):
-        old = dict(old, settings=prev["settings"])  # a renamed session keeps the settings of its recipe by sid
-    user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
-    mark = old if old.get("args_observed") else (prev if prev.get("args_observed") else None)
-    if mark is not None:  # the recipe is the declared state: the line of THIS process is not read back into it
-        args, skipped = args_of(mark.get("args")), list(mark.get("args_skipped") or [])
-    elif pid:  # the one reading of a live line (the migration)
-        args, skipped = observed_args(cfg, pid, program, cwd, name or title, sid)
-        if (smodel or applied) and _value(args, "--model") in (smodel, applied):
-            args = launch_mod.without_model(args)  # the session's own setting puts it back at every start; a copy here would outlive it
-    else:
-        args, skipped = [], []
-    rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
-           "user_set": user_set}
-    if mark is not None or pid:
-        rec["args_observed"] = True
-    if skipped:
-        rec["args_skipped"] = skipped
-    if isinstance(old.get("settings"), dict):  # per-session settings outlive every rewrite of the recipe
-        rec["settings"] = old["settings"]
-    keep = old.get("applied_model") if isinstance(old.get("applied_model"), str) else ""
-    if keep and not smodel and argv and launch_mod.flag_model(argv[1:]) != keep:
-        keep = ""  # the session started without it: the cleared model has really gone
-    if keep:
-        rec["applied_model"] = keep
-    if not unknown and (saw or old.get("env_read")):
-        rec["env_read"] = True  # the program above was decided from a read environment (see restart.return_program)
-    if unknown:
-        rec["launcher_unknown"] = True
-        names = restart._provider_names(env if env is not None else (restart.known_env(pid) or {}))
-        if names:
-            rec["provider_vars"] = names  # names only, so a later refusal can say what the session had
-    elif program != "claude":  # the program the live process came through, not claude itself
-        rec["launcher"] = program
-    cenv = env if env is not None else (restart.known_env(pid) or {}) if pid else {}
-    cdir = cenv.get("CLAUDE_CONFIG_DIR") if isinstance(cenv, dict) else ""
-    if isinstance(cdir, str) and cdir.strip():
-        cdir = os.path.abspath(os.path.expanduser(cdir.strip()))
-        if cdir != os.path.abspath(os.path.expanduser("~/.claude")):
-            rec["claude_dir"] = cdir  # observed: the provider's own config dir the session ran in
-    ep = cenv.get("AIA_EPHEMERAL") if isinstance(cenv, dict) else None
-    if ep is not None:  # a one-shot session: the launcher exported AIA_EPHEMERAL; stays for the recipe's life
-        if str(ep).strip().lower() in ("1", "true", "yes", "on"):
+                row = None
+            if row and row.get("pid") and procs.alive(int(row["pid"])):
+                try:
+                    from . import state as _state
+                    _state.log("recipe", "record %s: recipe belongs to live session %s — %s not recorded"
+                               % (name, old["session_id"][:8], sid[:8]))
+                except Exception:
+                    pass
+                return path(name)
+        if isinstance(prev.get("settings"), dict) and not isinstance(old.get("settings"), dict):
+            old = dict(old, settings=prev["settings"])  # a renamed session keeps the settings of its recipe by sid
+        user_set = [f for f in old.get("user_set") or [] if f in EDITABLE]
+        mark = old if old.get("args_observed") else (prev if prev.get("args_observed") else None)
+        if mark is not None:  # the recipe is the declared state: the line of THIS process is not read back into it
+            args, skipped = args_of(mark.get("args")), list(mark.get("args_skipped") or [])
+        elif pid:  # the one reading of a live line (the migration)
+            args, skipped = observed_args(cfg, pid, program, cwd, name or title, sid)
+            if (smodel or applied) and _value(args, "--model") in (smodel, applied):
+                args = launch_mod.without_model(args)  # the session's own setting puts it back at every start; a copy here would outlive it
+        else:
+            args, skipped = [], []
+        rec = {"name": name, "session_id": sid, "cwd": cwd, "agent": agent, "kind": kind, "args": args,
+               "user_set": user_set}
+        if mark is not None or pid:
+            rec["args_observed"] = True
+        if skipped:
+            rec["args_skipped"] = skipped
+        if isinstance(old.get("settings"), dict):  # per-session settings outlive every rewrite of the recipe
+            rec["settings"] = old["settings"]
+        keep = old.get("applied_model") if isinstance(old.get("applied_model"), str) else ""
+        if keep and not smodel and argv and launch_mod.flag_model(argv[1:]) != keep:
+            keep = ""  # the session started without it: the cleared model has really gone
+        if keep:
+            rec["applied_model"] = keep
+        if not unknown and (saw or old.get("env_read")):
+            rec["env_read"] = True  # the program above was decided from a read environment (see restart.return_program)
+        if unknown:
+            rec["launcher_unknown"] = True
+            names = restart._provider_names(env if env is not None else (restart.known_env(pid) or {}))
+            if names:
+                rec["provider_vars"] = names  # names only, so a later refusal can say what the session had
+        elif program != "claude":  # the program the live process came through, not claude itself
+            rec["launcher"] = program
+        cenv = env if env is not None else (restart.known_env(pid) or {}) if pid else {}
+        cdir = cenv.get("CLAUDE_CONFIG_DIR") if isinstance(cenv, dict) else ""
+        if isinstance(cdir, str) and cdir.strip():
+            cdir = os.path.abspath(os.path.expanduser(cdir.strip()))
+            if cdir != os.path.abspath(os.path.expanduser("~/.claude")):
+                rec["claude_dir"] = cdir  # observed: the provider's own config dir the session ran in
+        ep = cenv.get("AIA_EPHEMERAL") if isinstance(cenv, dict) else None
+        if ep is not None:  # a one-shot session: the launcher exported AIA_EPHEMERAL; stays for the recipe's life
+            if str(ep).strip().lower() in ("1", "true", "yes", "on"):
+                rec["ephemeral"] = True
+        elif old.get("ephemeral"):
             rec["ephemeral"] = True
-    elif old.get("ephemeral"):
-        rec["ephemeral"] = True
-    if ident and "identity" not in user_set:  # the account wrapper the process came through (names only)
-        rec["identity"] = ident
-    for f in user_set:
-        rec[f] = old.get(f)
-    out = _write(rec, cfg=cfg)
-    _dedupe(sid, name)
-    return out
+        if ident and "identity" not in user_set:  # the account wrapper the process came through (names only)
+            rec["identity"] = ident
+        for f in user_set:
+            rec[f] = old.get(f)
+        out = _write(rec, cfg=cfg)
+        _dedupe(sid, name)
+        return out
 
 
 def observed_ident(pid: Optional[int]) -> Tuple[Optional[str], Optional[str]]:
@@ -485,6 +486,11 @@ def set_settings(name: str, settings: dict, applied_model: Optional[str] = "-") 
     """Write the recipe's `settings` block ({} removes it). `applied_model` — the model the editor last put on the
     session (kept after the setting is cleared, so a restart can drop the live `--model` that came from it); "-" leaves
     it alone, None or "" removes it."""
+    with locks.held("recipe-" + name, 5, "recipe update of " + name):
+        return _set_settings(name, settings, applied_model)
+
+
+def _set_settings(name: str, settings: dict, applied_model) -> str:
     rec = read(name)
     if not rec:
         raise KeyError(name)
@@ -501,6 +507,11 @@ def set_settings(name: str, settings: dict, applied_model: Optional[str] = "-") 
 
 
 def set_field(name: str, field: str, value: Optional[str]) -> str:
+    with locks.held("recipe-" + name, 5, "recipe update of " + name):
+        return _set_field(name, field, value)
+
+
+def _set_field(name: str, field: str, value: Optional[str]) -> str:
     rec = read(name)
     if not rec:
         raise KeyError(name)

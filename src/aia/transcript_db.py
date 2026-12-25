@@ -41,7 +41,7 @@ import sys
 import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from . import claude, config, state
+from . import claude, config, locks, state
 
 SCHEMA_VERSION = 1
 COMPRESS_LEVEL = 3
@@ -219,6 +219,16 @@ def archive(cfg: Optional[dict] = None, roots: Optional[List[str]] = None, db_fi
             print("  %s  %d file(s)" % (r, n))
         print("(dry) nothing written")
         return stats
+    try:
+        with locks.held("transcript-db", wait=0, what="transcript archive"):
+            return _archive_locked(stats, roots, db_file, level, out, t0)
+    except locks.Busy:
+        print("another archive run is going")
+        stats["busy"] = True
+        return stats
+
+
+def _archive_locked(stats, roots, db_file, level, out, t0):
     db = _connect(db_file)
     try:
         existing = {(r, rp): (sz, mt) for r, rp, sz, mt in

@@ -66,6 +66,25 @@ class Archive(Isolated):
         finally:
             db.close()
 
+    def test_a_held_archive_lock_skips_the_run(self):
+        import subprocess
+        import sys
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        holder = subprocess.Popen([sys.executable, "-c",
+                                   "import time; from aia import locks; l=locks.held('transcript-db',0); l.__enter__(); "
+                                   "print('ok',flush=True); time.sleep(30)"],
+                                  env=dict(os.environ, PYTHONPATH=src), stdout=subprocess.PIPE)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), b"ok")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            stats = transcript_db.archive(config.load(self.project), roots=[self.root], db_file=self.db)
+        self.assertIn("another archive run is going", out.getvalue())
+        self.assertEqual(stats["archived"], 0)
+        self.assertFalse(os.path.exists(self.db), "a skipped run never touches the database")
+
     def test_archives_all_files_dedupes_blobs_and_is_incremental(self):
         stats = self.archive()
         self.assertEqual((stats["scanned"], stats["archived"], stats["skipped"]), (4, 4, 0))

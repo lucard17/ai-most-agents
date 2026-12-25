@@ -258,6 +258,16 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_builder_api.py::Api::test_a_crashing_long_action_ends_as_a_failed_job`. The panel first shows a dry run and runs after
   confirmation. `aia restart ask` is the per-agent path for agents.
   `Test: panel/tests/test_actions.py`, `panel/tests/test_registry.py`.
+  Double click and locks: the server allows one in-flight real action per (name, action) — a second identical request
+  while the first runs is a `409` with "already running" (a long action holds the claim until its job ends); the core
+  locks (`docs/session-lifecycle.md`, Locks) cover the `aia` subprocesses it runs, and an engine refusal "is busy"
+  (exit code 3 of `aia restart|up|close`) comes back as a result with `rc 3` and a readable `out` starting "Занято",
+  not a crash. Before a real `up` the panel removes an orphaned tmux window of that name only under the session lock
+  (`locks.session(name, wait=0)`); when another action holds it, the window is left alone.
+  `Test: panel/tests/test_builder_api.py::Api::test_a_second_identical_action_in_flight_is_a_409`,
+  `panel/tests/test_actions.py::T::test_a_busy_refusal_of_the_engine_is_a_readable_error`,
+  `panel/tests/test_actions.py::T::test_claim_refuses_the_same_name_and_action_twice`,
+  `panel/tests/test_actions.py::T::test_clear_stale_leaves_the_window_when_the_session_is_locked`.
 - The agent card's control has a model select beside the provider one: options come from `GET /api/provider-models`
   (`{alias: [model, …]}`: `model`, `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` and `aia.max_context` keys of the
   provider profiles of the configured aliases; no secrets, a missing profile is skipped); the chosen model is sent in

@@ -20,7 +20,7 @@ import sys
 import time
 from typing import Optional
 
-from . import config, idle, limits, sleep, state
+from . import config, idle, limits, locks, sleep, state
 
 C = "dispatch"
 STEPS = ("limits", "idle", "sleep")
@@ -104,7 +104,16 @@ def main(argv: list) -> int:
         else:
             print(USAGE, file=sys.stderr)
             return 2
-    res = once(dry=dry, capture=as_json)
+    try:
+        with locks.held("dispatch", 0, "aia dispatch once"):
+            res = once(dry=dry, capture=as_json)
+    except locks.Busy as e:
+        _log("pass skipped: another pass is running (%s)" % e)
+        if as_json:
+            print(json.dumps({"skipped": True, "reason": "another pass is running", "holder": e.holder}))
+        else:
+            print("another pass is running (%s)" % e)
+        return 0
     if as_json:
         print(json.dumps(res, ensure_ascii=False))
     else:

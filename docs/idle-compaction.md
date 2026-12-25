@@ -209,6 +209,26 @@ Stop hook or context-budget source in the engine. A role compacts by hand — `/
   `Test: tests/test_idle.py::Threshold::test_check_dry_run_reports_without_touching`,
   `tests/test_idle.py::SessionSettings::test_dry_run_writes_no_last_json`.
 
+### Locks (background actors)
+
+The actors that type into a pane or write the state take the engine's locks (`docs/session-lifecycle.md`, Locks):
+- `deliver.type_into` reads "the input is free" and types under `locks.session(<name>)`, waiting up to
+  `deliver.TYPE_WAIT` (5 s); on `Busy` it returns False (callers treat that as a busy input).
+  `Test: tests/test_locks_typing.py::Delivery::test_type_into_a_locked_session_types_nothing`.
+- The compact typing child (`aia compact type`) takes the session lock for `/compact` (or `/clear`) and `/wake-up`, waiting
+  `busy_tries * busy_pause`; on `Busy` the request goes to `.busy` (the idle pass retries it). The Stop hook spawns the child
+  detached and never holds the lock itself, so it never waits for it.
+  `Test: tests/test_locks_typing.py::CompactTyping::test_a_locked_session_sends_the_request_to_busy`.
+- The idle pass decides and acts per session under that session's lock with `wait=0`: on `Busy` the session is skipped for this
+  pass with one `idle.log` line; an exception in one session is logged and the next session still runs.
+  `Test: tests/test_locks_typing.py::IdlePass::test_a_locked_session_is_skipped_and_the_other_is_handled`,
+  `tests/test_locks_typing.py::IdlePass::test_a_row_that_raises_does_not_stop_the_next_row`.
+- The state files are written by `locks.atomic_write` (same JSON options); every read-modify-write runs under `idle-state`.
+  `aia idle once` / `check` run under `locks.held("dispatch", 0)`: while another pass runs they print "another pass is
+  running" and exit 0.
+  `Test: tests/test_locks_typing.py::IdlePass::test_state_files_are_written_whole_never_through_a_fixed_tmp_name`,
+  `tests/test_locks_typing.py::IdlePass::test_a_held_dispatch_lock_skips_the_whole_pass`.
+
 ### State
 
 Under `$AIA_STATE_DIR/idle` (else `$XDG_STATE_HOME/ai-most-agents/idle`, default `~/.local/state/ai-most-agents/idle`):

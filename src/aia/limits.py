@@ -48,7 +48,7 @@ import urllib.error
 import urllib.request
 from typing import Optional
 
-from . import codex, config, deepseek, deliver, providers, state
+from . import codex, config, deepseek, deliver, locks, providers, state
 
 MINIMAX_URL = "https://api.minimax.io/v1/token_plan/remains"
 DEEPSEEK_URL = deepseek.BALANCE_URL
@@ -664,12 +664,8 @@ def _read_notify() -> dict:
 
 
 def _write_notify(d: dict) -> None:
-    path = notify_path()
-    tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False)
-        os.replace(tmp, path)
+        locks.atomic_write(notify_path(), json.dumps(d, ensure_ascii=False))
     except OSError:
         pass
 
@@ -796,12 +792,8 @@ def _read_cache():
 
 
 def _write_cache(rows: list, now: float) -> None:
-    path = cache_path()
-    tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"at": int(now), "subscriptions": rows}, f, ensure_ascii=False)
-        os.replace(tmp, path)
+        locks.atomic_write(cache_path(), json.dumps({"at": int(now), "subscriptions": rows}, ensure_ascii=False))
     except OSError:
         pass
 
@@ -875,11 +867,8 @@ def _trim_history(path: str, cutoff: float) -> None:
                     kept.append(raw if raw.endswith("\n") else raw + "\n")
     except OSError:
         return
-    tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.writelines(kept)
-        os.replace(tmp, path)
+        locks.atomic_write(path, "".join(kept))
     except OSError:
         pass
 
@@ -912,11 +901,8 @@ def _compact_history(path: str, now: float, full_hours: int = HISTORY_FULL_HOURS
         return
     if not dropped:
         return
-    tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.writelines(kept)
-        os.replace(tmp, path)
+        locks.atomic_write(path, "".join(kept))
     except OSError:
         pass
 
@@ -1004,6 +990,9 @@ def _track_state(row: dict, prior: dict, hist: dict, now: float, alert_after_n: 
                 (" (last ok %s)" % _fmt_ts(lo, now)) if lo else ""))
 
 
+COLLECT_WAIT = 5.0      # seconds a poll waits for another poll (limits lock) before it takes the cache
+
+
 def collect(cfg: dict, refresh: bool = False, now: Optional[float] = None) -> list:
     """The rows of all subscriptions; a result younger than limits.max_age and for the same aliases comes from the
     cache. One adapter's failure is its row's error, never the others'. A failed row carries `error_count` (consecutive
@@ -1012,11 +1001,34 @@ def collect(cfg: dict, refresh: bool = False, now: Optional[float] = None) -> li
     now = time.time() if now is None else now
     subs = subscriptions(cfg)
     keys = [(s["alias"], s["family"], s["launcher"]) for s in subs]
-    prev_cache = _read_cache()
-    if not refresh and prev_cache is not None and now - prev_cache["at"] <= max_age(cfg):
-        rows = prev_cache["subscriptions"]
-        if [(r.get("alias"), r.get("family"), r.get("launcher")) for r in rows if isinstance(r, dict)] == keys:
+    def fresh(cache, since=None):
+        if cache is None:
+            return None
+        rows = cache["subscriptions"]
+        if [(r.get("alias"), r.get("family"), r.get("launcher")) for r in rows if isinstance(r, dict)] != keys:
+            return None
+        if since is not None and cache["at"] >= int(since):      # polled by another process while this one waited
             return rows
+        return rows if not refresh and now - cache["at"] <= max_age(cfg) else None
+
+    hit = fresh(_read_cache())
+    if hit is not None:
+        return hit
+    t0 = time.time()
+    try:
+        with locks.held("limits", wait=COLLECT_WAIT, what="limits poll"):
+            prev_cache = _read_cache()
+            hit = fresh(prev_cache, t0)
+            if hit is not None:
+                return hit
+            return _poll(cfg, subs, now, prev_cache)
+    except locks.Busy as e:      # another process is polling: its result is the cache, never a second poll
+        state.log("limits", "poll skipped: %s" % e)
+        cur = _read_cache()
+        return cur["subscriptions"] if cur is not None else []
+
+
+def _poll(cfg: dict, subs: list, now: float, prev_cache) -> list:
     rows = []
     for sub in subs:
         fn = ADAPTERS.get(sub["family"])

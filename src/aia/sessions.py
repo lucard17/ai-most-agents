@@ -26,9 +26,12 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, codex, config, launch, mcode, opencode, procs, providers, recipe, session, session_settings, tab, terminal
+from . import claude, codex, config, launch, locks, mcode, opencode, procs, providers, recipe, session, session_settings, tab, terminal
 
 NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
+
+
+LOCK_WAIT = 10.0   # seconds a person waits for a busy session before "busy" (exit 3)
 
 
 def _say(msg: str) -> None:
@@ -429,6 +432,23 @@ def opencode_close(cfg: dict, name: str, yes: bool = True, force: bool = False) 
 
 
 def up(argv: List[str]) -> int:
+    """One start of a session at a time (`locks.session`); a held lock — exit 3 naming the holder."""
+    try:
+        pos = _take(argv)[0]
+    except ValueError:
+        return _up(argv)                                    # the usage error is told there
+    if len(pos) != 1:
+        return _up(argv)
+    name = pos[0]
+    try:
+        with locks.session(name, LOCK_WAIT, "up of " + name):
+            return _up(argv)
+    except locks.Busy as e:
+        print("aia: session %s is busy: %s" % (name, e), file=sys.stderr)
+        return 3
+
+
+def _up(argv: List[str]) -> int:
     try:
         pos, prov, dry, extra, model, ephem = _take(argv)
     except ValueError as e:
@@ -567,6 +587,20 @@ def _trim(name: str, sid: str) -> None:
 
 
 def close(argv: List[str]) -> int:
+    """One close of a session at a time (`locks.session`); a held lock — exit 3 naming the holder."""
+    pos = [a for a in argv if a not in ("--yes", "--force")]
+    name = pos[0] if len(pos) == 1 and not pos[0].startswith("-") else ""
+    if not name:
+        return _close(argv)
+    try:
+        with locks.session(name, LOCK_WAIT, "close of " + name):
+            return _close(argv)
+    except locks.Busy as e:
+        print("aia: session %s is busy: %s" % (name, e), file=sys.stderr)
+        return 3
+
+
+def _close(argv: List[str]) -> int:
     yes = "--yes" in argv
     force = "--force" in argv
     pos = [a for a in argv if a not in ("--yes", "--force")]

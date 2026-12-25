@@ -5,7 +5,7 @@
 Действие `config` меняет настройки сессии через `aia session set` (движок — `aia.session_edit`); в журнал идут только ИМЕНА ключей, не значения.
 Действие `copy` (`name` — откуда, `to` — новое имя) делает новую именованную сессию из рецепта этой через `aia session copy`; в журнал — только имена.
 """
-import json, os, re, shlex, shutil, subprocess, sys
+import json, os, re, shlex, shutil, subprocess, sys, threading
 
 from . import nodes, registry
 
@@ -318,8 +318,42 @@ def build(action, name, provider="", dry=True, names=(), model="", changes=None,
     return argv
 
 
+_inflight = set()
+_inflight_lock = threading.Lock()
+
+
+class AlreadyRunning(Exception):
+    """The same action on the same name is already in flight in this server (a double click, a second tab)."""
+
+
+def claim(name, action):
+    """One in-flight action per (name, action): a second identical one is refused until `release`."""
+    with _inflight_lock:
+        if (name, action) in _inflight:
+            raise AlreadyRunning(f"{action} {name}: уже выполняется (already running)")
+        _inflight.add((name, action))
+
+
+def release(name, action):
+    with _inflight_lock:
+        _inflight.discard((name, action))
+
+
 def _clear_stale(name):
-    """Перед «Поднять»: убрать осиротевшее окно tmux с этим именем (процесса в них уже нет) — иначе `aia` откажется открывать новое."""
+    """Перед «Поднять»: убрать осиротевшее окно tmux с этим именем (процесса в них уже нет) — иначе `aia` откажется открывать новое.
+    Под замком сессии (движок `aia.locks`): если с ней сейчас работает другое действие (перезапуск, закрытие), её окно не трогаем —
+    это может быть окно, которое оно только что открыло; `aia up` сам скажет, что занято."""
+    if SRC not in sys.path:
+        sys.path.insert(0, SRC)
+    from aia import locks
+    try:
+        with locks.session(name, wait=0, what="panel: clear stale window"):
+            _kill_stale_windows(name)
+    except locks.Busy:
+        pass
+
+
+def _kill_stale_windows(name):
     out = subprocess.run(["tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}"], capture_output=True, text=True).stdout
     for ln in out.splitlines():
         p = ln.split("\t")
@@ -357,6 +391,8 @@ def run(action, name, provider="", dry=True, names=(), db=None, live=(), model="
     if action == "compact" and not dry and not shutil.which("aimost", path=ENV_PATH + ":" + os.environ.get("PATH", "")):
         return {"cmd": "aimost inbox put", "rc": 127, "out": "aimost не найден в PATH — просьба в ящик не отправлена (мост ai-most не установлен)"}
     rc, out = _run(argv, 120)
+    if rc == 3 and "busy" in out:                     # a refusal of the engine's lock (restart/up/close): say it plainly, not a crash
+        out = "Занято: с этой сессией сейчас работает другое действие. " + out.strip()
     shown = " ".join(["aia" if argv[0] == AIA else os.path.basename(argv[0])] + [a if a != COMPACT_TEXT.format(n=name) else "<просьба>" for a in argv[1:]])
     if action == "config":                            # key NAMES only: values may be paths and never go to the journal
         if not dry and db is not None:

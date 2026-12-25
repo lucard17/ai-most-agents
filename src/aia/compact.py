@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 
-from . import claude, codex, config, home, launch, opencode, procs, providers, session_settings, state, terminal
+from . import claude, codex, config, home, launch, locks, opencode, procs, providers, session_settings, state, terminal
 
 C = "compact"
 
@@ -537,37 +537,44 @@ def _type_run(sid: str, delay: float = 0) -> int:
             os.unlink(path)
         return 0
 
-    if req.get("bg"):
-        return done(_type_bg(cfg, req))
-    if req.get("harness") == "opencode":
-        return done(_type_opencode(cfg, req, sid, cc))
-    adapter = terminal.get(req["adapter"], cfg, req.get("server", ""))
-    patterns = cfg["terminal"].get("launcher_patterns") or []
-    if not terminal.still_same(adapter, req, req["title"], req.get("pid", ""), req.get("start", ""), sid, patterns):
-        _log("type %s: pane %s %r in %s is no longer the same — not typing" % (sid, req["pane"], req["title"],
-                                                                               req["session"]))
-        return done("failed")
-    if req.get("harness") == "codex":
-        return done(_type_codex(cfg, req, adapter, sid, cc))
-    if (req.get("action") or "compact") == "clear":
-        return done(_type_clear(cfg, req, adapter, sid, cc))
-    lg = lambda m: _log("type %s: %s (/compact)" % (sid, m))
-    if not terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
-        _log("type %s: input busy — /compact not typed" % sid)
+    name = req.get("title") or sid
+    wait = float(cc["busy_tries"]) * float(cc["busy_pause"])
+    try:
+        with locks.session(name, wait, "compact typing into " + name):
+            if req.get("bg"):
+                return done(_type_bg(cfg, req))
+            if req.get("harness") == "opencode":
+                return done(_type_opencode(cfg, req, sid, cc))
+            adapter = terminal.get(req["adapter"], cfg, req.get("server", ""))
+            patterns = cfg["terminal"].get("launcher_patterns") or []
+            if not terminal.still_same(adapter, req, req["title"], req.get("pid", ""), req.get("start", ""), sid, patterns):
+                _log("type %s: pane %s %r in %s is no longer the same — not typing" % (sid, req["pane"], req["title"],
+                                                                                       req["session"]))
+                return done("failed")
+            if req.get("harness") == "codex":
+                return done(_type_codex(cfg, req, adapter, sid, cc))
+            if (req.get("action") or "compact") == "clear":
+                return done(_type_clear(cfg, req, adapter, sid, cc))
+            lg = lambda m: _log("type %s: %s (/compact)" % (sid, m))
+            if not terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg):
+                _log("type %s: input busy — /compact not typed" % sid)
+                return done("busy")
+            if not terminal.type_line(adapter, req, "/compact " + req["focus"]):
+                _log("type %s: %s did not type" % (sid, req["adapter"]))
+                return done("failed")
+            _log("type %s: typed into %s %s" % (sid, req["session"], req["pane"]))
+            if req.get("wake"):
+                time.sleep(cc["wake_delay"])  # /compact must leave the input line first, or the two glue together
+                lg = lambda m: _log("type %s: %s (/wake-up)" % (sid, m))
+                if terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
+                        terminal.type_line(adapter, req, "/wake-up " + req["focus"]):
+                    _log("type %s: /wake-up queued" % sid)
+                else:
+                    _log("type %s: /wake-up not typed" % sid)
+            return done()
+    except locks.Busy as e:
+        _log("type %s: session %s is busy (%s) — request to .busy" % (sid, name, e))
         return done("busy")
-    if not terminal.type_line(adapter, req, "/compact " + req["focus"]):
-        _log("type %s: %s did not type" % (sid, req["adapter"]))
-        return done("failed")
-    _log("type %s: typed into %s %s" % (sid, req["session"], req["pane"]))
-    if req.get("wake"):
-        time.sleep(cc["wake_delay"])  # /compact must leave the input line first, or the two glue together
-        lg = lambda m: _log("type %s: %s (/wake-up)" % (sid, m))
-        if terminal.input_free(adapter, req, cc["busy_tries"], cc["busy_pause"], lg) and \
-                terminal.type_line(adapter, req, "/wake-up " + req["focus"]):
-            _log("type %s: /wake-up queued" % sid)
-        else:
-            _log("type %s: /wake-up not typed" % sid)
-    return done()
 
 
 def _wait_new_sid(name: str, old_sid: str, cc: dict, log) -> str:

@@ -241,6 +241,10 @@ the zstd binary; gzip when neither is available), so identical copies left in tw
 `tests/test_transcript_db.py::Archive::test_cli_db_commands_and_archive_db_alias`,
 `tests/test_transcript_db.py::Archive::test_compression_roundtrip_for_every_codec`.
 
+One archive run at a time: `archive` takes the lock `transcript-db` with no wait; when another run holds it, it prints
+"another archive run is going" and exits 0 without touching the database (a dry run takes no lock).
+`Test: tests/test_transcript_db.py::Archive::test_a_held_archive_lock_skips_the_run`.
+
 ### What is counted
 
 - **Share against the limit** — an ESTIMATE, not a bill: token weights `usage.weights` in the config (defaults inp 1.0,
@@ -346,6 +350,14 @@ bridge's mcode journal has no context/window record (spend only — see «The mc
 its sessions in its own store, which the engine does not claim.
 
 ## Subscription limits (`aia limits`)
+
+Polling is one at a time: a poll (adapters, then cache, history and notify writes, compaction and trim of the history)
+runs under the lock `limits`, waiting up to 5 s. A caller that waited and finds the cache written meanwhile returns it;
+one that runs out of the wait returns the current cache and logs one line — never two polls at once. Cache, notify and
+the history rewrite use `locks.atomic_write` (no fixed-pattern temp files; content format unchanged).
+`Test: tests/test_limits.py::Locking::test_two_concurrent_collects_poll_once`,
+`tests/test_limits.py::Locking::test_a_busy_lock_returns_the_cache_and_does_not_poll`,
+`tests/test_limits.py::Locking::test_writes_are_atomic_with_the_same_content_and_leave_no_pid_temp`.
 
 `aia limits [--json] [--refresh]` is the one layer over the providers' subscription limits: one row per subscription.
 A subscription is an alias of config `providers` (alias → launcher); a second subscription of one family is another

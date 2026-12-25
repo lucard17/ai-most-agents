@@ -40,7 +40,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, codex, config, deliver, opencode, procs, session_settings, state
+from . import claude, codex, config, deliver, locks, opencode, procs, session_settings, state
 
 C = "idle"
 MODES = ("off", "remind", "force")
@@ -67,9 +67,19 @@ def _load(name: str) -> dict:
 
 def _save(name: str, data: dict) -> None:
     path = os.path.join(persistent_dir(), name)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1, sort_keys=True)
-    os.replace(path + ".tmp", path)
+    locks.atomic_write(path, json.dumps(data, indent=1, sort_keys=True))
+
+
+def _drop(d: dict, key: str) -> None:
+    d.pop(key, None)
+
+
+def _update(name: str, fn) -> None:
+    """Read-modify-write of a state file under the `idle-state` lock; `fn(data)` returns the new dict or None."""
+    with locks.held("idle-state", 10, "update " + name):
+        d = _load(name)
+        r = fn(d)
+        _save(name, d if r is None else r)
 
 
 def _log(msg: str) -> None:
@@ -132,10 +142,8 @@ def role_default(cfg: dict, row: dict) -> Tuple[Optional[str], str]:
 
 def clear_mark(name: str) -> None:
     """Drop a legacy compaction mark of the session (the recipe's ping mode is the current source)."""
-    marks = _load("marks.json")
-    if name in marks:
-        marks.pop(name, None)
-        _save("marks.json", marks)
+    if name in _load("marks.json"):
+        _update("marks.json", lambda d: _drop(d, name))
 
 
 def set_mode(name: str, mode: Optional[str]) -> None:
@@ -154,12 +162,7 @@ def set_mode(name: str, mode: Optional[str]) -> None:
         session_settings.set_value(name, "ping.mode", mode)
         clear_mark(name)
     else:
-        marks = _load("marks.json")
-        if mode is None:
-            marks.pop(name, None)
-        else:
-            marks[name] = mode
-        _save("marks.json", marks)
+        _update("marks.json", lambda d: _drop(d, name) if mode is None else d.update({name: mode}))
 
 
 def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
@@ -395,7 +398,12 @@ def _force_opencode(cfg: dict, row: dict, log) -> bool:
 
 def once(cfg: dict, dry: bool) -> int:
     """The scheduled pass, the threshold from the config or the session; a timer's exit code is 0."""
-    _pass(cfg, dry, None)
+    try:
+        with locks.held("dispatch", 0, "aia idle once"):
+            _pass(cfg, dry, None)
+    except locks.Busy as e:
+        print("aia idle: another pass is running (%s)" % e)
+        _log("once: another pass is running (%s)" % e)
     return 0
 
 
@@ -442,7 +450,113 @@ def check(cfg: dict, dry: bool, tokens: Optional[int]) -> int:
         print("aia idle check: no threshold — pass --tokens <N> or set idle.compact_pct / idle.compact_tokens",
               file=sys.stderr)
         return 2
-    return 10 if _pass(cfg, dry, tokens) else 0
+    try:
+        with locks.held("dispatch", 0, "aia idle check"):
+            return 10 if _pass(cfg, dry, tokens) else 0
+    except locks.Busy as e:
+        print("aia idle: another pass is running (%s)" % e)
+        _log("check: another pass is running (%s)" % e)
+        return 0
+
+
+def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], ic: dict, marks: dict, done: dict, base: dict, last: dict,
+         now: float) -> int:
+    """One session of the pass: 1 — acted on it (with dry: would), 0 — not."""
+    name, sid = row["name"], row["sessionId"]
+    harness = row.get("harness") or ""
+    is_codex = harness == "codex"
+    no_cache = is_codex or harness == "opencode"   # no cache kind in their state: trigger by % of the window
+    mode, _ = mode_of(cfg, row, marks)
+    if mode == "off":
+        return 0
+    if is_codex:
+        ping = session_settings.ping_in(session_settings.codex_of(name))
+    elif harness == "opencode":
+        ping = session_settings.ping_in(session_settings.opencode_of(name))
+    else:
+        ping = session_settings.ping_of(name)
+    pct = ping.get("pct", ic.get("pct", 70))
+    lead = ping.get("lead", ic.get("lead", 600))
+    grow = ping.get("growth", ic.get("min_growth", 50000))
+    period = ping.get("period", 0)
+    if period > 0 and name in last and now - last[name] < period:
+        return 0
+    u = usage(cfg, sid, row.get("pid"), row)
+    # first the triggers (silently: nearly every session, every pass), then busyness (logged)
+    if not u:
+        return 0
+    tok = _token_threshold(ic, ping, u.get("window") or 0, thr)
+    b = base.get(name)
+    if b is not None and u["tokens"] < b:   # it compacted (or shrank): the new, smaller context is the floor
+        b = base[name] = u["tokens"]
+        if not dry:
+            _update("base.json", lambda d: d.update({name: b}))
+    if b is not None and u["tokens"] < b + grow:
+        return 0
+    if no_cache:  # no cache kind in a Codex rollout / OpenCode state: trigger by the share of the window
+        if u["pct"] < pct:
+            return 0
+        in_win = False
+    else:
+        in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= lead
+        if in_win:
+            if u["pct"] < pct:
+                return 0
+        elif not (tok and u["tokens"] >= tok):
+            return 0
+    if done.get(name) == u["ts"]:
+        return 0
+    until = hhmm(u["exp"]) if u.get("exp") else "—"
+    if no_cache:
+        what = "context %d %% (window %d)" % (u["pct"], u["window"])
+    else:
+        what = ("context %d %%, cache until %s" % (u["pct"], until)) if in_win else (
+            "context %d %%, %dk tokens over the threshold" % (u["pct"], u["tokens"] // 1000))
+    bg = row.get("kind") == "background"
+    if not claude.is_idle(row):
+        if not dry:
+            _log("skip %s: %s (%s)" % (name, "background not done (%s/%s)" % (row.get("status"), row.get(
+                "state") or "?") if bg else "busy (%s)" % row.get("status"), what))
+        return 0
+    act = "remind" if mode == "force" and bg else mode
+    action = "compact" if no_cache else (ping.get("action") or (cfg.get("compact") or {}).get("action")
+                                         or "compact")
+    if action not in ("compact", "clear"):
+        action = "compact"
+    if dry:
+        print("%s: %s (%s)" % (name, act, what))
+        return 1
+    log = lambda m, n=name: _log("%s: %s" % (n, m))
+    if act == "force":
+        if _force(cfg, row, log, action):
+            _log("force %s: %s typed (%s)" % (name, "/clear" if action == "clear" else "/compact", what))
+        else:
+            act = "remind"
+            _log("force %s: no pane or busy input — remind" % name)
+    if act == "remind":
+        how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until, 0 if in_win else u["tokens"], action),
+                              log, sender="aia-idle")
+        if how:
+            _log("remind %s via %s (%s)" % (name, how, what))
+        elif bg:
+            # a refused or failed background wake: not done, not an action — tried again at every tick, logged once
+            # per answer
+            tried = _load("retry.json")
+            if tried.get(name) != u["ts"]:
+                _log("remind %s: the background wake did not go through — retried at every tick (%s)" % (name, what))
+                tried[name] = u["ts"]
+                _update("retry.json", lambda d: d.update({name: u["ts"]}))
+            return 0
+        else:
+            _log("remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
+    done[name] = u["ts"]  # once per answer, delivered or not
+    _update("done.json", lambda d: d.update({name: u["ts"]}))
+    base[name] = u["tokens"]
+    _update("base.json", lambda d: d.update({name: u["tokens"]}))
+    last[name] = now
+    _update("last.json", lambda d: d.update({name: now}))
+    print("%s: %s" % (name, act))
+    return 1
 
 
 def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
@@ -454,104 +568,19 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
     acted = 0
     rows = _rows(cfg)
     from . import compact
-    compact.retry_busy(cfg, rows, dry)  # /compact could not be typed into a busy input line: try again
+    try:
+        compact.retry_busy(cfg, rows, dry)  # /compact could not be typed into a busy input line: try again
+    except Exception as e:      # its failure never hides the sessions below
+        _log("error retry_busy: %s: %s" % (type(e).__name__, e))
     for row in rows:
-        name, sid = row["name"], row["sessionId"]
-        harness = row.get("harness") or ""
-        is_codex = harness == "codex"
-        no_cache = is_codex or harness == "opencode"   # no cache kind in their state: trigger by % of the window
-        mode, _ = mode_of(cfg, row, marks)
-        if mode == "off":
-            continue
-        if is_codex:
-            ping = session_settings.ping_in(session_settings.codex_of(name))
-        elif harness == "opencode":
-            ping = session_settings.ping_in(session_settings.opencode_of(name))
-        else:
-            ping = session_settings.ping_of(name)
-        pct = ping.get("pct", ic.get("pct", 70))
-        lead = ping.get("lead", ic.get("lead", 600))
-        grow = ping.get("growth", ic.get("min_growth", 50000))
-        period = ping.get("period", 0)
-        if period > 0 and name in last and now - last[name] < period:
-            continue
-        u = usage(cfg, sid, row.get("pid"), row)
-        # first the triggers (silently: nearly every session, every pass), then busyness (logged)
-        if not u:
-            continue
-        tok = _token_threshold(ic, ping, u.get("window") or 0, thr)
-        b = base.get(name)
-        if b is not None and u["tokens"] < b:   # it compacted (or shrank): the new, smaller context is the floor
-            b = base[name] = u["tokens"]
-            if not dry:
-                _save("base.json", base)
-        if b is not None and u["tokens"] < b + grow:
-            continue
-        if no_cache:  # no cache kind in a Codex rollout / OpenCode state: trigger by the share of the window
-            if u["pct"] < pct:
-                continue
-            in_win = False
-        else:
-            in_win = u["ttl"] == 3600 and now < u["exp"] and u["exp"] - now <= lead
-            if in_win:
-                if u["pct"] < pct:
-                    continue
-            elif not (tok and u["tokens"] >= tok):
-                continue
-        if done.get(name) == u["ts"]:
-            continue
-        until = hhmm(u["exp"]) if u.get("exp") else "—"
-        if no_cache:
-            what = "context %d %% (window %d)" % (u["pct"], u["window"])
-        else:
-            what = ("context %d %%, cache until %s" % (u["pct"], until)) if in_win else (
-                "context %d %%, %dk tokens over the threshold" % (u["pct"], u["tokens"] // 1000))
-        bg = row.get("kind") == "background"
-        if not claude.is_idle(row):
-            if not dry:
-                _log("skip %s: %s (%s)" % (name, "background not done (%s/%s)" % (row.get("status"), row.get(
-                    "state") or "?") if bg else "busy (%s)" % row.get("status"), what))
-            continue
-        act = "remind" if mode == "force" and bg else mode
-        action = "compact" if no_cache else (ping.get("action") or (cfg.get("compact") or {}).get("action")
-                                             or "compact")
-        if action not in ("compact", "clear"):
-            action = "compact"
-        if dry:
-            print("%s: %s (%s)" % (name, act, what))
-            acted += 1
-            continue
-        log = lambda m, n=name: _log("%s: %s" % (n, m))
-        if act == "force":
-            if _force(cfg, row, log, action):
-                _log("force %s: %s typed (%s)" % (name, "/clear" if action == "clear" else "/compact", what))
-            else:
-                act = "remind"
-                _log("force %s: no pane or busy input — remind" % name)
-        if act == "remind":
-            how = deliver.deliver(cfg, row, remind_text(name, u["pct"], until, 0 if in_win else u["tokens"], action),
-                                  log, sender="aia-idle")
-            if how:
-                _log("remind %s via %s (%s)" % (name, how, what))
-            elif bg:
-                # a refused or failed background wake: not done, not an action — tried again at every tick, logged once
-                # per answer
-                tried = _load("retry.json")
-                if tried.get(name) != u["ts"]:
-                    _log("remind %s: the background wake did not go through — retried at every tick (%s)" % (name, what))
-                    tried[name] = u["ts"]
-                    _save("retry.json", tried)
-                continue
-            else:
-                _log("remind %s: nowhere to deliver — not retried for this answer (%s)" % (name, what))
-        done[name] = u["ts"]  # once per answer, delivered or not
-        _save("done.json", done)
-        base[name] = u["tokens"]
-        _save("base.json", base)
-        last[name] = now
-        _save("last.json", last)
-        print("%s: %s" % (name, act))
-        acted += 1
+        name = row.get("name") or "?"
+        try:      # decide and type under the session's lock; never wait (the pass comes again in 5 minutes)
+            with locks.session(name, 0, "idle pass over " + name):
+                acted += _row(cfg, row, dry, thr, ic, marks, done, base, last, now)
+        except locks.Busy as e:
+            _log("skip %s: session busy this pass (%s)" % (name, e))
+        except Exception as e:      # one session's surprise never stops the others
+            _log("error %s: %s: %s — skipped this pass" % (name, type(e).__name__, e))
     return acted
 
 

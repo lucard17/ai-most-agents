@@ -718,10 +718,33 @@ class H(BaseHTTPRequestHandler):
                     args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, live_names)
                     if not args[3] and args[0] in LONG_ACTIONS:
                         actions.build(args[0], args[1], args[2], False, args[4], model, changes, force, to)      # a bad request is a 400 now, not a failed job
-                        jid = start_job(lambda: actions.run(*args, model=model, changes=changes, force=force, to=to))
+                        try:
+                            actions.claim(args[1], args[0])                  # a double click: the second identical request is a 409
+                        except actions.AlreadyRunning as e:
+                            return self._send(409, json.dumps({"error": str(e)}, ensure_ascii=False))
+
+                        def job_run():
+                            try:
+                                return actions.run(*args, model=model, changes=changes, force=force, to=to)
+                            finally:
+                                actions.release(args[1], args[0])
+                        try:
+                            jid = start_job(job_run)
+                        except BaseException:
+                            actions.release(args[1], args[0])
+                            raise
                         _cache.pop("tree", None)
                         return self._send(200, json.dumps({"job": jid}, ensure_ascii=False))
-                    r = actions.run(*args, model=model, changes=changes, force=force, to=to)
+                    if not args[3]:
+                        try:
+                            actions.claim(args[1], args[0])
+                        except actions.AlreadyRunning as e:
+                            return self._send(409, json.dumps({"error": str(e)}, ensure_ascii=False))
+                    try:
+                        r = actions.run(*args, model=model, changes=changes, force=force, to=to)
+                    finally:
+                        if not args[3]:
+                            actions.release(args[1], args[0])
                     _cache.pop("tree", None)
                     _cache.pop(("cfg", str(b.get("name"))), None)
                     if b.get("dry") is False:

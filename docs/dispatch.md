@@ -32,3 +32,11 @@ One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `ai
   `test_json_stdout_is_one_document_with_what_a_step_printed`,
   `test_cli_once_prints_the_summary_and_json_and_exits_1_on_a_step_error`,
   `test_the_dispatch_timer_unit_runs_dispatch_once_every_five_minutes`.
+- One pass at a time: `aia dispatch once` (like `aia idle once|check` and `aia sleep once`) runs under
+  `locks.held("dispatch", 0)`. A second pass that starts meanwhile does not wait: it logs "pass skipped: another pass is
+  running", prints that (with `--json`: `{"skipped": true, "reason": …, "holder": …}`) and exits 0. Inside the pass each
+  session is worked under its own session lock (`wait=0`), and the sleep pass skips a locked session the same way as idle.
+  Test: `tests/test_locks_typing.py::Dispatcher::test_a_held_dispatch_lock_skips_the_second_pass`,
+  `tests/test_locks_typing.py::SleepPass::test_a_locked_session_is_skipped_and_the_other_is_slept`,
+  `tests/test_locks_typing.py::SleepPass::test_a_role_that_raises_does_not_stop_the_next_one`,
+  `tests/test_locks_typing.py::SleepPass::test_a_held_dispatch_lock_skips_the_pass`.

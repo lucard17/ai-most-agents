@@ -105,6 +105,50 @@ class T(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 actions.build("up", "deployer", "", True, N, model=bad)
 
+    def test_a_busy_refusal_of_the_engine_is_a_readable_error(self):
+        old = actions._run
+        actions._run = lambda argv, t: (3, "aia close: session deployer is busy: restart of deployer pid 5 since 21:04\n")
+        try:
+            r = actions.run("close", "deployer", "", False, N)
+        finally:
+            actions._run = old
+        self.assertEqual(r["rc"], 3)
+        self.assertTrue(r["out"].startswith("Занято"))
+        self.assertIn("restart of deployer pid 5", r["out"])
+        self.assertEqual(r["ask"], "")
+
+    def test_claim_refuses_the_same_name_and_action_twice(self):
+        actions.claim("x", "up")
+        self.addCleanup(actions.release, "x", "up")
+        with self.assertRaises(actions.AlreadyRunning):
+            actions.claim("x", "up")
+        actions.claim("x", "close")                           # another action on the same name is not the same click
+        actions.release("x", "close")
+
+    def test_clear_stale_leaves_the_window_when_the_session_is_locked(self):
+        import subprocess as sp
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "src")
+        d = tempfile.mkdtemp()
+        old_env = os.environ.get("AIA_STATE_DIR")
+        os.environ["AIA_STATE_DIR"] = d
+        holder = sp.Popen([sys.executable, "-c", "import time; from aia import locks; l=locks.session('busyname',0); l.__enter__(); "
+                           "print('ok',flush=True); time.sleep(30)"], env=dict(os.environ, PYTHONPATH=src), stdout=sp.PIPE)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), b"ok")
+        killed = []
+        old = actions._kill_stale_windows
+        actions._kill_stale_windows = lambda n: killed.append(n)
+        try:
+            actions._clear_stale("busyname")
+        finally:
+            actions._kill_stale_windows = old
+            if old_env is None:
+                os.environ.pop("AIA_STATE_DIR", None)
+            else:
+                os.environ["AIA_STATE_DIR"] = old_env
+        self.assertEqual(killed, [])
+
     def test_run_journals_the_model(self):
         import sqlite3
         from collectors import registry

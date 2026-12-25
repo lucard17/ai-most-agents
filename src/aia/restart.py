@@ -33,12 +33,15 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, compact, config, deliver, freshenv, home, procs, providers, recipe, session_settings, state, terminal, tiers
+from . import claude, compact, config, deliver, freshenv, home, locks, procs, providers, recipe, session_settings, state, terminal, tiers
 from . import launch as lb
 
 C = "restart"
 DIALOG = "Exit and stop tasks"
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh"}
+
+
+LOCK_WAIT = 10.0   # seconds a person waits for a busy session before "busy" (exit 3)
 
 
 def _log(msg: str) -> None:
@@ -530,6 +533,15 @@ def _until_idle(name: str, seconds: float, poll: float):
 
 
 def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
+    """One restart of a session at a time (`locks.session`); a held lock — exit 3 naming the holder."""
+    try:
+        with locks.session(name, LOCK_WAIT, "restart of " + name):
+            return _run(name, force, wait, then, model)
+    except locks.Busy as e:
+        return _fail("session %s is busy: %s" % (name, e), 3)
+
+
+def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
     cfg = config.load()
     from . import session
     if not claude.by_name(name):
@@ -904,6 +916,16 @@ def _opencode_restart(cfg: dict, name: str, force: bool, wait: float, then: str,
 
 def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
                        model: str = "") -> int:
+    """One lock across the provider change, the restart and the rollback (the nested `run` takes it again — reentrant)."""
+    try:
+        with locks.session(name, LOCK_WAIT, "restart of " + name):
+            return _run_with_provider_locked(name, force, wait, then, prov, dry, model)
+    except locks.Busy as e:
+        return _fail("session %s is busy: %s" % (name, e), 3)
+
+
+def _run_with_provider_locked(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
+                              model: str = "") -> int:
     from . import mcode, codex, opencode, providers, sessions
     cfg = config.load()
     if not claude.by_name(name) and mcode.role(cfg, name) is not None:

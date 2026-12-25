@@ -116,6 +116,31 @@ class Api(unittest.TestCase):
                 raw = e.read()
                 return e.code, (json.loads(raw) if raw[:1] == b"{" else raw.decode())
 
+    def test_a_second_identical_action_in_flight_is_a_409(self):
+        self.cfg_tree()
+        gate, started = threading.Event(), threading.Event()
+
+        def slow(argv, t):
+            started.set()
+            gate.wait(10)
+            return 0, "ok"
+        actions._run = slow
+        self.addCleanup(gate.set)
+        body = {"action": "close", "name": "intree", "dry": False}
+        st, r = self.act(body)
+        self.assertEqual(st, 200)
+        self.assertTrue(started.wait(5))
+        st2, r2 = self.act(body)
+        self.assertEqual(st2, 409)
+        self.assertIn("already running", r2["error"])
+        gate.set()
+        for _ in range(100):                                  # the job ends and releases (name, action)
+            st3, _ = self.act({"action": "close", "name": "intree", "dry": False})
+            if st3 == 200:
+                break
+            time.sleep(0.05)
+        self.assertEqual(st3, 200)
+
     def test_session_config_answers_the_engines_show(self):
         self.cfg_tree()
         seen = []

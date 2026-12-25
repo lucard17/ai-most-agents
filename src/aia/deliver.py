@@ -11,7 +11,9 @@ import shutil
 import subprocess
 from typing import Optional
 
-from . import compact, procs, terminal
+from . import compact, locks, procs, terminal
+
+TYPE_WAIT = 5.0      # seconds to wait for the session's lock before the typing counts as busy
 
 
 def aimost() -> str:
@@ -68,6 +70,16 @@ def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
     addr = locate(cfg, row)
     if not addr:
         return False
+    name = row.get("name") or addr.get("seen") or ""
+    try:      # "input is free" and the typing are one step: nobody else types into this session between them
+        with locks.session(name, TYPE_WAIT, "typing into " + name):
+            return _type_lines(cfg, row, addr, lines, log)
+    except locks.Busy as e:
+        log("session %s is busy (%s) — not typed" % (name, e))
+        return False
+
+
+def _type_lines(cfg: dict, row: dict, addr: dict, lines: list, log) -> bool:
     adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
     cc = cfg["compact"]
     import time

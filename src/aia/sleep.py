@@ -28,7 +28,7 @@ import sys
 import time
 from typing import Optional
 
-from . import claude, codex, compact, config, deliver, home, mcode, opencode, recipe, state
+from . import claude, codex, compact, config, deliver, home, locks, mcode, opencode, recipe, state
 
 C = "sleep"
 CLAUDE_SKILL = "/ai-most-agents:sleep"
@@ -55,9 +55,15 @@ def _load(name: str) -> dict:
 
 def _save(name: str, data: dict) -> None:
     path = os.path.join(_dir(), name)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1, sort_keys=True)
-    os.replace(path + ".tmp", path)
+    locks.atomic_write(path, json.dumps(data, indent=1, sort_keys=True))
+
+
+def _update(name: str, fn) -> None:
+    """Read-modify-write of a state file under the `sleep-state` lock; `fn(data)` returns the new dict or None."""
+    with locks.held("sleep-state", 10, "update " + name):
+        d = _load(name)
+        r = fn(d)
+        _save(name, d if r is None else r)
 
 
 def _log(msg: str) -> None:
@@ -383,7 +389,15 @@ def _pass(cfg: dict, dry: bool) -> int:
         if done.get(name) == night:
             continue
         log = lambda m, n=name: _log("%s: %s" % (n, m))
-        ok, what = _act(cfg, r, dry, log)
+        try:      # one session at a time: not while it restarts, compacts or is typed into; one role's error is its own
+            with locks.session(name, 0, "sleep of " + name):
+                ok, what = _act(cfg, r, dry, log)
+        except locks.Busy as e:
+            _log("skip %s: session busy this pass (%s)" % (name, e))
+            continue
+        except Exception as e:
+            _log("error %s: %s: %s — skipped this pass" % (name, type(e).__name__, e))
+            continue
         if ok is None:
             key = night + "|" + what
             if seen.get(name) != key:
@@ -392,7 +406,8 @@ def _pass(cfg: dict, dry: bool) -> int:
                 else:
                     _log("skip %s: %s" % (name, what))
                     seen[name] = key
-                    _save("seen.json", {n: v for n, v in seen.items() if v.startswith(night + "|")})
+                    _update("seen.json", lambda d, n=name, k=key: d.update({n: k}) or
+                            {a: v for a, v in d.items() if v.startswith(night + "|")})
             continue
         if not ok:
             key = night + "|fail|" + what
@@ -403,7 +418,8 @@ def _pass(cfg: dict, dry: bool) -> int:
                 print("%s: fail — %s" % (name, what))
             else:
                 seen[name] = key
-                _save("seen.json", {n: v for n, v in seen.items() if v.startswith(night + "|")})
+                _update("seen.json", lambda d, n=name, k=key: d.update({n: k}) or
+                        {a: v for a, v in d.items() if v.startswith(night + "|")})
             continue
         if dry:
             print("%s: would %s (%s)" % (name, what, r["home"]))
@@ -411,7 +427,7 @@ def _pass(cfg: dict, dry: bool) -> int:
             continue
         log(what)
         done[name] = night
-        _save("done.json", {n: v for n, v in done.items() if v == night})
+        _update("done.json", lambda d, n=name: d.update({n: night}) or {a: v for a, v in d.items() if v == night})
         print("%s: %s" % (name, what))
         acted += 1
     return acted
@@ -447,7 +463,13 @@ def ls(cfg: dict, now: Optional[float] = None) -> int:
 def main(argv: list) -> int:
     cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "once" and rest in ([], ["--dry-run"]):
-        rc = _pass(config.load(), bool(rest))
+        try:
+            with locks.held("dispatch", 0, "aia sleep once"):
+                rc = _pass(config.load(), bool(rest))
+        except locks.Busy as e:
+            print("aia sleep: another pass is running (%s)" % e)
+            _log("once: another pass is running (%s)" % e)
+            return 0
         return 0 if rc >= 0 else 2
     if cmd == "ls" and not rest:
         return ls(config.load())
