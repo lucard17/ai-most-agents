@@ -13,6 +13,22 @@ resolv=${AIA_BOT_RESOLV:-/etc/resolv.conf}
 chain=AIA_ALLOW
 die() { echo "init-firewall: $*" >&2; exit 1; }
 
+# the proxy of the model provider: AIA_BOT_PROXY, else PROXY= of /etc/aia-bot/provider.conf -> `host port` (empty when none)
+proxy_entry() {
+  local proxy=${AIA_BOT_PROXY:-} conf=${AIA_BOT_PROVIDER_CONF:-/etc/aia-bot/provider.conf} rest host port def
+  if [ -z "$proxy" ] && [ -r "$conf" ]; then
+    proxy=$(awk -F= '!/^[[:space:]]*#/ && $1 == "PROXY" { sub(/^[^=]*=/, ""); print; exit }' "$conf")
+  fi
+  [ -n "$proxy" ] || return 0
+  case "$proxy" in http://?*|https://?*) ;; *) die "bad PROXY '$proxy' (http://host[:port] or https://host[:port])" ;; esac
+  case "$proxy" in https://*) def=443 ;; *) def=80 ;; esac
+  rest=${proxy#*://}; rest=${rest%%/*}; host=${rest%%:*}; port=$def
+  case "$rest" in *:*) port=${rest##*:} ;; esac
+  case "$host" in ''|*[!A-Za-z0-9._-]*) die "bad host in PROXY '$proxy'" ;; esac
+  case "$port" in ''|*[!0-9]*) die "bad port in PROXY '$proxy'" ;; esac
+  echo "$host $port"
+}
+
 # `host port` lines of the allowlist
 entries() {
   [ -s "$allow" ] || die "allowlist $allow is missing or empty"
@@ -32,6 +48,9 @@ entries() {
     local hp; hp=$("$(dirname "$0")/workspace-sync.sh" --print-host) || die "workspace sync is on but its git host is unknown"
     echo "${hp%%:*} ${hp##*:}"; n=$((n + 1))
   fi
+  # the provider's proxy (provider.conf / AIA_BOT_PROXY): the model has to be reachable through it
+  local pp; pp=$(proxy_entry) || exit 1
+  if [ -n "$pp" ]; then echo "$pp"; n=$((n + 1)); fi
   [ "$n" -gt 0 ] || die "allowlist $allow has no entries"
 }
 

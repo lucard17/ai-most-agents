@@ -28,6 +28,8 @@ run install -d -m 750 -o 1000 -g 1000 "$var/$role/state"   # the chat bridge's s
 [ -e "$etc/$role/conf/secrets.conf" ] || run install -m 644 "$here/secrets.example.conf" "$etc/$role/conf/secrets.conf"
 [ -e "$etc/$role/conf/services.conf" ] || run install -m 644 "$here/services.example.conf" "$etc/$role/conf/services.conf"
 [ -e "$etc/$role/conf/connection.env.example" ] || run install -m 644 "$here/connection.env.example" "$etc/$role/conf/connection.env.example"
+[ -e "$etc/$role/conf/provider.conf.example" ] || run install -m 644 "$here/provider.conf.example" "$etc/$role/conf/provider.conf.example"
+[ -e "$etc/$role/conf/mp.conf.example" ] || run install -m 644 "$here/mp.conf.example" "$etc/$role/conf/mp.conf.example"
 run install -m 644 "$here/aia-bot@.service" "$unitdir/aia-bot@.service"
 run systemctl daemon-reload
 
@@ -35,11 +37,15 @@ cat <<MSG
 
 Next steps for role "$role":
   1. Build the image (needs the internet once):      deploy/container/bin/aia-bot build
-  2. Put the role's own DeepSeek token in:           sudo deploy/container/bin/aia-bot key $role
+  2. Put the role's model key in:                    sudo deploy/container/bin/aia-bot key $role
+     (DeepSeek: the default, secret deepseek-key. Claude subscription: conf/provider.conf PROVIDER=claude + aia-bot key $role claude-token)
   3. Edit the allowlist for the role:                $etc/$role/conf/allowlist.txt
   4. Put the role's agent definition (claude --agent $role) in $var/$role/home/.claude/agents/$role.md
+     (for a moved role: deploy/container/role-transfer.sh import, see README "Moving a role in and out")
   5. Start it:                                       sudo systemctl enable --now aia-bot@$role
   5b. The chat bridge (optional): copy conf/connection.env.example to conf/connection.env and fill it in (no secrets in it), then
       sudo deploy/container/bin/aia-bot key $role bot-token ; sudo deploy/container/bin/aia-bot key $role edge-secret
+  5c. Tools (each optional): conf/provider.conf (provider, proxy, model, window), conf/mp.conf + AIA_BOT_MP_SYNC=1 (writable mp clone),
+      conf/ssh/ (config, known_hosts) and key ssh-key, key glab-token (+ GITLAB_HOST), key plan-env, conf/gitconfig
   6. Look at it:                                     deploy/container/bin/aia-bot status $role ; ... attach $role
 MSG

@@ -1,0 +1,21 @@
+# The model provider of this role: /etc/aia-bot/provider.conf (mounted read-only; the environment AIA_BOT_* wins).
+# KEY=VALUE, '#' comments. No secrets here: keys and tokens come from the secret files (secrets.conf).
+#   PROVIDER         deepseek (the default: claude-deepseek + DEEPSEEK_API_KEY from the secret deepseek-key)
+#                    claude   — the Claude subscription: an OAuth token (claude setup-token) from the secret claude-token,
+#                               through PROXY; the launcher is claude-claude, the account's own claude/ dir is kept in the home volume
+#                    other    — any other claude-compat provider (go, minimax, ...): its key comes from the secret <PROVIDER>-key,
+#                               it needs BASE_URL and MODEL; the launcher is claude-<PROVIDER>
+#   PROXY            http://host:port — the provider's proxy (HTTPS_PROXY/HTTP_PROXY/ALL_PROXY); the host:port is added to the
+#                    firewall's allowed set by itself, no allowlist line needed. For a proxy on the VM host itself use
+#                    http://<host-gateway-address>:<port> (e.g. the docker bridge gateway or extra_hosts host.docker.internal).
+#   TZ               the session's time zone (TZ), e.g. Europe/Amsterdam
+#   MODEL            the default model (ANTHROPIC_MODEL), e.g. opus[1m]
+#   SUBAGENT_MODEL   the subagent model (default: MODEL)
+#   WINDOW           the context window in tokens, e.g. 1000000 (also CLAUDE_CODE_MAX_CONTEXT_TOKENS of the hooks)
+#   BASE_URL         the endpoint of a non-deepseek/non-claude provider, e.g. https://opencode.ai/inference/go/anthropic
+PROVIDER=deepseek
+# PROXY=http://127.0.0.1:1110
+# TZ=Europe/Amsterdam
+# MODEL=opus[1m]
+# WINDOW=1000000
+# BASE_URL=https://gateway.example.com/anthropic

@@ -15,6 +15,8 @@ check "the agent cannot edit the managed settings" drun --user agent -- sh -c '!
 check "dontAsk mode: no web tools, strict mode" drun -e AIA_BOT_PERMISSIONS=dontAsk -- sh -c '/opt/aia-bot/install-settings.sh && jq -e ".permissions.defaultMode == \"dontAsk\" and (.permissions.deny | index(\"WebFetch\"))" /etc/claude-code/managed-settings.json'
 check "a bad mode is refused" drun -e AIA_BOT_PERMISSIONS=whatever -- sh -c '! /opt/aia-bot/install-settings.sh'
 check "aia and claude-deepseek are on PATH" drun --user agent -- sh -c 'aia --help >/dev/null && command -v claude-deepseek claude-capped aia-hook'
+check "node (v24), glab (1.53.0), ssh and ai-plan are in the image" drun --user agent -- sh -c 'node --version | grep -q "^v24\." && glab --version | grep -q "1.53.0" && ssh -V 2>&1 | grep -qi openssh && AI_PLAN_HOME=/opt/ai-plan node /opt/ai-plan/src/plan.mjs --help >/dev/null && command -v mp-clone'
+check "ai-plan and the pinned VERSION files are root-owned and not writable by the agent" drun --user agent -- sh -c '! touch /opt/ai-plan/x 2>/dev/null && [ -s /opt/ai-plan/VERSION ] && [ -s /opt/aimost/VERSION ] && [ ! -w /opt/ai-plan/src/plan.mjs ]'
 check "the engine files are not writable by the agent" drun --user agent -- sh -c '! touch /opt/aia/src/aia/x 2>/dev/null && ! touch /opt/aia-bot/x 2>/dev/null'
 # the build default may be allowlist: the command list is mounted at run time, so the build must not need it
 check "build with AIA_BOT_PERMISSIONS=allowlist succeeds" sh -c "docker build -q ${HTTPS_PROXY:+--network host --build-arg HTTPS_PROXY=$HTTPS_PROXY --build-arg HTTP_PROXY=${HTTP_PROXY:-$HTTPS_PROXY}} --build-arg AIA_BOT_PERMISSIONS=allowlist -f '$ROOT/deploy/container/Dockerfile' -t ${IMAGE}-al '$ROOT' && docker rmi ${IMAGE}-al"

@@ -1,0 +1,12 @@
+# The writable workspace of this role: /etc/aia-bot/mp.conf (mounted read-only). KEY=VALUE, '#' comments.
+# mp-clone.sh sync clones what is missing into the role's home volume over ssh, with the role's own key (~/.ssh/id_ed25519
+# from the secret ssh-key) and the ssh config from conf/ssh/; existing repositories are never reset or cleaned.
+# Turn the clone on at start with AIA_BOT_MP_SYNC=1, or run it by hand: `aia-bot mp <role>` on the host.
+#   MP_GIT_URL   the mp workspace repository, e.g. ssh://git@gitlab.example.com:2222/team/mp-workspace.git
+#   MP_GIT_BASE  base for nested repositories: <MP_GIT_BASE>/<name>.git (a full URL in MP_REPOS is used as it is)
+#   MP_REPOS     nested repositories to clone inside the workspace, space separated, e.g. "ai-tools"
+#   MP_DIR       where the workspace lives (default $HOME/work/mp; set AIA_BOT_WORKDIR and AIA_HOME_PIN to the same root)
+MP_GIT_URL=ssh://git@gitlab.example.com:2222/team/mp-workspace.git
+MP_GIT_BASE=ssh://git@gitlab.example.com:2222/team
+MP_REPOS=ai-tools
+# MP_DIR=/home/agent/work/mp

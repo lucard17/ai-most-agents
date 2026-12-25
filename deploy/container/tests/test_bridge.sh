@@ -9,7 +9,7 @@ check "aimost and aimost-hook are on the agent's PATH" drun --user agent -- sh -
 check "the pinned ai-most is in the image (ref and commit, with the forwarding command put-json)" drun -- sh -c 'grep -qE "^[0-9a-zA-Z._/-]+ [0-9a-f]{40}$" /opt/aimost/VERSION && aimost inbox put-json --help >/dev/null'
 check "ai-most is root-owned and the agent cannot change it" drun --user agent -- sh -c '[ "$(stat -c %U /opt/aimost/src/aimost/link.py)" = root ] && ! touch /opt/aimost/x 2>/dev/null && ! touch /opt/aimost/src/aimost/x 2>/dev/null && ! touch /opt/aimost-plugin/x 2>/dev/null'
 check "the plugin the session loads has the commands and no hooks" drun -- sh -c 'ls /opt/aimost-plugin/commands/inbox.md /opt/aimost-plugin/.claude-plugin/plugin.json >/dev/null && [ ! -e /opt/aimost-plugin/hooks ] && [ ! -e /opt/aimost-plugin/src ]'
-check "the plan client and Node are not in the image (the role needs none)" drun -- sh -c '! command -v plan && ! command -v node'
+check "node and the ai-plan engine are in the image (ai-tools/bin/plan needs both); no plan client on PATH" drun -- sh -c 'command -v node >/dev/null && AI_PLAN_HOME=/opt/ai-plan node /opt/ai-plan/src/plan.mjs --help >/dev/null && ! command -v plan'
 check "the state directory of the bridge is the agent's and set for every process" drun --user agent -- sh -c '[ "$AIMOST_STATE_DIR" = /var/lib/aimost ] && touch /var/lib/aimost/x'
 
 # ---- hooks: managed settings, root-owned, in every mode --------------------------------------------------------------------
@@ -17,7 +17,7 @@ out=$(drun -- sh -c 'jq -r ".hooks | tostring" /etc/claude-code/managed-settings
 case "$out" in *'${CLAUDE_PLUGIN_ROOT}'*) fail "a plugin root placeholder is left in the hooks" ;; *) ok "no plugin root placeholder is left in the hooks" ;; esac
 case "$out" in *"/opt/aimost/bin/aimost-hook peer-guard"*"/opt/aimost/bin/aimost-hook confirm-guard"*|*"/opt/aimost/bin/aimost-hook confirm-guard"*"/opt/aimost/bin/aimost-hook peer-guard"*) ok "the bridge's guards and inbox hook are registered" ;; *) fail "the bridge's hooks are missing: $out" ;; esac
 case "$out" in *"/opt/aia/bin/aia-hook stop"*) ok "the aia engine's hooks are registered too" ;; *) fail "the aia hooks are missing: $out" ;; esac
-check "every registered hook command exists and is executable" drun -- sh -c 'jq -r ".. | .command? // empty" /etc/claude-code/managed-settings.json | awk "{print \$1}" | sort -u | while read -r c; do [ -x "$c" ] || { echo "missing $c" >&2; exit 1; }; done'
+check "every registered hook command exists and is executable" drun -- sh -c 'jq -r ".hooks | .. | .command? // empty" /etc/claude-code/managed-settings.json | awk "{print \$1}" | sort -u | while read -r c; do [ -x "$c" ] || { echo "missing $c" >&2; exit 1; }; done'
 check "crossSessionInbound is accepted (the wake of an idle session is not held)" drun -- sh -c 'jq -e ".crossSessionInbound == \"accept\"" /etc/claude-code/managed-settings.json'
 d=$(tmpdir); mkdir "$d/conf"; printf 'Read\naipb\n' > "$d/conf/commands.allow"
 check "allowlist mode keeps the hooks, and only managed hooks count" drun -v "$d/conf:/etc/aia-bot:ro" -e AIA_BOT_PERMISSIONS=allowlist -- sh -c '/opt/aia-bot/install-settings.sh && jq -e ".allowManagedHooksOnly == true and (.hooks.PreToolUse | length) > 3" /etc/claude-code/managed-settings.json'

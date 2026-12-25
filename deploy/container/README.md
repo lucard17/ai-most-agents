@@ -1,8 +1,11 @@
 # Run one agent role in a container
 
-One Docker container per role (and project): Claude Code on the DeepSeek provider with the role's own token, an outbound
-firewall that lets only the role's allowlist through, secrets by owner, and a tmux session on a socket in a volume, so the
-tools on the host (`aia`, the Workbench panel, a plain `tmux attach`) can see and drive it.
+One Docker container per role (and project): Claude Code on the role's model provider — the DeepSeek API (the default), a
+Claude subscription through `claude setup-token` and a proxy, or another `claude-compat` provider — with the role's own
+token or key, an outbound firewall that lets only the role's allowlist through, secrets by owner, and a tmux session on a
+socket in a volume, so the tools on the host (`aia`, the Workbench panel, a plain `tmux attach`) can see and drive it.
+A role that edits repositories gets a writable clone of the workspace in its home volume (git over ssh with its own key),
+the tools `glab`, `plan` (ai-plan) and the ai-most bridge; a role can be moved in and out with one command (`role-transfer.sh`).
 Target: an ordinary Ubuntu server with Docker Engine and systemd. Nothing here needs a Mac, OrbStack or launchd.
 
 This was ported from design ideas, not from code: the layout and the scripts here are written for this repository.
@@ -28,7 +31,9 @@ Does not protect:
 
 - **The token is readable by the agent process itself.** Claude Code needs it; whatever the agent runs from claude (its shell
   tool) inherits it. Give each role its own token, with its own spending limit, and revoke it when in doubt.
-  The token is kept out of the tmux server, the supervisor and the other services, nothing more.
+  The token is kept out of the tmux server, the supervisor and the other services, nothing more. The same holds for the
+  other secret files of the role installed into its home (`ssh-key`, `glab-token`, `plan-env`, the provider key/token in
+  `~/.config/providers/`): they belong to the one user the session and the bridge run as, and the model can read them.
 - **A container escape** (a kernel or runtime bug) ends the protection. The container is a boundary, not a vault.
 - **DNS is open** to the container's resolver, so data can leave through DNS queries; and everything on an allowlisted host
   (for example `github.com`) is a possible way out of data too. Keep the list short.
@@ -49,7 +54,8 @@ sudo deploy/container/install-host.sh alice
 # 3. the image (the Claude installer needs the internet at build time only)
 deploy/container/bin/aia-bot build               # CLAUDE_CODE_VERSION=... and AIA_BOT_PERMISSIONS=... may be set;
                                                  # HTTPS_PROXY in the environment is passed to the build (host network)
-# 4. the role's own token, typed hidden, written mode 600
+# 4. the role's model key, typed hidden, written mode 600 (deepseek-key by default; a Claude subscription role:
+#    conf/provider.conf PROVIDER=claude, then `aia-bot key alice claude-token`)
 sudo deploy/container/bin/aia-bot key alice
 # 5. the allowlist and the agent definition (claude --agent alice)
 sudoedit /etc/aia-bot/alice/conf/allowlist.txt
@@ -60,7 +66,14 @@ deploy/container/bin/aia-bot status alice
 deploy/container/bin/aia-bot attach alice
 ```
 
-`aia-bot` subcommands: `build`, `up`, `down`, `logs`, `attach`, `status`, `key <role> [secret-file]` (the file is `deepseek-key` by default; `up`/`down` are for hand use without systemd).
+A role moved from a workstation: copy its state with `role-transfer.sh export` there and `role-transfer.sh import` here
+(see "Moving a role in and out"); it writes the provider settings, the agent definition, the home, memory and the
+ai-most state. For a role that works in a repository add `conf/provider.conf` (provider, proxy, model, window),
+`conf/mp.conf` + `AIA_BOT_MP_SYNC=1` (writable workspace clone), `conf/ssh/` and the key files (see the sections below).
+
+`aia-bot` subcommands: `build`, `up`, `down`, `logs`, `attach`, `status`, `mp <role>` (clone the missing parts of the
+writable workspace inside the running container), `key <role> [secret-file]` (the file is `deepseek-key` by default;
+`up`/`down` are for hand use without systemd).
 
 ## Layout
 
@@ -69,9 +82,10 @@ On the host, per role `<role>`:
 | Path | What |
 | ---- | ---- |
 | `/etc/aia-bot/<role>/compose.yaml` | the compose file (from `compose.example.yaml`) |
-| `/etc/aia-bot/<role>/conf/` | mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `pass-env`, and for the chat bridge `connection.env` and `aimost/` |
-| `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key`, and for the chat bridge `bot-token`, `edge-secret` (mode 600, root) |
-| `/var/lib/aia-bot/<role>/home` | the agent's home: Claude transcripts and config, work home, memory, `work/` |
+| `/etc/aia-bot/<role>/conf/` | mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`) |
+| `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key` (or `claude-token` / `<provider>-key`), and for the tools `ssh-key`, `plan-env`, `glab-token`, and for the chat bridge `bot-token`, `edge-secret` (mode 600, root) |
+| `/etc/aia-bot/<role>/env` | systemd `EnvironmentFile` of the unit (`AIA_BOT_*` values compose maps: workdir, home pin, provider overrides, mp sync, ...) |
+| `/var/lib/aia-bot/<role>/home` | the agent's home: Claude transcripts and config, the writable workspace clone (`work/mp`), work home, memory |
 | `/var/lib/aia-bot/<role>/run` | `tmux.sock`, the way in for the host |
 | `/var/lib/aia-bot/<role>/state` | mounted at `/var/lib/aimost` (`AIMOST_STATE_DIR`): the chat bridge's state, see below |
 
@@ -79,11 +93,15 @@ Config files:
 
 - `allowlist.txt`: one `host[:port]` per line, `#` comments, port 443 by default.
 - `secrets.conf`: `<file> <owner> [optional]`; a missing required file stops the container.
+- `provider.conf`: the model provider, its proxy, model and window — see "Model provider".
+- `mp.conf`: the writable workspace repository and its nested repositories — see "Writable workspace and tools".
 - `services.conf`: `name[?secret-file] user command`. Default: `agent`, the tmux session `agents` with one window named after the
-  role running `claude-deepseek --agent <role> -n <role>`, restarted by the supervisor when it exits (pause 1 s doubling to 60 s).
+  role running `claude-deepseek --agent <role> -n <role>` (or `claude-claude`, `claude-<provider>` — the launcher of the
+  provider), restarted by the supervisor when it exits (pause 1 s doubling to 60 s).
   The services `link` and `dispatch` of the chat bridge (ai-most is in the image) start only when `/run/aia-secrets/bot-token` exists;
   both run as the agent. See "Chat bridge in the container".
 - `commands.allow` (allow-list mode) and `workspace.conf` (workspace from git): see the two sections below.
+- `ssh/`: `config`, `known_hosts`, `config.d/*.conf` — rebuilt into `~/.ssh/` at every start; `gitconfig` becomes `~/.gitconfig`.
 - `pass-env`: names of container environment variables that may reach the agent. Everything else is dropped:
   the agent's environment is `PATH`, `HOME`, `USER`, `TERM`, `LANG`, the provider variables (`DEEPSEEK_MODEL`,
   `DEEPSEEK_SUBAGENT_MODEL`, `DEEPSEEK_BASE_URL`), the three context variables (see "Skills and the context window") and those names.
@@ -196,7 +214,18 @@ container wakes the session as for any event. `docker exec` does not go through 
 weight included: whoever may run it can write an event of any weight into the inbox, so keep the ssh key of the sender to that one command.
 No port is opened in the container; the sender reaches it over the host's own ssh.
 
-**Moving a role's state in.** Stop the container, then copy into `/var/lib/aia-bot/<role>/state/` (the entrypoint runs `chown -R` to uid 1000 on the whole state
+The same works the other way for roles that stay on the workstation (`infra-2` and the like): put the config into
+`conf/aimost/remote/<local-role>.json` on the container host; `install-bridge.sh` copies every `*.json` of
+`conf/aimost/remote/` into `~/.config/aimost/remote/` at every start. `role-transfer.sh remote <role> --host <ssh
+destination> [--container <name>] [--out FILE]` writes such a config: with `--container` the command is `ssh HOST docker exec
+-i NAME /opt/aia-bot/run-as.sh agent -- aimost inbox put-json <role>` (workstation -> container), without it `ssh HOST aimost
+inbox put-json <role>` (container -> workstation, the role runs there directly). In the second direction the container's
+`~/.ssh` (the secret `ssh-key` and `conf/ssh/config`, the alias of the workstation) is the sender's key, and the
+workstation's `authorized_keys` entry for it is limited to the one command. The forwarded event lands in the inbox as any
+other; the dispatcher there wakes the session.
+
+**Moving a role's state in.** `role-transfer.sh import` (see "Moving a role in and out") does this table together with the
+home, memory and agent definition. By hand: stop the container, then copy into `/var/lib/aia-bot/<role>/state/` (the entrypoint runs `chown -R` to uid 1000 on the whole state
 volume at every start, so files copied in as root are fixed too; keep the modes 600/700):
 
 | From the old `~/.local/state/aimost/` | Why |
@@ -213,8 +242,148 @@ one token (every post would be delivered twice): turn the old one off first (`EX
 `aimost wake rm <role>`, restart its `link` and `dispatch`), then start the container.
 
 **Rollback.** Stop the container (`systemctl stop aia-bot@<role>`), copy `link/<connection>.<role>.json`, the inbox and the registry back to the old
-machine's state directory, put the token back, remove `EXCLUDE`, `aimost wake add <role> --adapter claude`, restart its `link` and `dispatch`.
+machine's state directory, put the token back, remove `EXCLUDE`, `aimost wake add <role> --adapter claude`, restart its `link` and `dispatch`
+(the full list — home, memory, agent definition — is the checklist "Back (container -> workstation)" under "Moving a role
+in and out").
 Anything the container's session did is in its home volume; nothing in the image changes.
+
+## Model provider
+
+The role's model comes from a `claude-compat` provider launcher. `/etc/aia-bot/provider.conf` (mounted in `conf/`, see
+`provider.conf.example`) or the container's `AIA_BOT_*` environment (the compose file maps the names); the environment wins.
+`install-provider.sh` runs as the agent at every start and prepares the provider in the home volume; a missing secret or
+setting stops the container instead of starting it without a model.
+
+| `provider.conf` | compose env | Meaning |
+| ---- | ---- | ---- |
+| `PROVIDER` | `AIA_BOT_PROVIDER` | `deepseek` (the default): `claude-deepseek` + the secret `deepseek-key` as `DEEPSEEK_API_KEY`, as before. `claude`: the Claude subscription (OAuth). Another name (`go`, `minimax`, ...): that `claude-compat` provider with an API key |
+| `PROXY` | `AIA_BOT_PROXY` | `http://host[:port]` (or `https://`): `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` of the session; its `host:port` joins the firewall's allowed set by itself, no allowlist line |
+| `TZ` | `AIA_BOT_TZ` | the session's time zone |
+| `MODEL`, `SUBAGENT_MODEL` | `AIA_BOT_MODEL`, `AIA_BOT_SUBAGENT_MODEL` | the default model (`ANTHROPIC_MODEL`), the subagent model |
+| `WINDOW` | `AIA_BOT_WINDOW` | the context window in tokens (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, the ceiling for the hooks too) |
+| `BASE_URL` | `AIA_BOT_BASE_URL` | the endpoint of a provider other than deepseek/claude; MODEL is required with it too |
+
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS` of the compose environment still works: `run-as.sh` hands it to the launcher as
+`<PROVIDER>_WINDOW`, and the launcher exports it for the session. `WINDOW` also sets it in the config object for `aia`.
+
+**Claude subscription (`PROVIDER=claude`).** The role's own long-lived OAuth token from `claude setup-token` goes into the
+secret file `claude-token` (`aia-bot key <role> claude-token`; `secrets.conf`: `claude-token agent`; `deepseek-key` is left
+out). At start the token is written to `~/.config/providers/claude/token` (600) and `~/.config/ai-most-agents/config.json`
+gets the object `{"preset": "claude", "oauth": true, "model": ..., "window": ..., "proxy": ..., "tz": ...}` and
+`providers.claude = "claude-claude"`. The session starts as `claude-claude --agent <role> -n <role>`: the launcher keeps the
+account's own Claude config dir `~/.config/providers/claude/claude` (prepared by `provider_dir.py`; the agent definition
+`~/.claude/agents/<role>.md` is symlinked there and the work dir is trusted in its `.claude.json`), so transcripts and
+project memory of this role live under `~/.config/providers/claude/claude/projects/`. Anthropic is not reachable directly
+from some networks: set `PROXY` to the proxy of the host (a proxy on the VM host itself: its docker bridge address, or
+`host.docker.internal` with `extra_hosts: ["host.docker.internal:host-gateway"]` in the compose file). The subscription is
+shared with the other sessions of the account; its usage is the account's.
+
+**Another API provider (`PROVIDER=go`, `minimax`, ...).** Its key goes into the secret file `<PROVIDER>-key` (e.g. `go-key`,
+`aia-bot key <role> go-key`; `secrets.conf`: `go-key agent`); `BASE_URL` and `MODEL` are required; the launcher is
+`claude-<PROVIDER>`. A family object of the workstation's `config.json` (`"go": {"base_url", "model", "window"}`) is spread
+into `provider.conf` by `role-transfer.sh import`.
+
+Example — a role on the Claude subscription:
+
+```ini
+# /etc/aia-bot/<role>/conf/provider.conf
+PROVIDER=claude
+PROXY=http://172.17.0.1:1110
+TZ=Europe/Amsterdam
+MODEL=opus[1m]
+WINDOW=1000000
+```
+```text
+# /etc/aia-bot/<role>/conf/secrets.conf
+claude-token   agent
+```
+```bash
+sudo deploy/container/bin/aia-bot key <role> claude-token    # the token of `claude setup-token`, typed hidden
+```
+
+What is installed: `~/.config/providers/<provider>/{token|key, proxy, tz}` (600), the config object in
+`~/.config/ai-most-agents/config.json` (other keys of the file stay), `~/.local/bin/claude-<provider>` ->
+`/opt/aia/bin/claude-compat` (on the agent's PATH). `aia` inside the session reads the same config object
+(`aia session show`, `/self-restart`). Subscription limits are queried by the host's `aia limits`, not by the container; the
+status line shows the model and the context fill only.
+
+## Writable workspace and tools
+
+By default the session starts in `~/work` (or the read-only tree of "Workspace layer"). A role that edits repositories gets
+its own **writable clone** inside the home volume (`/home/agent/work/mp`): an ordinary git checkout — worktrees, branches,
+commits and `git push` over ssh, as in the workstation workspace.
+
+- `conf/mp.conf` (see `mp.conf.example`): `MP_GIT_URL` (the workspace repository, ssh URL), `MP_GIT_BASE` (base for nested
+  repositories: `<base>/<name>.git`), `MP_REPOS` (nested repositories to clone inside: `ai-tools`, ...), `MP_DIR` (default
+  `$HOME/work/mp`).
+- `mp-clone.sh sync` (also on `PATH`; from the host: `deploy/container/bin/aia-bot mp <role>`) clones what is missing with
+  the role's own key: existing checkouts are left alone (never cleaned, reset or pulled — a dirty tree and role files stay);
+  a non-empty directory without `.git` is initialised and checked out without touching untracked files. `AIA_BOT_MP_SYNC=1`
+  in the compose environment (or the env file) runs it at container start; a failure does not stop the container.
+- `conf/ssh/` (`config`, `known_hosts`, `config.d/*.conf`) is rebuilt into `~/.ssh/` at every start (dir 700, files 600/644);
+  the secret `ssh-key` becomes `~/.ssh/id_ed25519` (600; a removed secret leaves no file). Name the git host and
+  `IdentityFile ~/.ssh/id_ed25519` there; git runs with `GIT_TERMINAL_PROMPT=0`, a missing key or an unknown host fails at
+  once. Add the git host to `allowlist.txt` (ssh is often a port other than 443: `gitlab.example.com:2222`).
+- `AIA_BOT_WORKDIR=/home/agent/work/mp` (compose env / `/etc/aia-bot/<role>/env`) starts the session in the clone;
+  `AIA_HOME_PIN=/home/agent/work/mp/temp/<role>` pins the role's work home (where `context.md` lives).
+- **Tools in the image**: `git`, `openssh-client`, `node` v24 (the engine of `plan`), `glab` 1.53.0 (the workstation's
+  version; build arguments `NODE_VERSION`, `GLAB_VERSION`), `ai-plan` in `/opt/ai-plan` (`AI_PLAN_HOME`; the engine behind
+  `ai-tools/bin/plan` in the workspace clone — the wrapper finds it by that variable) and the ai-most bridge (`aimost`,
+  main at build time, `AIMOST_REF`/`AIMOST_COMMIT`).
+- **Credentials of the tools** — each is an optional secret file, installed at start (a removed secret leaves no copy):
+  - `glab-token` -> `GITLAB_TOKEN` of the session (the role's own GitLab token; the host in `GITLAB_HOST`, e.g.
+    `https://gitlab.example.com`, compose env / env file);
+  - `plan-env` -> `~/.config/aiplan/env` (600): `PLAN_URL`, `PLAN_TOKEN`, `PLAN_AGENT` for `ai-tools/bin/plan`;
+  - `ssh-key` -> `~/.ssh/id_ed25519` (above);
+  - `conf/gitconfig` -> `~/.gitconfig` (name and email of the role's commits).
+
+## Moving a role in and out
+
+A role that lived on a workstation (its own `aia` session, home in the workspace `temp/<role>`, agent memory, ai-most inbox,
+reminders) moves into a container and back with one archive. `role-transfer.sh` runs on the host, not in the image.
+
+**There (workstation -> container).** On the workstation, with the role's session stopped or idle:
+
+```bash
+deploy/container/role-transfer.sh export <role> --out <role>.tar.gz
+```
+
+It collects the work home (the pin of the role's recipe session, else `<cwd>/temp/<role>`), the agent definition
+(`<agents dir>/<role>.md`, symlinks followed), the agent memory (`~/.claude/agent-memory/<role>`), the project memory of the
+workspace (`projects/<cwd>/memory` of the launcher's Claude config dir), the ai-most state of the role and of its connection
+(inbox, reminders, asks, marks, link cursor and the shared link files), and writes `meta/provider.json` from the recipe and
+the workstation's config (provider, base URL, model, window, tiers — no secrets, no proxy).
+
+On the container host, with the role's container stopped (`systemctl stop aia-bot@<role>`):
+
+```bash
+sudo deploy/container/role-transfer.sh import <role> --in <role>.tar.gz
+```
+
+It lays the home under `work/mp/temp/<role>` (`--workdir`, default `/home/agent/work/mp`), the agent definition and memory
+into the home volume, the ai-most state into the state volume, writes the provider settings into `conf/provider.conf`
+(merged: `PROXY`, `TZ` and other keys of the host stay) and `/etc/aia-bot/<role>/env`: `AIA_BOT_WORKDIR`, `AIA_HOME_PIN`,
+`AIA_BOT_MP_SYNC=1` and `AIA_CONTEXT_TIERS` (the tiers of the recipe). Then put the model key in (`aia-bot key <role>
+claude-token` / `deepseek-key` / `<provider>-key`), fill `PROXY` for the target network, the allowlist, `mp.conf`,
+`conf/ssh/`, `connection.env`, and start the container.
+
+**Home directory.** A home inside the workspace goes to `temp/<role>`; a home that was its own cwd (the session ran in
+`temp/<role>`) also goes to `temp/<role>`, the session starts in the workspace root and the home pin points at
+`<workdir>/temp/<role>`. Run `aia-bot mp <role>` (or start with `AIA_BOT_MP_SYNC=1`) to have the workspace clone; the clone
+never removes files, so the order does not matter.
+
+**Bridge.** Two bridges must never run with one token: switch the old bridge of the role off before the container starts
+(`EXCLUDE=<role>` in its connection, remove its token, `aimost wake rm <role>`, restart its `link` and `dispatch`).
+
+**Back (container -> workstation), checklist.** Stop the container. From the home volume take `work/mp/temp/<role>` ->
+`<workspace>/temp/<role>`; `.claude/agents/<role>.md`; `.claude/agent-memory/<role>`; the project memory
+(`.claude/projects/<escaped workdir>/memory`, or `.config/providers/claude/claude/projects/<escaped workdir>/memory` for the
+Claude subscription role) -> the workstation's project memory of its cwd. From the state volume take `inbox/<role>.*`,
+`reminders/<role>.json`, `asks/<role>.*`, `marks/<role>*`, `link/<conn>.*` -> `~/.local/state/aimost/`. Take the provider
+settings from `conf/provider.conf` and the tiers from the env file into the workstation's recipe (`aia session set ...` and
+the provider config). Put the token back, remove `EXCLUDE`, `aimost wake add <role> --adapter claude`, restart the old
+`link`/`dispatch`, then start the session. (The recipe the container's `aia` recorded is not copied: its launcher is the
+container's.)
 
 ## Workspace layer
 
@@ -284,7 +453,8 @@ plugin without hooks in `/opt/aia-plugin` (root-owned, not writable by the agent
 next to the bridge's `/opt/aimost-plugin`. The hooks come from the managed settings only, once.
 
 Claude Code knows the window of its own models. For a role on another model (DeepSeek and the like) set three optional variables in
-the `environment:` of the compose file (see `compose.example.yaml`; unset or empty means "not set"):
+the `environment:` of the compose file (see `compose.example.yaml`; unset or empty means "not set"). `WINDOW` of
+`provider.conf` sets the window variable too (`<PROVIDER>_WINDOW`; see "Model provider"):
 
 | Variable | Meaning | Example |
 | ---- | ---- | ---- |

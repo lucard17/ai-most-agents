@@ -36,6 +36,17 @@ chmod 700 /var/lib/aimost 2>/dev/null || true
 # (a no-op without /etc/aia-bot/connection.env); a bad template stops the container
 [ "$mode" = selftest ] || "$here/run-as.sh" agent -- "$here/install-bridge.sh"
 
+# the model provider (provider.conf + secret files -> ~/.config/providers, config.json): a missing key or setting stops the container
+[ "$mode" = selftest ] || "$here/run-as.sh" agent -- "$here/install-provider.sh"
+# the role's tooling: ssh config and key, plan env, git identity (each one is optional)
+[ "$mode" = selftest ] || "$here/run-as.sh" agent -- "$here/install-tools.sh"
+
+# the writable workspace from git (AIA_BOT_MP_SYNC=1, mp.conf): clone what is missing; a failure does not stop the container,
+# the session starts in its home and the clone can be repeated (`mp-clone.sh sync`, `aia-bot mp <role>`)
+if [ "${AIA_BOT_MP_SYNC:-}" = 1 ] && [ "$mode" != selftest ]; then
+  "$here/run-as.sh" agent -- "$here/mp-clone.sh" sync || echo "entrypoint: mp-clone failed; the session starts without the workspace clone" >&2
+fi
+
 case "$mode" in
   supervise) exec "$here/supervise.sh" ;;
   selftest)  exec "$here/init-firewall.sh" --selftest ;;

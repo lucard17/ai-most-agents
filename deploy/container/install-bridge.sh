@@ -56,6 +56,17 @@ if [ -d "$extra" ]; then
     rm -f "$cfg/$n"; install -m 600 "$f" "$cfg/$n"
   done
 fi
+# remote inboxes (docs/forwarding.md of ai-most): an event for a role that stays on another machine is forwarded by its
+# command: conf/aimost/remote/<role>.json -> ~/.config/aimost/remote/<role>.json (rebuilt at every start)
+rm -rf "$cfg/remote"; mkdir -p "$cfg/remote"; chmod 700 "$cfg/remote"
+if [ -d "$extra/remote" ]; then
+  for f in "$extra/remote"/*.json; do
+    [ -f "$f" ] || continue
+    n=$(basename "$f")
+    case "$n" in *[!a-z0-9._-]*|.*) echo "install-bridge: skipped remote config '$n'" >&2; continue ;; esac
+    cp "$f" "$cfg/remote/$n"; chmod 600 "$cfg/remote/$n"
+  done
+fi
 
 # the wake registry: this role, the claude adapter; a closed session is not resumed by the bridge (the supervisor restarts it)
 rm -f "$cfg/wake.list"

@@ -13,24 +13,46 @@
 set -euo pipefail
 role=${AIA_BOT_ROLE:?AIA_BOT_ROLE is not set}
 sock=${AIA_BOT_TMUX_SOCKET:-/var/lib/aia/tmux.sock}
+sdir=${AIA_BOT_SECRETS_DST:-/run/aia-secrets}
 session=agents
 case "$role" in *[!A-Za-z0-9_-]*|'') echo "agent-session: bad role name" >&2; exit 2 ;; esac
 T() { tmux -S "$sock" "$@"; }
 
+# the model provider of the role: provider.conf (KEY=VALUE) / AIA_BOT_* (see install-provider.sh); deepseek is the default
+pconf=${AIA_BOT_PROVIDER_CONF:-/etc/aia-bot/provider.conf}
+pconf_val() {
+  local key=$1 var="AIA_BOT_$1"
+  if [ -n "${!var:-}" ]; then printf '%s' "${!var}"; return 0; fi
+  [ -r "$pconf" ] || return 0
+  awk -F= -v k="$key" '!/^[[:space:]]*#/ && $1 == k { sub(/^[^=]*=/, ""); print; exit }' "$pconf"
+}
+provider=$(pconf_val PROVIDER); provider=${provider:-deepseek}
+case "$provider" in ''|*[!a-z0-9-]*) echo "agent-session: bad provider '$provider'" >&2; exit 2 ;; esac
+if [ "$provider" = deepseek ]; then launcher=claude-deepseek; else launcher="claude-$provider"; fi
+if ! command -v "$launcher" >/dev/null 2>&1; then echo "agent-session: launcher $launcher is not on PATH (did install-provider.sh run?)" >&2; exit 2; fi
+echo "agent-session: provider $provider, launcher $launcher" >&2
+
 export AIMOST_ROLE=${AIMOST_ROLE:-$role}   # the role the bridge knows this session by (its hooks and `aimost post` read it)
 mkdir -p "$HOME/work"
-workdir=${AIA_BOT_WORKDIR:-$HOME/work}   # e.g. the read-only workspace tree; the role writes only in its volumes
+workdir=${AIA_BOT_WORKDIR:-$HOME/work}   # e.g. the read-only workspace tree or the writable clone; the role writes only in its volumes
 [ -d "$workdir" ] || workdir=$HOME/work
 # first start: skip the interactive onboarding of Claude Code (theme, bypass-mode notice)
 [ -f "$HOME/.claude.json" ] || printf '{"hasCompletedOnboarding":true}\n' > "$HOME/.claude.json"
 # the folder trust dialog ("Is this a project you trust?") would stop the session at its first prompt: the start directory is trusted
-# by the operator's choice of workdir, so mark it (a merge: the rest of the file stays)
-cfgf=$HOME/.claude.json; tmpf=$(mktemp "$HOME/.claude.json.XXXXXX")
-if jq --arg d "$workdir" '.hasCompletedOnboarding = true | .projects[$d].hasTrustDialogAccepted = true' "$cfgf" > "$tmpf" 2>/dev/null; then
-  mv -f "$tmpf" "$cfgf"
-else
-  rm -f "$tmpf"; jq -n --arg d "$workdir" '{hasCompletedOnboarding: true, projects: {($d): {hasTrustDialogAccepted: true}}}' > "$cfgf"
-fi
+# by the operator's choice of workdir, so mark it (a merge: the rest of the file stays). A provider with its own claude dir
+# (the OAuth subscription: ~/.config/providers/claude/claude) trusts the workdir in its own .claude.json too.
+trust_dir() {
+  local f=$1 d=$2 t
+  mkdir -p "$(dirname "$f")"
+  t=$(mktemp "$f.XXXXXX")
+  if jq --arg d "$d" '.hasCompletedOnboarding = true | .projects[$d].hasTrustDialogAccepted = true' "$f" > "$t" 2>/dev/null; then
+    mv -f "$t" "$f"
+  else
+    rm -f "$t"; jq -n --arg d "$d" '{hasCompletedOnboarding: true, projects: {($d): {hasTrustDialogAccepted: true}}}' > "$f"
+  fi
+}
+trust_dir "$HOME/.claude.json" "$workdir"
+if [ "$provider" = claude ]; then trust_dir "$HOME/.config/providers/claude/claude/.claude.json" "$workdir"; fi
 mkdir -p "$HOME/.claude"
 strict=$(jq -r '.allowManagedPermissionRulesOnly // false' /etc/claude-code/managed-settings.json 2>/dev/null || echo false)
 [ "$strict" = true ] || [ -f "$HOME/.claude/settings.json" ] || printf '{"skipDangerousModePermissionPrompt":true}\n' > "$HOME/.claude/settings.json"
@@ -38,8 +60,13 @@ strict=$(jq -r '.allowManagedPermissionRulesOnly // false' /etc/claude-code/mana
 T kill-server 2>/dev/null || true; rm -f "$sock"
 plugin=; [ -d /opt/aimost-plugin ] && plugin="--plugin-dir /opt/aimost-plugin"   # the bridge's commands (/inbox, /ai-most:inbox); its hooks are managed settings
 [ -d /opt/aia-plugin ] && plugin="$plugin --plugin-dir /opt/aia-plugin"   # the aia skills (/self-compact, /wake-up, ...); its hooks are managed settings too
-inner='claude-deepseek "$@"; exec bash'
-cmd="/opt/aia-bot/run-as.sh --secret DEEPSEEK_API_KEY=deepseek-key --cd $workdir $(id -un) -- bash -c '$inner' aia-pane --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-}"
+# the DeepSeek key goes only into the deepseek launcher; another provider keeps its key/token in its own provider folder
+# (written by install-provider.sh). The role's GitLab token (glab) reaches the session when the secret file is there.
+sec=(--secret DEEPSEEK_API_KEY=deepseek-key)
+if [ "$provider" != deepseek ]; then sec=(); fi
+if [ -r "$sdir/glab-token" ]; then sec+=(--secret GITLAB_TOKEN=glab-token); fi
+inner="$launcher \"\$@\"; exec bash"
+cmd="/opt/aia-bot/run-as.sh ${sec[*]} --cd $workdir $(id -un) -- bash -c '$inner' aia-pane --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-}"
 T new-session -d -s "$session" -n "$role" -c "$workdir" -x 200 -y 50 "$cmd"
 T set-option -t "$session" remain-on-exit on
 chmod 660 "$sock" 2>/dev/null || true
