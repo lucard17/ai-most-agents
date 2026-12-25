@@ -58,7 +58,7 @@ def render(d: dict) -> str:
         L.append("    %-40s %s" % (k, "on" if v else "off"))
     if p["manifest"]:
         L.append("  plugins (manifest): " + ", ".join("%s=%s" % (k, "on" if v else "off") for k, v in p["manifest"].items()))
-    eff = {k: e for k, e in (p.get("effective") or {}).items() if e["source"] != "provider"}
+    eff = {k: e for k, e in (p.get("effective") or {}).items() if e["source"] != "provider" and e["value"] != e["base"]}
     if eff:
         L.append("  plugins (effective differences from the provider, value and source):")
         for k, e in eff.items():

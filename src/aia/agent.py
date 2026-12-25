@@ -181,7 +181,7 @@ def _plugins(cfg: dict, alias: str, name: str = "", settings: Optional[dict] = N
         d = providers.claude_dir_for(cfg, program)
     d = d or provider_dir.main_claude_dir()
     out = {"dir": d, "enabled": None,
-           "effective": {k: {"value": e["value"], "source": e["source"]}
+           "effective": {k: {"value": e["value"], "source": e["source"], "base": e["base"]}
                          for k, e in launch.plugin_layers(cfg, name, program, settings).items()}}
     try:
         with open(os.path.join(d, "settings.json"), encoding="utf-8") as f:

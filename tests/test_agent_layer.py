@@ -24,9 +24,11 @@ class Base(AgentBase):
         pdir = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "go", "claude")
         self.write(os.path.join(pdir, "settings.json"), json.dumps({"enabledPlugins": enabled}))
 
-    def recipe(self, settings=None):
+    def recipe(self, settings=None, launcher=None):
         rec = {"name": "alpha", "session_id": SID, "cwd": self.project, "agent": None, "kind": "interactive",
                "args": [], "user_set": []}
+        if launcher:
+            rec["launcher"] = launcher
         if settings:
             rec["settings"] = settings
         recipe._write(rec)
@@ -147,17 +149,25 @@ class Plugins(Base):
     def test_show_lines_name_the_sources(self):
         self.plugins_of_provider({"a@m": True, "b@m": True})
         self.manifest("alpha", {"version": 1, "plugins": {"a@m": False}})
-        self.recipe({"plugins": {"b@m": False}})
+        self.recipe({"plugins": {"b@m": False}}, launcher="claude-go")
         text = session_edit.render(session_edit.show("alpha"))
         self.assertIn("plugins.a", text)
         self.assertRegex(text, r"plugins\.a\s+off\s+\(agent\)")
         self.assertRegex(text, r"plugins\.b\s+off\s+\(session, own off\)")
         d = agent.view(self.cfg(), "alpha")
-        self.assertEqual(d["plugins"]["effective"]["a@m"], {"value": False, "source": "agent"})
-        self.assertEqual(d["plugins"]["effective"]["b@m"], {"value": False, "source": "session"})
+        self.assertEqual(d["plugins"]["effective"]["a@m"], {"value": False, "source": "agent", "base": True})
+        self.assertEqual(d["plugins"]["effective"]["b@m"], {"value": False, "source": "session", "base": True})
         rc, out, _ = cli("show", "alpha")
         self.assertRegex(out, r"a@m\s+off\s+\(agent\)")
         self.assertRegex(out, r"b@m\s+off\s+\(session\)")
+
+    def test_show_lists_no_difference_when_the_agent_repeats_the_provider(self):
+        self.plugins_of_provider({"a@m": False})
+        self.manifest("alpha", {"version": 1, "plugins": {"a@m": False}})
+        self.recipe(launcher="claude-go")
+        rc, out, _ = cli("show", "alpha")
+        self.assertIn("a@m", out)
+        self.assertNotIn("effective differences", out)
 
     def test_a_returning_line_does_not_keep_the_old_plugin_switches(self):
         self.plugins_of_provider({"a@m": True})
