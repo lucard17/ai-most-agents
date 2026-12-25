@@ -244,6 +244,131 @@ class Ceiling(Base):
         self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000")
 
 
+class ClaudeRules(Base):
+    """An OAuth subscription and plain Claude Code have no ceiling table of their own: the ceiling comes from the
+    rules `claude.session_window` knows (a `[1m]` suffix, `context.windows`, the model name rule). A key gateway keeps
+    its profile's table — the name rule is not applied there."""
+
+    def setUp(self):
+        super().setUp()
+        self._prov = os.environ.get("AIA_PROVIDERS_DIR")
+        os.environ["AIA_PROVIDERS_DIR"] = os.path.join(self.dir, "none")
+        self._path = os.environ.get("PATH", "")
+        binp = os.path.join(self.dir, "bin")
+        os.makedirs(binp, exist_ok=True)
+        p = os.path.join(binp, "claude-claude-ams2")
+        with open(p, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(p, 0o755)
+        os.environ["PATH"] = binp + os.pathsep + self._path
+
+    def tearDown(self):
+        if self._prov is None:
+            os.environ.pop("AIA_PROVIDERS_DIR", None)
+        else:
+            os.environ["AIA_PROVIDERS_DIR"] = self._prov
+        os.environ["PATH"] = self._path
+        super().tearDown()
+
+    def oauth(self):
+        c = self.cfg(providers={"claude": "claude", "claude-ams2": "claude-claude-ams2"},
+                     **{"claude-ams2": {"preset": "claude", "oauth": True}})
+        c["context"]["windows"] = [["claude-haiku*", 200000], ["claude-sonnet-5*", 1000000]]
+        return c
+
+    def test_an_oauth_opus_1m_window_is_kept_without_a_warning(self):
+        b = launch.build(self.oauth(), "x", "claude-claude-ams2",
+                         settings={"model": "opus[1m]", "window": 1000000}, bypass=True)
+        self.assertEqual(b.warnings, [])
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
+        lay = {l["key"]: (l["value"], l["layer"]) for l in b.layers}
+        self.assertEqual(lay["ceiling"], ("1000000", "rule"))
+        self.assertEqual(lay["window"], ("1000000", "session"))
+
+    def test_an_oauth_haiku_window_is_clamped_to_200k_with_a_warning(self):
+        b = launch.build(self.oauth(), "x", "claude-claude-ams2",
+                         settings={"model": "haiku", "window": 1000000}, bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000")
+        self.assertTrue(any("1000000" in w and "200000" in w and "haiku" in w for w in b.warnings), b.warnings)
+        b = launch.build(self.oauth(), "x", "claude-claude-ams2",
+                         settings={"model": "claude-haiku-5", "window": 1000000}, bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000")
+
+    def test_an_oauth_opus_without_a_window_gets_the_rule_ceiling_and_does_not_warn(self):
+        b = launch.build(self.oauth(), "x", "claude-claude-ams2", settings={"model": "opus"}, bypass=True)
+        self.assertEqual(b.warnings, [])
+        self.assertEqual(b.settings, "")  # Claude Code knows its own window: the builder sets nothing
+        lay = {l["key"]: (l["value"], l["layer"]) for l in b.layers}
+        self.assertEqual(lay["ceiling"], ("1000000", "rule"))
+        self.assertEqual(lay["window"], ("Claude Code", "rule"))
+
+    def test_an_oauth_sonnet_alias_is_unknown_statically_and_is_not_clamped(self):
+        b = launch.build(self.oauth(), "x", "claude-claude-ams2",
+                         settings={"model": "sonnet", "window": 1000000}, bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000")
+        self.assertTrue(any("no known ceiling" in w for w in b.warnings), b.warnings)
+        b = launch.build(self.oauth(), "x", "claude-claude-ams2", settings={"model": "sonnet"}, bypass=True)
+        self.assertEqual(b.warnings, [])
+        lay = {l["key"]: (l["value"], l["layer"]) for l in b.layers}
+        self.assertNotIn("ceiling", lay)
+        self.assertEqual(lay["window"], ("Claude Code", "default"))
+
+    def test_plain_claude_uses_the_same_rules(self):
+        c = self.oauth()
+        b = launch.build(c, "x", "claude", settings={"model": "opus"}, bypass=True)
+        self.assertEqual(b.warnings, [])
+        self.assertEqual(b.settings, "")
+        lay = {l["key"]: (l["value"], l["layer"]) for l in b.layers}
+        self.assertEqual(lay["ceiling"], ("1000000", "rule"))
+        self.assertEqual(lay["window"], ("Claude Code", "rule"))
+        b = launch.build(c, "x", "claude", settings={"model": "haiku", "window": 1000000}, bypass=True)
+        self.assertEqual(self.env(b)["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000")
+        self.assertTrue(any("ceiling of haiku" in w for w in b.warnings), b.warnings)
+
+    def test_the_rule_agrees_with_the_session_window_rules(self):
+        from aia import claude
+        cfg = self.oauth()
+        for m in ("opus", "opus[1m]", "fable", "haiku", "claude-haiku-5", "claude-sonnet-5"):
+            self.assertEqual(launch.rule_ceiling(cfg, m), claude.session_window(cfg, "", None, 0, m)[0], m)
+            self.assertEqual(claude.session_window(cfg, "", None, 0, m)[1] in ("config", "model"), True, m)
+        self.assertIsNone(launch.rule_ceiling(cfg, "sonnet"))
+
+    def test_a_key_provider_keeps_its_table_and_no_name_rule(self):
+        self.profile(aia={"max_context": {"m-flash": 1000000}}, model="m-opus",
+                     env={"ANTHROPIC_BASE_URL": "https://p.example/x"})
+        b = launch.build(self.cfg(), "x", "claude-go", bypass=True)
+        self.assertEqual(b.warnings, [])
+        lay = {l["key"]: (l["value"], l["layer"]) for l in b.layers}
+        self.assertNotIn("ceiling", lay)
+        self.assertEqual(lay["window"], ("Claude Code", "default"))
+
+    def test_a_key_provider_warns_about_an_unknown_model_only_when_a_window_is_set(self):
+        self.profile(aia={"max_context": {"m-flash": 1000000}}, model="m-other",
+                     env={"ANTHROPIC_BASE_URL": "https://p.example/x"})
+        b = launch.build(self.cfg([["x", 1, 2, 3, 500000]]), "x", "claude-go", bypass=True)
+        self.assertTrue(any("no known ceiling" in w for w in b.warnings), b.warnings)
+        b = launch.build(self.cfg(), "x", "claude-go", bypass=True)
+        self.assertEqual(b.warnings, [])
+        lay = {l["key"]: (l["value"], l["layer"]) for l in b.layers}
+        self.assertEqual(lay["window"], ("Claude Code", "default"))
+
+    def test_launch_show_writes_the_source_of_the_ceiling(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest import mock
+        from aia import cli_launch, config
+        out = io.StringIO()
+        with mock.patch.object(config, "load", return_value=self.oauth()), \
+                mock.patch("aia.recipe.read", return_value={"launcher": "claude-claude-ams2",
+                                                             "settings": {"model": "opus[1m]", "window": 1000000}}), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            rc = cli_launch.main(["show", "x"])
+        self.assertEqual(rc, 0)
+        self.assertIn("ceiling", out.getvalue())
+        self.assertIn("(rule)", out.getvalue())
+        self.assertNotIn("warning", out.getvalue())
+
+
 class ModelFlag(Base):
     def test_the_ceiling_is_the_ceiling_of_the_model_flag(self):
         self.profile()

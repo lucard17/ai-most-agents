@@ -191,10 +191,12 @@ def show(name: str) -> dict:
     # window and thresholds
     wl = _layer(built, "window")
     own_window = session_settings.window_in(settings)
-    want_w = int(wl["value"]) if wl else None
+    wraw = str(wl["value"]) if wl else ""  # "Claude Code" (layer rule/default): no window of ours is set
+    want_w = int(wraw) if wraw.isdigit() else None
     live_w = _ints(live_env.get(launch.WINDOW, ""))
     src = {"session": "session", "recipe": "recipe", "tiers": "role", "provider": "provider"}
-    keys["window"] = _entry(want_w, own_window, src.get(wl["layer"], "default") if wl else "default", "window",
+    keys["window"] = _entry(want_w, own_window, (src.get(wl["layer"], "default") if wl and want_w else "default"),
+                            "window",
                             bool(pid and want_w != (live_w[0] if live_w and len(live_w) == 1 else None)),
                             rng=(claude.WINDOW_MIN, claude.WINDOW_MAX),
                             live=live_w[0] if pid and live_w and len(live_w) == 1 else None)

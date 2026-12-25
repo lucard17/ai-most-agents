@@ -260,6 +260,12 @@ class Pending(Base):
         self.live(argv=["claude", "bg-spare"], kind="background")
         self.assertFalse(session_edit.show("probe")["keys"]["model"]["pending"])
 
+    def test_a_rule_ceiling_is_not_an_explicit_window_of_the_editor(self):
+        self.rec("probe", settings={"model": "opus"})
+        d = session_edit.show("probe")
+        self.assertIsNone(d["keys"]["window"]["value"])
+        self.assertEqual(d["keys"]["window"]["source"], "default")
+
 
 class Apply(Base):
     def test_every_settings_key_is_written_and_clearable(self):

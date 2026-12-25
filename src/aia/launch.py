@@ -8,17 +8,20 @@ emitted by the builder (`--model <m>`), the others are already on the command li
 
 The provider profile (`~/.claude/providers/<provider>.json`) may carry a hand-written block
 `"aia": {"max_context": {"<model>": tokens}}`: a hard ceiling of the model's window. The builder strips the block before
-the profile goes into `--settings`; a requested window above the ceiling is clamped (a warning says so). Checks are static:
-no network, no probe call. Pure functions; the only I/O is reading the profile (`tiers.provider_settings`)."""
+the profile goes into `--settings`; a requested window above the ceiling is clamped (a warning says so). An OAuth
+subscription or plain Claude Code has no table of its own: the ceiling comes from the same rules
+`claude.session_window` knows (`rule_ceiling`). Checks are static: no network, no probe call. Pure functions; the only
+I/O is reading the profile (`tiers.provider_settings`)."""
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import shlex
 from typing import List, Optional, Sequence
 
-from . import providers, session_settings, tiers
+from . import claude, providers, session_settings, tiers
 
 BYPASS = "--dangerously-skip-permissions"
 WINDOW = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
@@ -58,6 +61,57 @@ def aia_of(program: str, profile: dict) -> dict:
 def ceiling(aia: dict, model: str) -> Optional[int]:
     table = aia.get("max_context") if isinstance(aia, dict) else None
     return _int(table.get(model)) if isinstance(table, dict) and model else None
+
+
+def claude_own_rules(cfg: dict, program: str) -> bool:
+    """The model's ceiling is the one Claude Code itself knows (`claude.session_window` rules): plain Claude Code, or
+    an OAuth subscription (a config-driven provider whose object says `"oauth": true`). A key gateway's window is its
+    profile's table — the name rule is not applied there."""
+    base = os.path.basename(program or "") or "claude"
+    if base == "claude":
+        return True
+    if not (base.startswith("claude-") and base != "claude-"):
+        return False
+    sec = providers.provider_object(cfg, base[len("claude-"):])
+    return bool(sec.get("oauth"))
+
+
+def rule_ceiling(cfg: dict, model: str) -> Optional[int]:
+    """The ceiling of a model by the static part of the rules `claude.session_window` uses where no provider ceiling
+    table exists: a `[1m]` suffix (1M), the config's `context.windows` rows, and the model name — opus, fable, mythos
+    are 1M, haiku is 200k; another family (a bare `sonnet` alias) is unknown at launch (the runtime rule sees its
+    tokens), so None."""
+    if not model:
+        return None
+    if claude._ends_1m(model):
+        return 1_000_000
+    rows = (cfg.get("context") or {}).get("windows") or []
+    if isinstance(rows, (list, tuple)):
+        for row in rows:
+            if isinstance(row, (list, tuple)) and len(row) >= 2 and fnmatch.fnmatchcase(model, str(row[0])):
+                n = _int(row[1])
+                if n:
+                    return n
+                break
+    low = model.lower()
+    if any(t in low for t in ("opus", "fable", "mythos")):
+        return 1_000_000
+    if "haiku" in low:
+        return 200_000
+    return None
+
+
+def ceiling_of(cfg: dict, program: str, profile: dict, model: str) -> tuple:
+    """(ceiling, source): `table` — the provider's `aia.max_context`; `rule` — the rules of `claude.session_window`
+    (an OAuth subscription or plain Claude Code, which have no table of their own); (None, "") — unknown."""
+    c = ceiling(aia_of(program, profile), model)
+    if c:
+        return c, "table"
+    if model and claude_own_rules(cfg, program):
+        c = rule_ceiling(cfg, model)
+        if c:
+            return c, "rule"
+    return None, ""
 
 
 ALIASES = ("sonnet", "opus", "haiku")
@@ -501,7 +555,9 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         env_over[tiers.ENV] = "%d %d %d" % t
         b.layer("thresholds", "%d %d %d" % t, tlayer)
     # window: session setting > request (recipe) > tiers row > the model's ceiling > the profile's own
-    ceil = ceiling(aia_of(program, profile), model)
+    ceil, csrc = ceiling_of(cfg, program, profile, model)
+    if ceil:
+        b.layer("ceiling", str(ceil), csrc)
     own = _int((profile.get("env") or {}).get(WINDOW))
     window, layer = None, ""
     sw = session_settings.window_in(settings)
@@ -511,20 +567,22 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
         window, layer = int(requested_window), "recipe"
     elif tiers.window(cfg, name):
         window, layer = tiers.window(cfg, name), "tiers"
-    elif ceil:
-        window, layer = ceil, "provider"
+    elif ceil and csrc == "table":
+        window, layer = ceil, "provider"  # a gateway's table is also its default window
     elif own:
         window, layer = own, "provider"
     if window and ceil and window > ceil:
         b.warnings.append("window %d requested, %d applied: ceiling of %s" % (window, ceil, model))
         window = ceil
-    if profile and model and not ceil:
+    if profile and model and not ceil and window:
         b.warnings.append("the profile's model %s has no known ceiling (aia.max_context) — the window is not checked"
                           % model)
     if window:
         b.layer("window", window, layer)
         if window != own:
             env_over[WINDOW] = str(window)
+    elif model:
+        b.layer("window", "Claude Code", "rule" if ceil else "default")
     if profile and profile.get("apiKeyHelper"):  # a provider key must win: the account token of the user settings would only warn
         env_over[OAUTH] = ""
     parsed = []

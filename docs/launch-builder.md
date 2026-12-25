@@ -33,12 +33,32 @@ overrides, explicit flags — and the builder merges them into one `--settings` 
 - Ceilings are hand-written per provider model in `<provider>.aia.json` next to the profile:
   `{"max_context": {"<model>": tokens}}` (the fallback is an `aia` block inside the profile). The `aia` block never
   reaches `--settings`. `Test: tests/test_launch.py::test_the_aia_block_never_reaches_settings`.
+- An OAuth subscription (provider object `"oauth": true`) and plain Claude Code have no table of their own: the
+  ceiling comes from the static part of the rules `claude.session_window` knows (`launch.rule_ceiling`) — a `[1m]`
+  suffix (1M), the config's `context.windows` rows, opus/fable/mythos (1M) and haiku (200k); another family (a bare
+  `sonnet` alias) is unknown at launch (the runtime rule sees its tokens). A key gateway keeps its profile table; the
+  name rule is not applied there. `aia launch show` writes the ceiling and its source: layer `ceiling` with `table`
+  or `rule`.
+  `Test: tests/test_launch.py::ClaudeRules::test_an_oauth_opus_1m_window_is_kept_without_a_warning`,
+  `tests/test_launch.py::ClaudeRules::test_an_oauth_haiku_window_is_clamped_to_200k_with_a_warning`,
+  `tests/test_launch.py::ClaudeRules::test_an_oauth_opus_without_a_window_gets_the_rule_ceiling_and_does_not_warn`,
+  `tests/test_launch.py::ClaudeRules::test_an_oauth_sonnet_alias_is_unknown_statically_and_is_not_clamped`,
+  `tests/test_launch.py::ClaudeRules::test_plain_claude_uses_the_same_rules`,
+  `tests/test_launch.py::ClaudeRules::test_the_rule_agrees_with_the_session_window_rules`,
+  `tests/test_launch.py::ClaudeRules::test_launch_show_writes_the_source_of_the_ceiling`.
 - Window precedence: session `settings.window` (`session`) → legacy per-session file (`recipe`) → role tiers row
-  5th value (`tiers`) → the model's ceiling (`provider`) → the profile's own `CLAUDE_CODE_MAX_CONTEXT_TOKENS`.
-  No window anywhere and no ceiling: the profile's value stands. No tiers row: the ceiling is the default window.
+  5th value (`tiers`) → the model's ceiling from a gateway table (`provider`) → the profile's own
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS`. A gateway table ceiling is also its default window (the builder sets
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS`). A rule ceiling only checks and displays: Claude Code's own window stands (layer
+  `window` `Claude Code`, layer `rule`); without a ceiling the same line has layer `default` — not a warning. No tiers
+  row on a gateway: the table ceiling is the default window.
 - A window above the model ceiling is clamped to the ceiling with a warning `window N requested, M applied: ceiling
-  of <model>`. A model without a known ceiling gets the warning that the window is not checked.
-  `Test: tests/test_launch.py::test_above_the_ceiling_is_clamped_with_a_warning`.
+  of <model>`. The warning that the window is not checked is printed only when a window is set and the ceiling is
+  unknown (no table row, none of the rules) — a key gateway with a model outside its table, or a bare `sonnet` alias,
+  keeps it.
+  `Test: tests/test_launch.py::test_above_the_ceiling_is_clamped_with_a_warning`,
+  `tests/test_launch.py::ClaudeRules::test_a_key_provider_keeps_its_table_and_no_name_rule`,
+  `tests/test_launch.py::ClaudeRules::test_a_key_provider_warns_about_an_unknown_model_only_when_a_window_is_set`.
 
 ## Thresholds
 
@@ -105,7 +125,7 @@ hand-written one goes to the builder as the explicit layer (one merged `--settin
   `env` (folder → config object) and gives the session its own `CLAUDE_CONFIG_DIR`; see
   [`multi-provider.md`](multi-provider.md).
   `Test: tests/test_providers_dirs.py::CompatProfile`.
-- Window clamped, no known ceiling → warnings.
+- Window clamped, or a set window with no known ceiling → warnings.
 - Unreadable explicit `--settings` → error.
 - Errors refuse the start in the callers that check (`aia up`, `tab open`, `compact`); `aia launch show` exits 1 on
   errors.

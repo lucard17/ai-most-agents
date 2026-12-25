@@ -206,21 +206,21 @@ def _window_warnings(cfg: dict, name: str, launcher: str, model: str) -> List[st
     if not profile:
         return ["window: %s has no provider profile — the window and model of the target are not checked" % launcher]
     model = launch.resolve_model(model, profile) if model else str(profile.get("model") or "")
-    ceil = launch.ceiling(launch.aia_of(launcher, profile), model) if model else None
+    ceil, _csrc = launch.ceiling_of(cfg, launcher, profile, model) if model else (None, "")
     own = _int((profile.get("env") or {}).get(launch.WINDOW))
     preset = _int((providers.provider_object(cfg, base[len("claude-"):]) or {}).get("window"))
-    if model and not ceil:
+    rec = recipe.read(name) or {}
+    sw = session_settings.window_in(rec.get("settings"))
+    rw = claude.session_setting(rec.get("session_id") or "")
+    tw = tiers.window(cfg, name)
+    want, layer = (sw, "session") if sw else (rw, "recipe") if rw else (tw, "tiers") if tw else (None, "")
+    if model and not ceil and (want or own):
         out.append("window: %s has no known ceiling (aia.max_context) for model %s — the window is not checked"
                    % (launcher, model))
     if own and ceil and own != ceil:
         out.append("window: %s profile env %s=%d disagrees with the ceiling %d of %s" % (launcher, launch.WINDOW, own, ceil, model))
     if preset and own and preset != own:
         out.append("window: %s config window %d disagrees with profile env %s=%d" % (launcher, preset, launch.WINDOW, own))
-    rec = recipe.read(name) or {}
-    sw = session_settings.window_in(rec.get("settings"))
-    rw = claude.session_setting(rec.get("session_id") or "")
-    tw = tiers.window(cfg, name)
-    want, layer = (sw, "session") if sw else (rw, "recipe") if rw else (tw, "tiers") if tw else (None, "")
     ref = ceil or own
     if want and ceil and want > ceil:
         out.append("window: %s session window %d (%s) exceeds the ceiling %d of %s — the launch will clamp it to %d"

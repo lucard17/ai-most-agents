@@ -70,6 +70,16 @@ class Move(Isolated):
         rc = providers.apply(self.cfg, "s1", "pb", dry, said.append)
         return rc, " ".join(said)
 
+    def apply_to(self, alias, dry=False):
+        said = []
+        rc = providers.apply(self.cfg, "s1", alias, dry, said.append)
+        return rc, " ".join(said)
+
+    def oauth_target(self):
+        self.cfg["providers"]["ps"] = "claude-ps"
+        self.cfg["ps"] = {"preset": "claude", "oauth": True}
+        self.config(self.cfg, user=True)
+
     def test_transcript_sidecar_trust_usage_and_model_follow_the_provider(self):
         rc, said = self.apply()
         self.assertEqual(rc, 0, said)
@@ -152,6 +162,31 @@ class Move(Isolated):
         rc, said = self.apply(dry=True)
         self.assertEqual(rc, 0)
         self.assertNotIn("window:", said)
+
+    def test_an_oauth_target_takes_the_rule_ceiling_and_is_quiet_for_opus(self):
+        self.oauth_target()
+        self.session_window(1000000, model="opus[1m]")
+        rc, said = self.apply_to("ps", dry=True)
+        self.assertEqual(rc, 0, said)
+        self.assertNotIn("no known ceiling", said)
+        self.assertNotIn("window:", said)
+
+    def test_an_oauth_target_clamps_a_big_window_for_a_small_model(self):
+        self.oauth_target()
+        self.session_window(1000000, model="haiku")
+        rc, said = self.apply_to("ps", dry=True)
+        self.assertEqual(rc, 0, said)
+        self.assertIn("exceeds the ceiling 200000 of haiku", said)
+        self.assertIn("clamp it to 200000", said)
+
+    def test_a_key_provider_with_an_unknown_model_warns_only_when_a_window_is_set(self):
+        self.profile("pb", {"model": "m-b", "env": {}})
+        rc, said = self.apply(dry=True)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("no known ceiling", said)
+        self.session_window(500000, model="m-b")
+        rc, said = self.apply(dry=True)
+        self.assertIn("has no known ceiling (aia.max_context) for model m-b", said)
 
 
 if __name__ == "__main__":

@@ -75,10 +75,14 @@ Launch builder (`launch.build`) layers, later wins:
   `tests/test_tab.py` (`test_the_session_model_is_added_and_beats_the_roles_launch_line`),
   `tests/test_sessions.py` (`test_no_role_up_puts_the_session_model_in_place_of_the_recipes_and_the_explicit_one_wins`).
 - Window precedence: `settings.window` (`layer "session"`) → legacy per-session state file (`"recipe"`) → role tiers row
-  window (`"tiers"`) → model ceiling from the provider (`"provider"`) → the profile's own
-  `CLAUDE_CODE_MAX_CONTEXT_TOKENS`. A requested window above the model ceiling is clamped and a warning says so.
+  window (`"tiers"`) → model ceiling from the profile table (`"provider"`) → the profile's own
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS`. An OAuth subscription or plain Claude Code has no table: its ceiling comes from
+  the static rules `claude.session_window` knows (`launch.rule_ceiling`) and only checks and displays — Claude Code's
+  own window stands (`window` `Claude Code`, layer `rule`). A requested window above the model ceiling is clamped and
+  a warning says so.
   `Test: tests/test_launch.py::test_session_window_overrides_the_tiers_window`,
-  `tests/test_launch.py::test_session_window_above_the_ceiling_is_clamped_with_a_warning`.
+  `tests/test_launch.py::test_session_window_above_the_ceiling_is_clamped_with_a_warning`,
+  `tests/test_launch.py::ClaudeRules::test_an_oauth_haiku_window_is_clamped_to_200k_with_a_warning`.
 - `aia up` / restart rebuild the launch from the current recipe settings; a builder-generated `--settings` snapshot left
   in the recipe args is dropped, a user-supplied `--settings` is kept as the explicit layer.
   `Test: tests/test_sessions.py::test_no_role_up_rebuilds_settings_from_the_recipe`.
