@@ -831,3 +831,29 @@ class CodexIdle(Base):
         ia.set_mode("infra", "off")
         self.assertEqual(session_settings.codex_of("infra")["ping"]["mode"], "off")
         self.assertEqual(ia._load("marks.json"), {})
+
+
+class BusyRetry(Base):
+    def setUp(self):
+        super().setUp()
+        self.with_aimost()
+        self.pane_proc(pid=100, role="ops", name="fz")
+        self.agents(self.i("fz", "idle", sid(1), pid=100))
+
+    def busy_request(self):
+        p = os.path.join(self.tmp, "state", "compact", sid(1) + ".json.busy")
+        self.write(p, json.dumps({"adapter": "tmux", "server": "", "session": "zs1", "pane": "%5", "title": "fz",
+                                  "sid": sid(1), "focus": "go", "wake": True, "pid": "", "start": ""}))
+        os.utime(p, (NOW, NOW))
+        return p
+
+    def test_the_idle_pass_retries_a_busy_compact_request(self):
+        p = self.busy_request()
+        self.reset_calls()
+        rc, out, _ = run("once")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.typed(), ["/compact go", "<ENTER>", "/wake-up go", "<ENTER>"])
+        self.assertFalse(os.path.exists(p))
+        self.assertIn("trying again", self.log("compact"))
+        # nothing was reminded to the session itself: it was not asked twice
+        self.assertEqual([c for c in self.acted() if c[0] == "aimost"], [])

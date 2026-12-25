@@ -6,8 +6,8 @@ three jobs that used to be three separate user timers, in this order, with the s
 
 1. **limits** — `aia limits --refresh` (`limits.collect(cfg, refresh=True, now=…)`): poll the subscriptions, append the
    history, send threshold/reset events (`docs/usage-and-spend.md`);
-2. **idle** — `aia idle once` (`idle._pass`): compact idle sessions by the cache window or the token threshold
-   (`docs/idle-compaction.md`);
+2. **idle** — `aia idle once` (`idle._pass`): retry `/compact` requests left in `.busy` (the input line was busy at
+   the first try), then compact idle sessions by the cache window or the token threshold (`docs/idle-compaction.md`);
 3. **sleep** — `aia sleep once` (`sleep._pass`): inside `sleep.window` nudge the roles with a persistent home to
    `/sleep` (`docs/hooks-and-work-home.md`).
 

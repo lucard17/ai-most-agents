@@ -28,11 +28,22 @@ about to expire (`aia idle`). This file is the source of rules; `Test:` names th
 3. `aia compact type` checks the pane is still the same process on the same start time (a reused pane is not typed
    into), waits up to `busy_tries × busy_pause` for an empty input line, and types `/compact <focus>` (chunked);
    with `--no-wake` it stops there. Otherwise after `compact.wake_delay` (2 s) it waits for an empty input again and
-   types `/wake-up <focus>`. A busy input is never typed over; the result is logged (`compact.log`).
+   types `/wake-up <focus>`. A busy input is never typed over; the result is logged (`compact.log`). The request then
+   stays as `<sid>.json.busy` for the idle pass: it retries the typing while the request is younger than
+   `compact.busy_ttl` (900 s) and its session is idle; past that the request becomes `.expired` and
+   `limits.notify_role` is told through the ai-most inbox (`aimost inbox put <role>`, sender `aia-compact`); a new
+   request of the same session supersedes the busy one.
    `Test: tests/test_compact.py::TmuxCompact::test_stop_types_compact_then_wake_up_once`,
    `tests/test_compact.py::TmuxCompact::test_busy_input_is_not_typed_over`,
    `tests/test_compact.py::TmuxCompact::test_pane_reused_is_not_typed_into`,
-   `tests/test_compact.py::TmuxCompact::test_no_wake`.
+   `tests/test_compact.py::TmuxCompact::test_no_wake`,
+   `tests/test_compact.py::BusyRetry::test_a_busy_input_keeps_the_request_for_the_idle_pass`,
+   `tests/test_compact.py::BusyRetry::test_the_idle_pass_retries_and_types_once_the_input_is_free`,
+   `tests/test_compact.py::BusyRetry::test_a_request_still_busy_stays_for_the_next_pass`,
+   `tests/test_compact.py::BusyRetry::test_a_running_turn_is_not_typed_into`,
+   `tests/test_compact.py::BusyRetry::test_an_expired_busy_request_is_told_to_the_notify_role`,
+   `tests/test_compact.py::BusyRetry::test_a_new_request_supersedes_the_busy_one`,
+   `tests/test_idle.py::BusyRetry::test_the_idle_pass_retries_a_busy_compact_request`.
 4. A background session is stopped and resumed instead: `--resume <sid>` with `/compact <focus>` as the prompt, then
    after a compaction boundary appears in the transcript, stopped and resumed with `/wake-up <focus>`. The new session
    id moves the home pin; the resume goes through `launch.build` with the recipe's settings and the bypass flag
@@ -103,6 +114,9 @@ they write/remove a mark. `/session-config compact|ping` writes the same setting
 `tests/test_idle.py::SessionSettings::test_idle_set_and_unset_change_the_recipe_ping_mode`.
 
 ### When a pass acts
+
+Before the rows, the pass retries the compaction requests left in `compact/<sid>.json.busy` (`compact.retry_busy`):
+the idle-mode rules below do not apply to them — a session asked for compaction itself and the input line was busy.
 
 A pass skips a session when its mode is `off`, when it is not idle (interactive: status idle; background: its turn is
 done; busy or waiting sessions are only logged), when this answer was already handled (`done.json` holds the answer

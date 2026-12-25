@@ -452,7 +452,10 @@ def _pass(cfg: dict, dry: bool, thr: Optional[int]) -> int:
     marks, done, base, last = (_load("marks.json"), _load("done.json"), _load("base.json"), _load("last.json"))
     now = state.now()
     acted = 0
-    for row in _rows(cfg):
+    rows = _rows(cfg)
+    from . import compact
+    compact.retry_busy(cfg, rows, dry)  # /compact could not be typed into a busy input line: try again
+    for row in rows:
         name, sid = row["name"], row["sessionId"]
         harness = row.get("harness") or ""
         is_codex = harness == "codex"

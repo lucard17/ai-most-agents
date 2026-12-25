@@ -23,6 +23,7 @@ DEFAULTS = {
     "compact": {
         "context_max_age": 900,
         "ttl": 900,
+        "busy_ttl": 900,           # a `.busy` request is retried by the idle pass while younger than this (s)
         "delay": 3,
         "wake_delay": 2,
         "busy_tries": 5,

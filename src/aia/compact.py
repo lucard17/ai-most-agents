@@ -69,6 +69,10 @@ def _write(sid: str, req: dict) -> None:
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(req, f)
     os.replace(path + ".tmp", path)
+    try:
+        os.unlink(os.path.join(_dir(), sid + BUSY))  # a new request supersedes a request left busy
+    except OSError:
+        pass
 
 
 def _home_focus(cfg: dict, sid: str) -> str:
@@ -243,8 +247,16 @@ def fire(sid: str) -> int:
     except OSError:
         return 0
     delay = cfg["compact"]["delay"]
+    if _spawn_type(sid, delay):
+        _log("fire %s: in %s s" % (sid, delay))
+    return 0
+
+
+def _spawn_type(sid: str, delay: float) -> bool:
+    """Run the typing step: in this process in tests (`AIA_SYNC=1`), else a detached child. False — it did not start."""
     if os.environ.get("AIA_SYNC") == "1":  # tests: run in place
-        return type_(sid, delay)
+        type_(sid, delay)
+        return True
     try:
         subprocess.Popen([sys.executable, "-m", "aia", "compact", "type", sid, "--delay", str(delay)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -252,9 +264,95 @@ def fire(sid: str) -> int:
                          env=dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p)))
     except OSError as e:
         _log("fire %s: cannot start the typing process: %s" % (sid, e))
+        return False
+    return True
+
+
+BUSY = ".json.busy"
+
+
+def _notify(cfg: dict, text: str) -> None:
+    """Tell the role that receives engine alerts (`limits.notify_role`) through its ai-most inbox."""
+    from . import deliver
+    role = str((cfg.get("limits") or {}).get("notify_role") or "").strip()
+    if role:
+        deliver.inbox_put(role, text, sender="aia-compact")
+
+
+def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
+    """Retry the requests left in `.busy`: the pane input held text when /compact had to be typed, so nothing was
+    typed over. Called by the idle pass: while the request is younger than `compact.busy_ttl` (900 s) and its session
+    is idle, typing is tried again; past that the request becomes `.expired` and `limits.notify_role` is told through
+    the ai-most inbox. Returns how many were acted on (with dry: would be)."""
+    cfg = cfg if cfg is not None else config.load()
+    try:
+        ttl = float(cfg["compact"].get("busy_ttl", 900))
+    except (TypeError, ValueError):
+        ttl = 900.0
+    now = state.now()
+    acted = 0
+    d = _dir()
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
         return 0
-    _log("fire %s: in %s s" % (sid, delay))
-    return 0
+    for name in names:
+        if not name.endswith(BUSY):
+            continue
+        sid = name[:-len(BUSY)]
+        path = os.path.join(d, name)
+        if not sid or os.path.exists(os.path.join(d, sid + ".json.fired")):
+            continue  # a typing run of this session is already in flight
+        if os.path.exists(os.path.join(d, sid + ".json")):
+            if not dry:
+                try:
+                    os.unlink(path)  # a newer request of the same session supersedes this one
+                except OSError:
+                    pass
+            continue
+        try:
+            age = now - os.stat(path).st_mtime
+            with open(path, encoding="utf-8") as f:
+                req = json.load(f)
+        except (OSError, ValueError):
+            continue
+        title = str(req.get("title") or sid)
+        if age > ttl:
+            if dry:
+                print("%s: busy request expired" % title)
+                acted += 1
+                continue
+            try:
+                os.replace(path, path[:-len(".busy")] + ".expired")
+            except OSError:
+                continue
+            _log("retry %s: input busy for %d s — request expired, /compact not typed" % (sid, int(age)))
+            _notify(cfg, "Сжатие не запустилось: %s — /compact не напечатан (строка ввода в панели занята %d мин, "
+                         "заявка истекла). Освободи ввод в панели или попроси /self-compact заново."
+                         % (title, int(age // 60)))
+            acted += 1
+            continue
+        row = next((r for r in (rows or []) if r.get("sessionId") == sid), None)
+        if row is not None and not claude.is_idle(row):
+            continue  # a turn is running — try on the next pass
+        if dry:
+            print("%s: would type /compact again" % title)
+            acted += 1
+            continue
+        fired = path[:-len(".busy")] + ".fired"
+        try:
+            os.replace(path, fired)
+        except OSError:
+            continue
+        _log("retry %s: trying again (input was busy %d s ago)" % (sid, int(age)))
+        if not _spawn_type(sid, 0):
+            try:
+                os.replace(fired, path)
+            except OSError:
+                pass
+            continue
+        acted += 1
+    return acted
 
 
 def _is_compacted_line(line: bytes) -> bool:

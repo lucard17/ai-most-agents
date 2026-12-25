@@ -12,7 +12,13 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import SCREEN_BUSY, SCREEN_EMPTY, SCREEN_NOFRAME, SID, Isolated
 
-from aia import compact, hooks, terminal
+from aia import compact, config, hooks, terminal
+
+FAKE_AIMOST = '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.path.join(os.environ["AIA_TEST_DIR"], "calls"), "a") as f:
+    f.write(json.dumps(["aimost"] + sys.argv[1:]) + "\\n")
+'''
 
 
 def run(fn, *a):
@@ -758,3 +764,106 @@ class ClearSettings(unittest.TestCase):
         self.assertEqual(session_settings.ping_in(s).get("action"), "clear")
         with self.assertRaises(ValueError):
             session_settings._apply({}, "ping.action", "wipe")
+
+
+class BusyRetry(Isolated):
+    """A request whose /compact met a busy input line (`<sid>.json.busy`) is retried by the idle pass, and told to the
+    limit-notify role when it expires."""
+
+    def setUp(self):
+        super().setUp()
+        self.named(SID, "hash")
+        self.world["tmux"] = {
+            "dev": {"panes": [{"id": "%11", "window": "hash", "title": "hash", "screen": SCREEN_BUSY}]},
+        }
+        self.save_world()
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%11"})
+        self.cfg = config.load()
+        self.row = {"name": "hash", "status": "idle", "sessionId": SID, "kind": "interactive"}
+
+    def busy_path(self):
+        return os.path.join(self.tmp, "state", "compact", SID + ".json.busy")
+
+    def typed(self):
+        return self.load_world()["tmux"]["dev"]["panes"][0].get("typed", [])
+
+    def free(self):
+        self.world["tmux"]["dev"]["panes"][0]["screen"] = SCREEN_EMPTY
+        self.save_world()
+
+    def test_a_busy_input_keeps_the_request_for_the_idle_pass(self):
+        rc, out, _ = run(compact.request, ["focus here"])
+        self.assertEqual(rc, 0, out)
+        stop_hook(SID)
+        self.assertEqual(self.typed(), [])
+        self.assertTrue(os.path.exists(self.busy_path()))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "compact", SID + ".json")))
+
+    def test_the_idle_pass_retries_and_types_once_the_input_is_free(self):
+        run(compact.request, ["focus here"])
+        stop_hook(SID)
+        self.free()
+        n = compact.retry_busy(self.cfg, [self.row])
+        self.assertEqual(n, 1)
+        self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>", "/wake-up focus here", "<ENTER>"])
+        self.assertFalse(os.path.exists(self.busy_path()))
+        self.assertIn("trying again", self.log())
+
+    def test_a_request_still_busy_stays_for_the_next_pass(self):
+        run(compact.request, ["f"])
+        stop_hook(SID)
+        n = compact.retry_busy(self.cfg, [self.row])
+        self.assertEqual(n, 1)  # tried again; the input was busy once more
+        self.assertTrue(os.path.exists(self.busy_path()))
+        self.assertEqual(self.typed(), [])
+
+    def test_a_running_turn_is_not_typed_into(self):
+        run(compact.request, ["f"])
+        stop_hook(SID)
+        self.free()
+        before = len(self.calls("tmux"))
+        n = compact.retry_busy(self.cfg, [dict(self.row, status="busy")])
+        self.assertEqual(n, 0)
+        self.assertEqual(len(self.calls("tmux")), before)
+        self.assertTrue(os.path.exists(self.busy_path()))
+
+    def test_dry_run_types_nothing(self):
+        run(compact.request, ["f"])
+        stop_hook(SID)
+        self.free()
+        before = len(self.calls("tmux"))
+        n, out, _ = run(compact.retry_busy, self.cfg, [self.row], True)
+        self.assertEqual(n, 1)
+        self.assertIn("would type /compact again", out)
+        self.assertEqual(len(self.calls("tmux")), before)
+        self.assertTrue(os.path.exists(self.busy_path()))
+
+    def test_a_new_request_supersedes_the_busy_one(self):
+        run(compact.request, ["first"])
+        stop_hook(SID)
+        self.assertTrue(os.path.exists(self.busy_path()))
+        run(compact.request, ["second"])
+        self.assertFalse(os.path.exists(self.busy_path()))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "state", "compact", SID + ".json")))
+
+    def test_an_expired_busy_request_is_told_to_the_notify_role(self):
+        path = os.path.join(self.tmp, "aimost")
+        self.write(path, FAKE_AIMOST)
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        run(compact.request, ["f"])
+        stop_hook(SID)
+        old = time.time() - 1000
+        os.utime(self.busy_path(), (old, old))
+        cfg = config.load()
+        cfg["limits"]["notify_role"] = "owner"
+        n = compact.retry_busy(cfg, [])
+        self.assertEqual(n, 1)
+        self.assertTrue(os.path.exists(self.busy_path()[:-len(".busy")] + ".expired"))
+        self.assertFalse(os.path.exists(self.busy_path()))
+        calls = self.calls("aimost")
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][1:4], ["inbox", "put", "owner"])
+        self.assertIn("hash", calls[0][4])
+        self.assertIn("/self-compact", calls[0][4])
+        self.assertIn("expired", self.log())
