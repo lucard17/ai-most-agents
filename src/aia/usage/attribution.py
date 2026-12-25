@@ -225,7 +225,7 @@ def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
 
 def repair_families(con: sqlite3.Connection, cfg: dict, db: str | None = None) -> int:
     """Rows whose stored `family` disagrees with the family rule of their provider (`providers.family_of`: `go-b/go-b`
-    → `go`, an old `claude-ams2/ams2` → `claude`, an identity `l17-devops` → `claude`) get the rule's family. Idempotent. Before the first change the file is
+    → `go`, an old `claude-ams2/ams2` → `claude`, an identity wrapper → `claude`) get the rule's family. Idempotent. Before the first change the file is
     copied once to `<db>.bak-<date>` (the sqlite backup API). Returns the number of events repaired."""
     todo = [(p, fam, alias_family(cfg, p)) for (p, fam) in
             con.execute("SELECT DISTINCT provider, family FROM events WHERE provider IS NOT NULL").fetchall()]

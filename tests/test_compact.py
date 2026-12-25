@@ -846,7 +846,7 @@ class BusyRetry(Isolated):
             json.dump(req, f)
 
     def test_a_person_who_wrote_after_the_request_supersedes_it_and_the_session_is_nudged(self):
-        # 26.12: filed at 00:38 while l17 typed, retried at 00:43 in the middle of his talk
+        # 26.12: filed at 00:38 while the person typed, retried at 00:43 in the middle of the conversation
         path = os.path.join(self.tmp, "aimost")
         self.write(path, FAKE_AIMOST)
         os.chmod(path, 0o755)
