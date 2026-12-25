@@ -43,7 +43,7 @@ def render(d: dict) -> str:
     else:
         L.append("    none (no recipe)")
     if d["agent_layer"]:
-        L.append("  agent layer (manifest `session`, shown only — not applied yet):")
+        L.append("  agent layer (manifest `session`: the default under the session's own settings):")
         for k, v in d["agent_layer"].items():
             L.append("    %-12s %s" % (k, _v(v)))
     h = d["home"]
@@ -58,6 +58,11 @@ def render(d: dict) -> str:
         L.append("    %-40s %s" % (k, "on" if v else "off"))
     if p["manifest"]:
         L.append("  plugins (manifest): " + ", ".join("%s=%s" % (k, "on" if v else "off") for k, v in p["manifest"].items()))
+    eff = {k: e for k, e in (p.get("effective") or {}).items() if e["source"] != "provider"}
+    if eff:
+        L.append("  plugins (effective differences from the provider, value and source):")
+        for k, e in eff.items():
+            L.append("    %-40s %-4s (%s)" % (k, "on" if e["value"] else "off", e["source"]))
     L.append("  desired state:")
     for k, e in d["desired"].items():
         L.append("    %-12s %-12s (%s)" % (k, _v(e["value"]), e["source"]))

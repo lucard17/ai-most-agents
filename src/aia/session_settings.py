@@ -61,6 +61,64 @@ def ping_in(settings: Optional[dict]) -> dict:
     return out
 
 
+PLUGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+PLUGIN_RULE = "plugin: <name>@<marketplace> (letters, digits, . _ -), set to on, off or - (back to the agent's / provider's)"
+
+
+def plugins_in(settings: Optional[dict]) -> dict:
+    """The valid `plugins` map of a settings dict: {name@marketplace: bool}."""
+    p = settings.get("plugins") if isinstance(settings, dict) else None
+    if not isinstance(p, dict):
+        return {}
+    return {k: v for k, v in p.items() if isinstance(k, str) and PLUGIN.match(k) and isinstance(v, bool)}
+
+
+def agent_layer(name: str, cfg: Optional[dict] = None) -> Tuple[dict, list]:
+    """The agent manifest's `session` dict as a settings dict, validated key by key (the same rules as `aia session set`):
+    ({tiers, window, model, ping}, warnings). An invalid value or a key that is not a settings key is skipped with a warning,
+    never an error; no manifest (or a manifest of another version) — ({}, []). Dotted `ping.pct` and nested `ping` both work.
+    The layer below the session's own settings and above the role (docs/agent.md)."""
+    if not name:
+        return {}, []
+    try:
+        from . import agent, config as _config
+        cfg = cfg or _config.load()
+        man, _problems = agent.load_manifest(cfg, name)
+    except Exception:
+        return {}, []
+    sess = (man or {}).get("session") if isinstance(man, dict) and man.get("version") == 1 else None
+    if not isinstance(sess, dict):
+        return {}, []
+    items = []
+    for k, v in sess.items():
+        if k == "ping" and isinstance(v, dict):
+            items += [("ping." + str(x), y) for x, y in v.items()]
+        else:
+            items.append((str(k), v))
+    out: dict = {}
+    warns: list = []
+    for k, v in items:
+        if k not in KEYS:
+            warns.append("warning: manifest session key %r is not applied (settings keys: %s)" % (k, " ".join(KEYS)))
+            continue
+        try:
+            _apply(out, k, v)
+        except ValueError as e:
+            warns.append("warning: manifest session %s skipped: %s" % (k, e))
+    return out, warns
+
+
+def agent_plugins(name: str, cfg: Optional[dict] = None) -> dict:
+    """The manifest's top-level `plugins` map ({name: bool}, valid names only); {} without a manifest."""
+    try:
+        from . import agent, config as _config
+        man, _p = agent.load_manifest(cfg or _config.load(), name or "")
+    except Exception:
+        return {}
+    p = (man or {}).get("plugins") if isinstance(man, dict) and man.get("version") == 1 else None
+    return plugins_in({"plugins": p})
+
+
 def of(name: str) -> dict:
     """A copy of the recipe's `settings` ({} if none or no such recipe)."""
     rec = recipe.read(name or "")
@@ -155,19 +213,20 @@ def by_sid(sid: str) -> dict:
 
 
 def tiers_of(name: str) -> Optional[Tuple[int, int, int]]:
-    return tiers_in(of(name))
+    return tiers_in(of(name)) or tiers_in(agent_layer(name)[0])
 
 
 def window_of(name: str) -> Optional[int]:
-    return window_in(of(name))
+    return window_in(of(name)) or window_in(agent_layer(name)[0])
 
 
 def ping_of(name: str) -> dict:
-    return ping_in(of(name))
+    """The session's ping keys over the agent's, key by key."""
+    return dict(ping_in(agent_layer(name)[0]), **ping_in(of(name)))
 
 
 def model_of(name: str) -> Optional[str]:
-    return model_in(of(name))
+    return model_in(of(name)) or model_in(agent_layer(name)[0])
 
 
 KEYS = ("tiers", "window", "model", "ping.mode", "ping.action") + tuple("ping." + k for k in PING_RANGES)
@@ -198,6 +257,21 @@ def _apply(s: dict, key: str, value_or_none) -> None:
             if not w:
                 raise ValueError("window is a number of tokens from %d to %d" % (claude.WINDOW_MIN, claude.WINDOW_MAX))
             s["window"] = w
+    elif key.startswith("plugins."):
+        pname = key[len("plugins."):]
+        if not PLUGIN.match(pname):
+            raise ValueError(PLUGIN_RULE)
+        p = dict(s.get("plugins")) if isinstance(s.get("plugins"), dict) else {}
+        if value_or_none is None:
+            p.pop(pname, None)
+        elif isinstance(value_or_none, bool):
+            p[pname] = value_or_none
+        else:
+            raise ValueError(PLUGIN_RULE)
+        if p:
+            s["plugins"] = p
+        else:
+            s.pop("plugins", None)
     elif key.startswith("ping."):
         sub = key[len("ping."):]
         p = s.get("ping")
@@ -242,6 +316,8 @@ def check(key: str, value_or_none):
         return None
     if key.startswith("ping."):
         return s["ping"][key[len("ping."):]]
+    if key.startswith("plugins."):
+        return s["plugins"][key[len("plugins."):]]
     return s[key]
 
 

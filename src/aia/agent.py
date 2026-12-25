@@ -2,8 +2,9 @@
 (role file, harness, wake list, recipe, session settings, home, memory, the provider's plugins) plus an optional
 manifest `<agent.dirs>/<name>/agent.json` (docs/agent.md). L1 writes nothing anywhere.
 
-No manifest is a valid agent with every default (a flat role `.md` keeps working). The manifest's `session` dict is shown
-beside the effective settings as the layer "agent"; it does not take part in their resolution yet.
+No manifest is a valid agent with every default (a flat role `.md` keeps working). The manifest's `session` dict is the layer "agent"
+of the effective settings (session > agent > role > provider/config; `session_settings.agent_layer`), and its `plugins`
+feed the plugin switches of the launch (`launch.plugin_layers`). Launches and show lines read it from there.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import os
 import re
 from typing import List, Optional, Tuple
 
-from . import config, home, launch_plan, providers, recipe, wakelist
+from . import config, home, launch_plan, providers, recipe, session_settings, wakelist
 
 VERSION = 1
 STATES = ("running", "asleep", "off")
@@ -168,15 +169,20 @@ def _session_rows(name: str, problems: List[str]) -> Optional[dict]:
     return {k: {"value": e["value"], "source": e["source"], "own": e["own"]} for k, e in data["keys"].items()}
 
 
-def _plugins(cfg: dict, alias: str) -> dict:
-    """`enabledPlugins` of the provider's Claude config dir: {"dir", "enabled": {name: bool} | None}. Names only."""
-    from . import provider_dir
+def _plugins(cfg: dict, alias: str, name: str = "", settings: Optional[dict] = None) -> dict:
+    """`enabledPlugins` of the provider's Claude config dir: {"dir", "enabled": {name: bool} | None, "effective": {name:
+    {value, source}}}. The effective map is provider <- manifest `plugins` <- the session's `plugins` (as the launch builder
+    writes it). Names only."""
+    from . import launch, provider_dir
     d = ""
+    program = "claude"
     if alias:
         program = providers.resolve(cfg, alias) or alias
         d = providers.claude_dir_for(cfg, program)
     d = d or provider_dir.main_claude_dir()
-    out = {"dir": d, "enabled": None}
+    out = {"dir": d, "enabled": None,
+           "effective": {k: {"value": e["value"], "source": e["source"]}
+                         for k, e in launch.plugin_layers(cfg, name, program, settings).items()}}
     try:
         with open(os.path.join(d, "settings.json"), encoding="utf-8") as f:
             ep = json.load(f).get("enabledPlugins")
@@ -216,6 +222,8 @@ def view(cfg: dict, name: str) -> dict:
         live = None
     rows = _session_rows(name, problems) if rec else None
     sess = (man or {}).get("session") if isinstance((man or {}).get("session"), dict) else {}
+    _applied, awarn = session_settings.agent_layer(name, cfg)
+    problems += [w for w in awarn if w not in problems]
     provider = (rows or {}).get("provider", {}).get("value") or (man or {}).get("provider")
     model = (rows or {}).get("model", {}).get("value") or (man or {}).get("model")
     sid = (rec or {}).get("session_id") or ""
@@ -239,7 +247,7 @@ def view(cfg: dict, name: str) -> dict:
         "agent_layer": sess,
         "home": {"path": hpath, "context": bool(hpath and os.path.isfile(os.path.join(hpath, "context.md")))},
         "memory": _memory(name),
-        "plugins": dict(_plugins(cfg, str(provider) if provider else ""),
+        "plugins": dict(_plugins(cfg, str(provider) if provider else "", name, session_settings.of(name)),
                         manifest=(man or {}).get("plugins") if isinstance((man or {}).get("plugins"), dict) else {}),
         "desired": desired,
         "problems": problems,

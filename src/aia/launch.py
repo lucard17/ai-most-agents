@@ -263,6 +263,8 @@ def person_settings(value: str, programs, cwd: str = "", builder_env=None, cfg=N
                 kept[ek] = ev
             if kept:
                 rest["env"] = kept
+        elif k == "enabledPlugins":
+            continue  # the builder's own plugin switches (agent / session `plugins`): rebuilt at every launch
         elif not any(k in pr and same(pr[k], v) for pr in profiles):
             rest[k] = v
     return json.dumps(rest, separators=(",", ":")) if rest else None
@@ -410,7 +412,7 @@ def generated_settings(value: str, program: str, cwd: str = "") -> bool:
         if k == "env":
             if not isinstance(v, dict) or not set(v) <= allowed_env or not (set(v) & set(MANAGED_ENV)):
                 return False
-        elif k not in profile:
+        elif k not in profile and k != "enabledPlugins":
             return False
     return True
 
@@ -510,6 +512,33 @@ def real_bypass(cfg: dict, rec: Optional[dict]) -> Optional[bool]:
     return True if on else None
 
 
+def provider_plugins(cfg: dict, program: str) -> Optional[dict]:
+    """`enabledPlugins` of the provider's own Claude config dir ({name: bool}); None when the file or key is absent.
+    Names only. The base of the plugin layers (docs/session-settings.md)."""
+    from . import provider_dir
+    d = providers.claude_dir_for(cfg, program) if program and program != "claude" else ""
+    d = d or provider_dir.main_claude_dir()
+    try:
+        with open(os.path.join(d, "settings.json"), encoding="utf-8") as f:
+            ep = json.load(f).get("enabledPlugins")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return {str(k): bool(v) for k, v in sorted(ep.items())} if isinstance(ep, dict) else None
+
+
+def plugin_layers(cfg: dict, name: str, program: str, settings: Optional[dict] = None) -> dict:
+    """The effective plugins with their sources: provider's map <- the agent manifest's `plugins` <- the session's
+    `plugins`. -> {name: {"value": bool, "source": "provider"|"agent"|"session", "base": bool}}; `base` is the provider's own
+    value (absent = off). Only names an upper layer touches or the provider lists."""
+    prov = provider_plugins(cfg, program) or {}
+    out = {k: {"value": v, "source": "provider", "base": v} for k, v in prov.items()}
+    for src, layer in (("agent", session_settings.agent_plugins(name, cfg)),
+                       ("session", session_settings.plugins_in(settings))):
+        for k, v in layer.items():
+            out[k] = {"value": v, "source": src, "base": bool(prov.get(k))}
+    return out
+
+
 def build(cfg: dict, name: str, program: str, *,
           settings: Optional[dict] = None, extra_args: Sequence[str] = (), bypass: Optional[bool] = None,
           via_shell: bool = False, strict: bool = False, have: Sequence[str] = (), cwd: str = "") -> Launch:
@@ -537,17 +566,23 @@ def build(cfg: dict, name: str, program: str, *,
     model = str(profile.get("model") or (profile.get("env") or {}).get("ANTHROPIC_MODEL") or "")
     mlayer = "provider"
     smodel = session_settings.model_in(settings)
+    # the agent manifest's `session` dict: the default under the session's own settings (docs/agent.md)
+    alayer, awarn = session_settings.agent_layer(name, cfg) if name else ({}, [])
+    b.warnings += awarn
+    amodel = session_settings.model_in(alayer)
     emit_model = ""
     if _flag_value(list(have) + rest, "--model"):
         model, mlayer = _flag_value(list(have) + rest, "--model"), "flag"
     elif smodel:
         model, mlayer, emit_model = smodel, "session", smodel
+    elif amodel:
+        model, mlayer, emit_model = amodel, "agent", amodel
     model = resolve_model(model, profile)
     if model:
         b.layer("model", model, mlayer)
     # thresholds: percentages of the applied window; the session's own setting wins over the role row
     t, tsrc = effective.tiers(cfg, name, settings=settings or {}, fallback=False)
-    tlayer = {"session": "session", "role": "tiers"}.get(tsrc, "tiers")
+    tlayer = {"session": "session", "agent": "agent", "role": "tiers"}.get(tsrc, "tiers")
     if t:
         t = tuple(t)
         env_over["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = str(t[2])
@@ -560,8 +595,11 @@ def build(cfg: dict, name: str, program: str, *,
     own = _int((profile.get("env") or {}).get(WINDOW))
     window, layer = None, ""
     sw = session_settings.window_in(settings)
+    aw = session_settings.window_in(alayer)
     if sw:
         window, layer = sw, "session"
+    elif aw:
+        window, layer = aw, "agent"
     elif tiers.window(cfg, name):
         window, layer = tiers.window(cfg, name), "tiers"
     elif ceil and csrc == "table":
@@ -588,13 +626,20 @@ def build(cfg: dict, name: str, program: str, *,
             parsed.append(strip(_load(v, cwd)))
         except ValueError as e:
             b.errors.append(str(e))
-    merge_needed = bool(env_over or (parsed and profile) or len(parsed) > 1 or
+    # plugins: only the names whose effective value differs from the provider's own map go into the one --settings
+    pl = plugin_layers(cfg, name, program, settings) if name else {}
+    plugin_diff = {k: e["value"] for k, e in sorted(pl.items()) if e["source"] != "provider" and e["value"] != e["base"]}
+    for k, v in plugin_diff.items():
+        b.layer("plugin", "%s=%s" % (k, "on" if v else "off"), pl[k]["source"])
+    merge_needed = bool(env_over or plugin_diff or (parsed and profile) or len(parsed) > 1 or
                         any("aia" in _raw(v, cwd) for v in explicit))
     if merge_needed:  # nothing to add -> no --settings: a provider launcher passes its own profile
         data = strip(profile)
         data["env"] = dict(data.get("env") or {}, **env_over)
         if not data["env"]:
             del data["env"]
+        if plugin_diff:
+            data["enabledPlugins"] = dict(data.get("enabledPlugins") or {}, **plugin_diff)
         for top in parsed:
             data = _merge(data, top)
         b.settings = json.dumps(data, separators=(",", ":"))

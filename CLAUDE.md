@@ -33,7 +33,7 @@ of git.
   reply-shape included); `/session-config reply-shape` also applies to Codex.
 - **Agent** (`docs/agent.md`): the layer above provider and session — `aia agent show <name> [--json]|ls|check <name>` (read-only: role, harness, recipe, settings with source, home, memory, plugins, desired state) and the optional manifest `<agent.dirs>/<name>/agent.json` (L1; no manifest = all defaults).
 - **Session settings** (`docs/session-settings.md`): `aia session show|set <name> key=value…` (and `aia session move <name> <provider> [--model M]` — the same as `set provider=… model=…`; the session domain lives in `src/aia/session.py`, `docs/session-lifecycle.md`) — keys `provider
-  identity model window tiers ping.mode ping.action ping.pct ping.tokens ping.lead ping.growth ping.period inbox_mode home
+  identity model window tiers plugins.<name@marketplace> ping.mode ping.action ping.pct ping.tokens ping.lead ping.growth ping.period inbox_mode home
   reply_shape cwd args`; "restart" keys act at the next start, the rest immediately; `/session-config` — the same from
   inside a session; `tiers` = advice / require / autocompact in % of the window; the idle ping — `ping.tokens` (token
   threshold) and `ping.pct` (% of the window in the cache window).

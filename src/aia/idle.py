@@ -163,7 +163,7 @@ def set_mode(name: str, mode: Optional[str]) -> None:
 
 
 def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
-    """(mode, source): the session's recipe (or Codex role) ping mode wins, then a mark, then the role default,
+    """(mode, source): the session's recipe (or Codex role) ping mode wins, then a mark, then the agent manifest, then the role default,
     else remind."""
     name = row.get("name") or ""
     p = session_settings.ping_in(harness.get(row.get("harness") or "claude").settings_of(name))
@@ -172,6 +172,9 @@ def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
     m = marks.get(row.get("name") or "")
     if m in MODES:
         return m, "mark"
+    m = session_settings.ping_in(session_settings.agent_layer(name, cfg)[0]).get("mode")
+    if m in MODES:
+        return m, "agent"
     m, role = role_default(cfg, row)
     if m:
         return m, "role " + role

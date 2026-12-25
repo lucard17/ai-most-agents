@@ -51,10 +51,33 @@ Launch builder (`launch.build`) layers, later wins:
 
 1. provider profile (`claude-<provider>` profile, `<provider>.aia.json` ceilings);
 2. role tiers row (`context.tiers`; its 5th value is the role window);
-3. the session's recipe `settings` (thresholds, window, model);
-4. explicit flags (`extra_args`), including an explicit `--settings` (it is merged last and wins).
+3. **the agent manifest's `session` dict** (`<agent.dirs>/<name>/agent.json`, docs/agent.md) — the agent's default, layer
+   `agent`; read in ONE place, `session_settings.agent_layer` (validated key by key like `aia session set`: an invalid
+   value or a key that is not a settings key is skipped with a warning, never an error). It is stronger than the role
+   row and the config, weaker than the session's own settings;
+4. the session's recipe `settings` (thresholds, window, model, plugins);
+5. explicit flags (`extra_args`), including an explicit `--settings` (it is merged last and wins).
 
-- Thresholds: the session's `tiers` wins over the role row (`layer "session"`), and is emitted as `AIA_CONTEXT_TIERS`
+- **The agent layer** — for `tiers`, `window`, `model` and `ping.*` the order is: explicit flag → session → **agent**
+  (`agent`) → role → provider / process → config → built-in default. Where each concept is resolved it asks the layer
+  there, not its callers: `effective.tiers`, `effective.ping`, `idle.mode_of` (session, mark, agent, role), `claude.session_window`,
+  `launch.build` (model, window, thresholds), `session_settings.{tiers,window,ping,model}_of`. `aia session show` prints
+  the source word `agent` and `own` stays empty (the value is not the session's own). Restart keys act at the next start,
+  as for a session's own values. A manifest value for `provider`, `identity`, `cwd`, `args`, `inbox_mode`, `home`,
+  `reply_shape` is not applied (warning: those live in the recipe or the bridge, not in the settings block).
+  `Test: tests/test_agent_layer.py::Precedence`.
+- **`plugins`** — a session key `plugins` (a map `name@marketplace` -> bool), set with
+  `aia session set <name> plugins.<plugin@marketplace>=on|off|-` (`-` or `default` removes the session's own value: back to
+  the agent's, else the provider's; a bad name or word writes nothing; acts at the next start). Effective map: the provider's
+  own `enabledPlugins` (its Claude config dir) <- the manifest's top-level `plugins` <- the session's `plugins`. The builder
+  writes only the DIFFERENCE from the provider's map as `enabledPlugins` into the ONE `--settings` (a name off in the
+  provider's map and not listed counts as off); with no difference nothing is added and the launch stays byte-identical. A
+  `--settings` of a returning command line that carries only these switches is the builder's own snapshot, not the person's
+  layer. Verified live on a non-Anthropic provider: Claude Code honours `enabledPlugins` from `--settings` (a plugin set
+  to false is absent from the `system/init` plugin list). `aia launch show` prints one line `plugin <name>=on|off
+  (agent|session)` per difference; `aia session show` prints `plugins.<name>` rows with the source; `aia agent show` lists
+  the effective differences. `Test: tests/test_agent_layer.py::Plugins`.
+- Thresholds: the session's `tiers` wins over the agent's, which wins over the role row (`layer "session"`), and is emitted as `AIA_CONTEXT_TIERS`
   plus `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`.
 - **The one order of thresholds** (`effective.tiers(cfg, name|sid)` → `(advice, require, autocompact), source`; the budget
   hook, the Codex hook, `aia stats`, the launch builder, `aia session show` and `/session-config` all ask it): session
@@ -85,7 +108,7 @@ Launch builder (`launch.build`) layers, later wins:
   `tests/test_compact.py` (`test_relaunch_bg_uses_the_session_model`),
   `tests/test_tab.py` (`test_the_session_model_is_added_and_beats_the_roles_launch_line`),
   `tests/test_sessions.py` (`test_no_role_up_puts_the_session_model_in_place_of_the_recipes_and_the_explicit_one_wins`).
-- Window precedence: `settings.window` (`layer "session"`) → role tiers row
+- Window precedence: `settings.window` (`layer "session"`) → the agent's (`"agent"`) → role tiers row
   window (`"tiers"`) → model ceiling from the profile table (`"provider"`) → the profile's own
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS`. An OAuth subscription or plain Claude Code has no table: its ceiling comes from
   the static rules `claude.session_window` knows (`launch.rule_ceiling`) and only checks and displays — Claude Code's

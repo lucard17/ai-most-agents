@@ -430,11 +430,16 @@ def session_window(cfg: dict, sid: str, pid: Optional[int], tokens: int, model: 
     environment (it carries the settings files' env, which beats the launch env) comes before /proc and is kept per
     session id; every other caller (idle, stats) reads /proc and fills the gaps from what a hook kept. A pid that is the
     background daemon's says nothing about the session: only the kept values answer."""
-    from . import procs, session_settings
+    from . import procs, recipe, session_settings
     settings = session_settings.by_sid(sid)
     w = session_settings.window_in(settings)
     if w:
         return _under_ceiling(cfg, sid, settings, model, w), "session"
+    aname = str((recipe.find_by_sid(sid) or {}).get("name") or "") if sid else ""
+    asettings = session_settings.agent_layer(aname, cfg)[0] if aname else {}
+    w = session_settings.window_in(asettings)
+    if w:
+        return _under_ceiling(cfg, sid, dict(asettings, **settings), model, w), "agent"
     daemon = bool(pid) and procs.is_bg_daemon(int(pid))
     env = procs.proc_env(int(pid), (SLOT_KEY, MODEL_KEY)) if pid and not daemon else {}
     argv_model = procs.model_arg(int(pid)) if pid and not daemon else ""

@@ -154,7 +154,7 @@ def show(name: str) -> dict:
 
     # the person's own extras of the launch line (`args`): the recipe's declared extras vs the live process's own
     from . import restart
-    model_drop = bool(session_settings.model_in(settings))
+    model_drop = bool(session_settings.model_of(name))
     want_args = restart.recipe_extras(cfg, rec, program, name, model_drop)
     live_args = None
     if pid:
@@ -181,7 +181,8 @@ def show(name: str) -> dict:
         warnings.append("the live process runs with --model %s, which the editor did not set: a restart keeps it unless the model is set here" %
                         live_model)
     keys["model"] = _entry(own_model or (ml["value"] if ml else None), own_model,
-                           "session" if own_model else ("provider" if ml else "default"), "model", pending,
+                           "session" if own_model else (("agent" if ml["layer"] == "agent" else "provider") if ml else "default"),
+                           "model", pending,
                            choices=providers.models(cfg).get(alias) or None, live=live_model or None)
 
     # window and thresholds
@@ -190,7 +191,7 @@ def show(name: str) -> dict:
     wraw = str(wl["value"]) if wl else ""  # "Claude Code" (layer rule/default): no window of ours is set
     want_w = int(wraw) if wraw.isdigit() else None
     live_w = _ints(live_env.get(launch.WINDOW, ""))
-    src = {"session": "session", "tiers": "role", "provider": "provider"}
+    src = {"session": "session", "agent": "agent", "tiers": "role", "provider": "provider"}
     keys["window"] = _entry(want_w, own_window, (src.get(wl["layer"], "default") if wl and want_w else "default"),
                             "window",
                             bool(pid and want_w != (live_w[0] if live_w and len(live_w) == 1 else None)),
@@ -224,10 +225,13 @@ def show(name: str) -> dict:
         irow["agent"] = rec["agent"]
     mode, msrc = idle.mode_of(cfg, irow, idle._load("marks.json"))
     keys["ping.mode"] = _entry(mode, own_ping.get("mode"),
-                               "session" if msrc in ("session", "mark") else ("role" if msrc.startswith("role") else "default"),
+                               "session" if msrc in ("session", "mark") else (
+                                   "agent" if msrc == "agent" else ("role" if msrc.startswith("role") else "default")),
                                "ping.mode", choices=list(session_settings.PING_MODES))
-    keys["ping.action"] = _entry(own_ping.get("action", (cfg.get("compact") or {}).get("action", "compact")),
-                                 own_ping.get("action"), "session" if "action" in own_ping else "default",
+    ag_action = session_settings.ping_in(session_settings.agent_layer(name, cfg)[0]).get("action")
+    keys["ping.action"] = _entry(own_ping.get("action", ag_action or (cfg.get("compact") or {}).get("action", "compact")),
+                                 own_ping.get("action"),
+                                 "session" if "action" in own_ping else ("agent" if ag_action else "default"),
                                  "ping.action", choices=list(session_settings.PING_ACTIONS))
     pg = effective.ping(cfg, name)
     for k in session_settings.PING_RANGES:
@@ -251,8 +255,11 @@ def show(name: str) -> dict:
                                  "session" if own_rs else ("config" if (cfg.get("reply_shape") or {}).get("mode") else "default"),
                                  "reply_shape", choices=list(reply_shape.MODES))
 
+    pl = launch.plugin_layers(cfg, name, program, settings)
     return {"name": name, "live": bool(row), "kind": (row or {}).get("kind") or rec.get("kind"),
             "keys": {k: keys[k] for k in KEYS}, "providers": list(providers.table(cfg)),
+            "plugins": {k: {"value": e["value"], "source": e["source"], "own": session_settings.plugins_in(settings).get(k),
+                            "when": "restart"} for k, e in pl.items()},
             "identities": providers.identities(cfg),
             "models": providers.models(cfg), "warnings": warnings}
 
@@ -263,6 +270,10 @@ def render(data: dict) -> str:
         mark = ("  [restart" + (": PENDING" if e["pending"] else "") + "]") if e["when"] == "restart" else ""
         lines.append("  %-12s %-24s (%s%s)%s" % (k, "-" if e["value"] is None else e["value"], e["source"],
                                                  "" if e["own"] is None else ", own " + str(e["own"]), mark))
+    for k, e in (data.get("plugins") or {}).items():
+        if e["source"] != "provider" or e["own"] is not None:
+            lines.append("  %-12s %-24s (%s%s)  [restart]" % ("plugins." + k.split("@")[0], "on" if e["value"] else "off", e["source"],
+                                                          "" if e["own"] is None else ", own " + ("on" if e["own"] else "off")))
     for w in data["warnings"]:
         lines.append("  warning: " + w)
     return "\n".join(lines)
@@ -311,6 +322,15 @@ def _plan(cfg: dict, name: str, rec: dict, row: Optional[dict], sid: str, change
     plan: dict = {}
     errors: dict = {}
     for key, raw in changes.items():
+        if key.startswith("plugins."):   # plugins.<name@marketplace>=on|off|-  (a dynamic key; acts at the next start)
+            try:
+                word = str(raw).strip().lower()
+                if word not in ("on", "off", "-", "default"):
+                    raise ValueError(session_settings.PLUGIN_RULE)
+                plan[key] = ("settings", session_settings.check(key, None if word in ("-", "default") else word == "on"))
+            except ValueError as e:
+                errors[key] = str(e)
+            continue
         if key not in KEYS:
             errors[key] = "unknown setting %r; editable: %s" % (key, " ".join(KEYS))
             continue
@@ -468,7 +488,7 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
         if "inbox_mode" in plan:
             ok = step(["inbox_mode"], "inbox mode", bridge)
         if ok and items:
-            ok = step([k for k in KEYS if k in items], "settings", settings)
+            ok = step([k for k in KEYS if k in items] + [k for k in items if k.startswith("plugins.")], "settings", settings)
         if ok and "provider" in plan:
             ok = step(["provider"], "provider", provider)
         if ok and "identity" in plan:
@@ -483,10 +503,10 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
             ok = step(["reply_shape"], "reply shape", shape)
         if not ok:
             return out
-    for k in KEYS:
+    for k in list(KEYS) + [k for k in plan if k.startswith("plugins.")]:
         if k in plan:
             out["applied"][k] = plan[k][1]
-            out["restart" if WHEN[k] == "restart" else "now"].append(k)
+            out["restart" if WHEN.get(k, "restart") == "restart" else "now"].append(k)
     return out
 
 
@@ -554,6 +574,7 @@ USAGE = """usage:
                                                                the transcript follows the provider now, the next start uses it
   aia session copy <from> <to> [--dry] [--json]                a new named session from the recipe of <from> (role, identity,
                                                                provider, flags, settings; fresh conversation, new home)
+plugins: `aia session set <name> plugins.<plugin@marketplace>=on|off|-` (`-` removes the session's own value); acts at the next start
 keys: %s
 Exit: 0 done, 1 refused or invalid (copy: no recipe, name taken or bad), 2 usage. `restart` keys act at the next start of the session.""" % " ".join(KEYS)
 
@@ -568,7 +589,7 @@ def _report(res: dict, dry: bool, as_json: bool, name: str = "") -> int:
             print("written before the failure: " + " ".join(res["written"]), file=sys.stderr)
         for k, v in res["applied"].items():
             print("%s%s = %s%s" % ("(dry) " if dry else "", k, "default" if v is None else v,
-                                   "  (acts at the next start)" if WHEN[k] == "restart" else ""))
+                                   "  (acts at the next start)" if WHEN.get(k, "restart") == "restart" else ""))
         if res["restart"] and not res["errors"]:
             print("restart to apply: " + " ".join(res["restart"]))
         if not dry and any(k in res["applied"] for k in ("window", "tiers")):

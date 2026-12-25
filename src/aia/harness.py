@@ -551,7 +551,9 @@ class Opencode(_Adapter):
         tok, win = w.get("measured"), w.get("limit")
         if not isinstance(tok, int) or not isinstance(win, int) or tok <= 0 or win <= 0:
             return None
-        over = session_settings.window_in(self.settings_of((row or {}).get("name") or ""))
+        rname = (row or {}).get("name") or ""
+        over = session_settings.window_in(self.settings_of(rname)) or session_settings.window_in(
+            session_settings.agent_layer(rname, cfg)[0])
         if isinstance(over, int) and over > 0:
             win, src = over, "session"
         else:

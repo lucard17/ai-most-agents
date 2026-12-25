@@ -1,13 +1,13 @@
 """The effective context window, thresholds and ping settings of a session — each computed in ONE place, with a source
 word, for the launch builder, the hooks, idle compaction, stats and every `show`.
 
-Source words (the same everywhere): `session` (the session's own setting), `role` (the `context.tiers` row of its
+Source words (the same everywhere): `session` (the session's own setting), `agent` (the agent manifest's `session` dict), `role` (the `context.tiers` row of its
 name), `process` (the thresholds a process was started with — `AIA_CONTEXT_TIERS` of the environment), `config`
 (`context.default_tiers`, `context.windows`, the `idle` section), `provider` (a gateway's table), `Claude Code default`
 (nothing of ours is set).
 
 Thresholds, the one order (the launch builder's layers, later = more specific = wins, read from the strongest down):
-session settings -> role row -> the process's own environment -> config `context.default_tiers` -> none. The builder
+session settings -> agent manifest -> role row -> the process's own environment -> config `context.default_tiers` -> none. The builder
 itself asks without the last two (`fallback=False`): it only emits what the session or the role set.
 Window: `claude.session_window` (its order is in docs/session-settings.md); here is its public entry.
 Test: tests/test_effective.py"""
@@ -68,6 +68,9 @@ def tiers(cfg: dict, who: str = "", settings: Optional[dict] = None, harness: st
     t = session_settings.tiers_in(st)
     if t:
         return list(t), "session"
+    t = session_settings.tiers_in(session_settings.agent_layer(name, cfg)[0]) if name else None
+    if t:
+        return list(t), "agent"
     t = tiers_mod.get(cfg, name) if name else None
     if t:
         return list(t), "role"
@@ -103,11 +106,14 @@ def ping(cfg: dict, name: str, harness: str = "claude") -> dict:
     "sources": {key: "session"|"config"|"default"}}."""
     ic = idle_config(cfg)
     own = session_settings.ping_in(_settings_of(name, "", harness))
-    out = {"sources": {}, "action": own.get("action")}  # action: the session's own, None — the compact.action default
+    ag = session_settings.ping_in(session_settings.agent_layer(name, cfg)[0])
+    out = {"sources": {}, "action": own.get("action", ag.get("action"))}  # action: the session's, the agent's, None — the compact.action default
     for k, ckey in (("pct", "pct"), ("tokens", "compact_tokens"), ("lead", "lead"), ("growth", "min_growth"),
                     ("period", None)):
         if k in own:
             out[k], out["sources"][k] = own[k], "session"
+        elif k in ag:
+            out[k], out["sources"][k] = ag[k], "agent"
         else:
             out[k] = ic.get(ckey) if ckey else 0
             out["sources"][k] = "config" if ckey else "default"

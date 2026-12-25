@@ -29,8 +29,8 @@ Schema v1 — all keys optional except `version`:
 | `state` | `"running"`, `"asleep"` or `"off"`; default none = not managed |
 | `sleep` | bool: the nightly `/sleep` |
 | `harness`, `provider`, `model` | the agent's own choice |
-| `session` | session-setting keys used as the agent's default; the session overrides it. In L1 shown as layer "agent", **not** fed into the effective settings |
-| `plugins` | name to bool |
+| `session` | session-setting keys used as the agent's default (`tiers`, `window`, `model`, `ping`/`ping.*`); the session overrides it. Layer "agent" of the effective settings (L2a); an invalid value is skipped with a warning |
+| `plugins` | `name@marketplace` to bool: the agent's plugin switches over the provider's own `enabledPlugins`; the session's `plugins` override them (L2a) |
 | `secrets` | list of NAMES only |
 
 An unknown key is a warning, not an error. A manifest value that looks like a secret (the same rules as `aia pack`)
@@ -62,9 +62,18 @@ tests/test_agent.py::Listing::test_show_unknown_exits_2,
 tests/test_agent.py::Show::test_json_shape_is_stable,
 tests/test_agent.py::Show::test_session_rows_home_and_memory_come_from_the_world,
 tests/test_agent.py::Show::test_plugins_are_read_from_the_providers_claude_dir,
-tests/test_agent.py::Show::test_the_manifest_session_dict_is_shown_beside_not_applied.
+tests/test_agent.py::Show::test_the_manifest_session_dict_is_shown_and_is_the_effective_default.
+
+## The layer (L2a)
+
+The manifest is the default, the session overrides it: explicit flag > session > **agent** > role > provider/process >
+config > built-in default (`docs/session-settings.md`). `aia agent show` and `aia session show` print the source `agent`;
+`aia agent show` also lists the effective plugin differences with their source (provider/agent/session), `aia launch show`
+the plugin layer lines. No manifest changes nothing.
+Test: tests/test_agent_layer.py::Precedence, tests/test_agent_layer.py::Plugins,
+tests/test_agent.py::Show::test_the_manifest_session_dict_is_shown_and_is_the_effective_default.
 
 ## Not yet
 
-Later stages: the manifest's `session` feeds the real resolution and plugin switches per session; `pack`, `deploy`,
+Later stages: a per-agent `agents/` subset (needs a decision), applying manifest `provider`/`cwd`/`args`; `pack`, `deploy`,
 `new`, `edit`, `retire`, `reconcile`. None of them exists in L1.

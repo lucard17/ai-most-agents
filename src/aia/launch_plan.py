@@ -353,7 +353,7 @@ def open_plan(cfg: dict, name: str, args: list, identity: Optional[str], *, wd: 
     line's `--model`, `--resume <sid>`, the call's extra flags — composed with the identity wrapper."""
     program, (kept, own) = (args[0] if args else ""), lb.split_settings(args[1:])
     settings = session_settings.of(name)
-    if session_settings.model_in(settings) or lb._flag_value(list(extra), "--model"):
+    if session_settings.model_of(name) or lb._flag_value(list(extra), "--model"):
         # two `--model` would make the builder take the first for the window ceiling
         kept = lb.without_model(kept)
     built = lb.build(cfg, name, program, settings=settings,

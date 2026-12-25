@@ -17,9 +17,11 @@ overrides, explicit flags — and the builder merges them into one `--settings` 
    `CLAUDE_CODE_MAX_CONTEXT_TOKENS`), `model`, `apiKeyHelper`.
 2. **role tiers row** — `context.tiers` in the config: `[[name glob, advice, require, autocompact, (window)], …]`,
    first matching row by the session name.
-3. **session settings** — the recipe `settings` (`tiers`, `window`; see [`session-settings.md`](session-settings.md)),
+3. **agent manifest** — the manifest's `session` dict (`tiers`, `window`, `model`, `ping`; docs/agent.md), layer `agent`,
+   and its `plugins`; it sits between the role row and the session, so the session still wins.
+4. **session settings** — the recipe `settings` (`tiers`, `window`, `model`, `plugins`; see [`session-settings.md`](session-settings.md)),
    layer `session` (the old per-session window file, layer `recipe`, was removed: nothing wrote it).
-4. **explicit flags** — the caller's own `extra_args`: `--model`, `--settings`, `--resume`, prompts.
+5. **explicit flags** — the caller's own `extra_args`: `--model`, `--settings`, `--resume`, prompts.
 
 ## Model and ceilings
 
@@ -65,6 +67,15 @@ overrides, explicit flags — and the builder merges them into one `--settings` 
 Session `tiers` (layer `session`) win over the role row (layer `tiers`); they are merged into `--settings` env as
 `AIA_CONTEXT_TIERS = "<advice> <require> <autocompact>"` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = "<autocompact>"`.
 `Test: tests/test_launch.py::test_session_tiers_override_the_role_row`.
+
+## Plugins
+
+`launch.plugin_layers` gives the effective plugin map with sources (provider's `enabledPlugins` <- manifest `plugins` <- session
+`plugins`); the builder writes the names whose value differs from the provider's own into `enabledPlugins` of the ONE
+`--settings`, one layer line `plugin <name>=on|off (agent|session)` each. No difference: no key, no `--settings` of its own,
+the argv is the old one. A `--settings` that holds only these switches is a generated snapshot (`generated_settings`,
+`person_settings` drop it), so a return never keeps the old switches.
+`Test: tests/test_agent_layer.py::Plugins`.
 
 ## One `--settings`
 

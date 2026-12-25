@@ -187,7 +187,7 @@ class Show(Base):
         self.assertEqual(set(d["launch"]), {"provider", "model", "window"})
         self.assertEqual(set(d["home"]), {"path", "context"})
         self.assertEqual(set(d["memory"]), {"path", "exists", "files"})
-        self.assertEqual(set(d["plugins"]), {"dir", "enabled", "manifest"})
+        self.assertEqual(set(d["plugins"]), {"dir", "enabled", "manifest", "effective"})
         self.assertIsNone(d["recipe"])
         self.assertIsNone(d["session"])
 
@@ -238,14 +238,14 @@ class Show(Base):
         d = agent.view(self.cfg(), "alpha")
         self.assertIsNone(d["plugins"]["enabled"])
 
-    def test_the_manifest_session_dict_is_shown_beside_not_applied(self):
+    def test_the_manifest_session_dict_is_shown_and_is_the_effective_default(self):
         self.role("alpha")
         self.manifest("alpha", {"version": 1, "session": {"window": 123456}})
         recipe._write({"name": "alpha", "session_id": SID, "cwd": self.project, "agent": None, "kind": "interactive",
                        "args": [], "user_set": []})
         d = agent.view(self.cfg(), "alpha")
         self.assertEqual(d["agent_layer"], {"window": 123456})
-        self.assertNotEqual(d["session"]["window"]["value"], 123456)
+        self.assertEqual((d["session"]["window"]["value"], d["session"]["window"]["source"]), (123456, "agent"))
 
 
 if __name__ == "__main__":
