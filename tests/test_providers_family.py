@@ -12,6 +12,12 @@ class FamilyOf(unittest.TestCase):
         self.assertEqual(providers.family_of({}, "claude"), "claude")
         self.assertEqual(providers.family_of({}, ""), "claude")
 
+    def test_an_identity_wrapper_is_claude_by_its_launcher_and_by_its_stripped_name(self):
+        cfg = {"protected_launcher_prefixes": ["claude-acct-"], "identities": ["work-id"]}
+        self.assertEqual(providers.family_of(cfg, "claude-acct-ops"), "claude")
+        self.assertEqual(providers.family_of(cfg, "acct-ops"), "claude")
+        self.assertEqual(providers.family_of(cfg, "work-id"), "claude")
+
     def test_a_bare_provider_is_its_own_family_and_a_launcher_path_names_its_provider(self):
         self.assertEqual(providers.family_of({}, "minimax"), "minimax")
         self.assertEqual(providers.family_of({}, "/usr/bin/claude-minimax"), "minimax")

@@ -215,6 +215,26 @@ class Attribution(ProviderCase):
         self.assertEqual(self.update()["repaired"], 0)                      # idempotent: nothing left, no new backup
         self.assertEqual(len([f for f in os.listdir(os.path.dirname(usage.db_path())) if ".bak-" in f]), 1)
 
+    def test_update_repairs_any_stored_family_that_disagrees_with_the_rule(self):
+        self.go_cfg({})
+        self.recipe("alpha", "s1", "claude-go-b")
+        self.put("s1", [title("alpha"), ans(T0, "m1"), ans(T0 + 5, "m2")])
+        self.update()
+        con = sqlite3.connect(usage.db_path())
+        con.execute("UPDATE events SET provider='go-b', family='gob-old' WHERE mid='m1'")
+        con.execute("UPDATE events SET provider='l17x-ops', family='l17x-ops' WHERE mid='m2'")
+        con.commit()
+        con.close()
+        from aia import config
+        cfg = config.load()
+        cfg["protected_launcher_prefixes"] = ["claude-l17x-"]
+        con = sqlite3.connect(usage.db_path())
+        self.assertEqual(usage.repair_families(con, cfg), 2)
+        con.commit()
+        con.close()
+        self.assertEqual(sorted(self.rows("SELECT provider,family FROM events")),
+                         [("go-b", "go"), ("l17x-ops", "claude")])
+
     def test_transcripts_of_every_provider_config_dir_are_scanned(self):
         self.providers_cfg()
         os.environ.pop("AIA_PROJECTS", None)

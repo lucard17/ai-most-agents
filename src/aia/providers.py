@@ -141,9 +141,12 @@ def provider_name_of(program: str) -> str:
 def family_of(cfg: dict, name: str) -> str:
     """The one rule of a provider's family: `name` is an alias, a provider or a launcher (`claude-go-b` → `go-b`).
     An explicit `limits.providers.<name>` entry names it (`family`, else `source`); else the provider object's
-    `family`, else its `preset`; else the provider itself. Plain `claude` (or an empty name) is `claude`."""
+    `family`, else its `preset`; else the provider itself. Plain `claude`, an empty name and an identity wrapper
+    (`claude-<protected prefix>…` or listed in `identities`, also by its stripped name) are `claude`."""
     base = os.path.basename(name or "") or "claude"
     prov = provider_name_of(base) or base
+    if is_identity(cfg, base) or is_identity(cfg, "claude-" + prov):
+        return "claude"          # an identity wrapper is plain Claude Code under another account
     lim = (cfg.get("limits") or {}).get("providers") if isinstance(cfg.get("limits"), dict) else None
     for key in (base, prov):
         ent = lim.get(key) if isinstance(lim, dict) else None

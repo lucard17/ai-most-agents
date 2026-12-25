@@ -694,12 +694,12 @@ def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
 
 
 def repair_families(con: sqlite3.Connection, cfg: dict, db: str | None = None) -> int:
-    """Rows whose `family` holds the provider alias itself while the alias belongs to another family (`go-b/go-b`, the
-    family rule `providers.family_of` says `go`) get the rule's family. Idempotent. Before the first change the file is
+    """Rows whose stored `family` disagrees with the family rule of their provider (`providers.family_of`: `go-b/go-b`
+    → `go`, an old `claude-ams2/ams2` → `claude`, an identity `l17-devops` → `claude`) get the rule's family. Idempotent. Before the first change the file is
     copied once to `<db>.bak-<date>` (the sqlite backup API). Returns the number of events repaired."""
-    todo = [(p, alias_family(cfg, p)) for (p,) in
-            con.execute("SELECT DISTINCT provider FROM events WHERE provider IS NOT NULL AND provider=family").fetchall()]
-    todo = [(p, f) for p, f in todo if f and f != p]
+    todo = [(p, fam, alias_family(cfg, p)) for (p, fam) in
+            con.execute("SELECT DISTINCT provider, family FROM events WHERE provider IS NOT NULL").fetchall()]
+    todo = [(p, fam, f) for p, fam, f in todo if f and f != fam]
     if not todo:
         return 0
     if db:
@@ -713,8 +713,8 @@ def repair_families(con: sqlite3.Connection, cfg: dict, db: str | None = None) -
                 dst.close()
             os.chmod(bak, 0o600)
     n = 0
-    for p, f in todo:
-        n += con.execute("UPDATE events SET family=? WHERE provider=? AND family=?", (f, p, p)).rowcount
+    for p, fam, f in todo:
+        n += con.execute("UPDATE events SET family=? WHERE provider=? AND family IS ?", (f, p, fam)).rowcount
     return n
 
 

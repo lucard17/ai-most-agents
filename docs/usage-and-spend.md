@@ -58,11 +58,12 @@ on another launcher, while the model name is what the API answered.
 
 **The family rule (one place).** `providers.family_of(cfg, name)` — `name` is an alias, a provider or a launcher: an
 explicit `limits.providers.<name>` entry (`family`, else `source`) > the provider object's `family` > its `preset` > the
-provider itself; plain `claude` is `claude`. `limits.subscriptions`, the usage attribution (`usage.alias_family`,
+provider itself; plain `claude` and an identity wrapper (a protected launcher prefix or `identities`, also by its
+stripped name) are `claude`. `limits.subscriptions`, the usage attribution (`usage.alias_family`,
 `_launcher_sub`) and `aia provider move` (`session_move`) all ask it; none derives a family on its own.
 
-**Repair of stored rows.** Every `aia usage update` (under the usage DB lock) first rewrites events whose `family`
-holds the provider alias itself while `family_of(alias)` is another family (`go-b/go-b` → `go-b/go`), then the usual
+**Repair of stored rows.** Every `aia usage update` (under the usage DB lock) first rewrites events whose stored `family`
+disagrees with `family_of(provider)` (`go-b/go-b` → `go-b/go`, an old `claude-ams2/ams2` → `claude`), then the usual
 pass fills the events with no provider where a recipe or launcher now answers. The first run that changes rows copies
 the database to `<db>.bak-<date>` (once per day); the CLI prints `repaired family of N events`; a second run changes
 nothing.
@@ -70,7 +71,9 @@ nothing.
 `tests/test_usage_provider.py::Attribution::test_an_event_with_a_stored_alias_family_keeps_its_launcher_provider_not_the_model_pin`,
 `tests/test_usage_provider.py::Attribution::test_a_family_value_of_the_model_map_gives_the_family_and_no_alias`,
 `tests/test_usage_provider.py::Attribution::test_map_family_reads_a_family_value_and_an_alias`,
-`tests/test_usage_provider.py::Attribution::test_update_repairs_the_family_of_stored_rows_once_with_a_backup`.
+`tests/test_usage_provider.py::Attribution::test_update_repairs_the_family_of_stored_rows_once_with_a_backup`,
+`tests/test_usage_provider.py::Attribution::test_update_repairs_any_stored_family_that_disagrees_with_the_rule`,
+`tests/test_providers_family.py::FamilyOf::test_an_identity_wrapper_is_claude_by_its_launcher_and_by_its_stripped_name`.
 `Test: tests/test_usage_provider.py::Attribution::test_the_recipe_launcher_names_the_provider_and_family`,
 `tests/test_usage_views.py::Attribution::test_model_providers_pin_the_subscription_over_the_recipe`,
 `tests/test_usage_views.py::Attribution::test_the_pin_outlives_a_later_recipe_change_and_update`,
