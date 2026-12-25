@@ -32,7 +32,10 @@ about to expire (`aia idle`). This file is the source of rules; `Test:` names th
    stays as `<sid>.json.busy` for the idle pass: it retries the typing while the request is younger than
    `compact.busy_ttl` (900 s) and its session is idle; past that the request becomes `.expired` and
    `limits.notify_role` is told through the ai-most inbox (`aimost inbox put <role>`, sender `aia-compact`); a new
-   request of the same session supersedes the busy one. A typing run that raises is logged and its request goes back
+   request of the same session supersedes the busy one. A busy request is not retried when a person wrote to the
+   session after it was filed (the request's `at`; the prompt hook keeps `{state}/prompt/<sid>`, aia's own `/compact`,
+   `/wake-up`, `/clear` do not count): it becomes `<sid>.json.superseded` and the session itself is nudged through its
+   inbox to compact itself when the talk is over — the notify role is not told. A typing run that raises is logged and its request goes back
    to `.busy`; a `<sid>.json.fired` older than `compact.busy_ttl` (the run died without a result) is put back to `.busy`
    by the idle pass and expires by the same rule — unless its typing run still holds the session lock (it waits for
    the compaction before /wake-up, which can take minutes: such a request is in flight, not orphaned)
@@ -49,6 +52,9 @@ about to expire (`aia idle`). This file is the source of rules; `Test:` names th
    `tests/test_compact.py::BusyRetry::test_a_running_turn_is_not_typed_into`,
    `tests/test_compact.py::BusyRetry::test_an_expired_busy_request_is_told_to_the_notify_role`,
    `tests/test_compact.py::BusyRetry::test_a_new_request_supersedes_the_busy_one`,
+   `tests/test_compact.py::BusyRetry::test_a_person_who_wrote_after_the_request_supersedes_it_and_the_session_is_nudged`,
+   `tests/test_compact.py::BusyRetry::test_a_busy_request_with_no_later_prompt_is_typed_as_before`,
+   `tests/test_compact.py::BusyRetry::test_the_commands_aia_types_itself_are_not_a_person_prompt`,
    `tests/test_idle.py::BusyRetry::test_the_idle_pass_retries_a_busy_compact_request`.
 4. A background session is stopped and resumed instead: `--resume <sid>` with `/compact <focus>` as the prompt, then
    after a compaction boundary appears in the transcript, stopped and resumed with `/wake-up <focus>`. The new session

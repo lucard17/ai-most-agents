@@ -827,6 +827,59 @@ class BusyRetry(Isolated):
         self.assertTrue(os.path.exists(self.busy_path()))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "compact", SID + ".json")))
 
+    def prompt_hook(self, text):
+        import sys
+        old = sys.stdin
+        sys.stdin = io.StringIO(json.dumps({"session_id": SID, "hook_event_name": "UserPromptSubmit", "prompt": text}))
+        try:
+            return run(hooks.main, ["prompt"])
+        finally:
+            sys.stdin = old
+
+    def file_busy(self):
+        run(compact.request, ["focus here"])
+        stop_hook(SID)
+        with open(self.busy_path(), encoding="utf-8") as f:
+            req = json.load(f)
+        req["at"] = time.time() - 100  # filed a while ago
+        with open(self.busy_path(), "w", encoding="utf-8") as f:
+            json.dump(req, f)
+
+    def test_a_person_who_wrote_after_the_request_supersedes_it_and_the_session_is_nudged(self):
+        # 26.12: filed at 00:38 while l17 typed, retried at 00:43 in the middle of his talk
+        path = os.path.join(self.tmp, "aimost")
+        self.write(path, FAKE_AIMOST)
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        self.file_busy()
+        self.prompt_hook("let us talk about something else")
+        self.free()
+        cfg = config.load()
+        cfg["limits"]["notify_role"] = "owner"
+        n = compact.retry_busy(cfg, [self.row])
+        self.assertEqual(n, 1)
+        self.assertEqual(self.typed(), [])
+        self.assertTrue(os.path.exists(self.busy_path()[:-len(".busy")] + ".superseded"))
+        self.assertFalse(os.path.exists(self.busy_path()))
+        calls = self.calls("aimost")
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][1:4], ["inbox", "put", "hash"])
+        self.assertIn("/self-compact", calls[0][4])
+
+    def test_a_busy_request_with_no_later_prompt_is_typed_as_before(self):
+        self.file_busy()
+        self.free()
+        n = compact.retry_busy(self.cfg, [self.row])
+        self.assertEqual(n, 1)
+        self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>", "/wake-up focus here", "<ENTER>"])
+
+    def test_the_commands_aia_types_itself_are_not_a_person_prompt(self):
+        self.file_busy()
+        self.prompt_hook("/wake-up focus here")
+        self.free()
+        compact.retry_busy(self.cfg, [self.row])
+        self.assertEqual(self.typed()[:1], ["/compact focus here"])
+
     def test_the_idle_pass_retries_and_types_once_the_input_is_free(self):
         run(compact.request, ["focus here"])
         stop_hook(SID)

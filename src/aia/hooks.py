@@ -86,9 +86,26 @@ def session_start(data: dict) -> None:
         state.log("recipe", "record %s: %r" % (sid, e))
 
 
+def _note_prompt(data: dict) -> None:
+    """Record when a person last wrote to the session; the commands aia types itself are not a person."""
+    sid = str(data.get("session_id") or "")
+    text = str(data.get("prompt") or "").lstrip()
+    if not sid or "/" in sid or text.split(" ", 1)[0] in ("/compact", "/wake-up", "/clear"):
+        return
+    try:
+        path = os.path.join(state.state_dir("prompt"), sid)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.write("%f\n" % state.now())
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass  # a record only: it must never break the prompt
+
+
 def prompt(data: dict) -> None:
     """UserPromptSubmit: `/session-config …` is applied here, by the session id of the hook input. A Codex payload
-    (`turn_id`) only carries the reply-shape reminder (its config is a skill and a CLI, not a slash command)."""
+    (`turn_id`) only carries the reply-shape reminder (its config is a skill and a CLI, not a slash command).
+    The time of a person's prompt is kept in `{state}/prompt/<sid>` (`compact.retry_busy` reads it)."""
+    _note_prompt(data)
     if "turn_id" in data:
         from . import reply_shape
         text = reply_shape.reminder(data)

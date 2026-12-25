@@ -65,6 +65,7 @@ def _keep_focus(sid: str, title: str, focus: str) -> None:
 
 
 def _write(sid: str, req: dict) -> None:
+    req.setdefault("at", state.now())
     path = os.path.join(_dir(), sid + ".json")
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(req, f)
@@ -307,6 +308,15 @@ def _typing_alive(fired: str) -> bool:
         return True
 
 
+def _person_wrote_after(sid: str, since: float) -> bool:
+    """A person's prompt to the session later than `since` (the UserPromptSubmit hook keeps `{state}/prompt/<sid>`)."""
+    try:
+        with open(os.path.join(state.state_dir("prompt"), sid), encoding="utf-8") as f:
+            return float(f.read().strip()) > since
+    except (OSError, ValueError):
+        return False
+
+
 def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
     """Retry the requests left in `.busy`: the pane input held text when /compact had to be typed, so nothing was
     typed over. Called by the idle pass: while the request is younger than `compact.busy_ttl` (900 s) and its session
@@ -366,6 +376,25 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
             _notify(cfg, "Сжатие не запустилось: %s — /compact не напечатан (строка ввода в панели занята %d мин, "
                          "заявка истекла). Освободи ввод в панели или попроси /self-compact заново."
                          % (title, int(age // 60)))
+            acted += 1
+            continue
+        try:
+            filed = float(req.get("at"))
+        except (TypeError, ValueError):
+            filed = os.stat(path).st_mtime
+        if _person_wrote_after(sid, filed):  # the request was decided before that talk: typing it now is stale
+            if dry:
+                print("%s: a person wrote after the request — superseded" % title)
+                acted += 1
+                continue
+            try:
+                os.replace(path, path[:-len(".busy")] + ".superseded")
+            except OSError:
+                continue
+            _log("retry %s: a person wrote to the session after the request — superseded, /compact not typed" % sid)
+            from . import deliver
+            deliver.inbox_put(title, "Сжатие отложено: после заявки на /self-compact был разговор. Сожмись сама "
+                                     "(/self-compact), когда закончишь текущее.", sender="aia-compact")
             acted += 1
             continue
         row = next((r for r in (rows or []) if r.get("sessionId") == sid), None)
