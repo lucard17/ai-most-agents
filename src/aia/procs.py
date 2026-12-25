@@ -44,6 +44,15 @@ def cmdline(pid: int) -> List[str]:
     return [a.decode("utf-8", "replace") for a in data.split(b"\0")[:-1]] if data else []
 
 
+def process_cwd(pid: Optional[int]) -> str:
+    """The real working directory of `pid` (`/proc/<pid>/cwd`), or "" when it cannot be read."""
+    try:
+        path = os.readlink(os.path.join(root(), str(pid), "cwd")) if pid else ""
+    except OSError:
+        return ""
+    return "" if path.endswith(" (deleted)") else path  # the launch directory is gone: no place to come back to
+
+
 def environ_known(pid: int) -> Optional[Dict[str, str]]:
     """The environment of `pid`, or None when it cannot be read (no such process, no /proc, no permission): an empty
     dict is a process that really has no variables, None is "unknown" — callers must not treat it as "no provider"."""

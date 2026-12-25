@@ -183,6 +183,9 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     argv = procs.cmdline(pid) if pid else []
     if any(a in ("-p", "--print") for a in argv[1:]):
         return ""
+    # the hook payload's cwd follows the Bash tool's `cd`; the claude process keeps its launch directory, which is
+    # where a restart must start (the project's .claude/settings.json hooks load from there)
+    cwd = procs.process_cwd(pid) or cwd
     if title is None:
         title = claude.session_title(sid) or ""
     own = _value(argv, "-n") or _value(argv, "--name")

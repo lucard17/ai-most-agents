@@ -26,6 +26,13 @@ names the tests that keep them.
   live roles onto their dead attempts).
   `Test: tests/test_recipe.py::test_rename_keeps_the_settings`,
   `tests/test_recipe.py::test_a_second_session_under_a_live_name_does_not_steal_the_recipe`.
+- `cwd` — the claude process's real working directory (`/proc/<pid>/cwd`), not the hook payload's `cwd`: the payload
+  follows the Bash tool's `cd` (after a `/compact` it is e.g. the work home), the process keeps its launch directory,
+  and a restart must start there so the project's `.claude/settings.json` hooks load. Unreadable — the payload's value;
+  a `user_set` `cwd` always wins.
+  `Test: tests/test_recipe.py::test_cwd_is_the_process_launch_dir_not_the_bash_tools_dir`,
+  `tests/test_recipe.py::test_unreadable_process_cwd_falls_back_to_the_payload`,
+  `tests/test_recipe.py::test_user_set_cwd_still_wins_over_the_process_cwd`.
 - `user_set` — the fields corrected by hand with `aia recipe set` (`cwd`, `agent`, `launcher`, `identity`); the hook never
   overwrites them. Everything else is refreshed at session start (and by `UserPromptSubmit` when the recipe has no
   `env_read` mark or its launcher decision disagrees with the session's environment).

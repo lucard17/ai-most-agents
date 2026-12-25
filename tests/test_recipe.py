@@ -43,6 +43,33 @@ class Record(Isolated):
                          % (shlex.quote(self.project), D, shlex.quote(S), shlex.quote(mine), SID))
         self.assertEqual(recipe.path("harness"), self.tmp + "/data/recipes/harness.json")
 
+    def start_in(self, payload_cwd, proc_cwd, argv=("-n", "probe")):
+        self.proc(os.getpid(), 900, ["python3", "-m", "aia", "hook", "session-start"])
+        self.proc(900, 1, ["/usr/bin/claude"] + list(argv))
+        if proc_cwd:
+            os.symlink(proc_cwd, os.path.join(self.tmp, "proc", "900", "cwd"))
+        with redirect_stdout(io.StringIO()):
+            hooks.session_start({"session_id": SID, "cwd": payload_cwd, "source": "compact"})
+        return recipe.read("probe")
+
+    def test_cwd_is_the_process_launch_dir_not_the_bash_tools_dir(self):
+        sub = os.path.join(self.project, "sub")
+        os.makedirs(sub, exist_ok=True)
+        self.assertEqual(self.start_in(sub, self.project)["cwd"], self.project)
+
+    def test_unreadable_process_cwd_falls_back_to_the_payload(self):
+        sub = os.path.join(self.project, "sub")
+        os.makedirs(sub, exist_ok=True)
+        self.assertEqual(self.start_in(sub, None)["cwd"], sub)
+
+    def test_user_set_cwd_still_wins_over_the_process_cwd(self):
+        self.start_in(self.project, self.project)
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere, exist_ok=True)
+        self.assertEqual(cli("set", "probe", "cwd", elsewhere)[0], 0)
+        os.unlink(os.path.join(self.tmp, "proc", "900", "cwd"))
+        self.assertEqual(self.start_in(self.project, self.project)["cwd"], elsewhere)
+
     def test_name_from_the_transcript(self):
         self.named(SID, "workbench")
         self.launched([D])
