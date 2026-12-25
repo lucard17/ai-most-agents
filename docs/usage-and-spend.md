@@ -356,7 +356,7 @@ alias whose config object has `"preset": "<family>"` or `"family": "<family>"` (
 | --- | --- | --- |
 | `claude` | status line snapshot: `$XDG_RUNTIME_DIR/claude-usage.json` (plain `claude`) or `claude-usage-<launcher>.json` (session with another `AIA_LAUNCHER`; the snapshot has `"launcher"`) | windows `5h`, `week` (`used_percentage`, `resets_at`); a snapshot older than 2 h is `stale` with a note |
 | `codex` | the newest rollout of the Codex roles mapped in the bridge's session map (`codex.sessions_root`, `codex.sessions_map`): the account's rate limits from its last `event_msg/token_count` (`rate_limits.primary` / `secondary`) | windows `week` (10080 min), `5h` (300), `month` (43200), otherwise `<N>m`; `used_percent` and `resets_at` as the event saw them; the plan type as a note; a snapshot older than 2 h is `stale` with a note |
-| `minimax` | `GET /v1/token_plan/remains`; the key of the provider object as `bin/claude-compat` finds it (`<PROVIDER>_API_KEY`, `key_env`, `key_file` + `key_var`) | windows `5h`, `week` — `used_percent = 100 − remaining`; `resets_at` from `remains_time` / `weekly_remains_time` (ms) |
+| `minimax` | `GET /v1/token_plan/remains`; the key as `bin/claude-compat` finds it: the provider folder's `key` first (an empty file is no key), then (`<PROVIDER>_API_KEY`, `key_env`, `key_file` + `key_var`) | windows `5h`, `week` — `used_percent = 100 − remaining`; `resets_at` from `remains_time` / `weekly_remains_time` (ms) |
 | `deepseek` | `GET /user/balance`; the key as the `deepseek` config finds it (per-agent template included) | balance `USD` |
 | `go` | `GET /inference/go/v1/usage` through the provider's proxy (options `proxy`, the profile env `HTTPS_PROXY`/`HTTP_PROXY`, or the provider folder's `proxy`); the key from the profile's `apiKeyHelper` (cwd = the project root, else the repo root; `claude-compat --aia-key` reads the provider folder's `key`) | windows `5h`, `week`, `month` (`percent`, `resetsAt`); a status other than `ok` is a note |
 | `kodik` | `GET /v1/me` (direct, no proxy); the key from the profile's `apiKeyHelper` | balance `RUB` (`org.credit_balance`) |
@@ -374,6 +374,7 @@ broken JSON answer is returned at once. A key goes only into a request header �
 into a row, an error text or a log; an adapter's failure is its row's error and never hides the other rows.
 `Test: tests/test_limits.py::Minimax::test_windows_are_used_percent_and_resets_from_ms`,
 `tests/test_limits.py::Minimax::test_a_second_subscription_uses_its_own_key_and_preset`,
+`tests/test_limits.py::Minimax::test_the_provider_folder_key_is_read_first_and_an_empty_one_is_no_key`,
 `tests/test_limits.py::ClaudeSnapshot::test_another_subscription_reads_its_own_snapshot`,
 `tests/test_limits.py::Codex::test_windows_come_from_the_newest_rollout_token_count`,
 `tests/test_limits.py::Codex::test_the_newest_snapshot_across_roles_wins_and_an_old_one_is_stale`,

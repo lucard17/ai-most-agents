@@ -626,8 +626,12 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         if arch:
             log("archived the prefix of the transcript before its last compaction: %s" % arch)
         bg_args = list(cfg["tab"].get("bg_args") or [])
+        rec = recipe.read(name) or {}
+        # the role of the recipe, as `return_command` and `tab bg` pass it (recipe_extras strips `--agent`); a fresh start
+        # (/clear) has no transcript to carry the role, and the resume gets it too, the same way the return does
+        agent = ["--agent", rec["agent"]] if rec.get("agent") else []
         # the person's own extras of the recipe go with the resume (a hand-written `--settings` among them is merged by the builder)
-        extras = restart.recipe_extras(cfg, recipe.read(name), program, name, bool(model))
+        extras = restart.recipe_extras(cfg, rec, program, name, bool(model))
         rest, vals = launch.split_settings(extras)
         built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
                              requested_window=claude.session_setting(sid), settings=session_settings.of(name), cwd=cwd,
@@ -639,7 +643,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
             return ""
         for w in built.warnings:
             log(w)
-        args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + ["-n", name] + built.args
+        args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + agent + ["-n", name] + built.args
         try:
             env = None
             if cfg.get("restart", {}).get("fresh_env", True):

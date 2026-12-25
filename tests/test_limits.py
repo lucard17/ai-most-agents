@@ -181,6 +181,26 @@ class Minimax(Case):
         limits.collect(cfg, refresh=True, now=NOW)
         self.assertEqual(Fake.seen[-1][1], "Bearer " + KEY_B)
 
+    def test_the_provider_folder_key_is_read_first_and_an_empty_one_is_no_key(self):
+        folder = os.path.join(self.tmp, "providers")
+        os.environ["AIA_PROVIDERS_DIR"] = folder
+        self.write("providers/minimax-b/key", KEY_B + "\n", 0o600)
+        keys = self.write("keys.env", "MINIMAX_SUB_KEY=file-key\n")
+        Fake.routes["/v1/token_plan/remains"] = (200, {"model_remains": [
+            {"model_name": "general", "current_interval_remaining_percent": 90}]})
+        os.environ["MINIMAX_B_API_KEY"] = "env-key"
+        cfg = {"providers": {"minimax-b": "claude-minimax-b"},
+               "minimax": {"key_file": keys, "key_var": "MINIMAX_SUB_KEY"},
+               "minimax-b": {"preset": "minimax"},
+               "limits": {"minimax": {"url": self.base + "/v1/token_plan/remains"}}}
+        r = self.row(limits.collect(cfg, refresh=True, now=NOW), "minimax-b")
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual(Fake.seen[-1][1], "Bearer " + KEY_B)      # the folder wins over the environment
+        self.assertNotIn(KEY_B, json.dumps(r))
+        self.write("providers/minimax-b/key", " \n", 0o600)          # empty file: back to the old order
+        limits.collect(cfg, refresh=True, now=NOW)
+        self.assertEqual(Fake.seen[-1][1], "Bearer env-key")
+
     def test_http_error_and_missing_key_are_rows_not_raises(self):
         keys = self.write("keys.env", "MINIMAX_SUB_KEY=%s\n" % KEY)
         Fake.routes["/v1/token_plan/remains"] = (401, {"error": "unauthorized"})

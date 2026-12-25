@@ -94,7 +94,12 @@ Launch builder (`launch.build`) layers, later wins:
 (source `session`), legacy per-session state file (`session`), process `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (`process`),
 a `[1m]` model (`model-1m`), config `context.windows` (`config`), legacy `AIA_CONTEXT_WINDOW` / `idle.window` (`legacy`),
 the model name rule (`model`). The budget hook, `aia idle` and `aia stats` all ask it.
-`Test: tests/test_session_window.py::test_recipe_window_is_the_session_source`.
+A `settings.window` above the model's ceiling is capped at it, as the launch builder caps it (`launch.ceiling_of`: the
+launcher from the recipe, the model from `settings.model`, else the observed one): Claude Code really runs on the
+ceiling, so the tiers count from it. Without a known ceiling, or under it, the window stands.
+`Test: tests/test_session_window.py::test_recipe_window_is_the_session_source`,
+`tests/test_session_window.py::test_recipe_window_above_the_model_ceiling_is_capped`,
+`tests/test_session_window.py::test_recipe_window_under_the_ceiling_is_unchanged`.
 
 ## Idle compaction ping
 

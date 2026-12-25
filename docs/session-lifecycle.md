@@ -127,6 +127,12 @@ non-Claude harness's wake-list roles.
   `Test: tests/test_restart.py::ReturnCommand::test_model_override_drops_the_old_model_and_the_builder_sees_the_new_one`.
 - A provider return carries the profile exactly once and keeps the bypass flag.
   `Test: tests/test_restart.py::ReturnCommand::test_a_provider_return_carries_the_profile_once_and_keeps_the_bypass`.
+- `aia restart run <name> --provider P` moves the transcript and records `launcher` first, so the return line is built for
+  P; when the restart then refuses and the old process still runs (busy, declined, no pane, a refused line…), the move is
+  undone — the transcript, sidecar, usage paths, model and the recipe file go back as they were, and the session stays
+  wholly on its old provider. Once the old process is gone (stopped, the return failed), the change stays: the next start
+  runs on P. `Test: tests/test_restart_provider.py::ProviderChangeRefused::test_a_busy_session_keeps_its_provider_transcript_and_recipe`,
+  `test_a_restart_that_went_through_keeps_the_new_provider`, `test_a_restart_that_failed_after_the_stop_keeps_the_new_provider`.
 - Provider and identity are independent: changing the provider keeps the account wrapper and the wrapper runs the new
   provider through `AIA_INNER`. `Test: tests/test_identity.py` (composition and the full circle through the hook).
 - A launch-time change is pending, not applied, until a start. `Test: tests/test_session_edit.py` (pending).

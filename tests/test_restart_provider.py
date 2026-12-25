@@ -820,3 +820,51 @@ class Warning(Isolated):
             text = self.start()
         self.assertIn("work home", text.lower())
         self.assertNotIn("role file says", text)
+
+
+class ProviderChangeRefused(Provider):
+    """`aia restart run X --provider P` on a session that refuses the restart (busy): the old process keeps running on
+    the old provider, so the transcript and the recipe stay with it. Red before the fix: they already belonged to P."""
+
+    def setUp(self):
+        super().setUp()
+        on_path(self, "claude-pa", "claude-pb")
+        self.config({"providers": {"pa": "claude-pa", "pb": "claude-pb"},
+                     "pa": {"base_url": "https://pa.invalid/anthropic", "model": "m-a", "family": "fam-a"},
+                     "pb": {"base_url": "https://pb.invalid/anthropic", "model": "m-b", "family": "fam-b"}})
+        self.pb = os.path.join(os.environ["AIA_PROVIDERS_DIR"], "pb", "claude")
+        os.makedirs(self.pb, exist_ok=True)
+        self.src = os.path.join(os.environ["AIA_PROJECTS"], "-work-dir", OLD + ".jsonl")
+        self.write(self.src, '{"type":"user","message":{"content":"hi"}}\n')
+        self.write(recipe.path("probe"), json.dumps({"name": "probe", "session_id": OLD, "cwd": self.wd,
+                                                     "launcher": "claude-pa", "settings": {"model": "m-a"}}))
+        with open(recipe.path("probe"), "rb") as f:
+            self.before = f.read()
+
+    def test_a_busy_session_keeps_its_provider_transcript_and_recipe(self):
+        self.status("probe", "busy")
+        rc, out, err = run("run", "probe", "--provider", "pb")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("not idle", err)
+        self.assertTrue(os.path.isfile(self.src), "the transcript left the old provider's dir")
+        self.assertFalse(os.path.exists(os.path.join(self.pb, "projects", "-work-dir", OLD + ".jsonl")))
+        with open(recipe.path("probe"), "rb") as f:
+            self.assertEqual(f.read(), self.before)   # launcher, model and who set them: as before
+        self.assertEqual(self.typed(), [])            # and nothing was typed into the pane
+
+    def test_a_restart_that_went_through_keeps_the_new_provider(self):
+        with mock.patch.object(restart, "run", return_value=0), \
+                mock.patch("aia.sessions.check_wrapper", return_value=0):
+            rc, out, err = run("run", "probe", "--provider", "pb")
+        self.assertEqual(rc, 0, out + err)
+        self.assertFalse(os.path.exists(self.src))
+        self.assertEqual(recipe.read("probe")["launcher"], "claude-pb")
+
+    def test_a_restart_that_failed_after_the_stop_keeps_the_new_provider(self):
+        # the old process is gone (stopped by the restart), the return failed: the next start runs on the new provider
+        with mock.patch.object(restart, "run", return_value=1), \
+                mock.patch.object(restart.procs, "alive", return_value=False):
+            rc, out, err = run("run", "probe", "--provider", "pb")
+        self.assertEqual(rc, 1, out + err)
+        self.assertFalse(os.path.exists(self.src))
+        self.assertEqual(recipe.read("probe")["launcher"], "claude-pb")

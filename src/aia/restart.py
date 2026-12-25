@@ -919,8 +919,10 @@ def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Opt
     row, err = _row(name)
     if not row:
         return _fail("%s — start it: aia up %s" % (err, name))
+    undo: list = []
     if prov is not None:
-        rc = providers.apply(cfg, name, prov, dry, lambda m: print("aia restart: " + m))
+        before = _recipe_bytes(name)
+        rc = providers.apply(cfg, name, prov, dry, lambda m: print("aia restart: " + m), undo)
         if rc:
             return rc
     if dry:
@@ -930,8 +932,41 @@ def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Opt
             return 1
         print("aia restart: (dry) would restart %s%s" % (name, (" --model " + model) if model else ""))
         return 0
+    pid = int(row.get("pid") or 0)
+    born = procs.start(pid) if pid else ""
     rc = run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
+    if rc and undo and pid and procs.alive(pid) and procs.start(pid) == born:
+        # the restart refused and the old process still runs on the old provider: its files and recipe go back to it
+        from . import session_move
+        session_move.rollback_now(undo[0])
+        _recipe_restore(name, before)
+        print("aia restart: %s was not restarted — the provider change is undone (transcript and recipe are back)" % name,
+              file=sys.stderr)
+        _log("run %s: refused after --provider %s — the provider change is undone" % (name, prov))
     return rc or sessions.check_wrapper(name)
+
+
+def _recipe_bytes(name: str) -> Optional[bytes]:
+    try:
+        with open(recipe.path(name), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _recipe_restore(name: str, data: Optional[bytes]) -> None:
+    """Put the recipe file back as it was (`None` — there was none)."""
+    p = recipe.path(name)
+    try:
+        if data is None:
+            os.remove(p)
+            return
+        tmp = p + ".undo"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, p)
+    except OSError as e:
+        _log("run %s: the recipe could not be put back: %s" % (name, e))
 
 
 def main(argv: list) -> int:

@@ -431,6 +431,24 @@ def _recall(sid: str, pid: Optional[int]) -> dict:
     return out
 
 
+def _under_ceiling(cfg: dict, sid: str, settings: dict, model: str, w: int) -> int:
+    """The settings window capped at the model's ceiling, as the launch builder caps it (`launch.ceiling_of`: the
+    provider table, or the static rules of an OAuth subscription / plain Claude Code) — Claude Code really runs on the
+    ceiling. The launcher comes from the recipe, the model from the session settings, else the observed `model`. No
+    known ceiling: the window as is."""
+    from . import launch, providers, recipe, session_settings
+    try:
+        rec = recipe.find_by_sid(sid) or {}
+        program = str(rec.get("launcher") or "claude")
+        profile = providers.profile_for(program, cfg) or {}
+        m = session_settings.model_in(settings) or model
+        m = launch.resolve_model(m, profile) if m else ""
+        ceil, _src = launch.ceiling_of(cfg, program, profile, m) if m else (None, "")
+    except Exception:
+        return w
+    return min(w, ceil) if ceil else w
+
+
 def session_window(cfg: dict, sid: str, pid: Optional[int], tokens: int, model: str,
                    own_env: bool = False) -> Tuple[int, str]:
     """(window, source) — the one place that knows a session's context window. First source that answers:
@@ -441,9 +459,10 @@ def session_window(cfg: dict, sid: str, pid: Optional[int], tokens: int, model: 
     session id; every other caller (idle, stats) reads /proc and fills the gaps from what a hook kept. A pid that is the
     background daemon's says nothing about the session: only the kept values answer."""
     from . import procs, session_settings
-    w = session_settings.window_in(session_settings.by_sid(sid))
+    settings = session_settings.by_sid(sid)
+    w = session_settings.window_in(settings)
     if w:
-        return w, "session"
+        return _under_ceiling(cfg, sid, settings, model, w), "session"
     n = session_setting(sid)
     if n:
         return n, "session"

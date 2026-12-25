@@ -48,8 +48,10 @@ about to expire (`aia idle`). This file is the source of rules; `Test:` names th
    after a compaction boundary appears in the transcript, stopped and resumed with `/wake-up <focus>`. The new session
    id moves the home pin; the resume goes through `launch.build` with the recipe's settings and the bypass flag
    (see [`recipes-and-restart.md`](recipes-and-restart.md)). No boundary within `compact.bg_compact_timeout` (900 s) —
-   `/wake-up` is not sent.
+   `/wake-up` is not sent. Every background relaunch (resume or fresh start) passes `--agent <role>` from the recipe's
+   `agent`, before `-n <name>` — as `aia tab bg` and the return line do (the recipe's extras never carry it).
    `Test: tests/test_compact.py::Background::test_background_is_resumed_with_compact_then_wake_up`,
+   `tests/test_compact.py::Background::test_relaunch_bg_resume_carries_the_role_of_the_recipe`,
    `tests/test_compact.py::Background::test_no_boundary_no_wake_up`,
    `tests/test_compact.py::Background::test_session_settings_go_into_the_resume`.
 
@@ -83,9 +85,11 @@ turns it on) or the session's `ping.action` (`compact|clear`, overrides the conf
   `tests/test_compact.py::ClearTmux::test_no_new_id_means_no_wake_up`,
   `tests/test_compact.py::ClearTmux::test_the_config_action_clear_makes_a_plain_request_clear`,
   `tests/test_compact.py::ClearTmux::test_default_request_stays_compact`.
-- Background: the old session is stopped and a FRESH one is started (no `--resume`) with `/wake-up <focus>`; the home
-  pin follows the new id.
-  `Test: tests/test_compact.py::ClearBackground::test_background_clear_starts_a_fresh_session_without_resume`.
+- Background: the old session is stopped and a FRESH one is started (no `--resume`) with `/wake-up <focus>` and the
+  role of the recipe (`--agent <role>`; a fresh conversation has no transcript to carry it); the home pin follows the
+  new id.
+  `Test: tests/test_compact.py::ClearBackground::test_background_clear_starts_a_fresh_session_without_resume`,
+  `tests/test_compact.py::ClearBackground::test_background_clear_starts_the_fresh_session_with_its_role`.
 - Idle (`aia idle`) with the action `clear`: `remind` asks for `/self-clear`; `force` types `/clear`, waits for the new
   session id and types `/wake-up`.
   `Test: tests/test_compact.py::ClearSettings::test_remind_text_says_self_clear_in_clear_action`.

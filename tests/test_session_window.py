@@ -65,6 +65,25 @@ class EachSource(Base):
         self.recipe_for("probe", settings={"window": 600000})
         self.assertEqual(self.sw(), (600000, "session"))
 
+    def test_recipe_window_above_the_model_ceiling_is_capped(self):
+        # haiku on plain Claude Code / OAuth runs on 200k whatever the settings say: tiers must count from 200k
+        self.recipe_for("probe", settings={"window": 1000000})
+        self.assertEqual(self.sw(model="claude-haiku-4-5"), (200000, "session"))
+
+    def test_recipe_window_above_the_ceiling_of_the_settings_model_is_capped(self):
+        self.recipe_for("probe", settings={"window": 1000000, "model": "claude-haiku-4-5"})
+        self.assertEqual(self.sw(model=ONE_M), (200000, "session"))
+
+    def test_recipe_window_under_the_ceiling_is_unchanged(self):
+        self.recipe_for("probe", settings={"window": 150000})
+        self.assertEqual(self.sw(model="claude-haiku-4-5"), (150000, "session"))
+        self.recipe_for("probe", settings={"window": 600000})
+        self.assertEqual(self.sw(model=ONE_M), (600000, "session"))
+
+    def test_recipe_window_with_no_known_ceiling_is_unchanged(self):
+        self.recipe_for("probe", settings={"window": 1000000})
+        self.assertEqual(self.sw(model="sonnet"), (1000000, "session"))
+
     def test_recipe_window_beats_the_legacy_state_file(self):
         self.set_session(400000)
         self.recipe_for("probe", settings={"window": 600000})

@@ -411,6 +411,16 @@ class Background(Isolated):
         self.assertIn("permissions", args[args.index("--settings") + 1])
         self.assertEqual(args[-2:], [SID, "/wake-up"][-2:])
 
+    def test_relaunch_bg_resume_carries_the_role_of_the_recipe(self):
+        """review 2026-12-25: recipe_extras strips `--agent` and the builder does not add it — the resume lost the role."""
+        from aia import config, recipe
+        recipe._write(dict(recipe.read("worker-2"), agent="worker"))
+        self.assertTrue(compact.relaunch_bg(config.load(), SID, self.project, "worker-2", "/wake-up", lambda m: None))
+        args = [c for c in self.calls("claude") if "--resume" in c][-1]
+        self.assertEqual(args.count("--agent"), 1)
+        self.assertEqual(args[args.index("--agent") + 1], "worker")
+        self.assertLess(args.index("--agent"), args.index("--resume"))
+
     def test_relaunch_bg_explicit_model_beats_the_session_one(self):
         args = self._relaunch_with_session_model(model="m-call")
         self.assertEqual(args.count("--model"), 1)
@@ -725,6 +735,23 @@ class ClearBackground(Isolated):
         pins = os.listdir(self.pins())
         self.assertEqual(len(pins), 1)
         self.assertNotEqual(pins[0], SID)
+
+    def test_background_clear_starts_the_fresh_session_with_its_role(self):
+        """review 2026-12-25: /self-clear of a background session started the new one without `--agent` (no role)."""
+        from aia import recipe
+        recipe._write(dict(recipe.read("worker-2"), agent="worker"))
+        os.makedirs(os.path.join(self.project, "work", "x"), exist_ok=True)
+        self.write(os.path.join(self.project, "work", "x", "context.md"), "s")
+        os.makedirs(self.pins(), exist_ok=True)
+        self.write(self.pins(SID), "work/x\n")
+        rc, out, _ = run(compact.request, ["the focus"])
+        self.assertEqual(rc, 0, out)
+        stop_hook(SID)
+        fresh = [c for c in self.calls("claude") if "--bg" in c]
+        self.assertEqual(len(fresh), 1)
+        self.assertEqual(fresh[0].count("--agent"), 1)
+        self.assertEqual(fresh[0][fresh[0].index("--agent") + 1], "worker")
+        self.assertEqual(fresh[0][-1], "/wake-up the focus")
 
 
 class ClearSessionStart(Isolated):

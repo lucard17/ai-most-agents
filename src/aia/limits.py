@@ -257,10 +257,15 @@ def _get_json(url: str, key: str = "", timeout: float = TIMEOUT, direct: bool = 
 
 
 def _config_key(cfg: dict, sub: dict, env=None) -> str:
-    """The key of a config-driven launcher, as bin/claude-compat finds it: <PROVIDER>_API_KEY, key_env, then
-    key_file + key_var (`key_var_template` is per agent — for a subscription the deepseek `any_key` covers it)."""
+    """The key of a config-driven launcher, as bin/claude-compat finds it: the provider folder's `key` first (an
+    empty file is no key), then <PROVIDER>_API_KEY, key_env, then key_file + key_var (`key_var_template` is per
+    agent — for a subscription the deepseek `any_key` covers it)."""
     env = os.environ if env is None else env
     provider = sub["provider"]
+    if provider:
+        folder_key = "".join(providers.provider_value(provider, "key").split())
+        if folder_key:
+            return folder_key
     obj = providers.provider_object(cfg, provider)
     pfx = re.sub(r"[^A-Za-z0-9]", "_", provider or "").upper()
     key = env.get(pfx + "_API_KEY") or "" if pfx else ""
