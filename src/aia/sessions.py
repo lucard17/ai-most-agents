@@ -20,13 +20,12 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
 from typing import List, Optional
 
-from . import claude, codex, config, launch, locks, mcode, opencode, procs, providers, recipe, session, session_settings, tab, terminal
+from . import claude, config, harness, launch, locks, procs, providers, recipe, session_settings, tab, terminal
 
 NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
 
@@ -170,62 +169,67 @@ def _without_model(args: List[str]) -> List[str]:
     return out
 
 
-# mcode roles (the ai-most wake list entries with adapter = "mcode") ---------------------------------------------------
+# roles of the other harnesses (mcode, codex, opencode: the ai-most wake list entries with that adapter) ---------------
+# One implementation over the harness table (`harness.py`): what differs per harness is a method or an attribute there.
+# `<harness>_open` / `<harness>_close` are the entry points (`Harness.up` / `.close` call them by name).
 
-
-def mcode_open(cfg: dict, name: str, entry: Optional[dict] = None, prov: Optional[str] = None, model: Optional[str] = None,
-               dry: bool = False, extra: Optional[List[str]] = None) -> int:
-    """`aia up` of an mcode role: a tmux window named `name` running the TUI, resuming the role's mapped session."""
-    entry = entry if entry is not None else (mcode.role(cfg, name) or {})
+def open_role(cfg: dict, h, name: str, entry: Optional[dict] = None, prov: Optional[str] = None,
+              model: Optional[str] = None, dry: bool = False, extra: Optional[List[str]] = None) -> int:
+    """`aia up` of a role of harness `h`: a tmux window named `name` running its TUI in the entry's directory, resuming
+    the role's mapped session."""
+    entry = entry if entry is not None else (h.role(cfg, name) or {})
     if prov is not None:
-        _say("--provider is for Claude sessions: an mcode role takes its model from the wake list (--model overrides)")
+        _say("--provider is for Claude sessions: %s role takes its model from the wake list (--model overrides)"
+             % h.article_name)
         return 2
-    wins = mcode.windows(cfg, name)
+    wins = h.windows(cfg, name)
     if wins:
         _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)"
              % (name, wins[0].get("pid") or "?", name))
         return 1
     wd = os.path.expanduser(entry.get("cwd") or "")
     if not wd or not os.path.isdir(wd):
-        _say("mcode role %r has no --cwd directory in the wake list — nothing to start it in" % name)
+        _say("%s role %r has no %s directory in the wake list — nothing to start it in"
+             % (h.name, name, h.cwd_flag))
         return 1
-    argv = mcode.launch_argv(cfg, name, entry, model or "", extra or [])
-    sid = mcode.session_id(name)
+    prep = h.up_prepare(cfg, name, entry, model, extra, dry, wd)
+    if isinstance(prep, int):
+        return prep
+    argv, dry_text, note = prep
     if dry:
-        _say("(dry) mcode %s [tmux, %s, cwd %s]" % (" ".join(shlex.quote(a) for a in argv[1:]),
-                                                    "--session " + sid if sid else "new conversation", wd))
+        _say(dry_text)
         return 0
     try:
-        err, target = mcode.open_tab(cfg, name, argv, wd)
+        err, target = h.open_tab(cfg, name, argv, wd)
     except tab.Fail as e:
         print("aia: %s" % e, file=sys.stderr)
         return e.code
     if err:
         _say(err)
         return 1
-    print("tab %s (tmux:%s), %s" % (name, target, "--session " + sid if sid else "new conversation"))
-    terr = mcode.wait_live(cfg, name, float(cfg["tab"].get("verify_timeout") or 40))
+    print("tab %s (tmux:%s), %s" % (name, target, note))
+    terr = h.wait_live(cfg, name, float(cfg["tab"].get("verify_timeout") or 40))
     if terr:
         _say(terr)
         return 1
-    w = mcode.windows(cfg, name)
-    _say("%s is up, pid %s (mcode)" % (name, w[0]["pid"] if w else "?"))
+    w = h.windows(cfg, name)
+    _say("%s is up, pid %s (%s)" % (name, w[0]["pid"] if w else "?", h.name))
     return 0
 
 
-def mcode_close(cfg: dict, name: str, yes: bool = True, force: bool = False) -> int:
-    """`aia close` of an mcode role: TERM its mcode window's process, wait, take the window down."""
-    wins = mcode.windows(cfg, name)
+def close_role(cfg: dict, h, name: str, yes: bool = True, force: bool = False) -> int:
+    """`aia close` of a role of harness `h`: TERM its window's process, wait, take the window down."""
+    wins = h.windows(cfg, name)
     if not wins:
         _say("%s is not live" % name)
         return 1
-    st, why = mcode.status(name)
+    st, why = h.status(cfg, name)
     if st != "idle" and not force:
         _say("%s is not idle (%s) — closing it would cut its turn; --force closes it anyway" % (name, why))
         return 1
     pids = ", ".join(str(w.get("pid") or "?") for w in wins)
-    _say("close %s%s (mcode, %s): stop pid %s, remove the window%s; bring it back: aia up %s"
-         % (name, " (busy, " + why + ")" if st != "idle" else "", "doing it" if yes else "show only", pids,
+    _say("close %s%s (%s, %s): stop pid %s, remove the window%s; bring it back: aia up %s"
+         % (name, " (busy, " + why + ")" if st != "idle" else "", h.name, "doing it" if yes else "show only", pids,
             "s" if len(wins) > 1 else "", name))
     if not yes:
         return 0
@@ -237,198 +241,42 @@ def mcode_close(cfg: dict, name: str, yes: bool = True, force: bool = False) -> 
         except (OSError, ValueError):
             pass
     end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
-    while mcode.windows(cfg, name) and time.time() < end:
+    while h.windows(cfg, name) and time.time() < end:
         time.sleep(0.2)
-    for w in mcode.windows(cfg, name):                 # TERM did not stop it (or a busy turn holds it): tmux takes the window down
+    for w in h.windows(cfg, name):                     # TERM did not stop it (or a busy turn holds it): tmux takes the window down
         terminal.get("tmux", cfg).run(["kill-window", "-t", w["wid"]])
     end = time.time() + 5
-    while mcode.windows(cfg, name) and time.time() < end:
+    while h.windows(cfg, name) and time.time() < end:
         time.sleep(0.2)
-    if mcode.windows(cfg, name):
+    if h.windows(cfg, name):
         _say("%s did not stop — the window is left alone" % name)
         return 1
     _say("%s stopped" % name)
     return 0
 
 
-# codex roles (the ai-most wake list entries with adapter = "codex") --------------------------------------------------
+def mcode_open(cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
+    return open_role(cfg, harness.get("mcode"), name, entry, prov, model, dry, extra)
 
 
-def codex_open(cfg: dict, name: str, entry: Optional[dict] = None, prov: Optional[str] = None, model: Optional[str] = None,
-               dry: bool = False, extra: Optional[List[str]] = None) -> int:
-    """`aia up` of a Codex role: a tmux window named `name` running `codex`, resuming the role's mapped session."""
-    entry = entry if entry is not None else (codex.role(cfg, name) or {})
-    if prov is not None:
-        _say("--provider is for Claude sessions: a codex role takes its model from the wake list (--model overrides)")
-        return 2
-    wins = codex.windows(cfg, name)
-    if wins:
-        _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)"
-             % (name, wins[0].get("pid") or "?", name))
-        return 1
-    wd = os.path.expanduser(entry.get("cwd") or "")
-    if not wd or not os.path.isdir(wd):
-        _say("codex role %r has no -C directory in the wake list — nothing to start it in" % name)
-        return 1
-    argv = codex.launch_argv(cfg, name, entry, model or "", extra or [])
-    sid = codex.session_id(name)
-    if dry:
-        _say("(dry) %s [tmux, %s, cwd %s]" % (" ".join(shlex.quote(a) for a in argv),
-                                              "session " + sid if sid else "new conversation", wd))
-        return 0
-    try:
-        err, target = codex.open_tab(cfg, name, argv, wd)
-    except tab.Fail as e:
-        print("aia: %s" % e, file=sys.stderr)
-        return e.code
-    if err:
-        _say(err)
-        return 1
-    print("tab %s (tmux:%s), %s" % (name, target, "session " + sid if sid else "new conversation"))
-    terr = codex.wait_live(cfg, name, float(cfg["tab"].get("verify_timeout") or 40))
-    if terr:
-        _say(terr)
-        return 1
-    w = codex.windows(cfg, name)
-    _say("%s is up, pid %s (codex)" % (name, w[0]["pid"] if w else "?"))
-    return 0
+def mcode_close(cfg, name, yes=True, force=False) -> int:
+    return close_role(cfg, harness.get("mcode"), name, yes, force)
 
 
-def codex_close(cfg: dict, name: str, yes: bool = True, force: bool = False) -> int:
-    """`aia close` of a Codex role: TERM its codex window's process, wait, take the window down."""
-    wins = codex.windows(cfg, name)
-    if not wins:
-        _say("%s is not live" % name)
-        return 1
-    st, why = codex.status(name)
-    if st != "idle" and not force:
-        _say("%s is not idle (%s) — closing it would cut its turn; --force closes it anyway" % (name, why))
-        return 1
-    pids = ", ".join(str(w.get("pid") or "?") for w in wins)
-    _say("close %s%s (codex, %s): stop pid %s, remove the window%s; bring it back: aia up %s"
-         % (name, " (busy, " + why + ")" if st != "idle" else "", "doing it" if yes else "show only", pids,
-            "s" if len(wins) > 1 else "", name))
-    if not yes:
-        return 0
-    for w in wins:
-        try:
-            pid = int(w.get("pid") or 0)
-            if pid > 1 and pid != os.getpid():
-                os.kill(pid, 15)
-        except (OSError, ValueError):
-            pass
-    end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
-    while codex.windows(cfg, name) and time.time() < end:
-        time.sleep(0.2)
-    for w in codex.windows(cfg, name):
-        terminal.get("tmux", cfg).run(["kill-window", "-t", w["wid"]])
-    end = time.time() + 5
-    while codex.windows(cfg, name) and time.time() < end:
-        time.sleep(0.2)
-    if codex.windows(cfg, name):
-        _say("%s did not stop — the window is left alone" % name)
-        return 1
-    _say("%s stopped" % name)
-    return 0
+def codex_open(cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
+    return open_role(cfg, harness.get("codex"), name, entry, prov, model, dry, extra)
 
 
-# opencode roles (the ai-most wake list entries with adapter = "opencode") ---------------------------------------------
+def codex_close(cfg, name, yes=True, force=False) -> int:
+    return close_role(cfg, harness.get("codex"), name, yes, force)
 
 
-def opencode_open(cfg: dict, name: str, entry: Optional[dict] = None, prov: Optional[str] = None,
-                  model: Optional[str] = None, dry: bool = False, extra: Optional[List[str]] = None) -> int:
-    """`aia up` of an OpenCode V2 role: a tmux window named `name` running `opencode2` in the entry's `--cwd`,
-    resuming the mapped session (a role without one gets it created through the V2 service first)."""
-    entry = entry if entry is not None else (opencode.role(cfg, name) or {})
-    if prov is not None:
-        _say("--provider is for Claude sessions: an opencode role takes its model from the wake list (--model overrides)")
-        return 2
-    wins = opencode.windows(cfg, name)
-    if wins:
-        _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)"
-             % (name, wins[0].get("pid") or "?", name))
-        return 1
-    wd = os.path.expanduser(entry.get("cwd") or "")
-    if not wd or not os.path.isdir(wd):
-        _say("opencode role %r has no --cwd directory in the wake list — nothing to start it in" % name)
-        return 1
-    sid = opencode.session_id(name)
-    want_model = model or session_settings.model_in(session_settings.opencode_of(name)) or ""
-    if dry:
-        argv = opencode.launch_argv(cfg, name, entry, extra or [])
-        _say("(dry) %s [tmux, opencode, cwd %s]" % (" ".join(shlex.quote(a) for a in argv), wd))
-        return 0
-    if not sid:
-        if not opencode.ensure_service(cfg):
-            _say("opencode role %r has no mapped session and the V2 service did not come up — start it (`%s service start`) "
-                 "and repeat" % (name, opencode.command(cfg)))
-            return 1
-        use_model = want_model or entry.get("model") or ""
-        sid = opencode.session_create(cfg, name, wd, agent=entry.get("agent") or "", model=use_model)
-        if not sid:
-            _say("the V2 service refused to create the session of %r (agent %r, model %r)"
-                 % (name, entry.get("agent") or "", use_model))
-            return 1
-        opencode.note_session(name, sid)
-    elif want_model:
-        if not opencode.session_set_model(cfg, sid, want_model):
-            _say("could not set model %r on the session of %r through the V2 service — starting it as it is"
-                 % (want_model, name))
-    argv = opencode.launch_argv(cfg, name, entry, extra or [])
-    try:
-        err, target = opencode.open_tab(cfg, name, argv, wd)
-    except tab.Fail as e:
-        print("aia: %s" % e, file=sys.stderr)
-        return e.code
-    if err:
-        _say(err)
-        return 1
-    print("tab %s (tmux:%s), session %s" % (name, target, sid))
-    terr = opencode.wait_live(cfg, name, float(cfg["tab"].get("verify_timeout") or 40))
-    if terr:
-        _say(terr)
-        return 1
-    w = opencode.windows(cfg, name)
-    _say("%s is up, pid %s (opencode)" % (name, w[0]["pid"] if w else "?"))
-    return 0
+def opencode_open(cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
+    return open_role(cfg, harness.get("opencode"), name, entry, prov, model, dry, extra)
 
 
-def opencode_close(cfg: dict, name: str, yes: bool = True, force: bool = False) -> int:
-    """`aia close` of an OpenCode role: TERM its opencode window's process, wait, take the window down."""
-    wins = opencode.windows(cfg, name)
-    if not wins:
-        _say("%s is not live" % name)
-        return 1
-    st, why = opencode.status(cfg, name)
-    if st != "idle" and not force:
-        _say("%s is not idle (%s) — closing it would cut its turn; --force closes it anyway" % (name, why))
-        return 1
-    pids = ", ".join(str(w.get("pid") or "?") for w in wins)
-    _say("close %s%s (opencode, %s): stop pid %s, remove the window%s; bring it back: aia up %s"
-         % (name, " (busy, " + why + ")" if st != "idle" else "", "doing it" if yes else "show only", pids,
-            "s" if len(wins) > 1 else "", name))
-    if not yes:
-        return 0
-    for w in wins:
-        try:
-            pid = int(w.get("pid") or 0)
-            if pid > 1 and pid != os.getpid():
-                os.kill(pid, 15)
-        except (OSError, ValueError):
-            pass
-    end = time.time() + float(cfg["close"].get("exit_timeout") or 30)
-    while opencode.windows(cfg, name) and time.time() < end:
-        time.sleep(0.2)
-    for w in opencode.windows(cfg, name):
-        terminal.get("tmux", cfg).run(["kill-window", "-t", w["wid"]])
-    end = time.time() + 5
-    while opencode.windows(cfg, name) and time.time() < end:
-        time.sleep(0.2)
-    if opencode.windows(cfg, name):
-        _say("%s did not stop — the window is left alone" % name)
-        return 1
-    _say("%s stopped" % name)
-    return 0
+def opencode_close(cfg, name, yes=True, force=False) -> int:
+    return close_role(cfg, harness.get("opencode"), name, yes, force)
 
 
 def up(argv: List[str]) -> int:
@@ -471,13 +319,9 @@ def _up(argv: List[str]) -> int:
         return 2
     row = _row(name)
     if not row:
-        h = session.role_harness(cfg, name)
-        if h == "mcode":
-            return mcode_open(cfg, name, mcode.role(cfg, name), prov, model, dry, extra)
-        if h == "codex":
-            return codex_open(cfg, name, codex.role(cfg, name), prov, model, dry, extra)
-        if h == "opencode":
-            return opencode_open(cfg, name, opencode.role(cfg, name), prov, model, dry, extra)
+        h = harness.get(harness.role(cfg, name) or "claude")   # nothing live as Claude: the wake-list role decides
+        if h.name != "claude":
+            return h.up(cfg, name, h.role(cfg, name), prov, model, dry, extra)
     from_bg = None
     if row:
         if row.get("kind") != "background":                 # an interactive session is already in a tab
@@ -611,13 +455,9 @@ def _close(argv: List[str]) -> int:
     cfg = config.load()
     row = _row(name)
     if not row:
-        h = session.live_harness(cfg, name) or session.role_harness(cfg, name)
-        if h == "mcode":
-            return mcode_close(cfg, name, yes, force)
-        if h == "codex":
-            return codex_close(cfg, name, yes, force)
-        if h == "opencode":
-            return opencode_close(cfg, name, yes, force)
+        h = harness.of(cfg, name)
+        if h.name != "claude":
+            return h.close(cfg, name, yes, force)
         _say("%s is not live" % name)
         return 1
     if not claude.is_idle(row) and not force:

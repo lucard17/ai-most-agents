@@ -489,3 +489,22 @@ class OpenCodeStats(Base):
         self.assertIn("16k 10%", out)
         self.assertIn("usage", out)
         self.assertIn("compactions today: auto 0, manual 1", out)
+
+
+class RegistryIterated(Base):
+    """`collect` takes the rows of every harness of the registry that has the `stats` capability."""
+
+    def test_a_fake_harness_appears_in_the_stats_rows(self):
+        from unittest import mock
+        from aia import harness
+
+        class Fake(harness.Harness):
+            name = "fake"
+            caps = frozenset({"stats"})
+
+            def stats_rows(self, cfg, since, show_all, bridge, seen):
+                return [{"name": "fk", "tokens": 5}]
+
+        with mock.patch.dict(harness.REGISTRY, {"fake": Fake()}):
+            self.assertIn("fk", [r["name"] for r in stats.collect(config.load(), S0, True)])
+        self.assertNotIn("fk", [r["name"] for r in stats.collect(config.load(), S0, True)])

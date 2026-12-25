@@ -29,7 +29,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, home, launch, providers, recipe, session_settings, state, terminal
+from . import claude, config, home, launch, launch_plan, providers, recipe, session_settings, state, terminal
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 MODEL = session_settings.MODEL  # one rule for a `--model` value (the session setting uses it too)
@@ -55,51 +55,10 @@ def _log(msg: str) -> None:
 
 # roles ---------------------------------------------------------------------------------------------------------------
 
-def role_file(cfg: dict, role: str) -> Optional[str]:
-    if not role or "/" in role:
-        return None
-    for d in cfg["tab"].get("agent_dirs") or []:
-        path = os.path.join(config.expand(d, cfg["_root"]), role + ".md")
-        if os.path.isfile(path):
-            return path
-    return None
-
-
-def role_field(cfg: dict, role: str, key: str) -> str:
-    """A `key: value` line of the role file's frontmatter ("" — no role, no such line)."""
-    path = role_file(cfg, role)
-    if not path:
-        return ""
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return ""
-    if lines and lines[0].strip() == "---":
-        for line in lines[1:]:
-            if line.strip() == "---":
-                break
-            m = re.match(r"^%s:\s*(.*?)\s*$" % re.escape(key), line)
-            if m:
-                return m.group(1).strip("\"'")
-    return ""
-
-
-def role_workdir(cfg: dict, role: str) -> str:
-    """`workdir:` of the role's frontmatter (`~`, `{project}`, relative to the project root); default the project root."""
-    wd = role_field(cfg, role, "workdir")
-    return config.expand(wd, cfg["_root"]) if wd else cfg["_root"]
-
-
-def role_launch(cfg: dict, role: str, name: str) -> List[str]:
-    """`launch:` of the role's frontmatter — the role's own launch line instead of `tab.launch`, e.g. a wrapper that
-    runs claude against another model: `launch: claude-local --wait --agent {role} -n {name}`. [] — none."""
-    line = role_field(cfg, role, "launch") if role else ""
-    try:
-        argv = shlex.split(line)
-    except ValueError:
-        return []
-    return [a.replace("{role}", role).replace("{name}", name) for a in argv]
+role_file = launch_plan.role_file  # the role files are read in launch_plan (the launch rules need them); tab keeps the names
+role_field = launch_plan.role_field
+role_workdir = launch_plan.role_workdir
+role_launch = launch_plan.role_launch
 
 
 # sessions and transcripts --------------------------------------------------------------------------------------------
@@ -332,19 +291,9 @@ def cmd_open(argv: List[str]) -> int:
         if launcher is None:
             raise Fail(providers.unknown(cfg, provider), 2)
         args[0] = launcher
-    # a `--settings` of the role's launch line joins the merge (a second one would replace the first)
-    program, (kept, own) = (args[0] if args else ""), launch.split_settings(args[1:])
-    settings = session_settings.of(name)
-    if session_settings.model_in(settings) or launch._flag_value(extra, "--model"):
-        # the session's own model, or the call's `--model`, replaces the role's launch line's one: two `--model` would
-        # make the builder take the first for the window ceiling
-        kept = launch.without_model(kept)
-    built = launch.build(cfg, name, program,
-                         settings=settings,
-                         extra_args=[x for v in own for x in ("--settings", v)] + (["--resume", sid] if sid else []) + list(extra),
-                         have=kept, via_shell=True, cwd=wd)
-    _launch_check(built)
-    args = launch.compose(identity, program, kept + built.args) if program else kept + built.args
+    plan = launch_plan.open_plan(cfg, name, args, identity, wd=wd, sid=sid, extra=extra)
+    _launch_check(plan.built)
+    args = plan.argv
     # the tab stays after the session ends: what it ended with is visible
     # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec); --ephemeral — as AIA_EPHEMERAL
     command = "cd %s && %s%s%s%s; exec bash" % (shlex.quote(wd), launch.unset_prefix(identity),
@@ -475,22 +424,11 @@ def cmd_bg(argv: List[str]) -> int:
     wd = role_workdir(cfg, role)
     brec = recipe.read(name) or {}
     ephem = ephem or bool(brec.get("ephemeral"))
-    program = brec.get("launcher") or "claude"  # the provider of this session, not plain claude
-    run_program, run_env = launch.runner(brec.get("identity") or None, program)  # an account wrapper runs it (AIA_INNER)
-    cdir = providers.claude_dir_for(cfg, program)  # a provider's own config dir for its background supervisor
-    if cdir:
-        run_env = dict(run_env, CLAUDE_CONFIG_DIR=cdir)
-    bg_args = list(cfg["tab"].get("bg_args") or [])
-    # the person's own extras of the recipe go with the launch (a hand-written `--settings` among them is merged by the builder)
-    from . import restart
-    extras = restart.recipe_extras(cfg, brec, program, name, bool(model) or bool(session_settings.model_of(name)))
-    rest, vals = launch.split_settings(extras)
-    built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
-                         settings=session_settings.of(name), cwd=wd,
-                         extra_args=[x for v in vals for x in ("--settings", v)] + rest +
-                         (["--resume", resume] if resume else []) + (["--model", model] if model else []))
-    _launch_check(built)
-    args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + ["--agent", role, "-n", name] + built.args + [prompt]
+    # the provider of this session (not plain claude); the role file names the `--agent`, the recipe's extras go along
+    plan = launch_plan.bg_plan(cfg, name, brec, program=launch_plan.declared_program(brec), identity=brec.get("identity") or None,
+                               cwd=wd, prompt=prompt, agent=role, resume=resume, model=model)
+    _launch_check(plan.built)
+    args, run_program, run_env = plan.argv, plan.program, plan.env_add
     try:
         # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec); --ephemeral — as AIA_EPHEMERAL
         benv = dict(run_env, **({"AIA_HOME_PIN": home_dir} if home_dir else {}), **({"AIA_EPHEMERAL": "1"} if ephem else {}))
@@ -505,8 +443,8 @@ def cmd_bg(argv: List[str]) -> int:
                                            _home_note(home_dir)))
     if resume:
         # a resumed background session gets a NEW id (a copy of the history) — the home pin follows it
-        new = home.wait_sid_by_name(name, int(os.environ.get("AIA_SPAWN_TRIES") or 20),
-                                    float(cfg["compact"].get("poll") or 3))
+        new = launch_plan.wait_sid(name, tries=int(os.environ.get("AIA_SPAWN_TRIES") or 20),
+                                   poll=float(cfg["compact"].get("poll") or 3))
         if not new:
             _log("bg %s: no session with this name after --resume %s" % (name, resume))
             raise Fail("after --resume there is no session %r — the home pin was not moved" % name)

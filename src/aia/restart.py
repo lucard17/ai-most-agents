@@ -33,7 +33,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, compact, config, deliver, freshenv, home, locks, procs, providers, recipe, session_settings, state, terminal, tiers
+from . import claude, compact, config, deliver, freshenv, harness, home, launch_plan, locks, procs, providers, recipe, session_settings, state, terminal, tiers
 from . import launch as lb
 
 C = "restart"
@@ -162,16 +162,6 @@ def answer(argv: list) -> int:
     return 0
 
 
-class Refused(Exception):
-    """A return that must not be guessed: the text says what is unknown and how the person fixes it."""
-
-
-def _provider_names(env: dict) -> list:
-    """Names (never values) of the provider variables the process has: ANTHROPIC_BASE_URL first, then other ANTHROPIC_*."""
-    names = sorted(k for k, v in env.items() if k.startswith("ANTHROPIC_") and k != "ANTHROPIC_BASE_URL" and v)
-    return (["ANTHROPIC_BASE_URL"] if env.get("ANTHROPIC_BASE_URL") else []) + names
-
-
 def _refused_dir() -> str:
     return state.state_dir(C, "refused")
 
@@ -226,198 +216,24 @@ def pending_refusals(cfg: dict) -> list:
     return out
 
 
-def known_env(pid: Optional[int]) -> Optional[dict]:
-    """The environment of the session's own process, or None when it is not known: no pid, unreadable, or a process that
-    is not claude itself (a background session's pid in `claude agents` is a pre-spawned `claude bg-spare` of the
-    daemon — its environment is not the wrapper's)."""
-    if not pid or not procs.is_claude(int(pid)):
-        return None
-    return procs.environ_known(int(pid))
-
-
-def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str = "",
-                   env: Optional[dict] = None) -> str:
-    """The program of EVERY return (restart, background resume, the recipe written at SessionStart): the person's
-    `launcher` in the recipe (`user_set`; `claude` = plain) → `AIA_LAUNCHER` of the session's environment → plain
-    `claude` when that environment has no ANTHROPIC_BASE_URL → Refused. The role's `launch:` is for a first start
-    only. `env`: the session's own environment when the caller is inside it (the hook); else it is read from `pid`.
-    An environment that is NOT known is never "no provider": the recipe's recorded `launcher` answers (the hook wrote it
-    from the real environment), a recipe that recorded plain claude from a read environment answers plain claude;
-    no recipe, a recipe without the `env_read` mark (written before the hook read the environment — the next SessionStart
-    rewrites it) or `launcher_unknown` — Refused. The program must exist (PATH or an absolute executable) — checked
-    here, before anything is stopped."""
-    rec = rec or {}
-    who = name or rec.get("name") or "<name>"
-    fix = "`aia recipe set %s launcher <program>` (or `claude` for plain claude)" % who
-    if "launcher" in (rec.get("user_set") or []):
-        program = rec.get("launcher") or "claude"
-    else:
-        if env is None:
-            env = known_env(pid)
-        if env is not None:
-            if env.get("AIA_LAUNCHER"):
-                program = env["AIA_LAUNCHER"]
-                if providers.is_identity(cfg, program):
-                    program = "claude"  # an account wrapper is the identity (`return_identity`), not the provider
-            elif not env.get("ANTHROPIC_BASE_URL"):
-                program = "claude"
-            else:
-                raise Refused("this session runs on a provider the plugin cannot name: its environment has %s (names "
-                              "only; values are secrets and are never typed) and no AIA_LAUNCHER. Not restarting it "
-                              "blindly. Tell the plugin which program starts it: %s."
-                              % (", ".join(_provider_names(env)), fix))
-        elif rec.get("env_read") and not rec.get("launcher_unknown"):
-            # only a recipe the new hook wrote from the session's real environment (`env_read`) answers: an older recipe
-            # has no such mark — its `launcher` was the role file's, and "no launcher" never meant "verified plain"
-            program = rec.get("launcher") or "claude"
-        elif rec.get("launcher_unknown") and rec.get("provider_vars"):
-            raise Refused("this session runs on a provider the plugin cannot name: its environment had %s (names only; "
-                          "values are secrets and are never typed) and no AIA_LAUNCHER. Not resuming it blindly. Tell "
-                          "the plugin which program starts it: %s." % (", ".join(rec["provider_vars"]), fix))
-        else:
-            raise Refused("the environment of this session's process cannot be read, and the recipe does not say which "
-                          "program started it — not guessing a provider. Tell the plugin which program starts it: %s."
-                          % fix)
-    if program != "claude" and not recipe.program_ok(program):
-        raise Refused("the program %r that this session came through is not an executable on PATH (nor an absolute "
-                      "path to one) — not stopping it. Fix: %s." % (program, fix))
-    return program
-
-
-def return_identity(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str = "",
-                    env: Optional[dict] = None) -> Optional[str]:
-    """The account wrapper a return runs through, or None (no wrapper): the person's `identity` in the recipe (a cleared
-    one is `None` and stays so) → the live environment's `AIA_IDENTITY`, else its `AIA_LAUNCHER` when that names an
-    identity → the recipe's recorded `identity` when the environment is not known. The wrapper must exist (PATH or an
-    absolute executable) — checked here, before anything is stopped. Names only. Raises Refused."""
-    rec = rec or {}
-    if "identity" in (rec.get("user_set") or []):
-        ident = rec.get("identity") or None
-    else:
-        if env is None:
-            env = known_env(pid)
-        if env is not None:
-            live = env.get("AIA_IDENTITY") or env.get("AIA_LAUNCHER") or ""
-            ident = live if live and providers.is_identity(cfg, live) else None
-        else:
-            ident = rec.get("identity") or None
-    if ident and not recipe.program_ok(ident):
-        raise Refused("the identity wrapper %r of this session is not an executable on PATH (nor an absolute path to "
-                      "one) — not stopping it. Fix: `aia recipe set %s identity <program>|-`."
-                      % (ident, name or rec.get("name") or "<name>"))
-    return ident
-
-
-def _without_model(args: list) -> list:
-    """The args without any `--model <v>` / `--model=<v>` pair."""
-    out, i = [], 0
-    args = list(args)
-    while i < len(args):
-        a = args[i]
-        if a == "--model":
-            i += 2
-            continue
-        if a.startswith("--model="):
-            i += 1
-            continue
-        out.append(a)
-        i += 1
-    return out
-
-
-def _provider_programs(cfg: dict, declared: bool = False) -> list:
-    """The programs whose generated `--settings` on a live line are old snapshots: the configured provider launchers
-    (`claude-go`…) and, when the launch is built from the declared state (`declared`), plain claude too — its snapshot of
-    thresholds and window is the builder's, rebuilt from the recipe and the role row. The recipe recorder describes the
-    process as it ran and keeps plain claude's snapshot."""
-    progs = {str(v) for v in (cfg.get("providers") or {}).values() if v and str(v) != "claude"}
-    return sorted(progs | ({"claude"} if declared else set()))
-
-
-def person_args(cfg: dict, program: str, agent: str, name: str, args: list) -> list:
-    """The person's own extras of `args` without what the role file and the recipe already say: `--agent`/`-n`/`--name`
-    pairs and, when the role's `launch:` line starts with the same program, the flags that line carries itself."""
-    from . import tab
-    launch = tab.role_launch(cfg, agent, name or "") if agent else []
-    own = set(launch) if launch and os.path.basename(launch[0]) == os.path.basename(program) else set()
-    rest, i = [], 0
-    while i < len(args):
-        a = args[i]
-        pair = a in lb.TAKES or a in ("--agent", "-n", "--name", "--settings")
-        v = args[i + 1] if pair and i + 1 < len(args) else None
-        i += 2 if pair else 1
-        if a in ("--agent", "-n", "--name") or a.startswith(("--agent=", "--name=")) or \
-                (a in own and (v is None or v in own)):
-            continue
-        rest += [a] + ([v] if v is not None else [])
-    return rest
-
-
-def recipe_extras(cfg: dict, rec: Optional[dict], program: str, name: str, drop_model: bool = False) -> list:
-    """The person's own extras of the recipe (`args`) for a launch that is not typed into a shell (a background resume):
-    the same cleaning as a return, without `--agent`/`-n`."""
-    rec = rec or {}
-    wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
-    args = lb.carried(recipe.args_of(rec.get("args")), [] if rec.get("args_observed") else _provider_programs(cfg, True),
-                      rec.get("cwd") or "", drop_model, wrapper, cfg=cfg)
-    return person_args(cfg, program, rec.get("agent") or "", name, args)
+# the rules of WHAT to run live in launch_plan; these names stay for the callers (and tests) that ask restart
+Refused = launch_plan.Refused
+known_env = launch_plan.known_env
+return_program = launch_plan.return_program
+return_identity = launch_plan.return_identity
+person_args = launch_plan.person_args
+recipe_extras = launch_plan.recipe_extras
+_provider_names = launch_plan._provider_names
+_provider_programs = launch_plan._provider_programs
+_without_model = launch_plan._without_model
 
 
 def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optional[dict] = None,
                    program: str = "", model: str = "") -> list:
-    """The launch of the session again, built from what is DECLARED and never from the live command line (docs/session-
-    lifecycle.md): the program of `return_program` (`program` — already decided by the caller), `--agent` of the recipe,
-    `-n` the name, the role's `launch:` flags, the person's own extras of the recipe (`args`; a hand-written `--settings`
-    among them joins the builder's ONE `--settings`), the builder's `--settings`, `--model`, `--resume <sid>`. `pid` is
-    read for the program's environment only. A recipe is required: `run` records it first from the live process (the one
-    place that reads it, `recipe.record`); a flag without a value is kept once, and not at all if `restart.wrapper_adds`
-    says the shell's `claude` wrapper adds it. `model` — relaunch on this model (replaces any `--model` of the recipe's
-    args); without it the session's own `model` setting does the same. Raises Refused."""
+    """The launch of the session again — `launch_plan.return_line` of the recipe (read here when `rec` is None).
+    Raises Refused."""
     rec = rec if rec is not None else recipe.read(name or "")
-    if not rec:
-        raise Refused("this session has no recipe yet, so there is nothing declared to return from — it is recorded from the "
-                      "live process at the next SessionStart (or `aia restart run` records it first)")
-    name = name or rec.get("name") or ""
-    model = model or ((session_settings.model_of(name) or "") if name else "")
-    program = program or return_program(cfg, pid, rec, name)
-    agent = rec.get("agent") or ""
-    drop = bool(model)
-    if not model and name:
-        # the session's model was cleared in the editor: the `--model` the editor itself set must not come back
-        applied = rec.get("applied_model")
-        drop = bool(applied and lb._flag_value(recipe.args_of(rec.get("args")), "--model") == applied)
-    wrapper = set(cfg[C].get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
-    cwd = rec.get("cwd") or ""
-    # a recipe whose `args` were recorded or set (the mark) is curated: only a provider profile FILE is still taken out; an older
-    # one may hold the builder's snapshots, which are cleaned by shape
-    progs = [] if rec.get("args_observed") else _provider_programs(cfg, True)
-    args = lb.carried(recipe.args_of(rec.get("args")), progs, cwd, drop, wrapper, cfg=cfg)
-    from . import tab
-    launch = tab.role_launch(cfg, agent, name) if agent else []
-    rest = person_args(cfg, program, agent, name, args)
-    if launch and os.path.basename(launch[0]) == os.path.basename(program):
-        out = [program] + launch[1:] + rest  # the role's own launch line first, as the role file writes it
-    else:  # the same order as the recipe's own `command`: the person's extras, then the role and the name
-        out = [program] + rest + (["--agent", agent] if agent else []) + (["-n", name] if name else [])
-    if model:
-        out = [out[0]] + _without_model(out[1:])
-    # the builder sees the WHOLE assembled line (the role's `--model` picks the window ceiling, as it did before)
-    have = out[1:] + (["--model", model] if model else [])
-    fresh = lb.build(cfg, name, program, via_shell=True, have=have,
-                     settings=session_settings.of(name), cwd=cwd).args  # an error is the caller's to check (`run`); the hook never refuses
-    # a `--settings` of the person's (or of the role's launch line) joins the fresh one in ONE merge (a second replaces the first)
-    core, vals = lb.split_settings(out)
-    if vals and (fresh or len(vals) > 1):
-        fresh = lb.build(cfg, name, program, via_shell=True, have=have,
-                         settings=session_settings.of(name), cwd=cwd,
-                         extra_args=[x for v in vals for x in ("--settings", v)]).args
-        out = core
-    # a provider launcher has no permission classifier: a session that comes back on one without the flag stops at the
-    # first question (a plain-claude session never had it) — the flag the config asks for background sessions is added
-    want = [f for f in (cfg.get("tab", {}).get("bg_args") or []) if f == lb.BYPASS]
-    if want and providers.profile_for(program, cfg) and lb.BYPASS not in out and lb.BYPASS not in fresh:
-        out = out + want
-    return out + fresh + (["--model", model] if model else []) + ["--resume", sid]
+    return launch_plan.return_line(cfg, pid, sid, name, rec, program=program, model=model)
 
 
 def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] = None,
@@ -433,8 +249,7 @@ def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] =
         if title is None:
             title = claude.session_title(sid)
         title = title or _value(argv, "-n") or _value(argv, "--name")
-        from . import tab
-        want = (tab.role_launch(cfg, agent, title) or [""])[0]
+        want = (launch_plan.role_launch(cfg, agent, title) or [""])[0]
         if not want:
             return ""
         if env is None:
@@ -494,17 +309,6 @@ def _shell_stays(pid: int) -> bool:
     return bool(_pane_shell(pid))
 
 
-def _wait_idle(name: str, seconds: float, poll: float) -> str:
-    end = time.time() + seconds
-    while True:
-        rows = claude.by_name(name)
-        if len(rows) == 1 and claude.is_idle(rows[0]) and rows[0].get("sessionId"):
-            return rows[0]["sessionId"]
-        if time.time() >= end:
-            return ""
-        time.sleep(poll)
-
-
 def _stopped_tasks(screen: str) -> str:
     lines, on = [], False
     for l in screen.splitlines():
@@ -543,15 +347,9 @@ def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = ""
 
 def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
     cfg = config.load()
-    from . import session
-    if not claude.by_name(name):
-        h = session.role_harness(cfg, name)
-        if h == "mcode":
-            return _mcode_restart(cfg, name, force, wait, then, None, False, model)
-        if h == "codex":
-            return _codex_restart(cfg, name, force, wait, then, None, False, model)
-        if h == "opencode":
-            return _opencode_restart(cfg, name, force, wait, then, None, False, model)
+    h = harness.of(cfg, name)
+    if h.name != "claude":
+        return _restart_role(cfg, h, name, force, wait, then, None, False, model)
     row, err = _until_idle(name, wait, cfg["compact"]["poll"]) if wait else _row(name)
     if not row:
         return _fail(err)
@@ -670,7 +468,7 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
         typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back, plain=launch[0] == "claude" and not identity)
     if not terminal.type_line(adapter, addr, typed, shell=True):
         return _fail("%s did not type the return command: %s" % (addr["adapter"], back))
-    new = _wait_idle(name, float(cfg[C].get("up_timeout") or 90), cc["poll"])
+    new = launch_plan.wait_sid(name, seconds=float(cfg[C].get("up_timeout") or 90), poll=cc["poll"], idle=True)
     if not new:
         return _fail("after the return command %r is not idle — check pane %s in %s" % (name, addr["pane"],
                                                                                        addr["session"]))
@@ -822,95 +620,42 @@ def _fresh_launch(cfg: dict, pid_env: dict, parent_argv: list, parent_env: dict,
     return "exec sh %s" % shlex.quote(path)
 
 
-def _mcode_restart(cfg: dict, name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
-                   model: str) -> int:
-    """`aia restart run` of an mcode role: the window is taken down and opened again on the same mapped session."""
-    from . import mcode, sessions
+def _restart_role(cfg: dict, h, name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
+                  model: str) -> int:
+    """`aia restart run` of a role of another harness (mcode, codex, opencode): the window is taken down and opened
+    again on the same mapped session. What differs per harness is on the table: its windows and status, whether it takes
+    `--then` (`caps`), and its own `up` / `close`."""
     if prov is not None:
-        return _fail("--provider is for Claude sessions: an mcode role takes its model from the wake list (--model overrides)", 2)
-    if then:
-        return _fail("--then is not supported for an mcode role — type into its tab", 2)
+        return _fail("--provider is for Claude sessions: %s role takes its model from the wake list (--model overrides)"
+                     % h.article_name, 2)
+    if then and not h.supports("then"):
+        return _fail("--then is not supported for %s role — type into its tab" % h.article_name, 2)
     if wait and not force:
         end = time.time() + wait
-        while mcode.windows(cfg, name) and mcode.status(name)[0] != "idle" and time.time() < end:
+        while h.windows(cfg, name) and h.status(cfg, name)[0] != "idle" and time.time() < end:
             time.sleep(float(cfg["compact"].get("poll") or 1))
-    if not mcode.windows(cfg, name):
+    if not h.windows(cfg, name):
         return _fail("no live session %r — start it: aia up %s" % (name, name))
-    st, why = mcode.status(name)
+    st, why = h.status(cfg, name)
     if st != "idle" and not force:
         return _fail("%r is not idle (%s) — a restart would cut its turn; --force restarts anyway" % (name, why))
     if dry:
-        print("aia restart: (dry) would restart %s (mcode)%s" % (name, (" --model " + model) if model else ""))
+        print("aia restart: (dry) would restart %s (%s)%s" % (name, h.name, (" --model " + model) if model else ""))
         return 0
-    if sessions.mcode_close(cfg, name, True, force):
+    if h.close(cfg, name, True, force):
         return _fail("%r was not stopped — not restarted" % name)
-    if sessions.mcode_open(cfg, name, mcode.role(cfg, name), None, model or None, False, []):
-        return _fail("%r did not come back — see the log or `aia up %s`" % (name, name))
-    _log("run %s: mcode, stop → open%s" % (name, ", --model " + model if model else ""))
-    print("aia restart: %r restarted (mcode)" % name)
-    return 0
-
-
-def _codex_restart(cfg: dict, name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
-                   model: str) -> int:
-    """`aia restart run` of a Codex role: the window is taken down and opened again on the same mapped session."""
-    from . import codex, sessions
-    if prov is not None:
-        return _fail("--provider is for Claude sessions: a codex role takes its model from the wake list (--model overrides)", 2)
-    if wait and not force:
-        end = time.time() + wait
-        while codex.windows(cfg, name) and codex.status(name)[0] != "idle" and time.time() < end:
-            time.sleep(float(cfg["compact"].get("poll") or 1))
-    if not codex.windows(cfg, name):
-        return _fail("no live session %r — start it: aia up %s" % (name, name))
-    st, why = codex.status(name)
-    if st != "idle" and not force:
-        return _fail("%r is not idle (%s) — a restart would cut its turn; --force restarts anyway" % (name, why))
-    if dry:
-        print("aia restart: (dry) would restart %s (codex)%s" % (name, (" --model " + model) if model else ""))
-        return 0
-    if sessions.codex_close(cfg, name, True, force):
-        return _fail("%r was not stopped — not restarted" % name)
-    if sessions.codex_open(cfg, name, codex.role(cfg, name), None, model or None, False, []):
+    if h.up(cfg, name, h.role(cfg, name), None, model or None, False, []):
         return _fail("%r did not come back — see the log or `aia up %s`" % (name, name))
     if then:
-        typed = deliver.type_into(cfg, {"name": name, "harness": "codex"}, [then],
+        typed = deliver.type_into(cfg, {"name": name, "harness": h.name}, [then],
                                   lambda m: _log("run %s: %s" % (name, m)))
         if not typed:
-            _log("run %s: then not typed (codex): %r" % (name, then))
-            print("aia restart: %r restarted (codex), but %r was not typed — type it into its tab" % (name, then),
+            _log("run %s: then not typed (%s): %r" % (name, h.name, then))
+            print("aia restart: %r restarted (%s), but %r was not typed — type it into its tab" % (name, h.name, then),
                   file=sys.stderr)
-    _log("run %s: codex, stop → open%s%s" % (name, ", --model " + model if model else "", ", then " + then if then else ""))
-    print("aia restart: %r restarted (codex)" % name)
-    return 0
-
-
-def _opencode_restart(cfg: dict, name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
-                      model: str) -> int:
-    """`aia restart run` of an OpenCode role: the window is taken down and opened again on the same mapped session."""
-    from . import opencode, sessions
-    if prov is not None:
-        return _fail("--provider is for Claude sessions: an opencode role takes its model from the wake list (--model overrides)", 2)
-    if then:
-        return _fail("--then is not supported for an opencode role — type into its tab", 2)
-    if wait and not force:
-        end = time.time() + wait
-        while opencode.windows(cfg, name) and opencode.status(cfg, name)[0] != "idle" and time.time() < end:
-            time.sleep(float(cfg["compact"].get("poll") or 1))
-    if not opencode.windows(cfg, name):
-        return _fail("no live session %r — start it: aia up %s" % (name, name))
-    st, why = opencode.status(cfg, name)
-    if st != "idle" and not force:
-        return _fail("%r is not idle (%s) — a restart would cut its turn; --force restarts anyway" % (name, why))
-    if dry:
-        print("aia restart: (dry) would restart %s (opencode)%s" % (name, (" --model " + model) if model else ""))
-        return 0
-    if sessions.opencode_close(cfg, name, True, force):
-        return _fail("%r was not stopped — not restarted" % name)
-    if sessions.opencode_open(cfg, name, opencode.role(cfg, name), None, model or None, False, []):
-        return _fail("%r did not come back — see the log or `aia up %s`" % (name, name))
-    _log("run %s: opencode, stop → open%s" % (name, ", --model " + model if model else ""))
-    print("aia restart: %r restarted (opencode)" % name)
+    _log("run %s: %s, stop → open%s%s" % (name, h.name, ", --model " + model if model else "",
+                                          ", then " + then if then else ""))
+    print("aia restart: %r restarted (%s)" % (name, h.name))
     return 0
 
 
@@ -926,14 +671,11 @@ def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Opt
 
 def _run_with_provider_locked(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
                               model: str = "") -> int:
-    from . import mcode, codex, opencode, providers, sessions
+    from . import sessions
     cfg = config.load()
-    if not claude.by_name(name) and mcode.role(cfg, name) is not None:
-        return _mcode_restart(cfg, name, force, wait, then, prov, dry, model)
-    if not claude.by_name(name) and codex.role(cfg, name) is not None:
-        return _codex_restart(cfg, name, force, wait, then, prov, dry, model)
-    if not claude.by_name(name) and opencode.role(cfg, name) is not None:
-        return _opencode_restart(cfg, name, force, wait, then, prov, dry, model)
+    h = harness.of(cfg, name)
+    if h.name != "claude":
+        return _restart_role(cfg, h, name, force, wait, then, prov, dry, model)
     if prov is None and not dry:
         return run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
     if prov is not None and providers.resolve(cfg, prov) is None:

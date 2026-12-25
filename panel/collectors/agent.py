@@ -1,16 +1,12 @@
 """Карточка одного агента: сессия (pid, версия, когда запущена, статус), лента ящика (от кого, когда, непрочитанное).
 Расход и пробуждения — не здесь: их даёт дашборд aia (server.py, /api/role)."""
-from collectors import params, inbox_mode
+from collectors import _engine, params, inbox_mode  # noqa: F401
 import glob, json, os, sys, time
-
-_SRC = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src")
-
-INBOX = os.path.expanduser("~/.local/state/aimost/inbox")
 
 
 def inbox_events(name, limit=40):
     """Последние события ящика + сколько из них не прочитано (по курсору: строк − курсор)."""
-    base = os.path.join(INBOX, name)
+    base = os.path.join(str(inbox_mode.inbox_dir()), name)
     evs = []
     try:
         lines = open(base + ".jsonl", "rb").read().decode("utf-8", "replace").splitlines()
@@ -34,8 +30,6 @@ def inbox_events(name, limit=40):
 def _claude_dirs():
     """Все каталоги Claude Code: главный `~/.claude` и свои каталоги провайдеров (список движка)."""
     try:
-        if _SRC not in sys.path:
-            sys.path.insert(0, _SRC)
         from aia import claude
         return claude.config_dirs()
     except Exception:
@@ -46,8 +40,6 @@ def session_window(sid, pid, model="", tokens=None):
     """The context window of a session as {"tokens", "source"} — the core's `claude.session_window`, the one rule for the
     tree, the chart line and the card. `tokens` — the last answer's context (None: read from the transcript)."""
     try:
-        if _SRC not in sys.path:
-            sys.path.insert(0, _SRC)
         from aia import claude, config
         if tokens is None:
             path = claude.transcript(sid) if sid else None
@@ -75,8 +67,6 @@ def session_json(name):
 def _params(name, item, sess, mcode, win):
     """`params` of the card; a failure here must not break the card."""
     try:
-        if _SRC not in sys.path:
-            sys.path.insert(0, _SRC)
         from aia import recipe, procs
         argv = env = None
         if sess:
@@ -97,8 +87,6 @@ def _params(name, item, sess, mcode, win):
 def _identity(name):
     """The name of the session's account wrapper (the recipe's `identity`), or None; a name only — never the wrapper's contents."""
     try:
-        if _SRC not in sys.path:
-            sys.path.insert(0, _SRC)
         from aia import recipe
         v = (recipe.read(name) or {}).get("identity")
         return v[:60] if isinstance(v, str) and v else None
@@ -109,8 +97,6 @@ def _identity(name):
 def _focus(name, sid=None):
     """The home's `focus.md` (bounded): what the session is doing now and what is next; None when there is none."""
     try:
-        if _SRC not in sys.path:
-            sys.path.insert(0, _SRC)
         from aia import config, home, recipe
         cfg = config.load()
         s = sid or ((recipe.read(name) or {}).get("session_id") or "")
@@ -145,11 +131,11 @@ def card(name, item=None, mcode=None):
 
 def remote_card(it):
     """Card of an agent on another node (read-only): what the node's tree says, no usage, no inbox, no process data."""
-    keys = ("name", "remote_name", "node", "status", "mark", "model", "ctx", "idle", "unread", "cwd", "launcher", "stale", "down")
+    keys = ("name", "remote_name", "node", "status", "status_text", "mark", "model", "ctx", "idle", "unread", "cwd", "launcher", "stale", "down")
     return dict({k: it.get(k) for k in keys}, remote=True, live=True)
 
 
 def flat(tree):
     """Плоский список для API агентов: имя, группа, где живёт (mux), статус, ctx %, модель, непрочитанное, простой (с) — без путей и панелей."""
-    keys = ("name", "status", "mux", "ctx", "model", "launcher", "unread", "idle", "node", "remote", "inbox_mode")
+    keys = ("name", "status", "status_text", "mux", "ctx", "model", "launcher", "unread", "idle", "node", "remote", "inbox_mode")
     return [dict({k: i.get(k) for k in keys}, group=g["name"]) for g in tree["groups"] for i in g["items"]]

@@ -24,6 +24,10 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 - `settings` is not a `recipe set` field and never appears in `user_set`. Rewriting the recipe (`recipe.record`,
   `recipe.refresh`) and renaming the session keep it.
   `Test: test_recipe.py::test_rename_keeps_the_settings`, `tests/test_session_settings.py`.
+- The per-role settings stores (Codex, OpenCode) are one generic store, `session_settings.store_of|store_set_values|
+  store_path(<harness>, <role>)`; `codex_*` / `opencode_*` are its two named faces, and callers reach it as
+  `harness.get(<name>).settings_of|settings_set|settings_path` (capability `settings`; `/session-config` finds the role of
+  a session id through every such harness of the registry).
 - A **Codex role** (`adapter = "codex"`) has no Claude recipe: its `settings` object lives in
   `{data}/codex-settings/<role>.json` (a stale Claude recipe of the same name is not theirs; same keys and validation,
   accessed by `session_settings.codex_of|codex_set_value`). `codex.launch_argv` applies `model` (`-m`) and `window`

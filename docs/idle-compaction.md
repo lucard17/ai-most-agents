@@ -152,6 +152,18 @@ default (absolute override; 0 turns the token trigger off). The session's recipe
 `growth`, `period`) override them; `ping.tokens` beats both the config (including `compact_pct`) and the CLI `--tokens`.
 The window comes from `claude.session_window` (see [`session-settings.md`](session-settings.md)).
 
+**Work-home freshness gate.** `force` (and the `clear` action) types over the session only when its work home is fresh —
+the same rule as `aia compact request` (exit 4): a pinned home whose `context.md` is absent or older than
+`compact.context_max_age` (900 s) is NOT typed over; the pass logs `force <name>: <reason> — remind` and sends the
+`remind` instead (the session rewrites `context.md` itself with `/pre-compact`, then `/self-compact`). A session with
+no pinned home is not gated. The check is `home.context_stale(cfg, sid)`.
+`Test: tests/test_idle.py::FreshnessGate`.
+
+**Harness table.** The rows of the pass, their usage (`Harness.idle_usage`), the force step (`Harness.idle_force`) and the
+settings store (`Harness.settings_of|settings_set`) are asked of the registry (`harness.REGISTRY`, capability `idle`):
+a harness added to the registry with that capability appears in `aia idle ls` and the pass with no change here.
+`Test: tests/test_idle.py::RegistryIterated`.
+
 **Codex roles** (`adapter = "codex"`, live when their tmux window exists) have no transcript and no cache kind in the
 rollout: `token_count` gives the current context and window, so the pass acts when the context is at least `pct` % of
 that window (and grew by `growth`); the cache-window and token-threshold rules are Claude's. `remind` goes through the

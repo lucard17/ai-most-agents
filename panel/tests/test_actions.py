@@ -23,12 +23,12 @@ class T(unittest.TestCase):
 
     def test_provider_sessions_lists_live_sessions_by_the_providers_launcher(self):
         tree = {"groups": [{"name": "g", "items": [
-            {"name": "a", "launcher": "claude-go", "live": True, "status": "простой"},
-            {"name": "b", "launcher": "claude-tesla", "live": True, "status": "работает"},
-            {"name": "c", "launcher": "codex", "status": "простой"},
-            {"name": "d", "launcher": "claude-go", "live": False, "status": "не запущен"},
-            {"name": "e", "launcher": "", "status": "простой"},
-            {"name": "f", "launcher": "mcode", "status": "простой"},
+            {"name": "a", "launcher": "claude-go", "live": True, "status": "idle"},
+            {"name": "b", "launcher": "claude-tesla", "live": True, "status": "working"},
+            {"name": "c", "launcher": "codex", "status": "idle"},
+            {"name": "d", "launcher": "claude-go", "live": False, "status": "stopped"},
+            {"name": "e", "launcher": "", "status": "idle"},
+            {"name": "f", "launcher": "mcode", "status": "idle"},
         ]}]}
         self.assertEqual(actions.provider_sessions(tree),
                          {"go": ["a"], "tesla": ["b"], "codex": ["c"], "mcode": ["f"]})

@@ -48,14 +48,14 @@ class Status(Fs):
         return M.journal_status(p, now=os.path.getmtime(p) + 50)
 
     def test_user_last_works(self):
-        self.assertEqual(self.st([rec("assistant", "stop"), rec("user")]), {"status": "работает", "idle": None})
+        self.assertEqual(self.st([rec("assistant", "stop"), rec("user")]), {"status": "working", "idle": None})
 
     def test_assistant_stop_idle(self):
-        self.assertEqual(self.st([rec("user"), rec("assistant", "stop")]), {"status": "простой", "idle": 50, "detail": "stop"})
+        self.assertEqual(self.st([rec("user"), rec("assistant", "stop")]), {"status": "idle", "idle": 50, "detail": "stop"})
 
     def test_tool_use_and_no_stop_work(self):
-        self.assertEqual(self.st([rec("user"), rec("assistant", "toolUse")])["status"], "работает")
-        self.assertEqual(self.st([rec("user"), rec("assistant")])["status"], "работает")
+        self.assertEqual(self.st([rec("user"), rec("assistant", "toolUse")])["status"], "working")
+        self.assertEqual(self.st([rec("user"), rec("assistant")])["status"], "working")
 
     def test_empty_corrupt_missing(self):
         none = {"status": None, "idle": None}
@@ -67,7 +67,7 @@ class Status(Fs):
     def test_big_file_last_record_found_from_tail(self):
         p = self.journal([], raw="\n".join([rec("user")] * 3000 + [rec("assistant", "stop")]) + "\n")
         self.assertGreater(os.path.getsize(p), 200_000)
-        self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 1)["status"], "простой")
+        self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 1)["status"], "idle")
 
     def test_tail_only(self):
         p = self.journal([], raw="\n".join([rec("user")] * 3000 + [rec("assistant", "stop")]) + "\n")
@@ -109,7 +109,7 @@ class Info(Fs):
         with open(f, "w") as fh:
             fh.write(json.dumps({"w": SID}))
         got = M.info("w", pane_text=BOTTOM_B, map_path=f, root=self.root, now=os.path.getmtime(p) + 9)
-        self.assertEqual(got, {"status": "простой", "idle": 9, "model": "M3.1-Flash", "ctx": 7, "detail": "stop"})
+        self.assertEqual(got, {"status": "idle", "idle": 9, "model": "M3.1-Flash", "ctx": 7, "detail": "stop"})
 
     def test_no_journal_keeps_pane(self):
         got = M.info("w", pane_text=BOTTOM_B, map_path="/nonexistent", root=self.root)
@@ -127,8 +127,8 @@ class Info(Fs):
 class Enrich(unittest.TestCase):
     def test_apply_to_item(self):
         it = {"name": "w", "mark": "", "status": "—"}
-        M.apply(it, {"status": "работает", "idle": None, "model": "M", "ctx": 3})
-        self.assertEqual((it["status"], it["mark"], it["model"], it["ctx"], it["launcher"]), ("работает", "🔨", "M", 3, "mcode"))
+        M.apply(it, {"status": "working", "idle": None, "model": "M", "ctx": 3})
+        self.assertEqual((it["status"], it["mark"], it["model"], it["ctx"], it["launcher"]), ("working", "🔨", "M", 3, "mcode"))
         it = {"name": "w", "mark": "", "status": "—"}
         M.apply(it, {"status": None, "idle": None, "model": "M", "ctx": None})
         self.assertEqual((it["status"], it["model"], it["launcher"]), ("—", "M", "mcode"))
@@ -136,8 +136,8 @@ class Enrich(unittest.TestCase):
 
     def test_item_keeps_idle_when_present(self):
         it = {"name": "w", "mark": "", "status": "—"}
-        M.apply(it, {"status": "простой", "idle": 12, "model": None, "ctx": None})
-        self.assertEqual((it["status"], it["mark"], it["idle"]), ("простой", "💤", 12))
+        M.apply(it, {"status": "idle", "idle": 12, "model": None, "ctx": None})
+        self.assertEqual((it["status"], it["mark"], it["idle"]), ("idle", "💤", 12))
 
 
 class TmuxItems(unittest.TestCase):
@@ -147,13 +147,13 @@ class TmuxItems(unittest.TestCase):
         out = "agents\t@1\tmcode-w\t0\tminimax-code\nagents\t@2\tother\t1\tclaude\n"
         real_run, real_info = subprocess.run, M.cached_info
         server.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=out)
-        M.cached_info = lambda name, wid: {"status": "работает", "idle": None, "model": "M3.1-Flash", "ctx": 7}
+        M.cached_info = lambda name, wid: {"status": "working", "idle": None, "model": "M3.1-Flash", "ctx": 7}
         self.addCleanup(setattr, server.subprocess, "run", real_run)
         self.addCleanup(setattr, M, "cached_info", real_info)
         items = {i["name"]: i for i in server.tmux_items({})}
         w = items["mcode-w"]
-        self.assertEqual((w["launcher"], w["status"], w["model"], w["ctx"]), ("mcode", "работает", "M3.1-Flash", 7))
-        self.assertEqual(items["other"]["status"], "—")
+        self.assertEqual((w["launcher"], w["status"], w["model"], w["ctx"]), ("mcode", "working", "M3.1-Flash", 7))
+        self.assertEqual(items["other"]["status"], "unknown")
         self.assertNotIn("launcher", items["other"])
 
 
@@ -184,7 +184,7 @@ class Registry(unittest.TestCase):
         return [i["name"] for g in self.server.build_tree()["groups"] for i in g["items"]]
 
     def test_mcode_not_touched_in_registry_and_leaves_no_stand_in(self):
-        mc = {"name": "mc", "mark": "", "status": "работает", "mux": "tmux", "launcher": "mcode", "window": "@9", "model": "M", "ctx": 3}
+        mc = {"name": "mc", "mark": "", "status": "working", "mux": "tmux", "launcher": "mcode", "window": "@9", "model": "M", "ctx": 3}
         self.server.tmux_items = lambda idx: [dict(mc)]
         self.assertEqual(self.names(), ["mc"])
         self.assertNotIn("mc", self.registry.agents(self.server.DB))
@@ -193,7 +193,7 @@ class Registry(unittest.TestCase):
 
     def test_claude_item_still_touched(self):
         self.server.sess_index = lambda: {"c": {}}
-        self.server.tmux_items = lambda idx: [{"name": "c", "mark": "", "status": "простой", "mux": "tmux", "model": "m"}]
+        self.server.tmux_items = lambda idx: [{"name": "c", "mark": "", "status": "idle", "mux": "tmux", "model": "m"}]
         self.names()
         self.assertIn("c", self.registry.agents(self.server.DB))
 
@@ -207,12 +207,12 @@ class Registry(unittest.TestCase):
             f.write(_json.dumps({"name": "worker-7", "ephemeral": True, "args": []}))
         self.registry.touch(self.server.DB, ["worker-7"])
         self.registry.touch(self.server.DB, ["keeper"])
-        self.assertNotIn("worker-7", self.names())                 # stopped ephemeral: no "не запущен" stand-in
+        self.assertNotIn("worker-7", self.names())                 # stopped ephemeral: no "stopped" stand-in
         self.assertNotIn("worker-7", self.registry.agents(self.server.DB))
         self.assertIn("keeper", self.names())                      # ordinary stopped agent stays
         self.registry.touch(self.server.DB, ["worker-7"])
         self.server.sess_index = lambda: {"worker-7": {}}
-        self.server.tmux_items = lambda idx: [{"name": "worker-7", "mark": "", "status": "простой", "mux": "tmux", "model": "m"}]
+        self.server.tmux_items = lambda idx: [{"name": "worker-7", "mark": "", "status": "idle", "mux": "tmux", "model": "m"}]
         self.assertEqual(self.names().count("worker-7"), 1)        # live ephemeral is shown as usual
 
     def test_claude_role_name_reused_by_mcode_window_still_shown(self):
@@ -233,12 +233,12 @@ class Registry(unittest.TestCase):
         items = [i for g in self.server.build_tree()["groups"] for i in g["items"] if i["name"] == "mc-role"]
         self.assertEqual(len(items), 1)
         it = items[0]
-        self.assertEqual((it["launcher"], it["live"], it["status"], it["model"]), ("mcode", False, "не запущен", "minimax/DeepSeek-Flash"))
+        self.assertEqual((it["launcher"], it["live"], it["status"], it["model"]), ("mcode", False, "stopped", "minimax/DeepSeek-Flash"))
         self.assertNotIn("mc-role", self.registry.agents(self.server.DB))      # not a Claude agent: never in the registry
 
     def test_a_live_mcode_window_is_not_doubled_by_the_wake_list_role(self):
         self.wake('[[entry]]\nname = "mc-role"\nadapter = "mcode"\nargs = ["--cwd", "/tmp/x", "--model", "m", "--no-ptc"]\n')
-        self.server.tmux_items = lambda idx: [{"name": "mc-role", "mark": "🔨", "status": "работает", "mux": "tmux", "launcher": "mcode",
+        self.server.tmux_items = lambda idx: [{"name": "mc-role", "mark": "🔨", "status": "working", "mux": "tmux", "launcher": "mcode",
                                                "window": "@9", "model": "m", "ctx": 3}]
         self.assertEqual(self.names().count("mc-role"), 1)
 
@@ -251,7 +251,7 @@ class Registry(unittest.TestCase):
         self.assertIn("mc-role", self.registry.agents(self.server.DB))
         items = [i for g in self.server.build_tree()["groups"] for i in g["items"] if i["name"] == "mc-role"]
         self.assertEqual(len(items), 1)
-        self.assertEqual((items[0]["launcher"], items[0]["status"]), ("mcode", "не запущен"))
+        self.assertEqual((items[0]["launcher"], items[0]["status"]), ("mcode", "stopped"))
 
     def test_tmux_items_skips_mcode_for_a_claude_session(self):
         import subprocess
@@ -269,7 +269,7 @@ class Registry(unittest.TestCase):
 class Stale(Fs):
     def test_tool_result_last_recent_works_old_unknown(self):
         p = self.journal([rec("user"), rec("assistant", "toolUse"), rec("toolResult")])
-        self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 30)["status"], "работает")
+        self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 30)["status"], "working")
         self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 601), {"status": None, "idle": None})
 
     def test_user_and_tooluse_stale_unknown(self):
@@ -279,24 +279,24 @@ class Stale(Fs):
 
     def test_stop_stays_idle_however_old(self):
         p = self.journal([rec("user"), rec("assistant", "stop")])
-        self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 7200), {"status": "простой", "idle": 7200, "detail": "stop"})
+        self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 7200), {"status": "idle", "idle": 7200, "detail": "stop"})
 
     def test_last_record_longer_than_tail(self):
         big = json.dumps({"message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "x" * 200_000}]}})
         p = self.journal([rec("user"), big])
-        self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 1)["status"], "простой")
+        self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 1)["status"], "idle")
 
 
 class Reasons(Fs):
     def test_any_reason_but_tooluse_is_idle_with_raw_detail(self):
         for r in ("length", "error", "aborted", "somethingNew"):
             p = self.journal([rec("user"), rec("assistant", r)])
-            self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 5), {"status": "простой", "idle": 5, "detail": r})
+            self.assertEqual(M.journal_status(p, now=os.path.getmtime(p) + 5), {"status": "idle", "idle": 5, "detail": r})
 
     def test_weird_reason_values_do_not_crash(self):
         for r in (5, ["x"], {"a": 1}, ""):
             p = self.journal([rec("user"), json.dumps({"message": {"role": "assistant", "stopReason": r}})])
-            self.assertIn(M.journal_status(p, now=os.path.getmtime(p) + 1)["status"], ("работает", "простой", None))
+            self.assertIn(M.journal_status(p, now=os.path.getmtime(p) + 1)["status"], ("working", "idle", None))
 
     def test_no_session_entry_label_and_pane_kept(self):
         f = os.path.join(self.root, "map.json")

@@ -28,7 +28,7 @@ import sys
 import time
 from typing import Optional
 
-from . import claude, codex, compact, config, deliver, home, locks, mcode, opencode, recipe, state, wakelist
+from . import claude, compact, config, deliver, harness, home, locks, recipe, state, wakelist
 
 C = "sleep"
 CLAUDE_SKILL = "/ai-most-agents:sleep"
@@ -116,21 +116,35 @@ def _wake_entries(cfg: dict) -> dict:
 
 
 def roles(cfg: dict) -> list:
-    """Roles with a persistent home: [{name, kind: claude|mcode|codex, sid, cwd, home, live?, live_mcode?,
-    live_codex?, entry?, recipe?, wake?}]. A wake-list entry with `adapter = "codex"` or `"mcode"` decides the role's kind:
-    a stale Claude recipe of the same name (a role moved from Claude to Codex) does not shadow it."""
+    """Roles with a persistent home, every harness of the registry in its order: [{name, kind: claude|mcode|codex|
+    opencode, sid, cwd, home, live?, live_<kind>?, entry?, recipe?, wake?}]. A wake-list entry of another harness
+    decides the role's kind: a stale Claude recipe of the same name (a role moved from Claude to Codex) does not shadow
+    it. The precedence is `harness.of`'s: Claude skips every adapter's names; between adapters the earlier in
+    `harness.ADAPTERS` wins (mcode > codex > opencode)."""
+    hs = [h for h in harness.REGISTRY.values() if h.supports("sleep")]
+    regs = {h.name: set(h.roles(cfg)) for h in hs if h.name != "claude"}
+    out = []
+    for h in hs:
+        if h.name == "claude":
+            skip = set().union(*regs.values())
+        else:
+            order = [a for a in harness.ADAPTERS if a in regs] + [a for a in regs if a not in harness.ADAPTERS]
+            skip = set().union(*(regs[a] for a in order[:order.index(h.name)]))
+        out += h.sleep_roles(cfg, skip)
+    return out
+
+
+def _claude_roles(cfg: dict, exclude: set) -> list:
+    """Claude's roles with a persistent home: a recipe or a live pinned session, minus the names in `exclude`."""
     out, seen = [], set()
     live = claude.live()
     wake = _wake_entries(cfg)
-    creg = codex.roles(cfg)
-    oreg = opencode.roles(cfg)
-    mreg = mcode.roles(cfg)
     try:
         names = sorted(n[:-5] for n in os.listdir(state.data_dir("recipes")) if n.endswith(".json"))
     except OSError:
         names = []
     for name in names:
-        if name in creg or name in oreg or name in mreg:
+        if name in exclude:
             continue
         rec = recipe.read(name)
         if not rec:
@@ -148,7 +162,7 @@ def roles(cfg: dict) -> list:
         seen.add(name)
     for row in live:                                   # a live pinned session with no recipe file yet
         name = row.get("name") or ""
-        if not name or name in seen or name in creg or name in oreg or name in mreg:
+        if not name or name in seen or name in exclude:
             continue
         sid = str(row.get("sessionId") or "")
         home_path = home.home_of(cfg, sid) if sid else None
@@ -156,40 +170,6 @@ def roles(cfg: dict) -> list:
             continue
         out.append({"name": name, "kind": "claude", "sid": sid, "cwd": row.get("cwd") or cfg["_root"],
                     "home": home_path, "live": row, "recipe": recipe.read(name), "wake": wake.get(name) or {}})
-        seen.add(name)
-    for name, entry in sorted(mcode.roles(cfg).items()):
-        if name in seen or name in creg or name in oreg:
-            continue
-        sid = mcode.session_id(name) or ""
-        home_path = home.home_of(cfg, sid) if sid else None
-        if not home_path:
-            raw = _arg_value(entry.get("args") or [], "--home")
-            home_path = os.path.expanduser(raw) if raw else None
-        if not home_path:
-            continue
-        out.append({"name": name, "kind": "mcode", "sid": sid, "cwd": entry.get("cwd") or cfg["_root"],
-                    "home": home_path, "live_mcode": bool(mcode.windows(cfg, name)), "entry": entry})
-        seen.add(name)
-    for name, entry in sorted(creg.items()):
-        if name in seen:
-            continue
-        sid = codex.session_id(name) or ""
-        home_path = home.home_of(cfg, sid) if sid else None
-        if not home_path:
-            continue
-        out.append({"name": name, "kind": "codex", "sid": sid, "cwd": entry.get("cwd") or cfg["_root"],
-                    "home": home_path, "live_codex": bool(codex.windows(cfg, name)), "entry": entry,
-                    "wake": wake.get(name) or {}})
-        seen.add(name)
-    for name, entry in sorted(oreg.items()):
-        if name in seen:
-            continue
-        sid = opencode.session_id(name) or ""
-        home_path = home.home_of(cfg, sid) if sid else None
-        if not home_path:
-            continue
-        out.append({"name": name, "kind": "opencode", "sid": sid, "cwd": entry.get("cwd") or cfg["_root"],
-                    "home": home_path, "live_opencode": bool(opencode.windows(cfg, name)), "entry": entry})
         seen.add(name)
     return out
 
@@ -256,105 +236,59 @@ def _codex_exec(r: dict, log) -> tuple:
     return True, "codex exec (pid %d)" % p.pid
 
 
+def _relaunch_on(r: dict) -> bool:
+    """The role's wake-list `relaunch = "on"` (the role's entry when it carries the key, else the wake-list row)."""
+    entry = r.get("entry") or {}
+    return ((entry["relaunch"] if "relaunch" in entry else (r.get("wake") or {}).get("relaunch")) or "") == "on"
+
+
 def _act(cfg: dict, r: dict, dry: bool, log) -> tuple:
-    """(True/False/None, what): acted / failed / skipped (not idle or nothing to raise)."""
-    name, kind = r["name"], r["kind"]
-    if kind == "claude":
-        if (r.get("wake") or {}).get("adapter") == "codex":
-            return None, "wake list adapter is codex, not a Claude role — skipped"
-        row = r.get("live")
-        if row:
-            if not claude.is_idle(row):
-                return None, "busy (%s)" % claude.busy_why(row)
-            if dry:
-                return True, "nudge"
-            how = deliver.deliver(cfg, row, _say(name, "claude"), log, sender="aia-sleep")
-            return (True, "nudge via %s" % how) if how else (False, "nowhere to deliver")
-        if (r.get("wake") or {}).get("relaunch") != "on" or (r.get("wake") or {}).get("adapter") == "mcode":
-            return None, "closed, wake list relaunch is not on"
-        if not r.get("sid"):
-            return None, "closed, no session id"
-        if dry:
-            return True, "resume"
-        new = compact.relaunch_bg(cfg, r["sid"], r["cwd"], name, CLAUDE_SKILL, log)
-        return (True, "resumed (id %s)" % new) if new else (False, "resume failed — see the log")
-    # codex
-    if kind == "codex":
-        if r.get("live_codex"):
-            st, why = codex.status(name)
-            if st != "idle":
-                return None, "not idle (%s)" % why
-            if dry:
-                return True, "nudge"
-            bridge = deliver.aimost()
-            if not bridge:
-                return False, "no ai-most bridge — nowhere to deliver"
-            try:
-                rc = subprocess.run([bridge, "inbox", "put", name, _say(name, "codex"), "--from", "aia-sleep",
-                                     "--kind", "message"], stdin=subprocess.DEVNULL, capture_output=True,
-                                    timeout=20).returncode
-            except (OSError, subprocess.SubprocessError):
-                rc = 1
-            return (True, "nudge via aimost") if rc == 0 else (False, "aimost inbox put failed")
-        if (r.get("wake") or {}).get("relaunch") != "on":
-            return None, "closed, wake list relaunch is not on"
-        if not r.get("sid"):
-            return None, "closed, no session id"
-        if dry:
-            return True, "codex exec"
-        return _codex_exec(r, log)
-    if kind == "opencode":
-        if r.get("live_opencode"):
-            st, why = opencode.status(cfg, name)
-            if st != "idle":
-                return None, "not idle (%s)" % why
-            if dry:
-                return True, "nudge"
-            bridge = deliver.aimost()
-            if bridge:
-                try:
-                    rc = subprocess.run([bridge, "inbox", "put", name, _say(name, "opencode"), "--from", "aia-sleep",
-                                         "--kind", "message"], stdin=subprocess.DEVNULL, capture_output=True,
-                                        timeout=20).returncode
-                except (OSError, subprocess.SubprocessError):
-                    rc = 1
-                if rc == 0:
-                    return True, "nudge via aimost"
-            code, _ = opencode.skill_prompt(cfg, r["sid"], "sleep", _say(name, "opencode"), source="sleep")
-            return (True, "nudge via api") if 200 <= code < 300 else (False, "nowhere to deliver")
-        if (r["entry"].get("relaunch") or "") != "on":
-            return None, "closed, wake list relaunch is not on"
-        if not r.get("sid"):
-            return None, "closed, no session id"
-        if dry:
-            return True, "api sleep"
-        if not opencode.ensure_service(cfg):
-            return False, "V2 service did not come up"
-        code, _ = opencode.skill_prompt(cfg, r["sid"], "sleep", _say(name, "opencode"), source="sleep")
-        return (True, "woken via api") if 200 <= code < 300 else (False, "prompt API refused (HTTP %s)" % code)
-    # mcode
-    if r.get("live_mcode"):
-        st, why = mcode.status(name)
-        if st != "idle":
-            return None, "not idle (%s)" % why
+    """(True/False/None, what): acted / failed / skipped (not idle or nothing to raise) — by the role's harness."""
+    return harness.get(r["kind"]).sleep_act(cfg, r, dry, log)
+
+
+def _act_claude(cfg: dict, r: dict, dry: bool, log) -> tuple:
+    name = r["name"]
+    if (r.get("wake") or {}).get("adapter") == "codex":
+        return None, "wake list adapter is codex, not a Claude role — skipped"
+    row = r.get("live")
+    if row:
+        if not claude.is_idle(row):
+            return None, "busy (%s)" % claude.busy_why(row)
         if dry:
             return True, "nudge"
-        bridge = deliver.aimost()
-        if not bridge:
-            return False, "no ai-most bridge — nowhere to deliver"
-        try:
-            rc = subprocess.run([bridge, "inbox", "put", name, _say(name, "mcode"), "--from", "aia-sleep",
-                                 "--kind", "message"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode
-        except (OSError, subprocess.SubprocessError):
-            rc = 1
-        return (True, "nudge via aimost") if rc == 0 else (False, "aimost inbox put failed")
-    if (r["entry"].get("relaunch") or "") != "on":
+        how = deliver.deliver(cfg, row, _say(name, "claude"), log, sender="aia-sleep")
+        return (True, "nudge via %s" % how) if how else (False, "nowhere to deliver")
+    if (r.get("wake") or {}).get("relaunch") != "on" or (r.get("wake") or {}).get("adapter") == "mcode":
         return None, "closed, wake list relaunch is not on"
     if not r.get("sid"):
         return None, "closed, no session id"
     if dry:
-        return True, "mcode exec"
-    return _mcode_exec(cfg, r, log)
+        return True, "resume"
+    new = compact.relaunch_bg(cfg, r["sid"], r["cwd"], name, CLAUDE_SKILL, log)
+    return (True, "resumed (id %s)" % new) if new else (False, "resume failed — see the log")
+
+
+def _act_adapter(h, cfg: dict, r: dict, dry: bool, log) -> tuple:
+    """A role of an adapter harness (mcode, codex, opencode): a live idle one is nudged (`h.sleep_nudge`), a closed one with
+    `relaunch = "on"` is raised in the background (`h.sleep_relaunch`)."""
+    name = r["name"]
+    if r.get("live_" + h.name):
+        st, why = h.status(cfg, name)
+        if st != "idle":
+            return None, "not idle (%s)" % why
+        if dry:
+            return True, "nudge"
+        res = h.sleep_nudge(cfg, name, _say(name, h.name))
+        return res.ok, res.text
+    if not _relaunch_on(r):
+        return None, "closed, wake list relaunch is not on"
+    if not r.get("sid"):
+        return None, "closed, no session id"
+    if dry:
+        return True, h.sleep_dry
+    res = h.sleep_relaunch(cfg, name, r["sid"], log)
+    return res.ok, res.text
 
 
 def _pass(cfg: dict, dry: bool) -> int:
@@ -428,18 +362,7 @@ def ls(cfg: dict, now: Optional[float] = None) -> int:
     done = _load("done.json")
     night = night_key(now, win) if win else ""
     for r in roles(cfg):
-        if r["kind"] == "claude":
-            row = r.get("live")
-            what = "live, " + ("idle" if claude.is_idle(row) else claude.busy_why(row)) if row else "closed"
-        elif r["kind"] == "mcode":
-            what = ("live, " + mcode.status(r["name"])[0]) if r.get("live_mcode") else (
-                "closed" if (r["entry"].get("relaunch") or "") == "on" else "closed (relaunch off)")
-        elif r["kind"] == "opencode":
-            what = ("live, " + opencode.status(cfg, r["name"])[0]) if r.get("live_opencode") else (
-                "closed" if (r["entry"].get("relaunch") or "") == "on" else "closed (relaunch off)")
-        else:
-            what = ("live, " + codex.status(r["name"])[0]) if r.get("live_codex") else (
-                "closed" if (r.get("wake") or {}).get("relaunch") == "on" else "closed (relaunch off)")
+        what = harness.get(r["kind"]).sleep_state(cfg, r)
         mark = "  slept %s" % done[r["name"]] if done.get(r["name"]) == night else ""
         print("%-26s %-6s %-24s %s%s" % (r["name"], r["kind"], what, r["home"], mark))
     return 0

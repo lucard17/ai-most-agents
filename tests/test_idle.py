@@ -590,6 +590,72 @@ class NoBridge(Base):
         self.assertEqual(self.done(), {})
 
 
+class FreshnessGate(Base):
+    """`aia idle` force/clear types only over a fresh work home (the rule of `aia compact request`, exit 4)."""
+
+    def setUp(self):
+        super().setUp()
+        self.with_aimost()
+        self.pane_proc()
+        self.tr(sid(10), 150000, 3300)
+        self.agents(self.i("fz", "idle", sid(10), pid=100))
+        run("set", "fz", "force")
+        self.home = os.path.join(self.tmp, "fz-home")
+        self.write(os.path.join(self.home, "context.md"), "state\n")
+        self.write(self.pins(sid(10)), self.home + "\n")
+
+    def age(self, seconds):
+        p = os.path.join(self.home, "context.md")
+        os.utime(p, (NOW - seconds, NOW - seconds))
+
+    def test_a_stale_context_is_not_typed_over_but_reminded(self):
+        self.age(3600)
+        _, out, _ = run("once")
+        self.assertIn("fz: remind", out)
+        self.assertEqual(self.typed(), [])
+        self.assertEqual(self.acted()[0][:4], ["aimost", "inbox", "put", "fz"])
+        self.assertIn("force fz: ", self.log("idle"))
+        self.assertIn("not updated for 60 min", self.log("idle"))
+
+    def test_a_missing_context_is_not_typed_over_either(self):
+        os.remove(os.path.join(self.home, "context.md"))
+        _, out, _ = run("once")
+        self.assertIn("fz: remind", out)
+        self.assertEqual(self.typed(), [])
+
+    def test_a_fresh_context_is_typed_over(self):
+        self.age(60)
+        _, out, _ = run("once")
+        self.assertIn("fz: force", out)
+        self.assertTrue("".join(self.typed()).startswith("/compact"))
+
+    def test_the_clear_action_is_gated_too(self):
+        self.age(3600)
+        self.config({"compact": {"action": "clear"}}, user=True)
+        run("once")
+        self.assertEqual(self.typed(), [])
+        self.assertIn("not updated for 60 min", self.log("idle"))
+
+
+class RegistryIterated(Base):
+    """Idle rows come from every harness of the registry that has the `idle` capability."""
+
+    def test_a_fake_harness_appears_in_the_idle_rows(self):
+        from unittest import mock
+        from aia import config, harness
+
+        class Fake(harness.Harness):
+            name = "fake"
+            caps = frozenset({"idle"})
+
+            def idle_rows(self, cfg):
+                return [{"name": "fk", "sessionId": "s-fake", "harness": "fake", "status": "idle"}]
+
+        with mock.patch.dict(harness.REGISTRY, {"fake": Fake()}):
+            self.assertIn("fk", [r["name"] for r in idle._rows(config.load())])
+        self.assertNotIn("fk", [r["name"] for r in idle._rows(config.load())])
+
+
 class SessionSettings(Base):
     """Per-session ping options and mode in the recipe: what the session set wins over config, marks and CLI."""
 
@@ -766,29 +832,29 @@ class CodexIdle(Base):
 
     def test_codex_idle_reminds_by_context_share_once(self):
         from unittest import mock
-        from aia import idle as ia
+        from aia import harness, idle as ia
         self.write_tokens(60000)
-        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+        with mock.patch.object(harness.REGISTRY["codex"], "idle_rows", return_value=[self.row]):
             rc, out, err = run("once")
         self.assertEqual(rc, 0, err)
         calls = [c for c in self.calls() if c[0] == "aimost"]
         self.assertEqual(calls[0][:4], ["aimost", "inbox", "put", "infra"])
         self.assertIn("remind infra via aimost (context 60 % (window 100000))", self.log("idle"))
-        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+        with mock.patch.object(harness.REGISTRY["codex"], "idle_rows", return_value=[self.row]):
             run("once")
         self.assertEqual(len([c for c in self.calls() if c[0] == "aimost"]), 1)
 
     def test_codex_below_the_share_is_left_alone(self):
         from unittest import mock
-        from aia import idle as ia
+        from aia import harness, idle as ia
         self.write_tokens(40000)
-        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+        with mock.patch.object(harness.REGISTRY["codex"], "idle_rows", return_value=[self.row]):
             run("once")
         self.assertEqual([c for c in self.calls() if c[0] == "aimost"], [])
 
     def test_codex_force_types_compact_then_wake_skill(self):
         from unittest import mock
-        from aia import idle as ia, terminal
+        from aia import harness, idle as ia, terminal
         self.write_tokens(60000)
         ia.set_mode("infra", "force")
         seen, comds = [], []
@@ -802,7 +868,7 @@ class CodexIdle(Base):
             comds.append(command)
             return True
 
-        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]), \
+        with mock.patch.object(harness.REGISTRY["codex"], "idle_rows", return_value=[self.row]), \
                 mock.patch.object(ia.deliver, "locate", return_value=addr), \
                 mock.patch.object(ia.deliver, "type_into", side_effect=fake_type), \
                 mock.patch.object(terminal, "input_free_codex", return_value=True), \
@@ -815,17 +881,17 @@ class CodexIdle(Base):
 
     def test_codex_ping_settings_drive_the_idle_pass(self):
         from unittest import mock
-        from aia import idle as ia, session_settings
+        from aia import harness, idle as ia, session_settings
         self.write(os.environ["AIA_CODEX_WAKE_LIST"],
                    'version = 1\n\n[[entry]]\nname = "infra"\nadapter = "codex"\nrelaunch = "on"\n'
                    'args = ["-C", "%s"]\n' % self.project)
         self.write_tokens(60000)  # 60 % of the window
         session_settings.codex_set_value("infra", "ping.pct", 65)
-        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+        with mock.patch.object(harness.REGISTRY["codex"], "idle_rows", return_value=[self.row]):
             run("once")
         self.assertEqual([c for c in self.calls() if c[0] == "aimost"], [])
         session_settings.codex_set_value("infra", "ping.pct", 55)
-        with mock.patch.object(ia, "_codex_rows", return_value=[self.row]):
+        with mock.patch.object(harness.REGISTRY["codex"], "idle_rows", return_value=[self.row]):
             run("once")
         self.assertEqual(len([c for c in self.calls() if c[0] == "aimost"]), 1)
         ia.set_mode("infra", "off")

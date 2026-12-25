@@ -505,7 +505,7 @@ class Static(unittest.TestCase):
         self.assertIn('class="menu-it"', sessions)                         # menu items
         self.assertIn('class="field"', sessions)                           # search input
         self.assertIn("'mx badge ' + i.mux", sessions)                     # badges
-        self.assertIn('<span class="bd badge s-ждёт-вас">', sessions)
+        self.assertIn('<span class="bd badge s-waiting_you">', sessions)
         self.assertIn('class="btn inline" id="bg-to-tab"', sessions)       # text button, not an icon one
         agent = read("views/agent.js")
         self.assertIn('class="ibtn"', agent)                               # header action icons are square icon buttons

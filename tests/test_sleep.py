@@ -13,7 +13,7 @@ from unittest import mock
 
 from helpers import Isolated
 
-from aia import config as aia_config, recipe, sleep
+from aia import codex, config as aia_config, mcode, recipe, sleep
 
 SID = "aaaaaaaa-1111-2222-3333-444444444444"
 SID2 = "bbbbbbbb-1111-2222-3333-444444444444"
@@ -249,8 +249,8 @@ class McodeRole(Base):
 
     def test_a_live_idle_mcode_role_is_nudged_through_the_dispatcher(self):
         self.fake_aimost()
-        with mock.patch.object(sleep.mcode, "windows", return_value=[{"tsession": "agents", "wid": "@1", "pid": 1}]), \
-                mock.patch.object(sleep.mcode, "status", return_value=("idle", "stop")):
+        with mock.patch.object(mcode, "windows", return_value=[{"tsession": "agents", "wid": "@1", "pid": 1}]), \
+                mock.patch.object(mcode, "status", return_value=("idle", "stop")):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0, out)
         calls = self.aimost_calls()
@@ -261,14 +261,14 @@ class McodeRole(Base):
 
     def test_a_busy_mcode_role_is_skipped(self):
         self.fake_aimost()
-        with mock.patch.object(sleep.mcode, "windows", return_value=[{"tsession": "agents", "wid": "@1", "pid": 1}]), \
-                mock.patch.object(sleep.mcode, "status", return_value=("busy", "turn in progress")):
+        with mock.patch.object(mcode, "windows", return_value=[{"tsession": "agents", "wid": "@1", "pid": 1}]), \
+                mock.patch.object(mcode, "status", return_value=("busy", "turn in progress")):
             run("once")
         self.assertEqual(self.aimost_calls(), [])
         self.assertEqual(self.done(), {})
 
     def test_a_closed_mcode_role_runs_mcode_exec_detached(self):
-        with mock.patch.object(sleep.mcode, "windows", return_value=[]):
+        with mock.patch.object(mcode, "windows", return_value=[]):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0, out)
         calls = self.mcode_calls()
@@ -286,7 +286,7 @@ class McodeRole(Base):
         self.pin(SID3, "mc-home")
         self.recipe_of("mc-role", SID3)
         self.assertEqual([r["kind"] for r in sleep.roles(aia_config.load()) if r["name"] == "mc-role"], ["mcode"])
-        with mock.patch.object(sleep.mcode, "windows", return_value=[]):
+        with mock.patch.object(mcode, "windows", return_value=[]):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0, out)
         self.assertEqual(len(self.mcode_calls()), 1)
@@ -296,7 +296,7 @@ class McodeRole(Base):
     def test_a_closed_role_with_relaunch_off_is_not_raised(self):
         self.write(os.environ["AIA_MCODE_WAKE_LIST"],
                    'version = 1\n\n[[entry]]\nname = "mc-role"\nadapter = "mcode"\nargs = ["--cwd", "%s"]\n' % self.project)
-        with mock.patch.object(sleep.mcode, "windows", return_value=[]):
+        with mock.patch.object(mcode, "windows", return_value=[]):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0)
         self.assertEqual(self.mcode_calls(wait=0.2), [])
@@ -338,9 +338,9 @@ class CodexRole(Base):
 
     def test_a_live_idle_codex_role_is_nudged_through_the_dispatcher(self):
         self.fake_aimost()
-        with mock.patch.object(sleep.codex, "windows",
+        with mock.patch.object(codex, "windows",
                                return_value=[{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]), \
-                mock.patch.object(sleep.codex, "status", return_value=("idle", "codex: idle 5 s")):
+                mock.patch.object(codex, "status", return_value=("idle", "codex: idle 5 s")):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0, out)
         calls = self.aimost_calls()
@@ -353,9 +353,9 @@ class CodexRole(Base):
 
     def test_a_busy_codex_role_is_skipped(self):
         self.fake_aimost()
-        with mock.patch.object(sleep.codex, "windows",
+        with mock.patch.object(codex, "windows",
                                return_value=[{"tsession": "agents", "wid": "@1", "pid": 1, "pane": "%1"}]), \
-                mock.patch.object(sleep.codex, "status", return_value=("busy", "codex: turn in progress")):
+                mock.patch.object(codex, "status", return_value=("busy", "codex: turn in progress")):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0)
         self.assertEqual(self.aimost_calls(), [])
@@ -363,7 +363,7 @@ class CodexRole(Base):
         self.assertIn("skip cx-role", self.log())
 
     def test_a_closed_codex_role_runs_codex_exec_resume(self):
-        with mock.patch.object(sleep.codex, "windows", return_value=[]):
+        with mock.patch.object(codex, "windows", return_value=[]):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0, out)
         calls = self.codex_calls()
@@ -383,7 +383,7 @@ class CodexRole(Base):
     def test_a_closed_codex_role_with_relaunch_off_is_not_raised(self):
         self.write(os.environ["AIA_CODEX_WAKE_LIST"],
                    'version = 1\n\n[[entry]]\nname = "cx-role"\nadapter = "codex"\nargs = ["-C", "%s"]\n' % self.project)
-        with mock.patch.object(sleep.codex, "windows", return_value=[]):
+        with mock.patch.object(codex, "windows", return_value=[]):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0)
         self.assertEqual(self.codex_calls(wait=0.2), [])
@@ -392,7 +392,7 @@ class CodexRole(Base):
 
     def test_a_codex_role_without_a_home_pin_is_not_slept(self):
         self.write(os.environ["AIA_CODEX_SESSIONS"], "{}")
-        with mock.patch.object(sleep.codex, "windows", return_value=[]):
+        with mock.patch.object(codex, "windows", return_value=[]):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0)
         self.assertEqual(self.codex_calls(wait=0.2), [])
@@ -401,12 +401,64 @@ class CodexRole(Base):
     def test_a_stale_claude_recipe_does_not_shadow_the_codex_role(self):
         """A role moved from Claude to Codex still has an old Claude recipe: the wake list's adapter = codex wins."""
         self.recipe_of("cx-role", SID3)
-        with mock.patch.object(sleep.codex, "windows", return_value=[]):
+        with mock.patch.object(codex, "windows", return_value=[]):
             rc, out, _ = run("once")
         self.assertEqual(rc, 0, out)
         self.assertEqual(len(self.codex_calls()), 1)
         self.assertEqual([c for c in self.calls("claude") if "--resume" in c], [])
         self.assertEqual(self.done(), {"cx-role": "2026-12-20"})
+
+
+class RegistryIterated(Base):
+    """Roles and `ls` come from every harness of the registry that has the `sleep` capability."""
+
+    def test_a_fake_harness_appears_in_roles_and_ls(self):
+        from aia import harness
+
+        class Fake(harness.Harness):
+            name = "fake"
+            caps = frozenset({"sleep"})
+
+            def sleep_roles(self, cfg, exclude):
+                return [{"name": "fk", "kind": "fake", "sid": "s", "cwd": "/", "home": "/fake-home"}]
+
+            def sleep_state(self, cfg, r):
+                return "fake-state"
+
+            def sleep_act(self, cfg, r, dry, log):
+                return True, "fake nudge"
+
+        with mock.patch.dict(harness.REGISTRY, {"fake": Fake()}):
+            cfg = aia_config.load()
+            self.assertIn("fk", [r["name"] for r in sleep.roles(cfg)])
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                sleep.ls(cfg)
+            self.assertIn("fake-state", out.getvalue())
+            self.assertEqual(sleep._act(cfg, {"name": "fk", "kind": "fake"}, False, lambda m: None),
+                             (True, "fake nudge"))
+        self.assertNotIn("fk", [r["name"] for r in sleep.roles(aia_config.load())])
+
+    def test_a_name_in_two_adapter_lists_follows_harness_of(self):
+        from aia import harness
+        seen = {}
+
+        def roles_of(names):
+            return lambda cfg: {n: {} for n in names}
+
+        def sleep_roles_of(kind):
+            def f(cfg, exclude):
+                seen[kind] = set(exclude)
+                return [] if "both" in exclude else [{"name": "both", "kind": kind}]
+            return f
+
+        with mock.patch.object(harness.REGISTRY["codex"], "roles", roles_of(["both"])), \
+                mock.patch.object(harness.REGISTRY["opencode"], "roles", roles_of(["both"])), \
+                mock.patch.object(harness.REGISTRY["mcode"], "roles", roles_of([])), \
+                mock.patch.object(harness.REGISTRY["codex"], "sleep_roles", sleep_roles_of("codex")), \
+                mock.patch.object(harness.REGISTRY["opencode"], "sleep_roles", sleep_roles_of("opencode")):
+            kinds = [r["kind"] for r in sleep.roles(aia_config.load()) if r["name"] == "both"]
+        self.assertEqual(kinds, ["codex"])                   # the earlier adapter wins, as harness.of decides
 
 
 class ToolPath(unittest.TestCase):

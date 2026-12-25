@@ -141,9 +141,9 @@ class RoutesT(unittest.TestCase):
         self.assertIn("limits", srv._cache)
 
     def test_tree_signature_ignores_ticks_and_sees_a_status_change(self):
-        t1 = {"groups": [{"name": "g", "items": [{"name": "a", "status": "простой", "idle": 5, "ts": 1}]}], "nodes": [{"name": "n", "age": 3}], "ts": 1}
-        t2 = {"groups": [{"name": "g", "items": [{"name": "a", "status": "простой", "idle": 9, "ts": 2}]}], "nodes": [{"name": "n", "age": 4}], "ts": 2}
-        t3 = {"groups": [{"name": "g", "items": [{"name": "a", "status": "работает", "idle": 9, "ts": 2}]}], "nodes": [{"name": "n", "age": 4}], "ts": 2}
+        t1 = {"groups": [{"name": "g", "items": [{"name": "a", "status": "idle", "idle": 5, "ts": 1}]}], "nodes": [{"name": "n", "age": 3}], "ts": 1}
+        t2 = {"groups": [{"name": "g", "items": [{"name": "a", "status": "idle", "idle": 9, "ts": 2}]}], "nodes": [{"name": "n", "age": 4}], "ts": 2}
+        t3 = {"groups": [{"name": "g", "items": [{"name": "a", "status": "working", "idle": 9, "ts": 2}]}], "nodes": [{"name": "n", "age": 4}], "ts": 2}
         self.assertEqual(self.server._tree_sig(t1), self.server._tree_sig(t2))
         self.assertNotEqual(self.server._tree_sig(t1), self.server._tree_sig(t3))
 

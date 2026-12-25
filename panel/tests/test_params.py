@@ -224,7 +224,7 @@ REC = {"name": "ai-playbooks", "session_id": "eca5d068-cd21-4455-abef-31379d10ac
 ARGV = ["/x/bin/claude", "--dangerously-skip-permissions", "-n", "ai-playbooks", "--resume", "eca5d068-cd21-4455-abef-31379d10acaf", "--model", "sonnet",
         "--settings", "/h/p/go.json", "--agent", "builder"]
 ENV = {"AIA_CONTEXT_TIERS": "60 75 80", "ANTHROPIC_BASE_URL": "https://api.example.com/v1", "ANTHROPIC_AUTH_TOKEN": SECRET, "HOME": "/home/me"}
-ITEM = {"name": "ai-playbooks", "model": "sonnet", "launcher": "", "tsession": "agents", "status": "работает", "idle": 12}
+ITEM = {"name": "ai-playbooks", "model": "sonnet", "launcher": "", "tsession": "agents", "status": "working", "idle": 12}
 SESS = {"pid": 89212, "sid": "eca5d068-cd21-4455-abef-31379d10acaf", "cwd": "/w/ai-playbooks", "version": "2.1.0", "started_ago": 3600, "status_ago": 12}
 
 
@@ -274,7 +274,7 @@ class Build(unittest.TestCase):
         self.assertIsNone(group(p, "Рецепт")["Команда"])
 
     def test_stopped_from_recipe_only(self):
-        p = params.build(name="ai-playbooks", item={"name": "ai-playbooks", "status": "не запущен"}, sess=None, argv=None, env=None, recipe=REC,
+        p = params.build(name="ai-playbooks", item={"name": "ai-playbooks", "status": "stopped"}, sess=None, argv=None, env=None, recipe=REC,
                          settings=[], extras={"home": None})
         self.assertEqual(p["source"], "recipe")
         self.assertTrue(p["by_recipe"])
@@ -290,7 +290,7 @@ class Build(unittest.TestCase):
         self.assertEqual(p["groups"], [])
 
     def test_mcode(self):
-        it = {"name": "mcode-demo", "launcher": "mcode", "model": "M3.1-Flash", "ctx": 7, "status": "простой", "idle": 292, "tsession": "agents"}
+        it = {"name": "mcode-demo", "launcher": "mcode", "model": "M3.1-Flash", "ctx": 7, "status": "idle", "idle": 292, "tsession": "agents"}
         p = params.build(name="mcode-demo", item=it, sess=None, argv=None, env=None, recipe=None, settings=[], extras={},
                          mcode={"sid": "session-abc", "journal": "/r/2026/12/16/10-session_YWJj/messages.jsonl"})
         self.assertEqual(p["source"], "mcode")

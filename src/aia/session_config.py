@@ -29,7 +29,8 @@ import subprocess
 import sys
 from typing import List, Optional
 
-from . import claude, codex, config, deliver, effective, home, idle, opencode, recipe, session_settings
+from . import claude, config, deliver, effective, home, idle, recipe, session_settings
+from . import harness as _harness
 
 COMMAND = re.compile(r"^\s*/(ai-most-agents:)?session-config(?:\s+(.*))?\s*$", re.S)
 PREFIX = "⚙️ /session-config: "
@@ -199,37 +200,32 @@ def _show(cfg: dict, sid: str, name: str) -> str:
     return " · ".join(parts)
 
 
+def _settings_harnesses() -> list:
+    """The harnesses with per-role settings, in registry order (Claude answers no role of a session id: its sessions
+    are the recipe path below)."""
+    return [h for h in _harness.REGISTRY.values() if h.supports("settings")]
+
+
 def _h_row(role: str, harness: str) -> dict:
     return {"name": role, "harness": harness}
 
 
 def _h_settings(harness: str):
-    return session_settings.codex_of if harness == "codex" else session_settings.opencode_of
+    return _harness.get(harness).settings_of
 
 
 def _h_set(harness: str):
-    return session_settings.codex_set_value if harness == "codex" else session_settings.opencode_set_value
+    h = _harness.get(harness)
+    return lambda name, key, value: h.settings_set(name, {key: value})
 
 
 def _h_label(harness: str) -> str:
-    return "Codex" if harness == "codex" else "OpenCode"
+    return _harness.get(harness).settings_label
 
 
 def _h_current(cfg: dict, role: str, harness: str) -> dict:
     """{"window", "model", "window_why"} of the role's live session (the harness's own state)."""
-    if harness == "codex":
-        st = codex.session_info(role)
-        return {"window": st.get("window"), "model": st.get("model") or "?",
-                "window_why": "current rollout, effective"}
-    sid = opencode.session_id(role) or ""
-    u = opencode.session_usage(cfg, sid) or {}
-    w = u.get("window") or {}
-    info = opencode.session_info(cfg, sid) or {}
-    m = info.get("model") or w.get("model") or {}
-    model = ("%s/%s" % (m.get("providerID"), m.get("id"))) if isinstance(m, dict) and m.get("id") else "?"
-    win = w.get("limit")
-    return {"window": win if isinstance(win, int) and win > 0 else None, "model": model,
-            "window_why": "context/usage"}
+    return _harness.get(harness).current(cfg, role)
 
 
 def _compact_show_h(cfg: dict, role: str, harness: str) -> str:
@@ -409,12 +405,10 @@ def handle(data: dict) -> Optional[str]:
     if args is None:
         return None
     sid = data.get("session_id") or ""
-    role = codex.role_of_session(sid) if sid else ""
-    if role:
-        return PREFIX + _harness_answer(cfg, sid, role, args, data, "codex") + RELAY
-    orole = opencode.role_of_session(sid) if sid else ""
-    if orole:
-        return PREFIX + _harness_answer(cfg, sid, orole, args, data, "opencode") + RELAY
+    for h in _settings_harnesses():
+        role = h.role_of_session(cfg, sid) if sid else ""
+        if role:
+            return PREFIX + _harness_answer(cfg, sid, role, args, data, h.name) + RELAY
     name = (claude.session_title(sid) or (claude.by_sid(sid) or {}).get("name") or "") if sid else ""
     say = lambda text: PREFIX + text + RELAY
     if not args:
@@ -544,11 +538,11 @@ def main(argv: List[str]) -> int:
     cfg = config.load()
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not sid:
-        role = codex.calling_role(cfg)
-        sid = (codex.session_id(role) if role else "") or ""
-    if not sid:
-        orole = opencode.calling_role(cfg)
-        sid = (opencode.session_id(orole) if orole else "") or ""
+        for h in _settings_harnesses():
+            role = h.calling_role(cfg)
+            sid = (h.session_id(cfg, role) if role else "") or ""
+            if sid:
+                break
     if not sid:
         print("aia session-config: not called from a session — no CLAUDE_CODE_SESSION_ID and no Codex/OpenCode role",
               file=sys.stderr)

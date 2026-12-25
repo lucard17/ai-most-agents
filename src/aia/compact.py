@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 
-from . import claude, codex, config, home, launch, locks, opencode, procs, providers, session_settings, state, terminal
+from . import claude, codex, config, home, locks, opencode, procs, session_settings, state, terminal
 
 C = "compact"
 
@@ -646,12 +646,12 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
     `fresh`: do not resume the conversation — start a new one with `prompt` (the /clear of a background session)."""
     cc = cfg["compact"]
     orig = sid
-    from . import recipe, restart
+    from . import launch_plan, recipe, restart
     try:  # the program of the return is decided once, from the live process, before it is stopped
         pid0 = (claude.by_sid(sid) or {}).get("pid")
-        program = restart.return_program(cfg, pid0, recipe.read(name), name)
-        identity = restart.return_identity(cfg, pid0, recipe.read(name), name)
-    except restart.Refused as e:
+        program = launch_plan.return_program(cfg, pid0, recipe.read(name), name)
+        identity = launch_plan.return_identity(cfg, pid0, recipe.read(name), name)
+    except launch_plan.Refused as e:
         log("refused: %s" % e)
         restart.tell_person(cfg, name, sid, str(e))
         return ""
@@ -673,25 +673,17 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         arch = transcript.trim(sid, known_dead=True)
         if arch:
             log("archived the prefix of the transcript before its last compaction: %s" % arch)
-        bg_args = list(cfg["tab"].get("bg_args") or [])
-        rec = recipe.read(name) or {}
-        # the role of the recipe, as `return_command` and `tab bg` pass it (recipe_extras strips `--agent`); a fresh start
-        # (/clear) has no transcript to carry the role, and the resume gets it too, the same way the return does
-        agent = ["--agent", rec["agent"]] if rec.get("agent") else []
-        # the person's own extras of the recipe go with the resume (a hand-written `--settings` among them is merged by the builder)
-        extras = restart.recipe_extras(cfg, rec, program, name, bool(model))
-        rest, vals = launch.split_settings(extras)
-        built = launch.build(cfg, name, program, bypass=True if launch.BYPASS in bg_args else None,
-                             settings=session_settings.of(name), cwd=cwd,
-                             extra_args=[x for v in vals for x in ("--settings", v)] + rest +
-                             (["--model", model] if model else []) +
-                             ([prompt] if fresh else ["--resume", sid, prompt]))
+        # what to run is decided in launch_plan, as `aia tab bg` and the return of a restart decide it: the role of the
+        # recipe (`--agent`; a fresh start has no transcript to carry it), `-n`, the person's extras, the one `--settings`
+        built_plan = launch_plan.bg_plan(cfg, name, recipe.read(name), program=program, identity=identity, cwd=cwd,
+                                         prompt=prompt, resume="" if fresh else sid, model=model)
+        built = built_plan.built
         if built.errors:
             log("launch refused: %s" % "; ".join(built.errors))
             return ""
         for w in built.warnings:
             log(w)
-        args = ["--bg"] + [a for a in bg_args if a != launch.BYPASS] + agent + ["-n", name] + built.args
+        args = built_plan.argv
         try:
             env = None
             if cfg.get("restart", {}).get("fresh_env", True):
@@ -703,16 +695,12 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
             if program == "claude" and not identity:  # plain claude must not inherit the provider of whoever runs this
                 from . import freshenv
                 env = freshenv.without_provider(env if env is not None else freshenv.without_markers(dict(os.environ)))
-            run_program, env_add = launch.runner(identity, program)  # an identity wrapper runs the provider program (AIA_INNER)
-            cdir = providers.claude_dir_for(cfg, program)  # a provider's own config dir for its background supervisor
-            if cdir:
-                env_add = dict(env_add or {}, CLAUDE_CONFIG_DIR=cdir)
-            ok = claude.run(args, timeout=60, cwd=cwd, env=env, env_add=env_add or None,
-                            program=run_program).returncode == 0
+            ok = claude.run(args, timeout=60, cwd=cwd, env=env, env_add=built_plan.env_add or None,
+                            program=built_plan.program).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
         if ok:
-            new = home.wait_sid_by_name(name, int(os.environ.get("AIA_SPAWN_TRIES") or 20), cc["poll"])
+            new = launch_plan.wait_sid(name, tries=int(os.environ.get("AIA_SPAWN_TRIES") or 20), poll=cc["poll"])
             if new and (not fresh or new != orig):
                 moved = home.rebind(cfg, orig, new)
                 log("id %s → %s%s" % (orig, new, ", pin: " + moved if moved else ""))
@@ -720,7 +708,7 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
             log("after %s there is no session %r" % ("--resume" if not fresh else "fresh start", name))
             return ""
         log("%s %r refused (attempt %d)" % ("fresh start" if fresh else "--resume", prompt.split(" ")[0], attempt))
-        other = home.wait_sid_by_name(name, 1, 0)  # someone else resumed it meanwhile — continue with that one
+        other = launch_plan.wait_sid(name, tries=1, poll=0)  # someone else resumed it meanwhile — continue with that one
         if other:
             sid = other
     return ""

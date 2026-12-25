@@ -8,11 +8,12 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src"))
+from . import _engine  # noqa: F401  (src on sys.path, once)
+from . import status as sts
 
 COMMAND = "codex"
+COMMANDS = (COMMAND,)
 TTL = 2.0
-MARK = {"работает": "🔨", "простой": "💤"}
 _cache = {}
 _lock = threading.Lock()
 
@@ -54,9 +55,9 @@ def info(name, map_path_arg=None, root=None, now=None):
         if isinstance(tok, (int, float)) and isinstance(win, (int, float)) and win > 0:
             out["ctx"] = round(100 * tok / win)
         if st.get("status") == "busy":
-            out["status"] = "работает"
+            out["status"] = sts.WORKING
         elif st.get("status") == "idle":
-            out["status"] = "простой"
+            out["status"] = sts.IDLE
             out["idle"] = st.get("idle")
     except Exception:
         pass
@@ -80,18 +81,4 @@ def forget_except(wids):
 
 
 def apply(it, d):
-    it["launcher"] = "codex"
-    if d.get("status"):
-        it["status"] = d["status"]
-        it["mark"] = MARK.get(d["status"], it.get("mark", ""))
-    if d.get("model"):
-        it["model"] = d["model"]
-    if d.get("ctx") is not None:
-        it["ctx"] = d["ctx"]
-    if d.get("detail"):
-        it["detail"] = d["detail"]
-    if d.get("idle") is not None:
-        it["idle"] = d["idle"]
-    if d.get("tokens") is not None:
-        it["tokens"] = d["tokens"]
-    return it
+    return sts.put_facts(it, "codex", d)

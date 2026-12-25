@@ -7,7 +7,9 @@
 """
 import json, os, re, shlex, shutil, subprocess, sys, threading
 
+from . import _engine  # noqa: F401  (src on sys.path, once)
 from . import nodes, registry
+from . import status as sts
 
 HOME = os.path.expanduser("~")
 AIA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "bin", "aia")   # aia ЭТОГО репозитория: <repo>/bin/aia
@@ -17,8 +19,6 @@ SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 def providers():
     """Алиасы провайдеров — ключ `providers` конфига aia (по умолчанию только claude)."""
     try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
         from aia import config
         return list(config.load().get("providers") or ["claude"])
     except Exception:
@@ -30,8 +30,6 @@ def provider_sessions(tree):
     провайдера (`providers` конфига aia; у алиаса без записи — он сам, напр. codex). Остановленные (`live: False`)
     не считаются; лаунчер без алиаса (mcode, обёртка-учётка) идёт своим ключом — карточки у него может и не быть."""
     try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
         from aia import config, providers as aia_providers
         cfg = config.load()
     except Exception:
@@ -46,7 +44,7 @@ def provider_sessions(tree):
     out = {}
     for g in (tree or {}).get("groups", []):
         for it in g.get("items", []):
-            if it.get("live") is False or it.get("status") == "не запущен":
+            if it.get("live") is False or it.get("status") == sts.STOPPED:
                 continue
             l, nm = it.get("launcher") or "", it.get("name")
             if not l or not nm:
@@ -61,8 +59,6 @@ def identities():
     только имена, содержимое обёрток не читается."""
     try:
         _ensure_path()                                 # the same PATH the aia subprocesses see (the service's own is bare)
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
         from aia import config, providers as aia_providers
         return aia_providers.identities(config.load())
     except Exception:
@@ -73,8 +69,6 @@ def provider_models():
     """{алиас: [модель, …]} из профилей провайдеров — `aia.providers.models`; нет профиля — моделей нет, без исключения;
     секреты не отдаются (только имена моделей)."""
     try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
         from aia import config, providers as aia_providers
         return aia_providers.models(config.load())
     except Exception:
@@ -86,8 +80,6 @@ def provider_defaults():
     конфиг-драйвового лаунчера — из объекта в конфиге; у простого claude — `sonnet`. Только имена, без секретов."""
     try:
         _ensure_path()
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
         from aia import config, providers as aia_providers
         cfg = config.load()
         out = {}
@@ -112,47 +104,11 @@ def recipe_launcher(name: str) -> str:
     process is the daemon's spare: its environment has no AIA_LAUNCHER, so the recipe is the one place the provider is
     known for it."""
     try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
         from aia import session
         launcher = session.get(name).recipe.get("launcher")
         return launcher if isinstance(launcher, str) else ""
     except Exception:
         return ""
-
-
-def mcode_roles():
-    """mcode-роли, известные мосту (записи wake.list с `adapter = "mcode"`): {имя: {cwd, model, args, tui}} —
-    `session.roles("mcode")` (по env `AIA_MCODE_WAKE_LIST` или конфигу). Пусто при любой ошибке — без ролей."""
-    try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
-        from aia import session
-        return session.roles("mcode")
-    except Exception:
-        return {}
-
-
-def codex_roles():
-    """Codex-роли моста (записи wake.list с `adapter = "codex"`): `session.roles("codex")`. Пусто при любой ошибке."""
-    try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
-        from aia import session
-        return session.roles("codex")
-    except Exception:
-        return {}
-
-
-def opencode_roles():
-    """OpenCode V2-роли моста (записи wake.list с `adapter = "opencode"`): `session.roles("opencode")`. Пусто при любой ошибке."""
-    try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
-        from aia import session
-        return session.roles("opencode")
-    except Exception:
-        return {}
 
 
 def _ensure_path():
@@ -167,16 +123,12 @@ def _ensure_path():
 def session_show(name):
     """The session's form data (`session.get(name).show()`), in process; LookupError when the name has no recipe."""
     _ensure_path()
-    if SRC not in sys.path:
-        sys.path.insert(0, SRC)
     from aia import session
     return session.get(name).show()
 
 
 def edit_keys():
     """The editable settings — the engine's own list (the one whitelist)."""
-    if SRC not in sys.path:
-        sys.path.insert(0, SRC)
     from aia import session_edit
     return tuple(session_edit.KEYS)
 
@@ -236,8 +188,6 @@ def recipe_names():
     """Имена сессий, у которых есть рецепт (в том числе ещё не запускавшихся копий): «Поднять» работает и для них —
     `session.recipe_names()`."""
     try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
         from aia import session
         return session.recipe_names()
     except Exception:
@@ -249,8 +199,6 @@ def ephemeral_names():
     Такие панель не держит в дереве после остановки: `build_tree` забывает их запись реестра (рецепт, транскрипт и расход
     остаются). `session.ephemeral_names()`; ошибка чтения — пустое множество, не исключение."""
     try:
-        if SRC not in sys.path:
-            sys.path.insert(0, SRC)
         from aia import session
         return session.ephemeral_names()
     except Exception:
@@ -343,8 +291,6 @@ def _clear_stale(name):
     """Перед «Поднять»: убрать осиротевшее окно tmux с этим именем (процесса в них уже нет) — иначе `aia` откажется открывать новое.
     Под замком сессии (движок `aia.locks`): если с ней сейчас работает другое действие (перезапуск, закрытие), её окно не трогаем —
     это может быть окно, которое оно только что открыло; `aia up` сам скажет, что занято."""
-    if SRC not in sys.path:
-        sys.path.insert(0, SRC)
     from aia import locks
     try:
         with locks.session(name, wait=0, what="panel: clear stale window"):
@@ -427,8 +373,6 @@ DESC_MAX = 160
 
 
 def _agent_dirs():
-    if SRC not in sys.path:
-        sys.path.insert(0, SRC)
     from aia import config
     cfg = config.load()
     return [config.expand(d, cfg["_root"]) for d in (cfg.get("tab") or {}).get("agent_dirs") or []]

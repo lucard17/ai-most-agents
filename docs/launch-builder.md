@@ -154,6 +154,24 @@ the provider program, never for the wrapper. Used by `aia tab open|bg`, `aia up`
 the background resume of idle compaction, and the recipe's `command`.
 `Test: tests/test_identity.py::Compose`, `tests/test_identity.py::Starts`.
 
+## One place for "what to run": `launch_plan`
+
+`src/aia/launch_plan.py` decides WHAT a launch runs; the callers only decide where to type it and how to wait. It owns the
+program choice (`return_program`, `return_identity`, `declared_program` for a first start from the recipe), the person's recipe
+extras (`recipe_extras`, `person_args`), the role files (`role_file`, `role_field`, `role_workdir`, `role_launch`: `tab`
+keeps the same names) and three builders over `launch.build`: `bg_plan` (a `claude --bg` argv: `--bg`, `tab.bg_args`,
+`--agent`, `-n`, the one `--settings`, extras, `--model`, `--resume` or a fresh start, the prompt; the runner program and
+`CLAUDE_CONFIG_DIR` in `Plan.program` / `Plan.env_add`), `return_line` (the line a restart types) and `open_plan` (the line
+`aia tab open` types), with `plan(...)` as the one entry (`bg=True` / `False`). Callers: `restart.return_command`,
+`tab.cmd_open`, `tab.cmd_bg`, `compact.relaunch_bg`, `recipe` (the recorder). `--agent` is the recipe's (a `tab bg` call
+names the role), `-n` the session name, the settings the builder's one; the recipe's `--model` is dropped when the call or the
+session's own settings name a model — in EVERY launcher (the background relaunch kept it before). `launch_plan.wait_sid`
+is the one way to find the id of the session that came back (`idle=True`: a return in a pane; else a background resume).
+`launch_plan` imports no module that imports it at the top: `recipe` takes it inside functions (the settings and the providers
+reach `recipe`), `restart`, `tab` and `compact` import it.
+`Test: tests/test_launch_plan.py` (`Program`, `ResumeOrFresh`, `SameLine::test_open_bg_return_and_relaunch_bg_agree`,
+`SameLine::test_the_session_model_replaces_the_recipes_model_in_a_relaunch`, `NewSessionId`).
+
 ## Callers
 
 `aia tab open` / `aia tab bg`, `aia restart run` / `/self-restart` (the return command), background resume in idle

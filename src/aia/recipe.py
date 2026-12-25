@@ -28,7 +28,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import time
 from typing import List, Optional, Tuple
 
@@ -92,14 +91,10 @@ def _migrate(rec: dict) -> dict:
 
 
 def args_of(value) -> List[str]:
-    """`args` as a list of strings whatever the file holds: a list is taken element by element, a string is split like a
-    shell line (never by characters; an unbalanced quote gives nothing), anything else is nothing."""
-    if isinstance(value, str):
-        try:
-            return shlex.split(value)
-        except ValueError:
-            return []
-    return [str(a) for a in value] if isinstance(value, list) else []
+    """`args` as a list of strings (launch_plan.args_of: one reading for the recipe and the launch plan; imported here,
+    not at the top — launch_plan reaches this module through the settings and the providers)."""
+    from . import launch_plan
+    return launch_plan.args_of(value)
 
 
 def _clean(rec: dict) -> dict:
@@ -124,9 +119,9 @@ def command(rec: dict, cfg: Optional[dict] = None) -> str:
         # a shell comment: pasted, it does nothing and says why; never a plain `claude` on a provider it cannot repeat
         return "# launcher unknown (the session runs on a provider nothing names): " \
                "aia recipe set %s launcher <program>|claude" % rec.get("name")
-    from . import launch, tab
+    from . import launch, launch_plan
     args = list(rec.get("args") or [])
-    role = tab.role_launch(cfg or _cfg_of(rec), rec["agent"], rec["name"]) if rec.get("agent") else []
+    role = launch_plan.role_launch(cfg or _cfg_of(rec), rec["agent"], rec["name"]) if rec.get("agent") else []
     if role and os.path.basename(role[0]) == os.path.basename(rec.get("launcher") or "claude"):
         argv = launch.compose(rec.get("identity"), rec.get("launcher"), role[1:] + args)  # the role's own launch flags, as a return builds them
     else:
@@ -184,7 +179,7 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
            title: Optional[str] = None) -> str:
     """Write/refresh the recipe of the session running as `pid` (hook). `env`: the session's own environment (the
     hook's — the pid of a background session is the daemon's spare process). Returns the file, or "" (no name, `-p`)."""
-    from . import claude, procs, restart
+    from . import claude, launch_plan, procs
     argv = procs.cmdline(pid) if pid else []
     if any(a in ("-p", "--print") for a in argv[1:]):
         return ""
@@ -194,14 +189,14 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
     old = read(title) or read(own) or find_by_sid(sid) or {}
     unknown = False
     ident = None
-    saw = env is not None or restart.known_env(pid) is not None  # this record saw the session's real environment
+    saw = env is not None or launch_plan.known_env(pid) is not None  # this record saw the session's real environment
     try:
         if "launcher" in (old.get("user_set") or []):  # the person's word: kept, checked at return time, never "unknown"
             program = old.get("launcher") or "claude"
         else:
-            program = restart.return_program(cfg, pid, old, title, env)
-        ident = restart.return_identity(cfg, pid, old, title, env)
-    except restart.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
+            program = launch_plan.return_program(cfg, pid, old, title, env)
+        ident = launch_plan.return_identity(cfg, pid, old, title, env)
+    except launch_plan.Refused:  # the hook never refuses a session: the recipe says the launcher is unknown
         program = "claude"
         unknown = True
     agent, name = observed_ident(pid)
@@ -256,15 +251,15 @@ def record(cfg: dict, sid: str, cwd: str, pid: Optional[int], kind: str, env: Op
         if keep:
             rec["applied_model"] = keep
         if not unknown and (saw or old.get("env_read")):
-            rec["env_read"] = True  # the program above was decided from a read environment (see restart.return_program)
+            rec["env_read"] = True  # the program above was decided from a read environment (see launch_plan.return_program)
         if unknown:
             rec["launcher_unknown"] = True
-            names = restart._provider_names(env if env is not None else (restart.known_env(pid) or {}))
+            names = launch_plan._provider_names(env if env is not None else (launch_plan.known_env(pid) or {}))
             if names:
                 rec["provider_vars"] = names  # names only, so a later refusal can say what the session had
         elif program != "claude":  # the program the live process came through, not claude itself
             rec["launcher"] = program
-        cenv = env if env is not None else (restart.known_env(pid) or {}) if pid else {}
+        cenv = env if env is not None else (launch_plan.known_env(pid) or {}) if pid else {}
         cdir = cenv.get("CLAUDE_CONFIG_DIR") if isinstance(cenv, dict) else ""
         if isinstance(cdir, str) and cdir.strip():
             cdir = os.path.abspath(os.path.expanduser(cdir.strip()))
@@ -304,22 +299,22 @@ def observed_args(cfg: dict, pid: Optional[int], program: str, cwd: str = "", na
     managed key stays; a file path stays a path), no `--agent`/`-n`, no flag the
     role's `launch:` line carries or the shell's wrapper adds, no bypass flag that a provider launcher adds itself (`tab.bg_args`).
     A value flag whose next token is another flag is refused (it would eat that flag at a return) and reported."""
-    from . import claude, launch as lb, procs, providers, restart, session_settings, tiers
+    from . import claude, launch as lb, launch_plan, procs, providers, session_settings, tiers
     argv = (procs.cmdline(pid) if pid else [])[1:]
     wrapper = set((cfg.get("restart") or {}).get("wrapper_adds") or []) if os.path.basename(program) == "claude" else set()
     agent, name = _flag(argv, "--agent"), _flag(argv, "-n") or _flag(argv, "--name")
     skipped: List[str] = []
     name = name or _flag(argv, "-n") or _flag(argv, "--name")
     benv = []  # what the builder writes into `env` now: for the program of this session and for each configured one
-    for prog in [program] + [p for p in restart._provider_programs(cfg, True) if p != program]:
+    for prog in [program] + [p for p in launch_plan._provider_programs(cfg, True) if p != program]:
         built = lb.build(cfg, name, prog,
                          settings=session_settings.of(name) if name else None, cwd=cwd)
         try:
             benv.append(json.loads(built.settings).get("env") or {} if built.settings else {})
         except ValueError:
             pass
-    args = lb.carried(argv, restart._provider_programs(cfg, True), cwd, wrapper=wrapper, subtract=benv, skipped=skipped, cfg=cfg)
-    args = restart.person_args(cfg, program, agent, name, args)
+    args = lb.carried(argv, launch_plan._provider_programs(cfg, True), cwd, wrapper=wrapper, subtract=benv, skipped=skipped, cfg=cfg)
+    args = launch_plan.person_args(cfg, program, agent, name, args)
     if lb.BYPASS in ((cfg.get("tab") or {}).get("bg_args") or []) and providers.profile_for(program, cfg):
         args = [a for a in args if a != lb.BYPASS]  # the return adds it for a provider; plain claude never had it
     return args, skipped
@@ -344,19 +339,18 @@ class NotOnPath(Exception):
 
 
 def program_ok(program: str) -> bool:
-    if os.path.isabs(program):
-        return os.path.isfile(program) and os.access(program, os.X_OK)
-    return "/" not in program and shutil.which(program) is not None
+    from . import launch_plan
+    return launch_plan.program_ok(program)
 
 
 def _decision_holds(cfg: dict, rec: dict, env: dict, title: str) -> bool:
     """The recipe already says what this environment says."""
-    from . import restart
+    from . import launch_plan
     if "launcher" in (rec.get("user_set") or []):
         return True
     try:
-        program = restart.return_program(cfg, None, rec, title, env)
-    except restart.Refused:
+        program = launch_plan.return_program(cfg, None, rec, title, env)
+    except launch_plan.Refused:
         return bool(rec.get("launcher_unknown"))
     return not rec.get("launcher_unknown") and (rec.get("launcher") or "claude") == program
 
@@ -424,7 +418,7 @@ def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False)
     environment, or `force`. Cheap otherwise: a scan of the small recipe files, no transcript. A recipe of another
     session (same name, other id) is never rewritten. Without a claude process of its own (a background session) only
     the launcher decision is updated — agent, args and cwd stay. True — rewritten."""
-    from . import claude, procs, restart
+    from . import claude, launch_plan, procs
     if not sid:
         return False
     cands = _matches(sid)
@@ -459,16 +453,16 @@ def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False)
         return True
     new = {k: v for k, v in rec.items() if k not in ("launcher", "launcher_unknown", "provider_vars", "env_read")}
     try:
-        program = restart.return_program(cfg, None, rec, title, env)
+        program = launch_plan.return_program(cfg, None, rec, title, env)
         if program != "claude":
             new["launcher"] = program
-        ident = restart.return_identity(cfg, None, rec, title, env)
+        ident = launch_plan.return_identity(cfg, None, rec, title, env)
         if ident and "identity" not in (rec.get("user_set") or []):
             new["identity"] = ident
         new["env_read"] = True
-    except restart.Refused:
+    except launch_plan.Refused:
         new["launcher_unknown"] = True
-        names = restart._provider_names(env)
+        names = launch_plan._provider_names(env)
         if names:
             new["provider_vars"] = names
     _write(new)

@@ -68,27 +68,29 @@ def of(name: str) -> dict:
     return copy.deepcopy(s) if isinstance(s, dict) else {}
 
 
-# Codex roles have no Claude recipe (a stale recipe of the same name from an older Claude incarnation is not theirs):
-# their settings object lives in `{data}/codex-settings/<role>.json`, same keys and validation.
-def _codex_role(name: str) -> bool:
-    from . import codex, config as _config
+# Roles of a harness with the "settings" capability (Codex, OpenCode) have no Claude recipe (a stale recipe of the same
+# name from an older Claude incarnation is not theirs): their settings object lives in
+# `{data}/<harness>-settings/<role>.json`, same keys and validation. One generic store per harness name; the
+# `codex_*` / `opencode_*` functions below are its two named faces.
+def _role_of(kind: str, name: str) -> bool:
+    from . import config as _config, harness
     try:
-        return bool(name) and codex.role(_config.load(), name) is not None
+        return bool(name) and harness.get(kind).role(_config.load(), name) is not None
     except Exception:
         return False
 
 
-def codex_path(name: str) -> str:
+def store_path(kind: str, name: str) -> str:
     from . import state
-    return os.path.join(state.data_dir("codex-settings"), name + ".json")
+    return os.path.join(state.data_dir(kind + "-settings"), name + ".json")
 
 
-def codex_of(name: str) -> dict:
-    """A copy of a Codex role's `settings` object ({} if none or not a Codex role)."""
-    if not _codex_role(name):
+def store_of(kind: str, name: str) -> dict:
+    """A copy of a harness role's `settings` object ({} if none or not a role of that harness)."""
+    if not _role_of(kind, name):
         return {}
     try:
-        with open(codex_path(name), encoding="utf-8") as f:
+        with open(store_path(kind, name), encoding="utf-8") as f:
             d = json.load(f)
     except (OSError, ValueError):
         return {}
@@ -96,69 +98,49 @@ def codex_of(name: str) -> dict:
     return copy.deepcopy(s) if isinstance(s, dict) else {}
 
 
-def _codex_write(name: str, s: dict) -> None:
-    p = codex_path(name)
+def _store_write(kind: str, name: str, s: dict) -> None:
+    p = store_path(kind, name)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     locks.atomic_write(p, json.dumps({"name": name, "settings": s}, ensure_ascii=False))
 
 
-def codex_set_values(name: str, items: dict) -> None:
-    """Set or remove (None) several settings keys of a Codex role in ONE write (KeyError if not a Codex role)."""
-    if not _codex_role(name):
+def store_set_values(kind: str, name: str, items: dict) -> None:
+    """Set or remove (None) several settings keys of a harness role in ONE write (KeyError if not its role)."""
+    if not _role_of(kind, name):
         raise KeyError(name)
     with locks.held("settings-" + name, 5, "settings update of " + name):   # read-modify-write
-        s = codex_of(name)
+        s = store_of(kind, name)
         for key, value in items.items():
             _apply(s, key, value)
-        _codex_write(name, s)
+        _store_write(kind, name, s)
+
+
+def codex_path(name: str) -> str:
+    return store_path("codex", name)
+
+
+def codex_of(name: str) -> dict:
+    return store_of("codex", name)
+
+
+def codex_set_values(name: str, items: dict) -> None:
+    store_set_values("codex", name, items)
 
 
 def codex_set_value(name: str, key: str, value_or_none) -> None:
     codex_set_values(name, {key: value_or_none})
 
 
-# OpenCode roles have no Claude recipe either: their settings object lives in `{data}/opencode-settings/<role>.json`.
-def _opencode_role(name: str) -> bool:
-    from . import opencode, config as _config
-    try:
-        return bool(name) and opencode.role(_config.load(), name) is not None
-    except Exception:
-        return False
-
-
 def opencode_path(name: str) -> str:
-    from . import state
-    return os.path.join(state.data_dir("opencode-settings"), name + ".json")
+    return store_path("opencode", name)
 
 
 def opencode_of(name: str) -> dict:
-    """A copy of an OpenCode role's `settings` object ({} if none or not an OpenCode role)."""
-    if not _opencode_role(name):
-        return {}
-    try:
-        with open(opencode_path(name), encoding="utf-8") as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    s = d.get("settings") if isinstance(d, dict) else None
-    return copy.deepcopy(s) if isinstance(s, dict) else {}
-
-
-def _opencode_write(name: str, s: dict) -> None:
-    p = opencode_path(name)
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    locks.atomic_write(p, json.dumps({"name": name, "settings": s}, ensure_ascii=False))
+    return store_of("opencode", name)
 
 
 def opencode_set_values(name: str, items: dict) -> None:
-    """Set or remove (None) several settings keys of an OpenCode role in ONE write (KeyError if not an OpenCode role)."""
-    if not _opencode_role(name):
-        raise KeyError(name)
-    with locks.held("settings-" + name, 5, "settings update of " + name):   # read-modify-write
-        s = opencode_of(name)
-        for key, value in items.items():
-            _apply(s, key, value)
-        _opencode_write(name, s)
+    store_set_values("opencode", name, items)
 
 
 def opencode_set_value(name: str, key: str, value_or_none) -> None:

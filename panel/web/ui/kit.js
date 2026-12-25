@@ -99,10 +99,10 @@ export const post = async (url, body) => {
   return r;
 };
 export const fmtIdle = s => s == null ? '' : s < 90 ? s + 'с' : s < 5400 ? Math.round(s / 60) + 'м' : s < 172800 ? Math.round(s / 3600) + 'ч' : Math.round(s / 86400) + 'д';
-export const statusClass = s => 's-' + (s || '').replace(' ', '-');
-
-// Подпись статуса для человека: в данных остаётся «простой» (ключ), на экране — «свободен»
-export const statusLabel = s => s === 'простой' ? 'свободен' : s;
+// Статус в данных — код (working, waiting_you, idle, waiting_others, stopped, unknown); русский текст — только здесь.
+export const STATUS_TEXT = { working: 'работает', waiting_you: 'ждёт вас', idle: 'свободен', waiting_others: 'ждёт других', stopped: 'не запущен', unknown: '—' };
+export const statusClass = s => 's-' + (s || 'unknown');
+export const statusLabel = s => STATUS_TEXT[s] || STATUS_TEXT.unknown;
 
 // Клавиша палитры быстрого доступа: в окне приложения (Electron) — Ctrl+Shift+P (браузер её там не забирает),
 // в браузере — Ctrl+Alt+P (Firefox держит Ctrl+Shift+P за новым приватным окном и странице его не отдаёт,

@@ -23,7 +23,7 @@ function App() {
   const [thin, setThin] = useLocal('ui.navThin', false);
   const [sub, setSub] = useState('');                         // что показывать в заголовке вкладки: имя сохранённого пресета / раздел
   const ag = usePoll('/api/agents', 5000, { agents: [] });
-  const waiting = ag.agents.filter(a => a.status === 'ждёт вас').length;
+  const waiting = ag.agents.filter(a => a.status === 'waiting_you').length;
   if (route.path === '/agent' && route.params.name) { navigate('/sessions', { s: '2h', a: route.params.name }); return null; }   // старые ссылки на карточку
   const modal = route.params.m === 'attention';
   const zen = route.path === '/sessions' && route.params.z === '1';

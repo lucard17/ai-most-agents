@@ -20,7 +20,7 @@ class Collector(unittest.TestCase):
                 "time": {"idle": 1000.0 * 1000}}  # idle at t=1000 s (ms epoch)
         usage = {"window": {"measured": 9000, "limit": 160000,
                             "model": {"id": "big-pickle", "providerID": "opencode"}}}
-        for st, label in (("busy", "работает"), ("waiting", "ждёт вас"), ("idle", "простой")):
+        for st, label in (("busy", "working"), ("waiting", "waiting_you"), ("idle", "idle")):
             with mock.patch.object(opencode, "session_id", return_value=SID), \
                     mock.patch.object(opencode, "session_info", return_value=info), \
                     mock.patch.object(opencode, "session_usage", return_value=usage), \
@@ -42,18 +42,18 @@ class Collector(unittest.TestCase):
 
     def test_apply_to_item(self):
         it = {"name": "oc", "mark": "", "status": "—"}
-        coopencode.apply(it, {"status": "работает", "idle": None, "model": "M", "ctx": 3, "tokens": 100})
+        coopencode.apply(it, {"status": "working", "idle": None, "model": "M", "ctx": 3, "tokens": 100})
         self.assertEqual((it["status"], it["mark"], it["model"], it["ctx"], it["tokens"], it["launcher"]),
-                         ("работает", "🔨", "M", 3, 100, "opencode"))
+                         ("working", "🔨", "M", 3, 100, "opencode"))
         it = {"name": "oc", "mark": "", "status": "—"}
-        coopencode.apply(it, {"status": "простой", "idle": 12, "model": None, "ctx": None})
-        self.assertEqual((it["status"], it["mark"], it["idle"]), ("простой", "💤", 12))
+        coopencode.apply(it, {"status": "idle", "idle": 12, "model": None, "ctx": None})
+        self.assertEqual((it["status"], it["mark"], it["idle"]), ("idle", "💤", 12))
 
 
 class Params(unittest.TestCase):
     def test_opencode_card_shows_the_context_percent(self):
         from collectors import params
-        p = params._opencode("oc", {"model": "opencode/big-pickle", "status": "работает", "ctx": 6, "tokens": 9000})
+        p = params._opencode("oc", {"model": "opencode/big-pickle", "status": "working", "ctx": 6, "tokens": 9000})
         rows = {r["label"]: r["value"] for r in p["groups"][0]["rows"]}
         self.assertEqual(p["source"], "opencode")
         self.assertEqual(rows["Контекст занят, %"], "6")
@@ -68,7 +68,7 @@ class TmuxItems(unittest.TestCase):
         out = "agents\t@1\toc-w\t0\topencode2\nagents\t@2\tother\t1\tclaude\n"
         real_run, real_info = subprocess.run, coopencode.cached_info
         server.subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=out)
-        coopencode.cached_info = lambda name, wid: {"status": "работает", "idle": None, "model": "opencode/big-pickle",
+        coopencode.cached_info = lambda name, wid: {"status": "working", "idle": None, "model": "opencode/big-pickle",
                                                     "ctx": 6}
         self.addCleanup(setattr, subprocess, "run", real_run)
         self.addCleanup(setattr, coopencode, "cached_info", real_info)

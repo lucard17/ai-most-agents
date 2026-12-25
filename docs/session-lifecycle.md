@@ -56,6 +56,14 @@ operation over it — inspect/configure (`show`, `set`), `move` to another provi
 `session.live_harness` / `session.harness` (live row first, then the wake-list role); `session.roles(harness)` lists a
 non-Claude harness's wake-list roles.
 
+**One table, no chains.** `restart run`, `up` and `close` ask `harness.of(cfg, name)` (`harness.py`) and call its methods:
+`windows`, `status`, `role`, `up`, `close`, the `then` capability, `article_name` / `cwd_flag` for the messages. The three
+non-Claude harnesses share ONE implementation of `up` (`sessions.open_role`), of `close` (`sessions.close_role`) and of
+`restart run` (`restart._restart_role`); what differs is on the table (`up_prepare`: the launch argv and the dry line; the
+opencode V2 session creation). `sessions.<harness>_open|_close` stay the entry points the table calls by name. `aia up`
+looks only at the wake-list role when no Claude row is live. Test: `tests/test_mcode.py::Up`, `tests/test_codex.py`,
+`tests/test_opencode.py::Up`, `tests/test_restart.py`, `tests/test_sessions.py`.
+
 - **Who runs as `sid`**: `session.name_of_sid(sid)` (the recipe carrying the id, else the adapter's session map, else
   the Claude title) and `session.of_sid(sid)` (a `Session` or None); `session.recipe_names()` / `session.ephemeral_names()`
   read the recipe folder. The panel's action layer (`panel/collectors/actions.py`: `session_show`, `recipe_launcher`,

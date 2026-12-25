@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, mcode as cmcode, codex as ccodex, opencode as copencode, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents, doc as cdoc
+from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents, doc as cdoc, adapters, status as sts
 import store
 import urllib.request
 
@@ -20,7 +20,7 @@ WEB = os.path.join(HERE, "web")
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 HOSTS = {"agents.localhost", "localhost", "127.0.0.1"}
 SHELL_STALE = 600   # как в aia node: статус shell старше — не работа
-MARKS = {"🔨": "работает", "✋": "ждёт вас", "💤": "простой", "⏳": "ждёт других"}
+MARKS = sts.OF_MARK                                   # window-name mark -> status code (Russian text only in the view, `status.TEXT`)
 DB = None                                             # SQLite of the panel (opened in __main__)
 POLL = None                                           # cnodes.Poller of the configured remote nodes (started in __main__); None — no nodes
 EVENTS = cevents.Bus()                                # SSE: подписчики /api/events и события изменений
@@ -73,9 +73,6 @@ def cached(key, ttl, fn):
 def _claude_dirs():
     """All Claude Code config dirs (main `~/.claude` and each provider's own), via the engine's own list."""
     try:
-        src = os.path.join(HERE, "..", "src")
-        if src not in sys.path:
-            sys.path.insert(0, src)
         from aia import claude
         return claude.config_dirs()
     except Exception:
@@ -84,9 +81,6 @@ def _claude_dirs():
 
 def _projects_dirs():
     try:
-        src = os.path.join(HERE, "..", "src")
-        if src not in sys.path:
-            sys.path.insert(0, src)
         from aia import claude
         return claude.projects_dirs()
     except Exception:
@@ -208,16 +202,8 @@ def short_model(m):
 
 
 def unread(name):
-    """Непрочитанные события ящика: строки журнала минус позиция курсора."""
-    def f():
-        base = os.path.expanduser(f"~/.local/state/aimost/inbox/{name}")
-        try:
-            n = sum(1 for _ in open(base + ".jsonl", "rb"))
-            cur = int((open(base + ".cursor").read().strip() or 0))
-            return max(0, n - cur)
-        except (OSError, ValueError):
-            return 0
-    return cached(("un", name), 5, f)
+    """Непрочитанные события ящика: строки журнала минус позиция курсора (каталог — как у моста, `inbox_mode`)."""
+    return cached(("un", name), 5, lambda: cinboxmode.unread_count(name))
 
 
 def _enrich(it, si):
@@ -264,13 +250,9 @@ def tmux_items(idx):
         name, mark, si = _mark_name(wname, idx)
         if not name or name in ("bash", "shell", "zsh") or "@" in name:      # «имя@узел» — имена удалённых агентов; локальное окно с «@» их не заслоняет
             continue
-        it = _enrich({"name": name, "mark": mark, "status": MARKS.get(mark, "—"), "mux": "tmux", "kind": "tmux", "tsession": sname, "window": wid}, si)
-        if pcmd == cmcode.COMMAND and not si:               # MiniMax Code window: facts from its pane and journal (read only)
-            cmcode.apply(it, cmcode.cached_info(name, wid))
-        if pcmd == ccodex.COMMAND and not si:               # Codex window: facts from its rollout (read only)
-            ccodex.apply(it, ccodex.cached_info(name, wid))
-        if pcmd in copencode.COMMANDS and not si:           # OpenCode V2 window: facts from its service (read only)
-            copencode.apply(it, copencode.cached_info(name, wid))
+        it = _enrich({"name": name, "mark": mark, "status": sts.of_mark(mark), "mux": "tmux", "kind": "tmux", "tsession": sname, "window": wid}, si)
+        if not si:                                          # a window of mcode / codex / opencode: facts from its pane, rollout or service (read only)
+            adapters.apply_window(it, pcmd, name, wid)
         items.append(it)
     return items
 
@@ -284,14 +266,12 @@ def build_tree():
     for nm, si in idx.items():                        # a live background session (claude --bg) has no tmux window
         if not nm or nm in items:
             continue
-        it = {"name": nm, "mark": _mark_of(si), "status": MARKS.get(_mark_of(si), "—"), "mux": "bg", "kind": "bg"}
+        it = {"name": nm, "mark": _mark_of(si), "status": sts.of_mark(_mark_of(si)), "mux": "bg", "kind": "bg"}
         items[nm] = _enrich(it, si)
     items = list(items.values())
-    HARNESSES = ("mcode", "codex", "opencode")
+    HARNESSES = adapters.NAMES
     live = [i["name"] for i in items if i.get("launcher") not in HARNESSES and (i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx)]   # настоящие агенты (есть процесс claude); mcode/codex/opencode — не агенты Claude, в реестр не попадают
-    cmcode.forget_except({i.get("window") for i in items if i.get("launcher") == "mcode"})
-    ccodex.forget_except({i.get("window") for i in items if i.get("launcher") == "codex"})
-    copencode.forget_except({i.get("window") for i in items if i.get("launcher") == "opencode"})
+    adapters.forget_except(items)
     registry.touch(DB, live)
     known = registry.agents(DB)                           # вкладка/окно известного агента без живого процесса — это «не запущен», а не живой агент
     items = [i for i in items if i["name"] in idx or i.get("launcher") in HARNESSES or i["name"] not in known]   # a live harness window is shown even if a Claude role once had its name
@@ -302,29 +282,18 @@ def build_tree():
     present = {i["name"] for i in items}
     remote, node_state = cnodes.merge(POLL.snapshot() if POLL else [], present)   # remote nodes: last answers only, never a live call
     present |= {i["name"] for i in remote}                # a remote card is a live agent: no "not running" stand-in under its name
-    mroles = actions.mcode_roles()                        # mcode-роли моста (wake.list): одна запись на имя, ниже
-    croles = actions.codex_roles()                        # Codex-роли моста (wake.list)
-    oroles = actions.opencode_roles()                     # OpenCode-роли моста (wake.list)
+    aroles = adapters.roles()                             # roles of mcode / codex / opencode from the bridge's wake lists: one entry per name (the core's order wins ties)
     eph = actions.ephemeral_names()                       # одноразовые (ephemeral в рецепте): не живёт — из реестра прочь, «не запущен» не висит
     for n in sorted(eph):
         if n not in present and n in known:
             registry.forget(DB, n)
             known.pop(n, None)
-    for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶; mcode/codex/opencode-роль — следующей петлёй
-        if n not in present and n not in mroles and n not in croles and n not in oroles:
-            items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "seen": a["seen"]})
-    for n, r in sorted(mroles.items()):                   # mcode-роли моста: незапущенная — с ▶, как известный Claude-агент
-        if n not in present and not any(x["name"] == n for x in remote):
-            items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "launcher": "mcode",
-                          "model": r.get("model") or ""})
-    for n, r in sorted(croles.items()):                   # Codex-роли моста: так же
-        if n not in present and n not in mroles and not any(x["name"] == n for x in remote):
-            items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "launcher": "codex",
-                          "model": r.get("model") or ""})
-    for n, r in sorted(oroles.items()):                   # OpenCode-роли моста: так же
-        if n not in present and not any(x["name"] == n for x in remote):
-            items.append({"name": n, "mark": "", "status": "не запущен", "mux": None, "live": False, "launcher": "opencode",
-                          "model": r.get("model") or ""})
+    for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶; роль mcode/codex/opencode — следующей петлёй
+        if n not in present and n not in aroles:
+            items.append({"name": n, "mark": "", "status": sts.STOPPED, "mux": None, "live": False, "seen": a["seen"]})
+    for n, (h, r) in sorted(aroles.items()):              # роли других харнессов: незапущенная — с ▶, как известный Claude-агент
+        if n not in present:
+            items.append(adapters.stopped_item(n, h, r))
     items += remote
     for it in items:                                      # режим ящика ai-most у каждой локальной роли (вкл. не запущенные)
         if not it.get("remote"):
@@ -334,6 +303,8 @@ def build_tree():
                 it["role_session"] = True                 # started with --agent: the bridge counts it as background
             cinboxmode.attach(it, background=bg)
     d = {"order": d["order"], "assign": d["assign"], "rank": d.get("rank", [])}
+    for it in items:
+        sts.decorate(it)                                  # `status` is a code, `status_text` its Russian label (one release of both)
     return {"groups": groups.arrange(items, d), "nodes": node_state, "ts": time.time()}
 
 
@@ -366,9 +337,6 @@ def _tree_sig(tree):
 
 
 def _usage_sig():
-    src = os.path.join(HERE, "..", "src")
-    if src not in sys.path:
-        sys.path.insert(0, src)
     from aia import limits, usage
     return _stat_sig([usage.db_path(), limits.history_path()])
 
@@ -392,7 +360,7 @@ def probe():
     if _LIMITS_PROBE["sig"] is not None:
         out["limits"] = _LIMITS_PROBE["sig"]
     try:
-        root = os.environ.get("AIMOST_INBOX_DIR") or os.path.expanduser("~/.local/state/aimost/inbox")
+        root = str(cinboxmode.inbox_dir())
         out["mode"] = _stat_sig([os.path.join(root, ".global-mode")])
     except Exception:
         pass
@@ -586,10 +554,7 @@ class H(BaseHTTPRequestHandler):
                 if remote_item(name):
                     return self._send(200, json.dumps(agent_card.remote_card(remote_item(name)), ensure_ascii=False))
                 it = next((i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"] if i["name"] == name), {})
-                mc = None
-                if it.get("launcher") == "mcode":
-                    sid = cmcode.session_id(name)
-                    mc = {"sid": sid, "journal": cmcode.find_journal_cached(it.get("window") or ("name:" + name), sid) if sid else None}
+                mc = adapters.card_extra(name, it)
                 return self._send(200, json.dumps(agent_card.card(name, it, mc), ensure_ascii=False))
             if path == "/api/job":                          # result of a long action started by POST /api/action ({"job": id})
                 with _lock:
@@ -608,7 +573,7 @@ class H(BaseHTTPRequestHandler):
                     return self._send(404, json.dumps({"error": "такого агента нет"}, ensure_ascii=False))
                 if it.get("remote"):
                     return self._send(400, json.dumps({"error": "удалённый агент: настройки его сессии здесь не меняются"}, ensure_ascii=False))
-                if it.get("launcher") in ("mcode", "codex", "opencode"):
+                if it.get("launcher") in adapters.NAMES:
                     return self._send(400, json.dumps({"error": "%s не сессия Claude: настроек сессии у неё нет" % it.get("launcher")}, ensure_ascii=False))
                 try:
                     return self._send(200, json.dumps(cached(("cfg", name), 3, lambda: actions.session_show(name)), ensure_ascii=False))
@@ -688,34 +653,9 @@ class H(BaseHTTPRequestHandler):
                     items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
                     names = {i["name"] for i in items}
                     to = str(b.get("to") or "")
-                    mcode_item = next((i for i in items if i["name"] == b.get("name") and i.get("launcher") == "mcode"), None)
-                    if mcode_item:                               # mcode-роль: поднять, перезапустить, закрыть; без настроек/копии/модели/провайдера
-                        act = str(b.get("action"))
-                        if act not in ("up", "restart", "close"):
-                            raise ValueError("mcode: доступны только поднять, перезапустить и закрыть")
-                        if b.get("provider") or model or changes is not None:
-                            raise ValueError("mcode не сессия Claude: провайдер, модель и настройки для неё не применяются")
-                        if force and act not in ("restart", "close"):
-                            raise ValueError("mcode: force — только для «перезапустить» и «закрыть»")
-                    codex_item = next((i for i in items if i["name"] == b.get("name") and i.get("launcher") == "codex"), None)
-                    if codex_item:                               # Codex-роль: те же три действия и те же запреты
-                        act = str(b.get("action"))
-                        if act not in ("up", "restart", "close"):
-                            raise ValueError("codex: доступны только поднять, перезапустить и закрыть")
-                        if b.get("provider") or model or changes is not None:
-                            raise ValueError("codex не сессия Claude: провайдер, модель и настройки для неё не применяются")
-                        if force and act not in ("restart", "close"):
-                            raise ValueError("codex: force — только для «перезапустить» и «закрыть»")
-                    opencode_item = next((i for i in items if i["name"] == b.get("name") and i.get("launcher") == "opencode"), None)
-                    if opencode_item:                             # OpenCode-роль: те же три действия и те же запреты
-                        act = str(b.get("action"))
-                        if act not in ("up", "restart", "close"):
-                            raise ValueError("opencode: доступны только поднять, перезапустить и закрыть")
-                        if b.get("provider") or model or changes is not None:
-                            raise ValueError("opencode не сессия Claude: провайдер, модель и настройки для неё не применяются")
-                        if force and act not in ("restart", "close"):
-                            raise ValueError("opencode: force — только для «перезапустить» и «закрыть»")
-                    live_names = set(sess_index()) | {i["name"] for i in items if i.get("launcher") in ("mcode", "codex", "opencode") and i.get("live") is not False}
+                    adapters.check_action(str(b.get("name")), next((i for i in items if i["name"] == b.get("name")), None), str(b.get("action")),
+                                          str(b.get("provider") or ""), model, changes, force)   # mcode / codex / opencode: up, restart, close only
+                    live_names = set(sess_index()) | {i["name"] for i in items if i.get("launcher") in adapters.NAMES and i.get("live") is not False}
                     args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, live_names)
                     if not args[3] and args[0] in LONG_ACTIONS:
                         actions.build(args[0], args[1], args[2], False, args[4], model, changes, force, to)      # a bad request is a 400 now, not a failed job

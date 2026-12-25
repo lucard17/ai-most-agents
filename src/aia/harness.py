@@ -90,6 +90,68 @@ class Harness:
     def sleep_relaunch(self, cfg: dict, role: str, sid: str) -> Result:
         return unsupported(self.name, "sleep_relaunch")
 
+    # --- E2b: settings store, idle rows/usage/force, sleep roles/act, stats rows (callers iterate REGISTRY / ask caps)
+    settings_label = ""        # "Codex" in `/session-config` lines
+    idle_cache = False         # idle: the answer carries a prompt-cache kind (the cache-window trigger); False — % of window
+    sleep_dry = ""             # what a dry run says a closed role's wake would do
+
+    def settings_of(self, name: str) -> dict:
+        """A copy of the role's settings object ({} when the harness keeps none)."""
+        return {}
+
+    def settings_set(self, name: str, items: dict) -> None:
+        raise KeyError(name)
+
+    def settings_path(self, name: str) -> str:
+        return ""
+
+    def current(self, cfg: dict, role: str) -> dict:
+        """{"window", "model", "window_why"} of the role's live session (the harness's own state)."""
+        return {"window": None, "model": "?", "window_why": ""}
+
+    def idle_rows(self, cfg: dict) -> list:
+        return []
+
+    def idle_usage(self, cfg: dict, sid: str, pid=None, row: Optional[dict] = None) -> Optional[dict]:
+        return None
+
+    def idle_force(self, cfg: dict, row: dict, log, action: str = "compact") -> bool:
+        return False
+
+    def stats_rows(self, cfg: dict, since: float, show_all: bool, bridge: Optional[str], seen: set) -> list:
+        return []
+
+    def sleep_roles(self, cfg: dict, exclude: set) -> list:
+        """The roles with a persistent home that tonight's `/sleep` may reach (`sleep.roles` row dicts), minus the
+        names in `exclude` (owned by a harness later in the registry)."""
+        return []
+
+    def sleep_act(self, cfg: dict, r: dict, dry: bool, log) -> tuple:
+        """(True/False/None, what): acted / failed / skipped."""
+        return None, "%s: sleep is not supported by this harness" % self.name
+
+    def sleep_state(self, cfg: dict, r: dict) -> str:
+        return ""
+
+
+    # --- E2a: up / close of a role (sessions.open_role / close_role run them; Claude's own path stays in tab / sessions)
+    article_name = ""          # "an mcode", "a codex": the wording of the refusals about its roles
+    cwd_flag = "--cwd"         # the wake-list flag that names the role's directory (for the message)
+
+    def up(self, cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
+        import sys
+        print("aia: %s" % unsupported(self.name, "up").text, file=sys.stderr)
+        return 1
+
+    def close(self, cfg, name, yes=True, force=False) -> int:
+        import sys
+        print("aia: %s" % unsupported(self.name, "close").text, file=sys.stderr)
+        return 1
+
+    def up_prepare(self, cfg, name, entry, model, extra, dry, wd):
+        """The harness's own part of `aia up`: (argv, the dry-run line, what the `tab` line says), or an exit code."""
+        return 1
+
 
 class Claude(Harness):
     name = "claude"
@@ -108,6 +170,52 @@ class Claude(Harness):
             return "unknown", "claude: no live session named %s" % name
         row = rows[0]
         return ("idle", "idle") if claude.is_idle(row) else ("busy", claude.busy_why(row))
+
+    # --- E2b: Claude's side (the code stays in the modules it came from)
+    settings_label = "Claude"
+    idle_cache = True
+
+    def settings_of(self, name):
+        from . import session_settings
+        return session_settings.of(name)
+
+    def settings_set(self, name, items):
+        from . import session_settings
+        session_settings.set_values(name, items)
+
+    def idle_rows(self, cfg):
+        return [r for r in claude.live() if r.get("name") and r.get("sessionId")]
+
+    def idle_usage(self, cfg, sid, pid=None, row=None):
+        from . import effective
+        path = claude.transcript(sid)
+        if not path:
+            return None
+        u = claude.last_usage(path)
+        if not u["tokens"]:
+            return None
+        win, src = effective.window(cfg, sid, pid, u["tokens"], u["model"])
+        return dict(u, window=win, window_source=src, pct=u["tokens"] * 100 // win, exp=u["ts"] + u["ttl"])
+
+    def idle_force(self, cfg, row, log, action="compact"):
+        from . import idle
+        return idle._force_claude(cfg, row, log, action)
+
+    def stats_rows(self, cfg, since, show_all, bridge, seen):
+        from . import stats
+        return stats._claude_rows(cfg, since, show_all, bridge, seen)
+
+    def sleep_roles(self, cfg, exclude):
+        from . import sleep
+        return sleep._claude_roles(cfg, exclude)
+
+    def sleep_act(self, cfg, r, dry, log):
+        from . import sleep
+        return sleep._act_claude(cfg, r, dry, log)
+
+    def sleep_state(self, cfg, r):
+        row = r.get("live")
+        return ("live, " + ("idle" if claude.is_idle(row) else claude.busy_why(row))) if row else "closed"
 
 
 class _Adapter(Harness):
@@ -143,6 +251,88 @@ class _Adapter(Harness):
     def wait_live(self, cfg, name, timeout):
         return self.mod.wait_live(cfg, name, timeout)
 
+    # --- E2b: the standard adapter side — settings store, idle rows, sleep roles/act/nudge, written once
+    def settings_of(self, name):
+        from . import session_settings
+        return session_settings.store_of(self.name, name) if self.supports("settings") else {}
+
+    def settings_set(self, name, items):
+        from . import session_settings
+        if not self.supports("settings"):
+            raise KeyError(name)
+        session_settings.store_set_values(self.name, name, items)
+
+    def settings_path(self, name):
+        from . import session_settings
+        return session_settings.store_path(self.name, name) if self.supports("settings") else ""
+
+    def idle_rows(self, cfg):
+        """Live roles of this harness as idle rows."""
+        out = []
+        for name in sorted(self.roles(cfg)):
+            sid = self.session_id(cfg, name)
+            if not sid:
+                continue
+            wins = self.windows(cfg, name)
+            if not wins:
+                continue
+            st, _ = self.status(cfg, name)
+            out.append({"name": name, "sessionId": sid, "agent": name, "pid": wins[0].get("pid"),
+                        "kind": self.name, "status": st if st in ("idle", "busy") else "unknown",
+                        "harness": self.name})
+        return out
+
+    sleep_home_arg = False     # a role may name its home with `--home <dir>` in its wake-list entry (mcode)
+
+    def sleep_roles(self, cfg, exclude):
+        import os
+        from . import home, sleep
+        wake = sleep._wake_entries(cfg)
+        out = []
+        for name, entry in sorted(self.roles(cfg).items()):
+            if name in exclude:
+                continue
+            sid = self.session_id(cfg, name) or ""
+            home_path = home.home_of(cfg, sid) if sid else None
+            if not home_path and self.sleep_home_arg:
+                raw = sleep._arg_value(entry.get("args") or [], "--home")
+                home_path = os.path.expanduser(raw) if raw else None
+            if not home_path:
+                continue
+            out.append({"name": name, "kind": self.name, "sid": sid, "cwd": entry.get("cwd") or cfg["_root"],
+                        "home": home_path, "live_" + self.name: bool(self.windows(cfg, name)), "entry": entry,
+                        "wake": wake.get(name) or {}})
+        return out
+
+    def sleep_act(self, cfg, r, dry, log):
+        from . import sleep
+        return sleep._act_adapter(self, cfg, r, dry, log)
+
+    def sleep_state(self, cfg, r):
+        from . import sleep
+        if r.get("live_" + self.name):
+            return "live, " + self.status(cfg, r["name"])[0]
+        return "closed" if sleep._relaunch_on(r) else "closed (relaunch off)"
+
+    def sleep_nudge(self, cfg, role, text):
+        """Put `text` into the role's ai-most inbox (the sleep nudge)."""
+        from . import deliver
+        if not deliver.aimost():
+            return Result(False, "no ai-most bridge — nowhere to deliver")
+        if deliver.inbox_put(role, text, sender="aia-sleep"):
+            return Result(True, "nudge via aimost")
+        return Result(False, "aimost inbox put failed")
+
+
+    # --- E2a: the shared up / close go through the entry points `sessions.<harness>_open|_close` (the seam the tests patch)
+    def up(self, cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
+        from . import sessions
+        return getattr(sessions, "%s_open" % self.name)(cfg, name, entry, prov, model, dry, extra)
+
+    def close(self, cfg, name, yes=True, force=False) -> int:
+        from . import sessions
+        return getattr(sessions, "%s_close" % self.name)(cfg, name, yes, force)
+
 
 class Mcode(_Adapter):
     name = "mcode"
@@ -154,6 +344,28 @@ class Mcode(_Adapter):
 
     def status(self, cfg, name):
         return self.mod.status(name)
+
+    # --- E2b
+    sleep_home_arg = True
+    sleep_dry = "mcode exec"
+
+    def sleep_relaunch(self, cfg, role, sid, log=None):
+        from . import sleep
+        entry = self.role(cfg, role) or {}
+        ok, text = sleep._mcode_exec(cfg, {"name": role, "entry": entry, "sid": sid,
+                                           "cwd": entry.get("cwd") or cfg["_root"]}, log or (lambda m: None))
+        return Result(ok, text)
+
+
+    # --- E2a
+    article_name = "an mcode"
+
+    def up_prepare(self, cfg, name, entry, model, extra, dry, wd):
+        import shlex
+        argv = self.mod.launch_argv(cfg, name, entry, model or "", extra or [])
+        sid = self.mod.session_id(name)
+        note = "--session " + sid if sid else "new conversation"
+        return argv, "(dry) mcode %s [tmux, %s, cwd %s]" % (" ".join(shlex.quote(a) for a in argv[1:]), note, wd), note
 
 
 class Codex(_Adapter):
@@ -170,6 +382,60 @@ class Codex(_Adapter):
     def session_info(self, cfg, name):
         return self.mod.session_info(name)
 
+    # --- E2b
+    settings_label = "Codex"
+    sleep_dry = "codex exec"
+
+    def current(self, cfg, role):
+        st = self.mod.session_info(role)
+        return {"window": st.get("window"), "model": st.get("model") or "?", "window_why": "current rollout, effective"}
+
+    def idle_usage(self, cfg, sid, pid=None, row=None):
+        """A Codex role has no transcript: its last `token_count` in the session rollout gives tokens and window (the
+        cache kind is not in the rollout: ttl 0 means only the percentage-of-window trigger can fire)."""
+        import os
+        import time
+        p = self.mod.find_rollout(sid)
+        if not p:
+            return None
+        st = self.mod.rollout_status(p)
+        tok, win = st.get("tokens"), st.get("window")
+        if not isinstance(tok, int) or tok <= 0 or not isinstance(win, int) or win <= 0:
+            return None
+        try:
+            ts = int(os.path.getmtime(p))
+        except OSError:
+            ts = int(time.time())
+        return {"tokens": tok, "window": win, "window_source": "rollout", "pct": tok * 100 // win,
+                "ts": ts, "ttl": 0, "exp": 0, "model": st.get("model") or ""}
+
+    def idle_force(self, cfg, row, log, action="compact"):
+        from . import idle
+        return idle._force_codex(cfg, row, log)
+
+    def stats_rows(self, cfg, since, show_all, bridge, seen):
+        from . import stats
+        return stats._codex_rows(cfg, since, show_all, bridge, seen)
+
+    def sleep_relaunch(self, cfg, role, sid, log=None):
+        from . import sleep
+        entry = self.role(cfg, role) or {}
+        ok, text = sleep._codex_exec({"name": role, "entry": entry, "sid": sid,
+                                      "cwd": entry.get("cwd") or cfg["_root"]}, log or (lambda m: None))
+        return Result(ok, text)
+
+
+    # --- E2a
+    article_name = "a codex"
+    cwd_flag = "-C"
+
+    def up_prepare(self, cfg, name, entry, model, extra, dry, wd):
+        import shlex
+        argv = self.mod.launch_argv(cfg, name, entry, model or "", extra or [])
+        sid = self.mod.session_id(name)
+        note = "session " + sid if sid else "new conversation"
+        return argv, "(dry) %s [tmux, %s, cwd %s]" % (" ".join(shlex.quote(a) for a in argv), note, wd), note
+
 
 class Opencode(_Adapter):
     name = "opencode"
@@ -181,6 +447,101 @@ class Opencode(_Adapter):
 
     def status(self, cfg, name):
         return self.mod.status(cfg, name)
+
+    # --- E2b
+    settings_label = "OpenCode"
+    sleep_dry = "api sleep"
+
+    def current(self, cfg, role):
+        sid = self.mod.session_id(role) or ""
+        u = self.mod.session_usage(cfg, sid) or {}
+        w = u.get("window") or {}
+        info = self.mod.session_info(cfg, sid) or {}
+        m = info.get("model") or w.get("model") or {}
+        model = ("%s/%s" % (m.get("providerID"), m.get("id"))) if isinstance(m, dict) and m.get("id") else "?"
+        win = w.get("limit")
+        return {"window": win if isinstance(win, int) and win > 0 else None, "model": model,
+                "window_why": "context/usage"}
+
+    def idle_usage(self, cfg, sid, pid=None, row=None):
+        import time
+        from . import session_settings
+        u = self.mod.session_usage(cfg, sid)
+        if not isinstance(u, dict):
+            return None
+        w = u.get("window") or {}
+        tok, win = w.get("measured"), w.get("limit")
+        if not isinstance(tok, int) or not isinstance(win, int) or tok <= 0 or win <= 0:
+            return None
+        over = session_settings.window_in(self.settings_of((row or {}).get("name") or ""))
+        if isinstance(over, int) and over > 0:
+            win, src = over, "session"
+        else:
+            src = "usage"
+        info = self.mod.session_info(cfg, sid) or {}
+        upd = ((info.get("time") or {}).get("updated") or 0)
+        ts = int(upd / 1000) if isinstance(upd, (int, float)) and upd > 0 else int(time.time())
+        m = w.get("model") or {}
+        model = ("%s/%s" % (m.get("providerID"), m.get("id"))) if isinstance(m, dict) and m.get("id") else ""
+        return {"tokens": tok, "window": win, "window_source": src, "pct": tok * 100 // win,
+                "ts": ts, "ttl": 0, "exp": 0, "model": model}
+
+    def idle_force(self, cfg, row, log, action="compact"):
+        from . import idle
+        return idle._force_opencode(cfg, row, log)
+
+    def stats_rows(self, cfg, since, show_all, bridge, seen):
+        from . import stats
+        return stats._opencode_rows(cfg, since, show_all, bridge, seen)
+
+    def sleep_nudge(self, cfg, role, text):
+        """The inbox first; else the V2 prompt API with the `sleep` skill attached."""
+        from . import deliver
+        if deliver.aimost() and deliver.inbox_put(role, text, sender="aia-sleep"):
+            return Result(True, "nudge via aimost")
+        code, _ = self.mod.skill_prompt(cfg, self.mod.session_id(role) or "", "sleep", text, source="sleep")
+        return Result(200 <= code < 300, "nudge via api" if 200 <= code < 300 else "nowhere to deliver")
+
+    def sleep_relaunch(self, cfg, role, sid, log=None):
+        from . import sleep
+        if not self.mod.ensure_service(cfg):
+            return Result(False, "V2 service did not come up")
+        code, _ = self.mod.skill_prompt(cfg, sid, "sleep", sleep._say(role, "opencode"), source="sleep")
+        return Result(200 <= code < 300, "woken via api" if 200 <= code < 300 else
+                      "prompt API refused (HTTP %s)" % code)
+
+
+    # --- E2a
+    article_name = "an opencode"
+
+    def up_prepare(self, cfg, name, entry, model, extra, dry, wd):
+        """A role without a mapped session gets one created through the V2 service first (not on a dry run)."""
+        import shlex
+        from . import session_settings
+        from .sessions import _say
+        mod = self.mod
+        sid = mod.session_id(name)
+        want_model = model or session_settings.model_in(session_settings.opencode_of(name)) or ""
+        if dry:
+            argv = mod.launch_argv(cfg, name, entry, extra or [])
+            return argv, "(dry) %s [tmux, opencode, cwd %s]" % (" ".join(shlex.quote(a) for a in argv), wd), ""
+        if not sid:
+            if not mod.ensure_service(cfg):
+                _say("opencode role %r has no mapped session and the V2 service did not come up — start it (`%s service start`) "
+                     "and repeat" % (name, mod.command(cfg)))
+                return 1
+            use_model = want_model or entry.get("model") or ""
+            sid = mod.session_create(cfg, name, wd, agent=entry.get("agent") or "", model=use_model)
+            if not sid:
+                _say("the V2 service refused to create the session of %r (agent %r, model %r)"
+                     % (name, entry.get("agent") or "", use_model))
+                return 1
+            mod.note_session(name, sid)
+        elif want_model:
+            if not mod.session_set_model(cfg, sid, want_model):
+                _say("could not set model %r on the session of %r through the V2 service — starting it as it is"
+                     % (want_model, name))
+        return mod.launch_argv(cfg, name, entry, extra or []), "", "session %s" % sid
 
 
 REGISTRY = {h.name: h for h in (Claude(), Mcode(), Codex(), Opencode())}

@@ -147,7 +147,7 @@ function Term({ item, onEnter, active }) {
 
 // Меню «⋯» у агента: действия зависят от состояния (не запущен / жив, )
 // подсказка по агенту: всё, что раньше занимало вторую строку
-const tip = i => [i.status, i.detail, i.model, i.launcher && i.launcher.replace('claude-', ''), i.inbox_mode ? 'ящик: ' + i.inbox_mode : '', i.idle != null ? 'в этом статусе ' + fmtIdle(i.idle) : ''].filter(Boolean).join(' · ');
+const tip = i => [statusLabel(i.status), i.detail, i.model, i.launcher && i.launcher.replace('claude-', ''), i.inbox_mode ? 'ящик: ' + i.inbox_mode : '', i.idle != null ? 'в этом статусе ' + fmtIdle(i.idle) : ''].filter(Boolean).join(' · ');
 
 function RowMenu({ item, cats = [], cur = '', onMove, onAct, onCard }) {
   const [open, setOpen] = useState(false);
@@ -537,12 +537,12 @@ export function Sessions({ route, onTitle }) {
       <div id="tree">${(tree.nodes || []).filter(n => !n.ok || n.stale).map(n => html`<div class="nodebad" title=${n.error || ''}>⬡ узел ${n.name}: ${n.ok ? 'данные устарели (' + fmtIdle(n.age) + ')' : 'недоступен'}</div>`)}${tree.groups.map(g => {
         const real = g.name !== UNGROUPED;
         const its = g.items.filter(i => i.name.toLowerCase().includes(ql)); if (!its.length && (ql || !real)) return null;
-        const col = collapsed.has(g.name) && !ql; const wait = g.items.filter(i => i.status === 'ждёт вас').length, work = g.items.filter(i => i.status === 'работает').length;
+        const col = collapsed.has(g.name) && !ql; const wait = g.items.filter(i => i.status === 'waiting_you').length, work = g.items.filter(i => i.status === 'working').length;
         const idx = real && gd ? gd.order.indexOf(g.name) : -1;
         return html`<div class=${'grp' + (dropOn === g.name ? ' over' : '')} onClick=${() => { const c = new Set(collapsed); c.has(g.name) ? c.delete(g.name) : c.add(g.name); go(scheme, T, c); }}
             onDragOver=${e => { if (gd) { e.preventDefault(); setDropOn(g.name); } }} onDragLeave=${() => setDropOn('')}
             onDrop=${e => { e.preventDefault(); setDropOn(''); setRowOver(null); const n = e.dataTransfer.getData('text/plain'); if (n && gd) moveAgent(n, real ? g.name : ''); }}><${Chev} open=${!col} /> ${g.name} · ${its.length}
-            ${col && wait ? html`<span class="bd badge s-ждёт-вас">✋${wait}</span>` : null}${col && work ? html`<span class="bd badge s-работает">🔨${work}</span>` : null}
+            ${col && wait ? html`<span class="bd badge s-waiting_you">✋${wait}</span>` : null}${col && work ? html`<span class="bd badge s-working">🔨${work}</span>` : null}
             ${real && gd && html`<span class="gtools" onClick=${e => e.stopPropagation()}><span title="выше" onClick=${() => moveGroup(g.name, -1)}>↑</span><span title="ниже" onClick=${() => moveGroup(g.name, 1)}>↓</span><span title="переименовать" onClick=${() => renameGroup(g.name)}>✎</span><span title="удалить категорию" onClick=${() => deleteGroup(g.name)}>✕</span></span>`}</div>
           ${!col && its.map((i, ix) => html`<div class=${'it' + (allTabs.includes(i.name) ? ' open' : '') + (i.live === false ? ' off' : '') + (rowOver && rowOver.name === i.name ? (rowOver.after ? ' ins-after' : ' ins-before') : '')} draggable="true" onDragStart=${e => { e.dataTransfer.setData('text/plain', i.name); setTimeout(() => document.body.classList.add('dragging'), 0); }} onDragEnd=${() => { setRowOver(null); document.body.classList.remove('dragging'); }}
               onDragOver=${e => { if (!gd) return; e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); const after = e.clientY > r.top + r.height / 2; if (!rowOver || rowOver.name !== i.name || rowOver.after !== after) setRowOver({ name: i.name, after }); }}

@@ -40,7 +40,7 @@ import sys
 import time
 from typing import Optional, Tuple
 
-from . import claude, codex, config, deliver, effective, locks, opencode, procs, session_settings, state
+from . import claude, codex, config, deliver, effective, harness, home, locks, opencode, procs, session_settings, state
 
 C = "idle"
 MODES = ("off", "remind", "force")
@@ -147,15 +147,12 @@ def clear_mark(name: str) -> None:
 
 
 def set_mode(name: str, mode: Optional[str]) -> None:
-    """Set (None — remove) the session's compaction mode: a Codex role's `ping.mode` in its codex-settings file;
-    otherwise the recipe's ping.mode when the recipe exists, else a mark."""
+    """Set (None — remove) the session's compaction mode: a role of a harness with a settings store (Codex, OpenCode) —
+    its `ping.mode` there; otherwise the recipe's ping.mode when the recipe exists, else a mark."""
     from . import recipe
-    if codex.role(config.load(), name) is not None:
-        session_settings.codex_set_value(name, "ping.mode", mode)
-        clear_mark(name)
-        return
-    if opencode.role(config.load(), name) is not None:
-        session_settings.opencode_set_value(name, "ping.mode", mode)
+    h = harness.get(harness.role(config.load(), name))
+    if h.supports("settings"):
+        h.settings_set(name, {"ping.mode": mode})
         clear_mark(name)
         return
     if recipe.read(name):
@@ -169,12 +166,7 @@ def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
     """(mode, source): the session's recipe (or Codex role) ping mode wins, then a mark, then the role default,
     else remind."""
     name = row.get("name") or ""
-    if row.get("harness") == "codex":
-        p = session_settings.ping_in(session_settings.codex_of(name))
-    elif row.get("harness") == "opencode":
-        p = session_settings.ping_in(session_settings.opencode_of(name))
-    else:
-        p = session_settings.ping_of(name)
+    p = session_settings.ping_in(harness.get(row.get("harness") or "claude").settings_of(name))
     if p.get("mode") in MODES:
         return p["mode"], "session"
     m = marks.get(row.get("name") or "")
@@ -189,51 +181,10 @@ def mode_of(cfg: dict, row: dict, marks: dict) -> Tuple[str, str]:
 # usage --------------------------------------------------------------------------------------------------------------
 
 def usage(cfg: dict, sid: str, pid=None, row: Optional[dict] = None) -> Optional[dict]:
-    """tokens, window, pct, ts (last answer), ttl, exp (cache expiry); None — no transcript or no usage.
-    A Codex role has no transcript: its last `token_count` in the session rollout gives tokens and window (the cache
-    kind is not in the rollout: ttl 0 means only the percentage-of-window trigger can fire)."""
-    if row and row.get("harness") == "codex":
-        p = codex.find_rollout(sid)
-        if not p:
-            return None
-        st = codex.rollout_status(p)
-        tok, win = st.get("tokens"), st.get("window")
-        if not isinstance(tok, int) or tok <= 0 or not isinstance(win, int) or win <= 0:
-            return None
-        try:
-            ts = int(os.path.getmtime(p))
-        except OSError:
-            ts = int(time.time())
-        return {"tokens": tok, "window": win, "window_source": "rollout", "pct": tok * 100 // win,
-                "ts": ts, "ttl": 0, "exp": 0, "model": st.get("model") or ""}
-    if row and row.get("harness") == "opencode":
-        u = opencode.session_usage(cfg, sid)
-        if not isinstance(u, dict):
-            return None
-        w = u.get("window") or {}
-        tok, win = w.get("measured"), w.get("limit")
-        if not isinstance(tok, int) or not isinstance(win, int) or tok <= 0 or win <= 0:
-            return None
-        over = session_settings.window_in(session_settings.opencode_of(row.get("name") or ""))
-        if isinstance(over, int) and over > 0:
-            win, src = over, "session"
-        else:
-            src = "usage"
-        info = opencode.session_info(cfg, sid) or {}
-        upd = ((info.get("time") or {}).get("updated") or 0)
-        ts = int(upd / 1000) if isinstance(upd, (int, float)) and upd > 0 else int(time.time())
-        m = w.get("model") or {}
-        model = ("%s/%s" % (m.get("providerID"), m.get("id"))) if isinstance(m, dict) and m.get("id") else ""
-        return {"tokens": tok, "window": win, "window_source": src, "pct": tok * 100 // win,
-                "ts": ts, "ttl": 0, "exp": 0, "model": model}
-    path = claude.transcript(sid)
-    if not path:
-        return None
-    u = claude.last_usage(path)
-    if not u["tokens"]:
-        return None
-    win, src = effective.window(cfg, sid, pid, u["tokens"], u["model"])
-    return dict(u, window=win, window_source=src, pct=u["tokens"] * 100 // win, exp=u["ts"] + u["ttl"])
+    """tokens, window, pct, ts (last answer), ttl, exp (cache expiry); None — no transcript or no usage. Read by the
+    session's harness (`Harness.idle_usage`): a Codex role has no transcript (its rollout gives tokens and window), an
+    OpenCode one has the V2 usage; for those ttl 0 means only the percentage-of-window trigger can fire."""
+    return harness.get((row or {}).get("harness") or "claude").idle_usage(cfg, sid, pid, row)
 
 
 def hhmm(ts: float) -> str:
@@ -253,50 +204,17 @@ def remind_text(name: str, pct: int, until: str, tokens: int = 0, action: str = 
 
 # commands -----------------------------------------------------------------------------------------------------------
 
-def _codex_rows(cfg: dict) -> list:
-    """Live Codex roles (wake-list entries with adapter = codex) as idle rows."""
-    out = []
-    for name in sorted(codex.roles(cfg)):
-        sid = codex.session_id(name)
-        if not sid:
-            continue
-        wins = codex.windows(cfg, name)
-        if not wins:
-            continue
-        st, _ = codex.status(name)
-        out.append({"name": name, "sessionId": sid, "agent": name, "pid": wins[0].get("pid"),
-                    "kind": "codex", "status": st if st in ("idle", "busy") else "unknown", "harness": "codex"})
-    return out
-
-
-def _opencode_rows(cfg: dict) -> list:
-    """Live OpenCode roles (wake-list entries with adapter = opencode) as idle rows."""
-    out = []
-    for name in sorted(opencode.roles(cfg)):
-        sid = opencode.session_id(name)
-        if not sid:
-            continue
-        wins = opencode.windows(cfg, name)
-        if not wins:
-            continue
-        st, _ = opencode.status(cfg, name)
-        out.append({"name": name, "sessionId": sid, "agent": name, "pid": wins[0].get("pid"),
-                    "kind": "opencode", "status": st if st in ("idle", "busy") else "unknown",
-                    "harness": "opencode"})
-    return out
-
-
 def _rows(cfg: Optional[dict] = None) -> list:
-    rows = [r for r in claude.live() if r.get("name") and r.get("sessionId")]
+    """The live sessions of every harness that has idle rows (`REGISTRY`); one harness's failure hides no other."""
     cfg = cfg if cfg is not None else config.load()
-    try:
-        rows += _codex_rows(cfg)
-    except Exception:
-        pass
-    try:
-        rows += _opencode_rows(cfg)
-    except Exception:
-        pass
+    rows: list = []
+    for h in harness.REGISTRY.values():
+        if not h.supports("idle"):
+            continue
+        try:
+            rows += h.idle_rows(cfg)
+        except Exception:
+            pass
     return rows
 
 
@@ -318,12 +236,12 @@ def ls(cfg: dict) -> int:
 
 
 def _force(cfg: dict, row: dict, log, action: str = "compact") -> bool:
-    """/compact <focus> then /wake-up into the empty input line (or /clear, wait for the new id, then /wake-up).
-    False — no pane or busy input (nothing typed)."""
-    if row.get("harness") == "codex":
-        return _force_codex(cfg, row, log)
-    if row.get("harness") == "opencode":
-        return _force_opencode(cfg, row, log)
+    """Compact the session through its harness (`Harness.idle_force`). False — no pane or busy input (nothing typed)."""
+    return harness.get(row.get("harness") or "claude").idle_force(cfg, row, log, action)
+
+
+def _force_claude(cfg: dict, row: dict, log, action: str = "compact") -> bool:
+    """/compact <focus> then /wake-up into the empty input line (or /clear, wait for the new id, then /wake-up)."""
     if action == "clear":
         from . import compact
         if not deliver.type_into(cfg, row, ["/clear"], log):
@@ -459,13 +377,12 @@ def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], marks: dict, done:
          now: float) -> int:
     """One session of the pass: 1 — acted on it (with dry: would), 0 — not."""
     name, sid = row["name"], row["sessionId"]
-    harness = row.get("harness") or ""
-    is_codex = harness == "codex"
-    no_cache = is_codex or harness == "opencode"   # no cache kind in their state: trigger by % of the window
+    hname = row.get("harness") or ""
+    no_cache = not harness.get(hname or "claude").idle_cache   # no cache kind in its state: trigger by % of the window
     mode, _ = mode_of(cfg, row, marks)
     if mode == "off":
         return 0
-    pg = effective.ping(cfg, name, harness)
+    pg = effective.ping(cfg, name, hname)
     pct, lead, grow, period = pg["pct"], pg["lead"], pg["growth"], pg["period"]
     if period > 0 and name in last and now - last[name] < period:
         return 0
@@ -516,7 +433,11 @@ def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], marks: dict, done:
         return 1
     log = lambda m, n=name: _log("%s: %s" % (n, m))
     if act == "force":
-        if _force(cfg, row, log, action):
+        stale = home.context_stale(cfg, sid)    # the same gate as `aia compact request` (exit 4): never type over a stale home
+        if stale:
+            act = "remind"
+            _log("force %s: %s — remind" % (name, stale))
+        elif _force(cfg, row, log, action):
             _log("force %s: %s typed (%s)" % (name, "/clear" if action == "clear" else "/compact", what))
         else:
             act = "remind"

@@ -8,7 +8,7 @@ class T(unittest.TestCase):
         p = tempfile.mkstemp()[1]
         rows = [{"t": 1, "app": "a", "title": "x", "body": "b"}] * 3 + [{"t": 2, "app": "a", "title": "y", "body": "c"}]
         open(p, "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
-        tree = {"groups": [{"name": "g", "items": [{"name": "a", "status": "ждёт вас", "unread": 0}, {"name": "b", "status": "простой", "unread": 3}, {"name": "c", "status": "простой", "unread": 1}]}]}
+        tree = {"groups": [{"name": "g", "items": [{"name": "a", "status": "waiting_you", "unread": 0}, {"name": "b", "status": "idle", "unread": 3}, {"name": "c", "status": "idle", "unread": 1}]}]}
         r = attention.build(tree, p)
         self.assertEqual([i["name"] for i in r["waiting"]], ["a"])
         self.assertEqual([i["name"] for i in r["unread"]], ["b", "c"])       # по убыванию непрочитанного

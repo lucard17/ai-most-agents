@@ -5,12 +5,13 @@ session journal `~/.minimax/v2/sessions/<y>/<m>/<d>/<time>-session_<base64url(id
 `~/.local/state/aimost/adapters/mcode-sessions.json`. Nothing here raises: a missing or unreadable source is "no data".
 """
 import base64, glob, json, os, re, subprocess, threading, time
+from . import status as sts
 
 COMMAND = "minimax-code"
+COMMANDS = (COMMAND,)
 TAIL = 64 * 1024
 TTL = 2.0
 STALE = 600
-MARK = {"работает": "🔨", "простой": "💤"}
 _open = open
 _cache = {}
 _paths = {}
@@ -100,9 +101,9 @@ def journal_status(path, now=None):
         role = msg.get("role")
         reason = msg.get("stopReason")
         if role == "assistant" and isinstance(reason, str) and reason and reason != "toolUse":
-            return {"status": "простой", "idle": age, "detail": reason[:40]}      # stop, length, error, aborted, unknown: the turn is over
+            return {"status": sts.IDLE, "idle": age, "detail": reason[:40]}      # stop, length, error, aborted, unknown: the turn is over
         if role in ("user", "assistant", "toolResult"):
-            return {"status": "работает", "idle": None} if age <= STALE else none
+            return {"status": sts.WORKING, "idle": None} if age <= STALE else none
     return none
 
 
@@ -161,16 +162,4 @@ def cached_info(name, wid, ttl=TTL):
 
 def apply(it, d):
     """Put the facts on a tree item: launcher, and what is known of status, model, context, idle."""
-    it["launcher"] = "mcode"
-    if d.get("status"):
-        it["status"] = d["status"]
-        it["mark"] = MARK.get(d["status"], it.get("mark", ""))
-    if d.get("model"):
-        it["model"] = d["model"]
-    if d.get("ctx") is not None:
-        it["ctx"] = d["ctx"]
-    if d.get("detail"):
-        it["detail"] = d["detail"]
-    if d.get("idle") is not None:
-        it["idle"] = d["idle"]
-    return it
+    return sts.put_facts(it, "mcode", d)

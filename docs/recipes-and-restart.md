@@ -80,6 +80,10 @@ The role's `launch:` line is for the first start only; a return never takes it.
 
 ## The return command
 
+The rules of this section live in `src/aia/launch_plan.py` (`return_program`, `return_identity`, `return_line`,
+`recipe_extras`); `restart` keeps the same names (`restart.return_command` reads the recipe when it is not given one) —
+[`launch-builder.md`](launch-builder.md), "One place for what to run".
+
 `return_command` builds the command that brings the session back **from the recipe, never from the live command line**
 (the rule: [`session-lifecycle.md`](session-lifecycle.md)). A session without a recipe is recorded first by `aia restart run`
 (the recorder reads the live process's line into `args` once); `return_command` itself refuses without one.

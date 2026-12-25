@@ -73,33 +73,28 @@ def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
     name = row.get("name") or addr.get("seen") or ""
     try:      # "input is free" and the typing are one step: nobody else types into this session between them
         with locks.session(name, TYPE_WAIT, "typing into " + name):
-            return _type_lines(cfg, row, addr, lines, log)
+            return type_at(cfg, addr, lines, log, row.get("harness") or "")
     except locks.Busy as e:
         log("session %s is busy (%s) — not typed" % (name, e))
         return False
 
 
-def _type_lines(cfg: dict, row: dict, addr: dict, lines: list, log) -> bool:
+def type_at(cfg: dict, addr: dict, lines: list, log, harness: str = "") -> bool:
+    """The one "type into a free input" loop: for each line wait for an empty input line, then type it + Enter (the
+    caller holds the session's lock). Codex's TUI has its own submit keys. False — busy input or the typing failed."""
+    import time
     adapter = terminal.get(addr["adapter"], cfg, addr.get("server", ""))
     cc = cfg["compact"]
-    import time
-    if row.get("harness") == "codex":
+    if harness == "codex":
         from . import codex
         keys = codex.submit_keys(cfg)
-        for i, line in enumerate(lines):
-            if i:
-                time.sleep(cc["wake_delay"])
-            if not terminal.input_free_codex(adapter, addr, cc["busy_tries"], cc["busy_pause"], log):
-                return False
-            if not terminal.type_codex_line(adapter, addr, line, keys):
-                return False
-        return True
+        free, put = terminal.input_free_codex, lambda line: terminal.type_codex_line(adapter, addr, line, keys)
+    else:
+        free, put = terminal.input_free, lambda line: terminal.type_line(adapter, addr, line)
     for i, line in enumerate(lines):
         if i:
             time.sleep(cc["wake_delay"])
-        if not terminal.input_free(adapter, addr, cc["busy_tries"], cc["busy_pause"], log):
-            return False
-        if not terminal.type_line(adapter, addr, line):
+        if not free(adapter, addr, cc["busy_tries"], cc["busy_pause"], log) or not put(line):
             return False
     return True
 

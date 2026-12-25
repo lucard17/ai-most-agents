@@ -11,11 +11,11 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src"))
+from . import _engine  # noqa: F401  (src on sys.path, once)
+from . import status as sts
 
 COMMANDS = ("opencode2", "opencode.exe")   # `opencode` on PATH is V1; the V2 npm binary is `opencode2` / `opencode.exe`
 TTL = 2.0
-MARK = {"работает": "🔨", "простой": "💤", "ждёт вас": "✋"}
 _cache = {}
 _lock = threading.Lock()
 
@@ -55,12 +55,12 @@ def info(name, now=None):
             out["ctx"] = round(100 * tok / win)
         st, why = oc.status(None, name)
         if st == "waiting":
-            out["status"] = "ждёт вас"
+            out["status"] = sts.WAITING_YOU
             out["detail"] = why
         elif st == "busy":
-            out["status"] = "работает"
+            out["status"] = sts.WORKING
         elif st == "idle":
-            out["status"] = "простой"
+            out["status"] = sts.IDLE
             tm = inf.get("time") or {}
             idle_ms = tm.get("idle")
             if isinstance(idle_ms, (int, float)) and idle_ms > 0:
@@ -87,18 +87,4 @@ def forget_except(wids):
 
 
 def apply(it, d):
-    it["launcher"] = "opencode"
-    if d.get("status"):
-        it["status"] = d["status"]
-        it["mark"] = MARK.get(d["status"], it.get("mark", ""))
-    if d.get("model"):
-        it["model"] = d["model"]
-    if d.get("ctx") is not None:
-        it["ctx"] = d["ctx"]
-    if d.get("detail"):
-        it["detail"] = d["detail"]
-    if d.get("idle") is not None:
-        it["idle"] = d["idle"]
-    if d.get("tokens") is not None:
-        it["tokens"] = d["tokens"]
-    return it
+    return sts.put_facts(it, "opencode", d)

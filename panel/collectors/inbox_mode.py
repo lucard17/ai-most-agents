@@ -2,7 +2,11 @@
 эффективный режим (chat|cli) по тем же правилам, что `aimost inbox mode <role>` (`aimost/inbox.py: mode_of`):
 глобальный `.global-mode` chat|cli сильнее всего (под cli живая фоновая сессия остаётся в chat); затем личный
 файл роли `<role>.mode` chat|cli; `auto` (или нет файла) выводится: фоновая сессия → chat, роль в wake.list →
-chat, свой бот → chat, иначе cli. Нет каталога ящика — моста нет, state() → None. Ошибок наружу нет."""
+chat, свой бот → chat, иначе cli. Нет каталога ящика — моста нет, state() → None. Ошибок наружу нет.
+
+The ONE place of the bridge's directories for the panel (`inbox_dir`, `state_dir`, `reminders_dir`, `unread_count`): the
+rule is aimost's own (`aimost/paths.py`): `AIMOST_INBOX_DIR`, else `<state>/inbox` with `AIMOST_STATE_DIR` or
+`$XDG_STATE_HOME/aimost`. The tree badge, the card feed, the change probe and the mode badge all ask these."""
 import os
 import re
 from pathlib import Path
@@ -22,6 +26,21 @@ def state_dir():
 
 def inbox_dir():
     return Path(os.environ.get("AIMOST_INBOX_DIR") or state_dir() / "inbox")
+
+
+def reminders_dir():
+    return state_dir() / "reminders"
+
+
+def unread_count(name):
+    """Unread events of a role's inbox: journal lines minus the cursor (0 when there is no journal)."""
+    base = inbox_dir() / name
+    try:
+        n = sum(1 for _ in open(str(base) + ".jsonl", "rb"))
+        cur = int((open(str(base) + ".cursor").read().strip() or 0))
+        return max(0, n - cur)
+    except (OSError, ValueError):
+        return 0
 
 
 def config_dir():

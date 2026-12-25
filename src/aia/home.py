@@ -39,6 +39,22 @@ def context_age(home: str) -> Optional[float]:
         return None
 
 
+def context_stale(cfg: dict, sid: str) -> str:
+    """Why a typed compaction/clear of session `sid` must not happen: "" when it may (no pinned home, or its
+    `context.md` is no older than `compact.context_max_age`), else the reason in one line. The rule of `aia compact
+    request` (exit 4): a reset over an absent or stale `context.md` loses the state."""
+    h = home_of(cfg, sid) if sid else None
+    if not h:
+        return ""
+    age = context_age(h)
+    ctx = os.path.join(h, "context.md")
+    if age is None:
+        return "no %s — write it (/pre-compact) first" % ctx
+    if age > cfg["compact"]["context_max_age"]:
+        return "%s not updated for %d min — rewrite it in place (/pre-compact) first" % (ctx, age // 60)
+    return ""
+
+
 def focus_path(home: str) -> str:
     """The home's brief for the first moves: `focus.md` next to `context.md` (the first file of the home)."""
     return os.path.join(home, "focus.md")

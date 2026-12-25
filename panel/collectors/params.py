@@ -10,6 +10,8 @@ The result is data-driven: `{"source": live|recipe|mcode|none, "by_recipe": bool
 where value is a string, a list of strings or None («не задано»). A new parameter is one more row in `build`."""
 import json, os, re, shlex, sys, time
 from urllib.parse import urlparse
+from . import _engine, inbox_mode  # noqa: F401
+from . import status as sts
 
 LIMIT = 80
 TTL = 5.0
@@ -344,39 +346,42 @@ def _grp(title, rows):
 
 def _mcode(name, item, mc):
     j = (mc or {}).get("journal")
-    rows = [("Модель", item.get("model")), ("Контекст занят, %", None if item.get("ctx") is None else str(item["ctx"])), ("Статус", item.get("status")),
+    rows = [("Модель", item.get("model")), ("Контекст занят, %", None if item.get("ctx") is None else str(item["ctx"])), ("Статус", sts.label(item)),
             ("Простой", ago(item.get("idle"))), ("Сессия журнала", trunc((mc or {}).get("sid")) if (mc or {}).get("sid") else None),
             ("Каталог журнала", trunc(os.path.basename(os.path.dirname(j))) if j else None), ("Программа", "minimax-code"),
             ("tmux", f"{item['tsession']}:{name}" if item.get("tsession") else None)]
     return {"source": "mcode", "by_recipe": False, "groups": [_grp("MiniMax Code", rows)]}
 
 
-def _codex(name, item):
+def _tokens_card(source, title, program, name, item):
+    """The card of a harness whose facts come from a service or rollout (codex, opencode): model, context, tokens, status."""
     rows = [("Модель", item.get("model")), ("Контекст занят, %", None if item.get("ctx") is None else str(item["ctx"])),
-            ("Статус", item.get("status")), ("Простой", ago(item.get("idle"))),
-            ("Токенов в контексте", item.get("tokens")), ("Программа", "codex"),
+            ("Статус", sts.label(item)), ("Простой", ago(item.get("idle"))),
+            ("Токенов в контексте", item.get("tokens")), ("Программа", program),
             ("tmux", f"{item['tsession']}:{name}" if item.get("tsession") else None)]
-    return {"source": "codex", "by_recipe": False, "groups": [_grp("Codex", rows)]}
+    return {"source": source, "by_recipe": False, "groups": [_grp(title, rows)]}
+
+
+def _codex(name, item):
+    return _tokens_card("codex", "Codex", "codex", name, item)
 
 
 def _opencode(name, item):
-    rows = [("Модель", item.get("model")), ("Контекст занят, %", None if item.get("ctx") is None else str(item["ctx"])),
-            ("Статус", item.get("status")), ("Простой", ago(item.get("idle"))),
-            ("Токенов в контексте", item.get("tokens")), ("Программа", "opencode2"),
-            ("tmux", f"{item['tsession']}:{name}" if item.get("tsession") else None)]
-    return {"source": "opencode", "by_recipe": False, "groups": [_grp("OpenCode", rows)]}
+    return _tokens_card("opencode", "OpenCode", "opencode2", name, item)
+
+
+# the card of a non-Claude harness, by the item's launcher (the names are `aia.harness.ADAPTERS`; see collectors/adapters.py)
+ADAPTER_CARDS = {"mcode": lambda name, item, mc: _mcode(name, item, mc),
+                 "codex": lambda name, item, mc: _codex(name, item),
+                 "opencode": lambda name, item, mc: _opencode(name, item)}
 
 
 def build(name, item, sess, argv, env, recipe, settings, extras, mcode=None):
     """The `params` object of the agent card. `sess` — the live session record (None: stopped), `argv`/`env` — of its process (env already
     merged with the `--settings` env), `recipe` — `aia recipe` dict, `settings` — parsed settings dicts, `extras` — home/tiers/reminders/window."""
     item, extras = item or {}, extras or {}
-    if item.get("launcher") == "mcode":
-        return _mcode(name, item, mcode)
-    if item.get("launcher") == "codex":
-        return _codex(name, item)
-    if item.get("launcher") == "opencode":
-        return _opencode(name, item)
+    if item.get("launcher") in ADAPTER_CARDS:
+        return ADAPTER_CARDS[item["launcher"]](name, item, mcode)
     live = bool(sess)
     if not live:
         if not recipe:
@@ -423,15 +428,12 @@ def build(name, item, sess, argv, env, recipe, settings, extras, mcode=None):
 
 # ---------- reads for the server (cheap, no subprocess) ----------
 
-_SRC = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src")
 
 
 def extras_for(name, sid):
     """home pin, context tiers of this name, reminders count, context window — each source optional, never raises."""
     out = {}
     try:
-        if _SRC not in sys.path:
-            sys.path.insert(0, _SRC)
         from aia import claude, config, effective, home, idle, launch, recipe, session_settings
         cfg = config.load()
         rec = recipe.read(name) or {}
@@ -454,7 +456,7 @@ def extras_for(name, sid):
     except Exception:
         pass
     try:
-        with open(os.path.expanduser(f"~/.local/state/aimost/reminders/{name}.json"), encoding="utf-8") as f:
+        with open(os.path.join(str(inbox_mode.reminders_dir()), f"{name}.json"), encoding="utf-8") as f:
             out["reminders"] = len((json.load(f) or {}).get("items") or [])
     except (OSError, ValueError, AttributeError, TypeError):
         pass

@@ -15,11 +15,11 @@ replacement of a validated value. The panel invents no command of its own.
 """
 import json, os, re, select, subprocess, threading, time
 
+from . import status as sts
+
 NAME = re.compile(r"^[A-Za-z0-9._-]{1,40}\Z")
 AGENT = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
 MARKS = {"\U0001F528", "✋", "\U0001F4A4", "⏳"}
-# neutral status words of `aia node tree` -> the panel's own labels
-STATUS = {"working": "работает", "waiting-you": "ждёт вас", "idle": "простой", "waiting-others": "ждёт других"}
 MAX_ITEMS = 200
 MAX_BYTES = 512 * 1024
 DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL = 15, 5, 3600
@@ -134,7 +134,7 @@ def parse(data):
             continue
         seen.add(r["name"])
         mark = r.get("mark") if r.get("mark") in MARKS else ""
-        items.append({"name": r["name"], "mark": mark, "status": STATUS.get(r.get("status"), "—"), "model": _str(r.get("model"), 24),
+        items.append({"name": r["name"], "mark": mark, "status": sts.from_node(r.get("status")), "model": _str(r.get("model"), 24),
                       "ctx": _int(r.get("ctx"), 0, 999), "idle": _int(r.get("idle"), 0, 10**9), "unread": _int(r.get("unread"), 0, 10**6) or 0,
                       "cwd": _str(r.get("cwd"), 200), "window": r["window"] if isinstance(r.get("window"), str) and WINDOW.match(r["window"]) else "", "launcher": _str(r.get("launcher"), 40)})
     return items

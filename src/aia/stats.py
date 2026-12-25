@@ -22,7 +22,7 @@ import subprocess
 import sys
 from typing import Optional
 
-from . import claude, codex, config, deliver, effective, opencode, procs, session_settings, state, tiers
+from . import claude, codex, config, deliver, effective, harness, opencode, procs, session_settings, state, tiers
 
 KEYS = ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", tiers.ENV)
 FROM_PROCESS, FROM_TABLE, FROM_NONE = "process", "table", "none"
@@ -282,9 +282,8 @@ def _opencode_rows(cfg: dict, since: float, show_all: bool, bridge: Optional[str
     return rows
 
 
-def collect(cfg: dict, since: float, show_all: bool) -> list:
-    bridge = deliver.aimost()
-    rows, seen = [], set()
+def _claude_rows(cfg: dict, since: float, show_all: bool, bridge: Optional[str], seen: set) -> list:
+    rows = []
     for s in claude.agents():
         if not isinstance(s, dict):
             continue
@@ -318,8 +317,17 @@ def collect(cfg: dict, since: float, show_all: bool) -> list:
         if bridge:
             row["mode"] = mode_of(bridge, name)
         rows.append(row)
-    rows += _codex_rows(cfg, since, show_all, bridge, seen)
-    rows += _opencode_rows(cfg, since, show_all, bridge, seen)
+    return rows
+
+
+def collect(cfg: dict, since: float, show_all: bool) -> list:
+    """Every harness's sessions (`REGISTRY` with the `stats` capability, in order — a session seen by an earlier one is
+    not listed again), the biggest context first."""
+    bridge = deliver.aimost()
+    rows, seen = [], set()
+    for h in harness.REGISTRY.values():
+        if h.supports("stats"):
+            rows += h.stats_rows(cfg, since, show_all, bridge, seen)
     rows.sort(key=lambda x: -(x["tokens"] or 0))
     return rows
 

@@ -3,7 +3,7 @@
 name and an empty list, never an exception and never a key."""
 import os, sys, time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src"))
+from . import _engine  # noqa: F401  (src on sys.path, once)
 
 
 def alert_after():

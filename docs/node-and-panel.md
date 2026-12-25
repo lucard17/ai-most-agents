@@ -464,6 +464,30 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_agent.py::T::test_card_carries_the_inbox_mode`,
   `panel/tests/test_web_static.py::Static::test_the_inbox_mode_badge_sits_on_every_session_row_and_card`.
 
+### Panel internals: engine import, harness table, status codes, inbox dir
+
+- **One engine import.** `panel/collectors/_engine.py` puts `<repo>/src` on `sys.path` once and imports `aia` (a broken
+  engine stops the panel at start, not as empty data in some routes); collectors do `from . import _engine` and never touch
+  `sys.path` themselves (`server.py` adds only its own folder). `Test: panel/tests/test_adapters.py::OneEngineImport`.
+- **Harness table.** The non-Claude harnesses (`mcode`, `codex`, `opencode`) are one table, `panel/collectors/adapters.py`,
+  checked against the core's `aia.harness.ADAPTERS` (same names, same order: the first harness that has a wake-list role
+  of a name owns it, so a name is never listed twice). Window facts (`apply_window`), cache cleanup (`forget_except`),
+  stopped wake-list roles (`roles`, `stopped_item`), the card (`params.ADAPTER_CARDS`) and the one refusal policy of
+  `POST /api/action` (`check_action`: only `up`, `restart`, `close`; no provider, model, settings; `force` only for
+  `restart`/`close`) are loops over that table, not a branch per harness; the dispatch rule is the item's launcher, else
+  the core's `harness.of`. `Test: panel/tests/test_adapters.py`,
+  `panel/tests/test_builder_api.py::Api::test_mcode_refuses_config_copy_model_changes_and_provider_on_every_path`.
+- **Status is a code, text is the view's.** A tree item's `status` is one of `working`, `waiting_you`, `idle`,
+  `waiting_others`, `stopped`, `unknown` (`panel/collectors/status.py`; neutral words of `aia node tree` map through
+  `from_node`); `status_text` carries the Russian label for one release, the web maps code to label and CSS class in
+  `web/ui/kit.js` (`STATUS_TEXT`, `statusLabel`, `statusClass` → `s-<code>`) and nothing compares a label (Attention,
+  the title counter, provider sessions, the sessions list count by code). `/api/agents` returns both fields.
+  `Test: panel/tests/test_status.py`.
+- **One inbox directory.** The tree badge (`unread`), the card feed, the change probe, the mode badge and the reminders
+  count all ask `collectors/inbox_mode.py` (`inbox_dir`, `state_dir`, `reminders_dir`, `unread_count`) — aimost's own
+  rule: `AIMOST_INBOX_DIR`, else `<state>/inbox` with `AIMOST_STATE_DIR` or `$XDG_STATE_HOME/aimost`.
+  `Test: panel/tests/test_inbox_dir.py`.
+
 ### Panel API (agents use only the read-only GETs)
 
 GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?name=<name>` (card: session, inbox, params, `inbox_mode`), `/api/session-config?name=<name>` (the configuration form's data), `/api/doc?path=<abs>` (a text document under the panel user's home for a document tab: `{path, name, size, mtime, content}` or `{error, …}`), `/api/role?name=<name>&days=N`
@@ -471,7 +495,7 @@ GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?na
 (`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-roles?days=N` (role spend for the period: the same numbers as `aia usage report` — per role and subscription $ and `limit_pct`; days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/provider-sessions` (`{alias: [name, …]}` — live sessions standing on each provider now: the tree's live items whose launcher is the provider's launcher), `/api/attention` (waiting, unread, desktop notifications, and `limits` — subscriptions failing for `limits.alert_after` consecutive polls),
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups`, `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the
 allow-listed actions, `config` among them), `/api/agent/new` (the «Конструктор» form → `aia tab open`), `/api/session-mode` (`{"value": "auto"|"chat"|"cli"}`, a bad value is a 400), `/api/groups`, `/api/layouts` (the
-page's own state). `/api/agents` carries no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
+page's own state). `/api/agents` carries `status` (a code, see above) and `status_text` (Russian); no paths or window ids; `/api/tree` and `/api/agent` do (`cwd`, `window`,
 `pid` — the page needs them), so the API is for the person's machine only.
 `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`,
 `panel/tests/test_builder_api.py::Api::test_provider_models_endpoint_answers_json`.

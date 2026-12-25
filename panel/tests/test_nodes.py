@@ -61,7 +61,7 @@ class Poll(unittest.TestCase):
         s = p.snapshot()[0]
         self.assertTrue(s["ok"])
         it = s["items"][0]
-        self.assertEqual((it["name"], it["status"], it["ctx"], it["unread"]), ("builder", "работает", 25, 2))
+        self.assertEqual((it["name"], it["status"], it["ctx"], it["unread"]), ("builder", "working", 25, 2))
 
     def test_garbage_json_is_unavailable(self):
         for code in ("print('hello')", "print('[1,2]')", "print('{\"items\": 5}')", "print('')"):
@@ -100,7 +100,7 @@ class Poll(unittest.TestCase):
         items = p.snapshot()[0]["items"]
         self.assertEqual(len(items), 1)                              # junk and the duplicate are gone
         it = items[0]
-        self.assertEqual((it["mark"], it["status"], len(it["model"]), it["ctx"], it["idle"], it["unread"], it["cwd"]), ("", "—", 24, None, None, 0, ""))
+        self.assertEqual((it["mark"], it["status"], len(it["model"]), it["ctx"], it["idle"], it["unread"], it["cwd"]), ("", "unknown", 24, None, None, 0, ""))
         self.assertNotIn("extra", it)
 
     def test_item_count_is_capped(self):
@@ -197,7 +197,7 @@ class Tree(unittest.TestCase):
         server.DB = sqlite3.connect(":memory:", check_same_thread=False)
         registry.init(server.DB, tempfile.mkdtemp())
         server.sess_index = lambda: {"builder": {}}
-        server.tmux_items = lambda idx: [{"name": "builder", "mark": "", "status": "простой", "mux": "tmux", "kind": "tmux", "tsession": "agents", "window": "@1", "model": "m"}]
+        server.tmux_items = lambda idx: [{"name": "builder", "mark": "", "status": "idle", "mux": "tmux", "kind": "tmux", "tsession": "agents", "window": "@1", "model": "m"}]
 
     def tearDown(self):
         s = self.server

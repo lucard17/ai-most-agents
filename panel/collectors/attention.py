@@ -1,5 +1,7 @@
-"""Что просит внимания: сессии со статусом «ждёт вас», непрочитанное в ящиках, последние уведомления рабочего стола (notif-log)."""
+"""Что просит внимания: сессии со статусом `waiting_you` («ждёт вас»), непрочитанное в ящиках, последние уведомления рабочего стола (notif-log)."""
 import json, os
+
+from . import status as sts
 
 NOTIF = os.path.expanduser("~/.local/state/notif-log/log.jsonl")
 
@@ -35,7 +37,7 @@ def notifications(limit=15, path=None):
 
 def build(tree, path=None, limits=None, alert_after=3):
     items = [dict(i, group=g["name"]) for g in tree["groups"] for i in g["items"]]
-    wait = [i for i in items if i.get("status") == "ждёт вас"]
+    wait = [i for i in items if i.get("status") == sts.WAITING_YOU]
     unread = sorted((i for i in items if i.get("unread")), key=lambda i: -i["unread"])
     lim = []
     try:
