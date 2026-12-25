@@ -20,7 +20,7 @@ import sqlite3
 import sys
 from typing import List
 
-from . import state
+from . import cliargs, state
 
 
 def db_path() -> str:
@@ -76,29 +76,13 @@ def live_names() -> set:
 
 
 def main(argv: List[str]) -> int:
-    dry = stopped = False
-    match, names, i = [], [], 0
-    while i < len(argv):
-        a = argv[i]
-        if a == "--dry":
-            dry = True
-        elif a == "--stopped":
-            stopped = True
-        elif a == "--match":
-            if i + 1 >= len(argv):
-                print("aia forget: --match needs a glob", file=sys.stderr)
-                return 2
-            match.append(argv[i + 1])
-            i += 1
-        elif a.startswith("-"):
-            print("aia forget: unknown flag %s" % a, file=sys.stderr)
-            return 2
-        else:
-            names.append(a)
-        i += 1
+    try:
+        opts, names = cliargs.scan(argv, flags=("--dry", "--stopped"), repeat=("--match",))
+    except cliargs.Bad as e:
+        return cliargs.fail("aia forget: --match needs a glob" if e.kind == "missing" else "aia forget: unknown flag %s" % e.token)
+    dry, stopped, match = opts["--dry"], opts["--stopped"], opts["--match"]
     if not names and not match:
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
+        return cliargs.fail(__doc__.strip())
     path = db_path()
     if match:
         allknown = known(path)
@@ -109,7 +93,7 @@ def main(argv: List[str]) -> int:
         live = live_names()
         names = [n for n in names if n not in live]
     if not names:
-        print("aia forget: nothing to forget")
+        cliargs.say("aia forget: nothing to forget")
         return 1
     if dry:
         print("aia forget (dry): %d name(s): %s" % (len(names), " ".join(names)))

@@ -25,7 +25,7 @@ import sys
 import urllib.request
 from typing import Callable, Optional, Tuple
 
-from . import config, launch, provider_dir, provider_spec, providers, tiers
+from . import cliargs, config, launch, provider_dir, provider_spec, providers, tiers
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -33,8 +33,7 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 def init(provider: str, proxy: str = "", tz: str = "") -> int:
     """Create the provider folder (700) with its own `claude/` dir and optional `proxy`/`tz` files; existing files stay."""
     if not _NAME.match(provider or ""):
-        print("aia providers: provider %r: letters, digits, dots, dashes and underscores only" % provider, file=sys.stderr)
-        return 2
+        return cliargs.fail("aia providers: provider %r: letters, digits, dots, dashes and underscores only" % provider)
     folder = providers.provider_folder(provider)
     claude_dir = os.path.join(folder, "claude")
     try:
@@ -55,8 +54,7 @@ def init(provider: str, proxy: str = "", tz: str = "") -> int:
         os.chmod(key_file, 0o600)
         provider_dir.prepare(claude_dir)
     except OSError as e:
-        print("aia providers: %s: %s" % (folder, e.strerror or e), file=sys.stderr)
-        return 1
+        return cliargs.fail("aia providers: %s: %s" % (folder, e.strerror or e), 1)
     print("provider %s: %s" % (provider, folder))
     print("  claude/  %s (own fresh CLAUDE_CONFIG_DIR: shared links, sanitized settings, fresh .claude.json)" % claude_dir)
     print("  key      %s (empty stub, mode 600; paste the key as the whole file; unused for an OAuth subscription)"
@@ -98,29 +96,15 @@ def fetch(url: str, key: str) -> Tuple[Optional[dict], Optional[str]]:
 
 
 def resolve(argv: list, cfg: Optional[dict] = None) -> int:
-    provider, role, shell, with_key, as_json = "", "", False, False, False
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a in ("--agent", "-n", "--name") and i + 1 < len(argv):
-            role = argv[i + 1]
-            i += 2
-            continue
-        if a == "--shell":
-            shell = True
-        elif a == "--with-key":
-            with_key = True
-        elif a == "--json":
-            as_json = True
-        elif a.startswith("-") or provider:
-            print(__doc__, file=sys.stderr)
-            return 2
-        else:
-            provider = a
-        i += 1
+    try:
+        opts, pos = cliargs.scan(argv, flags=("--shell", "--with-key", "--json"), values=("--agent",), max_pos=1,
+                                 aliases={"-n": "--agent", "--name": "--agent"})
+    except cliargs.Bad:
+        return cliargs.fail(__doc__)
+    provider, role = (pos[0] if pos else ""), opts["--agent"] or ""
+    shell, with_key, as_json = opts["--shell"], opts["--with-key"], opts["--json"]
     if not provider or (with_key and not shell):
-        print(__doc__, file=sys.stderr)
-        return 2
+        return cliargs.fail(__doc__)
     cfg = cfg if cfg is not None else config.load()
     sp = provider_spec.spec(cfg, provider, role)
     if shell:
@@ -138,81 +122,47 @@ def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int
     if argv[:1] == ["resolve"]:
         return resolve(argv[1:], cfg)
     if argv[:1] == ["init"]:
-        provider, proxy, tz = "", "", ""
-        i = 1
-        while i < len(argv):
-            a = argv[i]
-            if a in ("--proxy", "--tz"):
-                if i + 1 >= len(argv):
-                    print(__doc__, file=sys.stderr)
-                    return 2
-                if a == "--proxy":
-                    proxy = argv[i + 1]
-                else:
-                    tz = argv[i + 1]
-                i += 2
-            elif a.startswith("-") or provider:
-                print(__doc__, file=sys.stderr)
-                return 2
-            else:
-                provider = a
-                i += 1
-        if not provider:
-            print(__doc__, file=sys.stderr)
-            return 2
-        return init(provider, proxy, tz)
+        try:
+            opts, pos = cliargs.scan(argv[1:], values=("--proxy", "--tz"), max_pos=1)
+        except cliargs.Bad:
+            return cliargs.fail(__doc__)
+        if not pos:
+            return cliargs.fail(__doc__)
+        return init(pos[0], opts["--proxy"] or "", opts["--tz"] or "")
     if argv[:1] and argv[0] in ("login", "setup-token", "auth-status"):
         cmd, rest = argv[0], argv[1:]
-        alias = None
-        i = 0
-        while i < len(rest):
-            a = rest[i]
-            if a == "--provider":
-                if i + 1 >= len(rest):
-                    print(__doc__, file=sys.stderr)
-                    return 2
-                alias = rest[i + 1]
-                i += 2
-            elif a.startswith("-") or alias:
-                print(__doc__, file=sys.stderr)
-                return 2
-            else:
-                alias = a
-                i += 1
-        if not alias:
-            print(__doc__, file=sys.stderr)
-            return 2
+        try:
+            opts, pos = cliargs.scan(rest, values=("--provider",), max_pos=1)
+        except cliargs.Bad:
+            return cliargs.fail(__doc__)
+        alias = opts["--provider"] or (pos[0] if pos else None)
+        if not alias or (opts["--provider"] and pos):
+            return cliargs.fail(__doc__)
         cfg = cfg or config.load()
         launcher = providers.resolve(cfg, alias)
         if launcher is None:
-            print(providers.unknown(cfg, alias), file=sys.stderr)
-            return 2
+            return cliargs.fail(providers.unknown(cfg, alias))
         args = {"login": ["auth", "login"], "setup-token": ["setup-token"], "auth-status": ["auth", "status"]}[cmd]
         print("aia providers: provider %s → %s %s" % (alias, launcher, " ".join(args)))
         sys.stdout.flush()
         try:
             return subprocess.call([launcher] + args)
         except OSError as e:
-            print("aia providers: cannot run %s: %s" % (launcher, e), file=sys.stderr)
-            return 127
+            return cliargs.fail("aia providers: cannot run %s: %s" % (launcher, e), 127)
     if len(argv) != 2 or argv[0] != "limits":
-        print(__doc__, file=sys.stderr)
-        return 2
+        return cliargs.fail(__doc__)
     cfg = cfg or config.load()
     alias = argv[1]
     program = providers.resolve(cfg, alias) or ("claude-" + alias)
     profile = providers.profile_for(program, cfg)
     if not profile or program == "claude":
-        print("aia providers: no profile for %r (%s)" % (alias, program), file=sys.stderr)
-        return 2
+        return cliargs.fail("aia providers: no profile for %r (%s)" % (alias, program))
     url = models_url(program, profile)
     if not url:
-        print("aia providers: the profile of %s has no ANTHROPIC_BASE_URL" % alias, file=sys.stderr)
-        return 2
+        return cliargs.fail("aia providers: the profile of %s has no ANTHROPIC_BASE_URL" % alias)
     data, err = fetch(url, _key(profile))
     if err or not isinstance(data, dict):
-        print("aia providers: %s: %s" % (url, err or "not a JSON object"), file=sys.stderr)
-        return 1
+        return cliargs.fail("aia providers: %s: %s" % (url, err or "not a JSON object"), 1)
     block = launch.aia_of(program, profile)
     mine = dict(block.get("max_context") or {}) if isinstance(block.get("max_context"), dict) else {}
     print("%s (%s)\n%-34s %-10s %-10s %s" % (alias, url, "model", "reported", "profile", ""))

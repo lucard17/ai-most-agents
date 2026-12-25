@@ -33,7 +33,7 @@ import tarfile
 import time
 from typing import Dict, List, Optional, Tuple
 
-from . import __version__, config, home, recipe, state, tab
+from . import __version__, cliargs, config, home, recipe, state, tab
 
 MAX_BYTES = 5 * 1024 * 1024
 SKIP_DIRS = ("node_modules", ".git")
@@ -376,28 +376,15 @@ def print_plan(kit: Kit, out) -> None:
 
 
 def main(argv: List[str]) -> int:
-    agent, out, check, strict, tar = None, None, False, False, False
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a == "--out" and i + 1 < len(argv):
-            out = argv[i + 1]
-            i += 1
-        elif a == "--check":
-            check = True
-        elif a == "--strict":
-            strict = True
-        elif a == "--tar":
-            tar = True
-        elif a.startswith("-") or agent:
-            print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
-            return 2
-        else:
-            agent = a
-        i += 1
+    usage = __doc__.strip().split("\n\n")[0]
+    try:
+        opts, pos = cliargs.scan(argv, flags=("--check", "--strict", "--tar"), values=("--out",), max_pos=1)
+    except cliargs.Bad:
+        return cliargs.fail(usage)
+    agent, out = (pos[0] if pos else None), opts["--out"] or None
+    check, strict, tar = opts["--check"], opts["--strict"], opts["--tar"]
     if not agent or not recipe.NAME_OK.match(agent):
-        print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
-        return 2
+        return cliargs.fail(usage)
     kit, _ = build(agent)
     rc = 3 if kit.refused else 0
     man = manifest(agent, kit)
@@ -406,12 +393,11 @@ def main(argv: List[str]) -> int:
         return rc
     if strict and kit.refused:
         print_plan(kit, sys.stderr)
-        print("aia pack: --strict and the scan refused %d file(s); nothing written" % len(kit.refused), file=sys.stderr)
+        cliargs.say("aia pack: --strict and the scan refused %d file(s); nothing written" % len(kit.refused), err=True)
         return rc
     out = os.path.abspath(out or "aia-pack-%s" % agent)
     if os.path.exists(out) and os.listdir(out):
-        print("aia pack: %s exists and is not empty" % out, file=sys.stderr)
-        return 2
+        return cliargs.fail("aia pack: %s exists and is not empty" % out)
     write(out, kit, man)
     print_plan(kit, sys.stdout)
     print("kit written: %s (%d files)" % (out, len(kit.files) + 1))

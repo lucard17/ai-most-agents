@@ -225,6 +225,20 @@ class Safety(Usage):
         blocker.rollback()
         self.assertEqual(len(self.events()), 1)
 
+    def test_the_busy_timeout_is_read_from_the_package(self):
+        # the split modules look BUSY_TIMEOUT up on `aia.usage`, so patching it there reaches every connection they open
+        seen, real = [], sqlite3.connect
+
+        def spy(*a, **k):
+            seen.append(k.get("timeout"))
+            return real(*a, **k)
+        self.put("s1", [ans(T0, "m1", out=1)])
+        self.update()
+        with mock.patch.object(usage, "BUSY_TIMEOUT", 7), mock.patch("sqlite3.connect", spy):
+            usage.connect().close()
+            usage.db_state()
+        self.assertEqual(set(seen), {7})
+
     def test_a_second_update_waits_and_does_not_wipe_the_database(self):
         self.put("s1", [ans(T0, "m1", out=1)])
         self.update()

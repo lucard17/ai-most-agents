@@ -13,7 +13,7 @@ import json
 import os
 import sys
 
-from . import claude, recipe
+from . import claude, cliargs, recipe
 
 
 def _own_name() -> str:
@@ -23,23 +23,18 @@ def _own_name() -> str:
 
 def _set(name: str, rest: list) -> int:
     if not name:
-        print("aia recipe: call it from a named Claude Code session", file=sys.stderr)
-        return 2
+        return cliargs.fail("aia recipe: call it from a named Claude Code session")
     value = None if rest[1] == "-" and rest[0] == "agent" else rest[1]
     try:
         p = recipe.set_field(name, rest[0], value)
     except ValueError as e:
-        print("aia recipe: %s: %s" % (rest[0], e), file=sys.stderr)
-        return 1
+        return cliargs.fail("aia recipe: %s: %s" % (rest[0], e), 1)
     except KeyError:
-        print("aia recipe: no recipe for %r yet (it is written at session start)" % name, file=sys.stderr)
-        return 1
+        return cliargs.fail("aia recipe: no recipe for %r yet (it is written at session start)" % name, 1)
     except FileNotFoundError as e:
-        print("aia recipe: not a directory: %s" % e, file=sys.stderr)
-        return 2
+        return cliargs.fail("aia recipe: not a directory: %s" % e)
     except recipe.NotOnPath as e:
-        print("aia recipe: %s is not an executable on PATH (nor an absolute path to one)" % e, file=sys.stderr)
-        return 2
+        return cliargs.fail("aia recipe: %s is not an executable on PATH (nor an absolute path to one)" % e)
     print("aia recipe: %s = %s (%s)" % (rest[0], value or ("claude" if rest[0] == "launcher" else value), p))
     if rest[0] == "agent":
         # live 2026-11-28: Claude Code keeps the role in the transcript ("agentSetting") and `--resume` brings it
@@ -56,9 +51,7 @@ def main(argv: list) -> int:
         name = rest[0] if rest else _own_name()
         rec = recipe.read(name) if name else None
         if not rec:
-            print("aia recipe: no recipe for %r (%s)" % (name, recipe.path(name) if name else "session has no name"),
-                  file=sys.stderr)
-            return 1
+            return cliargs.fail("aia recipe: no recipe for %r (%s)" % (name, recipe.path(name) if name else "session has no name"), 1)
         print(json.dumps(rec, ensure_ascii=False, indent=1))
         for flag in rec.get("args_skipped") or []:
             print("aia recipe: warning — %s was not recorded: the token after it is another flag (it would eat that flag at a "
@@ -71,9 +64,7 @@ def main(argv: list) -> int:
     if cmd == "off" and not rest:
         name = _own_name()
         if not name or not recipe.remove(name):
-            print("aia recipe: nothing to remove", file=sys.stderr)
-            return 1
+            return cliargs.fail("aia recipe: nothing to remove", 1)
         print("aia recipe: removed for %r" % name)
         return 0
-    print(__doc__, file=sys.stderr)
-    return 2
+    return cliargs.fail(__doc__)

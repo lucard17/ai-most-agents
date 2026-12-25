@@ -297,13 +297,13 @@ class Go(Case):
                "limits": {"providers": {"go": {"source": "go", "url": self.base + "/inference/go/v1/usage"},
                                         "go-b": {"source": "go", "url": self.base + "/inference/go/v1/usage"}}}}
         seen = []
-        orig = limits._get_json
+        orig = limits.http._get_json
 
         def fake(url, key="", timeout=limits.TIMEOUT, direct=False, proxy=""):
             seen.append(proxy)
             return orig(url, key, timeout=timeout, direct=True)
 
-        with mock.patch.object(limits, "_get_json", side_effect=fake):
+        with mock.patch.object(limits.http, "_get_json", side_effect=fake):
             rows = limits.collect(cfg, refresh=True, now=NOW)
         self.assertEqual([self.row(rows, a)["status"] for a in ("go", "go-b")], ["ok", "ok"])
         self.assertEqual(seen, ["", "http://127.0.0.1:1108"])
@@ -314,7 +314,7 @@ class Go(Case):
             opener = mock.Mock()
             opener.open.side_effect = OSError("boom")
             bo.return_value = opener
-            data, err = limits._get_json("http://example.invalid/u", "k", proxy="http://127.0.0.1:1108", attempts=1)
+            data, err = limits.http._get_json("http://example.invalid/u", "k", proxy="http://127.0.0.1:1108", attempts=1)
         self.assertEqual((data, err), (None, "OSError"))
         handler = bo.call_args[0][0]
         self.assertEqual((handler.proxies["http"], handler.proxies["https"]),
@@ -596,13 +596,13 @@ class CacheAndHistory(Case):
             lines = [json.loads(x) for x in f if x.strip()]
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[-1]["b"], {"USD": 1.5})
-        saved = limits.HISTORY_MAX_BYTES
-        limits.HISTORY_MAX_BYTES = 1
+        saved = limits.store.HISTORY_MAX_BYTES
+        limits.store.HISTORY_MAX_BYTES = 1
         try:
             limits._append_history([{"alias": "x", "family": "x", "status": "ok", "windows": [], "balances": []}],
                                    NOW + 10, 1)
         finally:
-            limits.HISTORY_MAX_BYTES = saved
+            limits.store.HISTORY_MAX_BYTES = saved
         with open(limits.history_path()) as f:
             kept = [json.loads(x) for x in f if x.strip()]
         self.assertTrue(all(r["at"] >= NOW - 86400 for r in kept))
@@ -635,7 +635,7 @@ class RetryAndErrors(Case):
         opener.open.side_effect = [ConnectionResetError("reset"), OSError("blip"), Resp()]
         with mock.patch.object(limits.urllib.request, "build_opener", return_value=opener), \
              mock.patch.object(limits.time, "sleep", side_effect=sleeps.append):
-            data, err = limits._get_json("http://example.invalid/u", "k", pause=0.1)
+            data, err = limits.http._get_json("http://example.invalid/u", "k", pause=0.1)
         self.assertEqual((data, err), ({"ok": 1}, ""))
         self.assertEqual(sleeps, [0.1, 0.2])
         self.assertEqual(opener.open.call_count, 3)
@@ -657,14 +657,14 @@ class RetryAndErrors(Case):
         opener.open.return_value = Resp()
         with mock.patch.object(limits.urllib.request, "build_opener", return_value=opener), \
              mock.patch.object(limits.time, "sleep") as sl:
-            self.assertEqual(limits._get_json("http://example.invalid/u", attempts=3), (None, "JSONDecodeError"))
+            self.assertEqual(limits.http._get_json("http://example.invalid/u", attempts=3), (None, "JSONDecodeError"))
         self.assertEqual(opener.open.call_count, 1)
         sl.assert_not_called()
         opener2 = mock.Mock()
         opener2.open.side_effect = limits.urllib.error.HTTPError("http://example.invalid/u", 404, "no", {}, None)
         with mock.patch.object(limits.urllib.request, "build_opener", return_value=opener2), \
              mock.patch.object(limits.time, "sleep") as sl:
-            self.assertEqual(limits._get_json("http://example.invalid/u", attempts=3), (None, "HTTP 404"))
+            self.assertEqual(limits.http._get_json("http://example.invalid/u", attempts=3), (None, "HTTP 404"))
         self.assertEqual(opener2.open.call_count, 1)
         sl.assert_not_called()
 
@@ -674,7 +674,7 @@ class RetryAndErrors(Case):
         opener.open.side_effect = ConnectionResetError("reset")
         with mock.patch.object(limits.urllib.request, "build_opener", return_value=opener), \
              mock.patch.object(limits.time, "sleep"):
-            self.assertEqual(limits._get_json("http://example.invalid/u", attempts=3, pause=0), (None, "ConnectionResetError"))
+            self.assertEqual(limits.http._get_json("http://example.invalid/u", attempts=3, pause=0), (None, "ConnectionResetError"))
         self.assertEqual(opener.open.call_count, 3)
 
     def test_failed_polls_keep_last_ok_count_the_streak_and_are_logged(self):
@@ -682,7 +682,7 @@ class RetryAndErrors(Case):
         cfg = self.cfg()
         ok_body = {"balance_infos": [{"currency": "USD", "total_balance": "1.50"}]}
         Fake.routes["/user/balance"] = (200, ok_body)
-        with mock.patch.object(limits, "RETRY_PAUSE", 0):
+        with mock.patch.object(limits.http, "RETRY_PAUSE", 0):
             ok = limits.collect(cfg, refresh=True, now=NOW)[0]
             self.assertEqual((ok["status"], ok["last_ok"]), ("ok", int(NOW)))
             self.assertNotIn("error_count", ok)
@@ -716,7 +716,7 @@ class RetryAndErrors(Case):
         cfg = self.cfg()
         ok_body = {"balance_infos": [{"currency": "USD", "total_balance": "1.50"}]}
         Fake.routes["/user/balance"] = (200, ok_body)
-        with mock.patch.object(limits, "RETRY_PAUSE", 0):
+        with mock.patch.object(limits.http, "RETRY_PAUSE", 0):
             limits.collect(cfg, refresh=True, now=NOW)
             Fake.routes["/user/balance"] = (503, {})
             limits.collect(cfg, refresh=True, now=NOW + 60)
@@ -1098,9 +1098,9 @@ class Locking(Case):
         self.addCleanup(holder.wait)
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline().strip(), b"ok")
-        orig = limits.COLLECT_WAIT
-        limits.COLLECT_WAIT = 0.2
-        self.addCleanup(setattr, limits, "COLLECT_WAIT", orig)
+        orig = limits.poll.COLLECT_WAIT
+        limits.poll.COLLECT_WAIT = 0.2
+        self.addCleanup(setattr, limits.poll, "COLLECT_WAIT", orig)
         rows = limits.collect(cfg, refresh=True, now=NOW + 5000)
         self.assertEqual(len(Fake.seen), n, "no second poll while another process polls")
         self.assertEqual(rows, first)

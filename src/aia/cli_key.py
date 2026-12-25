@@ -17,7 +17,7 @@ import re
 import sys
 import tempfile
 
-from . import config, deepseek
+from . import cliargs, config, deepseek
 
 DEFAULT_TEMPLATE = "DEEPSEEK_KEY_{AGENT}"
 
@@ -68,18 +68,15 @@ def _fingerprint(key: str) -> str:
 def set_key(agent: str, stdin: bool) -> int:
     path, tmpl = _setup()
     if not path:
-        print('aia key: no "deepseek": {"key_file": ...} in the user config — say where the tokens live', file=sys.stderr)
-        return 2
+        return cliargs.fail('aia key: no "deepseek": {"key_file": ...} in the user config — say where the tokens live')
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,60}", agent):
-        print("aia key: %r is not an agent name" % agent, file=sys.stderr)
-        return 2
+        return cliargs.fail("aia key: %r is not an agent name" % agent)
     if stdin or not sys.stdin.isatty():
         key = sys.stdin.readline().strip()
     else:
         key = getpass.getpass("token for %s (hidden): " % agent).strip()
     if not key or re.search(r"\s", key):
-        print("aia key: empty or malformed token - nothing saved", file=sys.stderr)
-        return 1
+        return cliargs.fail("aia key: empty or malformed token - nothing saved", 1)
     var = var_of(agent, tmpl)
     lines = _lines(path)
     new = "%s=%s" % (var, key)
@@ -142,5 +139,4 @@ def main(argv: list) -> int:
         p, t = _setup()
         print("%s  %s" % (p or "(not configured)", t))
         return 0
-    print(__doc__.strip(), file=sys.stderr)
-    return 2
+    return cliargs.fail(__doc__.strip())

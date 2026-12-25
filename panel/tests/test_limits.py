@@ -73,5 +73,29 @@ class Route(unittest.TestCase):
                 self.assertEqual(e.code, 403)
 
 
+class SharedCache(unittest.TestCase):
+    """Attention and /api/limits share the cache entry "limits": whichever is asked first, the other still works."""
+
+    def test_limits_route_after_attention_filled_the_cache(self):
+        import server
+        from collectors import cache
+        cache._cache.clear() if hasattr(cache, "_cache") else None
+        sent = []
+
+        class H:
+            def _send(self, code, body, *a):
+                sent.append((code, body))
+
+        orig = L.data
+        L.data = lambda *a, **k: {"at": int(T), "subscriptions": [ROW]}
+        try:
+            server.cached("limits", 30, L.data)            # what the Attention route stores: the dict
+            server.get_limits(H(), {})
+        finally:
+            L.data = orig
+        self.assertEqual(sent[0][0], 200)
+        self.assertEqual(json.loads(sent[0][1])["subscriptions"], [ROW])
+
+
 if __name__ == "__main__":
     unittest.main()

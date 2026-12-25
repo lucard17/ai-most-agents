@@ -7,7 +7,13 @@ WEB = os.path.join(os.path.dirname(__file__), "..", "web")
 
 def read(rel):
     with open(os.path.join(WEB, rel), encoding="utf-8") as f:
-        return f.read()
+        text = f.read()
+    if rel == "views/sessions.js":                       # the page is split into views/sessions/*.js: its rules are kept across all of the parts
+        d = os.path.join(WEB, "views", "sessions")
+        for n in sorted(os.listdir(d)):
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                text += "\n" + f.read()
+    return text
 
 
 class Static(unittest.TestCase):
@@ -31,7 +37,7 @@ class Static(unittest.TestCase):
         self.assertIn("watchTopics(['mode'], go)", js)                       # and the inbox mode switch
         with open(os.path.join(WEB, "..", "server.py"), encoding="utf-8") as f:
             srv = f.read()
-        self.assertIn('if path == "/api/events":', srv)
+        self.assertIn('"/api/events": lambda h, q: h._events()', srv)    # the route table
         self.assertIn('self.send_header("Content-Type", "text/event-stream; charset=utf-8")', srv)
         self.assertIn('self.send_header("X-Accel-Buffering", "no")', srv)
         self.assertIn("EVENTS.publish([", srv)
@@ -479,7 +485,7 @@ class Static(unittest.TestCase):
         self.assertIn("доля роли в лимите подписки", agent)
         with open(os.path.join(WEB, "..", "server.py"), encoding="utf-8") as f:
             srv = f.read()
-        self.assertIn('if path == "/api/usage-roles":', srv)
+        self.assertIn('"/api/usage-roles": get_usage_roles', srv)
         self.assertIn('"usage-roles"', srv)                                # and its cache drops on a usage event
 
     def test_ui_system_tokens_live_in_the_root_and_rules_use_them(self):
@@ -564,8 +570,29 @@ class Static(unittest.TestCase):
             self.assertIn(sel, css, sel)
         with open(os.path.join(WEB, "..", "server.py"), encoding="utf-8") as f:
             srv = f.read()
-        self.assertIn('if path == "/api/doc":', srv)
+        self.assertIn('"/api/doc": get_doc', srv)
         self.assertIn('cdoc.read(unquote(q.get("path", "")))', srv)
+
+    def test_search_active_slot_and_card_period_are_in_the_address(self):
+        st = read("views/sessions/state.js")
+        self.assertIn("export const KEEP = ['q', 'as', 'd'];", st)
+        self.assertIn("q: p.q || '', as: p.as || '', d: p.d || ''", st)                # every state write keeps them
+        self.assertIn("setQuery = v => replaceParams({ q: v ? enc(v) : '' })", st)
+        self.assertIn("setActiveSlot = i => replaceParams({ as: i ? String(i) : '' })", st)
+        sess = read("views/sessions.js")
+        self.assertIn("readActive(route.params, T.length)", sess)
+        self.assertNotIn("const [q, setQ]", sess)                                      # no page-local copy of the search or the active slot
+        self.assertNotIn("const [active, setActive]", sess)
+        self.assertNotIn("setQ(", read("views/sessions/filters.js"))
+        agent = read("views/agent.js")
+        self.assertIn("DAYS.includes(+route.params.d)", agent)
+        self.assertNotIn("useState(3)", agent)
+
+    def test_the_sessions_page_is_split_into_parts(self):
+        parts = sorted(os.listdir(os.path.join(WEB, "views", "sessions")))
+        self.assertEqual(parts, ["card.js", "filters.js", "hooks.js", "list.js", "meta.js", "slot.js", "state.js", "term.js"])
+        with open(os.path.join(WEB, "views", "sessions.js"), encoding="utf-8") as f:
+            self.assertLess(len(f.read().splitlines()), 200)                           # the page itself only composes the parts
 
 
 if __name__ == "__main__":

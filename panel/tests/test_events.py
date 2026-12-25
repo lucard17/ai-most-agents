@@ -147,6 +147,12 @@ class RoutesT(unittest.TestCase):
         self.assertEqual(self.server._tree_sig(t1), self.server._tree_sig(t2))
         self.assertNotEqual(self.server._tree_sig(t1), self.server._tree_sig(t3))
 
+    def test_routes_are_tables_and_cover_every_endpoint(self):
+        self.assertEqual(sorted(self.server.GET_ROUTES), sorted("/api/" + n for n in (
+            "events tree role deepseek limits session-mode usage-providers usage-provider usage-roles models providers provider-sessions identities "
+            "identity-check provider-models provider-defaults roles doc actions agents groups attention agent job session-config layouts").split()))
+        self.assertEqual(sorted(self.server.POST_ROUTES), ["/api/action", "/api/agent/new", "/api/groups", "/api/layouts", "/api/session-mode"])
+
 
 if __name__ == "__main__":
     unittest.main()

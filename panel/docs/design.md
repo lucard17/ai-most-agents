@@ -31,8 +31,8 @@
 ## Устройство
 ```
 agents-web/
-  server.py            маршруты, проверка Host/Origin, кэш с ttl; логики данных нет
-  collectors/          agent.py attention.py actions.py   (sessions — пока в server.py)
+  server.py            таблицы маршрутов GET_ROUTES / POST_ROUTES, проверка Host/Origin; логики данных нет
+  collectors/          agent.py attention.py actions.py …; tree.py (дерево агентов, чтение процессов и журналов), cache.py (кэш с ttl), jobs.py (долгие действия)
   store.py             SQLite ~/.local/state/agents-web/panel.db — история машины; расход и пробуждения не свои: aia dashboard
   web/
     index.html         каркас: боковая навигация + <main>

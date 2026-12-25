@@ -3,6 +3,7 @@ Synthetic transcripts only; no real data."""
 
 from __future__ import annotations
 
+import datetime
 import http.client
 import json
 import os
@@ -32,8 +33,8 @@ def turn(t, mid, model="m-1", tools=(), **kw):
 
 
 def boundary(t, how="manual", pre=500, post=50, uid=None):
-    return {"type": "system", "subtype": "compact_boundary", "timestamp": usage.dt.datetime.fromtimestamp(
-        t, usage.dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "uuid": uid or "cb-%d" % t, "content": "SECRET-COMPACT",
+    return {"type": "system", "subtype": "compact_boundary", "timestamp": datetime.datetime.fromtimestamp(
+        t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "uuid": uid or "cb-%d" % t, "content": "SECRET-COMPACT",
         "compactMetadata": {"trigger": how, "preTokens": pre, "postTokens": post, "preservedSegment": {"headUuid": "SECRET-UUID"}}}
 
 

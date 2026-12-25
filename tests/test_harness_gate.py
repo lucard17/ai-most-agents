@@ -12,9 +12,9 @@ EXEMPT = {"harness.py", "mcode.py", "codex.py", "codex_hooks.py", "opencode.py",
 ALLOW = {
     # reason per module: what is left that is not a per-harness operation of the table
     "compact.py": "request/typing pipeline of /compact: the Codex and OpenCode waits (rollout event, V2 API) are its steps",
-    "usage.py": "event collectors read each harness's own transcript/db format",
+    "usage/ingest.py": "event collectors read each harness's own transcript/db format",
     "stats.py": "context and compaction rows are read from each harness's own transcript/db format",
-    "limits.py": "the codex limit source reads Codex rollouts",
+    "limits/adapters.py": "the codex limit source reads Codex rollouts",
     "transcript.py": "archive and trim know each harness's transcript layout",
     "hooks.py": "the Codex hook payload differs from Claude's",
     "ask_guard.py": "reads Codex turn records",
@@ -44,11 +44,21 @@ def _hits(path):
     return out
 
 
+def _files():
+    """Every module of the engine, packages included, as a path relative to src/aia (`usage/ingest.py`)."""
+    out = []
+    for root, _dirs, files in os.walk(SRC):
+        for f in files:
+            if f.endswith(".py"):
+                out.append(os.path.relpath(os.path.join(root, f), SRC))
+    return sorted(out)
+
+
 class HarnessGate(unittest.TestCase):
     def test_no_harness_specific_code_outside_the_table(self):
         bad = []
-        for fn in sorted(os.listdir(SRC)):
-            if not fn.endswith(".py") or fn in EXEMPT or fn in ALLOW:
+        for fn in _files():
+            if fn in EXEMPT or fn in ALLOW:
                 continue
             bad += ["%s:%d %s" % (fn, ln, what) for ln, what in _hits(os.path.join(SRC, fn))]
         self.assertEqual(bad, [], "harness-specific code outside harness.py — add a Harness method "

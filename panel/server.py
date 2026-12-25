@@ -3,14 +3,18 @@
 
 Данные — из tmux (окна сессии agents) и ~/.claude/sessions. Слушает 127.0.0.1:8767 (за nginx — agents.localhost); принимает только Host agents.localhost / localhost / 127.0.0.1 (защита от DNS rebinding).
 Чтение — GET; записи: раскладки, категории, действия. Состояние страницы — в URL (#open=имя,имя), перезагрузка его восстанавливает.
+Этот файл — маршруты (таблицы GET_ROUTES / POST_ROUTES), проверка Host/Origin и склейка; дерево и читатели процессов — `collectors/tree.py`, кэш — `collectors/cache.py`, долгие задания — `collectors/jobs.py`.
 Run: python3 agents-web/server.py [порт]   (служба — systemd/agents-web.service)
 """
-import glob, json, os, queue, re, subprocess, sys, threading, time
+import json, os, queue, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents, doc as cdoc, adapters, status as sts
+from collectors import tree as ctree, jobs as cjobs
+from collectors.cache import _cache, _lock, cached
+from collectors.tree import sess_index, tmux_items, ctx_pct, log_model, unread, _mark_name   # the readers live in collectors/tree.py
 import store
 import urllib.request
 
@@ -19,293 +23,23 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 8767
 WEB = os.path.join(HERE, "web")
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
 HOSTS = {"agents.localhost", "localhost", "127.0.0.1"}
-SHELL_STALE = 600   # как в aia node: статус shell старше — не работа
-MARKS = sts.OF_MARK                                   # window-name mark -> status code (Russian text only in the view, `status.TEXT`)
 DB = None                                             # SQLite of the panel (opened in __main__)
 POLL = None                                           # cnodes.Poller of the configured remote nodes (started in __main__); None — no nodes
 EVENTS = cevents.Bus()                                # SSE: подписчики /api/events и события изменений
 WATCH = None                                          # cevents.Watcher (сторож источников), поднят в __main__
-_cache = {}
-_lock = threading.Lock()
-
-
-# Long actions (up, restart, close) run in a thread: a restart takes longer than a reverse proxy waits for an answer
-# (nginx: 60 s), so the page gets a job id at once and asks for the result with GET /api/job.
-_jobs = {}
-LONG_ACTIONS = ("up", "restart", "close")
+LONG_ACTIONS = cjobs.LONG_ACTIONS
 
 
 def start_job(fn):
-    now = time.time()
-    with _lock:
-        for k in [k for k, v in _jobs.items() if v["done"] and now - v["ts"] > 600]:
-            del _jobs[k]
-        jid = os.urandom(8).hex()
-        _jobs[jid] = job = {"done": False, "result": None, "ts": now}
-
-    def work():
-        try:
-            res = fn()
-        except subprocess.TimeoutExpired:
-            res = {"rc": 124, "out": "команда не завершилась за 2 минуты"}
-        except Exception as e:
-            res = {"rc": 1, "out": f"ошибка: {type(e).__name__}"}
-        with _lock:
-            job["result"], job["done"], job["ts"] = res, True, time.time()
-        if isinstance(res, dict) and not res.get("rc"):
-            _cache.pop("tree", None)
-            EVENTS.publish(["tree"])                 # долгое действие кончилось — страницы узнают сразу
-    threading.Thread(target=work, daemon=True).start()
-    return jid
-
-
-def cached(key, ttl, fn):
-    with _lock:
-        hit = _cache.get(key)
-        if hit and time.time() - hit[0] < ttl:
-            return hit[1]
-    val = fn()
-    with _lock:
-        _cache[key] = (time.time(), val)
-    return val
-
-
-def _claude_dirs():
-    """All Claude Code config dirs (main `~/.claude` and each provider's own), via the engine's own list."""
-    try:
-        from aia import claude
-        return claude.config_dirs()
-    except Exception:
-        return [os.path.expanduser("~/.claude")]
-
-
-def _projects_dirs():
-    try:
-        from aia import claude
-        return claude.projects_dirs()
-    except Exception:
-        return [os.path.expanduser("~/.claude/projects")]
-
-
-def sess_index():
-    """name -> {status, updated(ms), pid, sid} из `<config dir>/sessions/*.json` всех каталогов Claude Code (главного и
-    провайдеров) — живые процессы.
-
-    Sessions with a harness-derived name (`nameSource: derived`: one-shot `claude -p` helpers such as the ai-most wake
-    courier, named after their cwd like `wake-3f`) are not agents: they live a moment and must not enter the tree or the
-    registry."""
-    out = {}
-    files = []
-    for d in _claude_dirs():
-        files.extend(sorted(glob.glob(os.path.join(d, "sessions", "*.json"))))
-    for f in files:
-        try:
-            j = json.load(open(f))
-        except (OSError, ValueError):
-            continue
-        pid = j.get("pid")
-        if j.get("name") and j.get("nameSource") != "derived" and pid and os.path.exists(f"/proc/{pid}"):
-            out[j["name"]] = {"status": j.get("status"), "updated": j.get("statusUpdatedAt") or j.get("updatedAt"), "pid": pid, "sid": j.get("sessionId"),
-                              "agent": bool(j.get("agent"))}
-    return out
-
-
-def proc_info(pid):
-    """Модель и обёртка процесса: --model из командной строки, AIA_LAUNCHER из окружения (другие переменные не читаются в ответ)."""
-    def f():
-        model = launcher = ""
-        try:
-            argv = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
-            if b"--model" in argv:
-                model = argv[argv.index(b"--model") + 1].decode()
-            for e in open(f"/proc/{pid}/environ", "rb").read().split(b"\0"):
-                if e.startswith(b"AIA_LAUNCHER="):
-                    launcher = e.split(b"=", 1)[1].decode()
-        except (OSError, IndexError):
-            pass
-        return {"model": model, "launcher": launcher}
-    return cached(("pi", pid), 60, f)
-
-
-def ctx_pct(sid, window=1_000_000):
-    """Доля занятого окна контекста: токены последнего ответа (input + cache) из хвоста журнала; окно — число или функция
-    от токенов (окно движка `claude.session_window`)."""
-    def f():
-        paths = []
-        for pd in _projects_dirs():
-            paths.extend(glob.glob(os.path.join(pd, "*", f"{sid}.jsonl")))
-        if not paths:
-            return None
-        try:
-            path = max(paths, key=os.path.getmtime)
-        except OSError:
-            path = paths[0]
-        try:
-            with open(path, "rb") as fh:
-                fh.seek(0, 2)
-                fh.seek(max(0, fh.tell() - 400_000))
-                lines = fh.read().decode("utf-8", "replace").splitlines()
-        except OSError:
-            return None
-        for ln in reversed(lines):
-            if '"usage"' not in ln:
-                continue
-            try:
-                u = (json.loads(ln).get("message") or {}).get("usage") or {}
-            except ValueError:
-                continue
-            t = (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
-            if t:
-                return round(100 * t / (window(t) if callable(window) else window))
-        return None
-    return cached(("ctx", sid), 30, f)
-
-
-def log_model(sid):
-    """Модель последнего ответа из хвоста журнала сессии (обёртки-лаунчеры выбирают её сами — в командной строке --model нет)."""
-    def f():
-        paths = []
-        for pd in _projects_dirs():
-            paths.extend(glob.glob(os.path.join(pd, "*", f"{sid}.jsonl")))
-        if not paths:
-            return ""
-        try:
-            path = max(paths, key=os.path.getmtime)
-        except OSError:
-            path = paths[0]
-        try:
-            with open(path, "rb") as fh:
-                fh.seek(0, 2)
-                fh.seek(max(0, fh.tell() - 400_000))
-                lines = fh.read().decode("utf-8", "replace").splitlines()
-        except OSError:
-            return ""
-        for ln in reversed(lines):
-            if '"model"' not in ln:
-                continue
-            try:
-                m = (json.loads(ln).get("message") or {}).get("model") or ""
-            except ValueError:
-                continue
-            if m and not m.startswith("<"):
-                return short_model(m)
-        return ""
-    return cached(("lm", sid), 30, f)
-
-
-def short_model(m):
-    """claude-opus-4-7[1m] → opus; чужие модели (qwen, kimi…) — как есть, без даты и суффиксов."""
-    for k in ("opus", "sonnet", "haiku", "fable"):
-        if k in m.lower():
-            return k
-    return m.split("/")[-1][:24]
-
-
-def unread(name):
-    """Непрочитанные события ящика: строки журнала минус позиция курсора (каталог — как у моста, `inbox_mode`)."""
-    return cached(("un", name), 5, lambda: cinboxmode.unread_count(name))
-
-
-def _enrich(it, si):
-    if si:
-        pi = proc_info(si["pid"])
-        launcher = pi["launcher"]
-        if not launcher and it.get("mux") == "bg":      # a background session's spare has the daemon's environment: no AIA_LAUNCHER
-            launcher = actions.recipe_launcher(it["name"])
-        it.update(model=pi["model"] or (log_model(si["sid"]) if si.get("sid") else ""), launcher=launcher, ctx=ctx_pct(si["sid"], lambda t, _m=pi["model"] or (log_model(si["sid"]) if si.get("sid") else ""): agent_card.session_window(si["sid"], si["pid"], _m, t)["tokens"]) if si.get("sid") else None,
-                  idle=int(time.time() - si["updated"] / 1000) if si.get("updated") else None, unread=unread(it["name"]))
-    return it
-
-
-def _mark_of(si):
-    """The mark of a live session from its session journal status."""
-    st = si.get("status")                             # shell — идёт команда оболочки (работает), но не дольше SHELL_STALE: дальше это забытая фоновая оболочка
-    if st == "shell" and si.get("updated") and time.time() - si["updated"] / 1000 > SHELL_STALE:
-        st = "idle"
-    return {"busy": "🔨", "shell": "🔨", "idle": "💤", "waiting": "✋"}.get(st, "")   # waiting — ждёт вас
-
-
-def _mark_name(raw, idx):
-    raw = raw.strip()
-    mark = raw[:1] if raw[:1] in MARKS else ""
-    name = raw[1:].strip() if mark else raw
-    si = idx.get(name)
-    if not mark and si:                               # метки нет (хук не отработал) — статус из журнала сессии
-        mark = _mark_of(si)
-    return name, mark, si
-
-
-def tmux_items(idx):
-    """Окна tmux = агенты. Сессии `view-*` — «виды» браузера (tmux-view); окна-оболочки bash/shell — не агенты."""
-    try:
-        out = subprocess.run(["tmux", "list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}\t#{window_index}\t#{pane_current_command}"],
-                             capture_output=True, text=True, timeout=4).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    items = []
-    for line in out.splitlines():
-        sname, wid, wname, widx, pcmd = (line.split("\t") + ["", "", "", "0", ""])[:5]
-        if not sname or sname.startswith("view-"):
-            continue
-        name, mark, si = _mark_name(wname, idx)
-        if not name or name in ("bash", "shell", "zsh") or "@" in name:      # «имя@узел» — имена удалённых агентов; локальное окно с «@» их не заслоняет
-            continue
-        it = _enrich({"name": name, "mark": mark, "status": sts.of_mark(mark), "mux": "tmux", "kind": "tmux", "tsession": sname, "window": wid}, si)
-        if not si:                                          # a window of mcode / codex / opencode: facts from its pane, rollout or service (read only)
-            adapters.apply_window(it, pcmd, name, wid)
-        items.append(it)
-    return items
+    def done():
+        _cache.pop("tree", None)
+        EVENTS.publish(["tree"])                     # долгое действие кончилось — страницы узнают сразу
+    return cjobs.start_job(fn, done)
 
 
 def build_tree():
-    """Все агенты одним списком (tmux) → группы по метке из groups.json, а не по сессии мультиплексора."""
-    idx = sess_index()
-    items = {}
-    for it in tmux_items(idx):
-        items[it["name"]] = it
-    for nm, si in idx.items():                        # a live background session (claude --bg) has no tmux window
-        if not nm or nm in items:
-            continue
-        it = {"name": nm, "mark": _mark_of(si), "status": sts.of_mark(_mark_of(si)), "mux": "bg", "kind": "bg"}
-        items[nm] = _enrich(it, si)
-    items = list(items.values())
-    HARNESSES = adapters.NAMES
-    live = [i["name"] for i in items if i.get("launcher") not in HARNESSES and (i.get("ctx") is not None or i.get("model") is not None or i["name"] in idx)]   # настоящие агенты (есть процесс claude); mcode/codex/opencode — не агенты Claude, в реестр не попадают
-    adapters.forget_except(items)
-    registry.touch(DB, live)
-    known = registry.agents(DB)                           # вкладка/окно известного агента без живого процесса — это «не запущен», а не живой агент
-    items = [i for i in items if i["name"] in idx or i.get("launcher") in HARNESSES or i["name"] not in known]   # a live harness window is shown even if a Claude role once had its name
-    d = registry.get_groups(DB)
-    if not registry.seeded(DB):                           # первый запуск: категории = где агенты стоят сейчас
-        d = groups.seed(items)
-        registry.set_groups(DB, d)
-    present = {i["name"] for i in items}
-    remote, node_state = cnodes.merge(POLL.snapshot() if POLL else [], present)   # remote nodes: last answers only, never a live call
-    present |= {i["name"] for i in remote}                # a remote card is a live agent: no "not running" stand-in under its name
-    aroles = adapters.roles()                             # roles of mcode / codex / opencode from the bridge's wake lists: one entry per name (the core's order wins ties)
-    eph = actions.ephemeral_names()                       # одноразовые (ephemeral в рецепте): не живёт — из реестра прочь, «не запущен» не висит
-    for n in sorted(eph):
-        if n not in present and n in known:
-            registry.forget(DB, n)
-            known.pop(n, None)
-    for n, a in sorted(registry.agents(DB).items()):      # известные, но не запущены — с кнопкой ▶; роль mcode/codex/opencode — следующей петлёй
-        if n not in present and n not in aroles:
-            items.append({"name": n, "mark": "", "status": sts.STOPPED, "mux": None, "live": False, "seen": a["seen"]})
-    for n, (h, r) in sorted(aroles.items()):              # роли других харнессов: незапущенная — с ▶, как известный Claude-агент
-        if n not in present:
-            items.append(adapters.stopped_item(n, h, r))
-    items += remote
-    for it in items:                                      # режим ящика ai-most у каждой локальной роли (вкл. не запущенные)
-        if not it.get("remote"):
-            si = idx.get(it.get("name"))
-            bg = it.get("mux") == "bg" or bool(si and si.get("agent"))
-            if si and si.get("agent"):
-                it["role_session"] = True                 # started with --agent: the bridge counts it as background
-            cinboxmode.attach(it, background=bg)
-    d = {"order": d["order"], "assign": d["assign"], "rank": d.get("rank", [])}
-    for it in items:
-        sts.decorate(it)                                  # `status` is a code, `status_text` its Russian label (one release of both)
-    return {"groups": groups.arrange(items, d), "nodes": node_state, "ts": time.time()}
+    """The agent tree (`collectors/tree.py`) over this server's database, node poller and readers (looked up here, so a test can replace them)."""
+    return ctree.build_tree(DB, POLL, lambda: sess_index(), lambda idx: tmux_items(idx))
 
 
 NOTIF_LOG = os.path.expanduser("~/.local/state/notif-log/log.jsonl")
@@ -414,6 +148,353 @@ def role_data(name, days):
     except Exception:
         return "{}"
 
+# ---- GET handlers: `fn(h, q)` — h is the request handler (`h._send`), q the query dict ----
+
+def _days30(h, q):
+    """`days` of the usage pages: 1..30, a non-number is a 400 (returns None after answering)."""
+    try:
+        return min(max(int(q.get("days", "3")), 1), 30)
+    except ValueError:
+        h._send(400, "bad days", "text/plain")
+        return None
+
+
+def get_tree(h, q):
+    return h._send(200, json.dumps(cached("tree", 2, build_tree), ensure_ascii=False))
+
+
+def get_role(h, q):                                    # расход и пробуждения — из дашборда aia (его база, не своя)
+    name = unquote(q.get("name", ""))
+    if not re.match(r"^[A-Za-z0-9._-]{1,60}\Z", name):
+        return h._send(400, "bad name", "text/plain")
+    try:
+        days = int(q.get("days", "3"))
+    except ValueError:
+        days = 3
+    days = days if 1 <= days <= 365 else (365 if days > 365 else 3)
+    return h._send(200, cached(("role", name, days), 15, lambda: role_data(name, days)))
+
+
+def get_deepseek(h, q):                                # баланс DeepSeek и расход за 24 ч: по балансу и по нашему счёту; без ключа сеть не трогаем
+    def ds():
+        cdeepseek.sample(DB)
+        return json.dumps(cdeepseek.data(DB))
+    return h._send(200, cached("ds", 30, ds))
+
+
+def get_limits(h, q):                                  # лимиты подписок: слой aia limits и его кэш (limits.max_age); ошибка слоя — поле error, не 500
+    # one cache entry "limits" holds the dict (Attention reads it too): serialise here, never cache the JSON under it
+    return h._send(200, json.dumps(cached("limits", 30, climits.data), ensure_ascii=False))
+
+
+def get_session_mode(h, q):                            # глобальный режим ящика ai-most: `aimost inbox global-mode --json`, кэш 5 с
+    return h._send(200, cached("session-mode", 5, lambda: json.dumps(csessionmode.state(), ensure_ascii=False)))
+
+
+def get_usage_providers(h, q):                         # расход по провайдерам/семействам за период: база расхода aia, только чтение; кэш 60 с
+    days = _days30(h, q)
+    if days is None:
+        return
+    return h._send(200, cached(("usage-providers", days), 60, lambda: json.dumps(cusageprov.data(days))))
+
+
+def get_usage_provider(h, q):                          # один провайдер: модели, дни, peak/off-peak — база расхода aia, только чтение
+    alias = unquote(q.get("alias", ""))
+    if not re.match(r"^[A-Za-z0-9._()-]{1,60}\Z", alias):
+        return h._send(400, "bad alias", "text/plain")
+    days = _days30(h, q)
+    if days is None:
+        return
+    return h._send(200, cached(("usage-provider", alias, days), 60, lambda: json.dumps(cusageprov.provider(alias, days))))
+
+
+def get_usage_roles(h, q):                             # расход ролей за период: $ и % от подписки — те же числа, что aia usage report
+    days = _days30(h, q)
+    if days is None:
+        return
+    return h._send(200, cached(("usage-roles", days), 60, lambda: json.dumps(cusageroles.data(days), ensure_ascii=False)))
+
+
+def get_models(h, q):                                  # расход всех ролей по моделям: база расхода aia, только чтение; кэш 60 с
+    days = _days30(h, q)
+    if days is None:
+        return
+    return h._send(200, cached(("models", days), 60, lambda: json.dumps(cmodels.data(days))))
+
+
+def get_providers(h, q):                               # алиасы для кнопок «поднять / перезапустить на …»
+    return h._send(200, json.dumps(actions.providers()))
+
+
+def get_provider_sessions(h, q):                       # {алиас: [имена]} — живые сессии, стоящие на провайдере сейчас
+    return h._send(200, json.dumps(actions.provider_sessions(cached("tree", 2, build_tree)), ensure_ascii=False))
+
+
+def get_identities(h, q):                              # имена учёток-обёрток для выпадающих списков
+    return h._send(200, json.dumps(actions.identities()))
+
+
+def get_identity_check(h, q):                          # контракт обёртки (AIA_INNER) по имени учётки: {ok, missing}
+    try:
+        return h._send(200, json.dumps(actions.identity_check(q.get("name", "")), ensure_ascii=False))
+    except ValueError as e:
+        return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+
+
+def get_provider_models(h, q):                         # {алиас: [модель, …]} из профилей провайдеров
+    return h._send(200, json.dumps(actions.provider_models()))
+
+
+def get_provider_defaults(h, q):                       # {алиас: модель по умолчанию} — профиль / объект конфига / sonnet
+    return h._send(200, json.dumps(actions.provider_defaults()))
+
+
+def get_roles(h, q):                                   # roles for the «new agent» form: *.md of the aia tab.agent_dirs
+    return h._send(200, json.dumps(actions.list_roles(), ensure_ascii=False))
+
+
+def get_doc(h, q):                                     # документ вкладки: текст из домашнего каталога, без кэша
+    return h._send(200, json.dumps(cdoc.read(unquote(q.get("path", ""))), ensure_ascii=False))
+
+
+def get_actions(h, q):                                 # журнал действий панели
+    return h._send(200, json.dumps({"actions": registry.recent(DB, 50)}, ensure_ascii=False))
+
+
+def get_agents(h, q):                                  # для агентов: кто жив, где, в каком статусе (только чтение)
+    return h._send(200, json.dumps({"agents": agent_card.flat(cached("tree", 2, build_tree))}, ensure_ascii=False))
+
+
+def get_groups(h, q):
+    cached("tree", 2, build_tree)                      # первый запуск заводит файл групп
+    return h._send(200, json.dumps(registry.get_groups(DB), ensure_ascii=False))
+
+
+def get_attention(h, q):
+    lim = cached("limits", 30, climits.data)
+    return h._send(200, json.dumps(attention.build(cached("tree", 2, build_tree),
+                                                   limits=lim.get("subscriptions") or [],
+                                                   alert_after=climits.alert_after()), ensure_ascii=False))
+
+
+def get_agent(h, q):
+    name = unquote(q.get("name", ""))
+    known = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
+    if name not in known:
+        return h._send(404, "no such agent", "text/plain")
+    if remote_item(name):
+        return h._send(200, json.dumps(agent_card.remote_card(remote_item(name)), ensure_ascii=False))
+    it = next((i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"] if i["name"] == name), {})
+    mc = adapters.card_extra(name, it)
+    return h._send(200, json.dumps(agent_card.card(name, it, mc), ensure_ascii=False))
+
+
+def get_job(h, q):                                     # result of a long action started by POST /api/action ({"job": id})
+    out = cjobs.state(q.get("id", ""))
+    if out is None:
+        return h._send(404, json.dumps({"error": "такой задачи нет"}, ensure_ascii=False))
+    return h._send(200, json.dumps(out, ensure_ascii=False))
+
+
+def get_session_config(h, q):                          # the configuration form of one local session: `aia session show` in process, cached 3 s
+    name = unquote(q.get("name", ""))
+    if not actions.NAME.match(name):
+        return h._send(400, json.dumps({"error": "неверное имя"}, ensure_ascii=False))
+    items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
+    it = next((i for i in items if i["name"] == name), None)
+    if it is None:
+        return h._send(404, json.dumps({"error": "такого агента нет"}, ensure_ascii=False))
+    if it.get("remote"):
+        return h._send(400, json.dumps({"error": "удалённый агент: настройки его сессии здесь не меняются"}, ensure_ascii=False))
+    if it.get("launcher") in adapters.NAMES:
+        return h._send(400, json.dumps({"error": "%s не сессия Claude: настроек сессии у неё нет" % it.get("launcher")}, ensure_ascii=False))
+    try:
+        return h._send(200, json.dumps(cached(("cfg", name), 3, lambda: actions.session_show(name)), ensure_ascii=False))
+    except LookupError:
+        return h._send(404, json.dumps({"error": "у сессии ещё нет рецепта — он появляется при первом запуске"}, ensure_ascii=False))
+
+
+def get_layouts(h, q):
+    return h._send(200, json.dumps(read_layouts(), ensure_ascii=False))
+
+
+GET_ROUTES = {
+    "/api/events": lambda h, q: h._events(),
+    "/api/tree": get_tree,
+    "/api/role": get_role,
+    "/api/deepseek": get_deepseek,
+    "/api/limits": get_limits,
+    "/api/session-mode": get_session_mode,
+    "/api/usage-providers": get_usage_providers,
+    "/api/usage-provider": get_usage_provider,
+    "/api/usage-roles": get_usage_roles,
+    "/api/models": get_models,
+    "/api/providers": get_providers,
+    "/api/provider-sessions": get_provider_sessions,
+    "/api/identities": get_identities,
+    "/api/identity-check": get_identity_check,
+    "/api/provider-models": get_provider_models,
+    "/api/provider-defaults": get_provider_defaults,
+    "/api/roles": get_roles,
+    "/api/doc": get_doc,
+    "/api/actions": get_actions,
+    "/api/agents": get_agents,
+    "/api/groups": get_groups,
+    "/api/attention": get_attention,
+    "/api/agent": get_agent,
+    "/api/job": get_job,
+    "/api/session-config": get_session_config,
+    "/api/layouts": get_layouts,
+}
+
+
+# ---- POST handlers: `fn(h)`; the body is read by `_body(h, limit)` ----
+
+def _body(h, limit):
+    return json.loads(h.rfile.read(min(int(h.headers.get("Content-Length") or 0), limit)) or b"{}")
+
+
+def post_session_mode(h):                              # глобальный режим ящика: `aimost inbox global-mode <value>`
+    try:
+        b = _body(h, 4000)
+        value = str(b.get("value") or "")
+        if value not in csessionmode.VALUES:
+            return h._send(400, json.dumps({"error": "режим: off, cli, auto или chat"}, ensure_ascii=False))
+        r = csessionmode.set_value(value)
+        _cache.pop("session-mode", None)
+        _cache.pop("tree", None)
+        EVENTS.publish(["mode", "tree"])
+        return h._send(200, json.dumps(r, ensure_ascii=False))
+    except ValueError as e:
+        return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+    except Exception as e:
+        return h._send(500, f"error: {type(e).__name__}", "text/plain")
+
+
+def post_groups(h):
+    try:
+        registry.set_groups(DB, _body(h, 100_000),
+                            {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]})
+        _cache.pop("tree", None)
+        EVENTS.publish(["tree"])
+        return h._send(200, "{}")
+    except ValueError as e:
+        return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+    except Exception as e:
+        return h._send(500, f"error: {type(e).__name__}", "text/plain")
+
+
+def post_agent_new(h):
+    try:
+        b = _body(h, 4000)
+        idx = sess_index()
+        taken = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]} | set(idx) | {i["name"] for i in tmux_items(idx)}
+        try:
+            r = actions.run_new(str(b.get("kind")), str(b.get("name") or ""), str(b.get("role") or ""), str(b.get("dir") or ""), str(b.get("provider") or ""),
+                                b.get("dry") is not False, taken, DB, model=str(b.get("model") or ""), identity=str(b.get("identity") or ""))
+            _cache.pop("tree", None)
+            if b.get("dry") is False:
+                EVENTS.publish(["tree"])
+        except ValueError as e:
+            return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+        return h._send(200, json.dumps(r, ensure_ascii=False))
+    except subprocess.TimeoutExpired:
+        return h._send(504, json.dumps({"error": "команда не завершилась за 2 минуты"}, ensure_ascii=False))
+    except Exception as e:
+        return h._send(500, f"error: {type(e).__name__}", "text/plain")
+
+
+def post_action(h):
+    try:
+        b = _body(h, 12000)
+        try:
+            model = str(b.get("model") or "")
+            changes = b.get("changes")                       # {key: value} of the session configuration form (action `config`)
+            force = b.get("force", False)
+            if not isinstance(force, bool):
+                raise ValueError("force: true или false")
+            it = remote_item(str(b.get("name")))
+            if it:                                           # remote agent: only the operator's configured `actions`, else read-only
+                r = actions.run_remote(str(b.get("action")), it, (POLL.nodes if POLL else {}).get(it["node"]), str(b.get("provider") or ""), b.get("dry") is not False, DB, model=model, changes=changes, force=force)
+                _cache.pop("tree", None)
+                if b.get("dry") is False:
+                    EVENTS.publish(["tree"])
+                return h._send(200, json.dumps(r, ensure_ascii=False))
+            items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
+            names = {i["name"] for i in items}
+            to = str(b.get("to") or "")
+            adapters.check_action(str(b.get("name")), next((i for i in items if i["name"] == b.get("name")), None), str(b.get("action")),
+                                  str(b.get("provider") or ""), model, changes, force)   # mcode / codex / opencode: up, restart, close only
+            live_names = set(sess_index()) | {i["name"] for i in items if i.get("launcher") in adapters.NAMES and i.get("live") is not False}
+            args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, live_names)
+            if not args[3] and args[0] in LONG_ACTIONS:
+                actions.build(args[0], args[1], args[2], False, args[4], model, changes, force, to)      # a bad request is a 400 now, not a failed job
+                try:
+                    actions.claim(args[1], args[0])                  # a double click: the second identical request is a 409
+                except actions.AlreadyRunning as e:
+                    return h._send(409, json.dumps({"error": str(e)}, ensure_ascii=False))
+
+                def job_run():
+                    try:
+                        return actions.run(*args, model=model, changes=changes, force=force, to=to)
+                    finally:
+                        actions.release(args[1], args[0])
+                try:
+                    jid = start_job(job_run)
+                except BaseException:
+                    actions.release(args[1], args[0])
+                    raise
+                _cache.pop("tree", None)
+                return h._send(200, json.dumps({"job": jid}, ensure_ascii=False))
+            if not args[3]:
+                try:
+                    actions.claim(args[1], args[0])
+                except actions.AlreadyRunning as e:
+                    return h._send(409, json.dumps({"error": str(e)}, ensure_ascii=False))
+            try:
+                r = actions.run(*args, model=model, changes=changes, force=force, to=to)
+            finally:
+                if not args[3]:
+                    actions.release(args[1], args[0])
+            _cache.pop("tree", None)
+            _cache.pop(("cfg", str(b.get("name"))), None)
+            if b.get("dry") is False:
+                EVENTS.publish(["tree"])
+        except ValueError as e:
+            return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+        return h._send(200, json.dumps(r, ensure_ascii=False))
+    except subprocess.TimeoutExpired:
+        return h._send(504, json.dumps({"error": "команда не завершилась за 2 минуты"}, ensure_ascii=False))
+    except Exception as e:
+        return h._send(500, f"error: {type(e).__name__}", "text/plain")
+
+
+def post_layouts(h):
+    try:
+        body = _body(h, 100_000)
+
+        def valid(v):
+            if isinstance(v, list):
+                return len(v) <= 12 and all(isinstance(x, str) for x in v)
+            return isinstance(v, dict) and isinstance(v.get("scheme"), str) and valid(v.get("slots"))
+        ok = isinstance(body, dict) and len(body) <= 50 and all(isinstance(k, str) and valid(v) for k, v in body.items())
+        if not ok:
+            return h._send(400, "bad layouts", "text/plain")
+        write_layouts(body)
+        EVENTS.publish(["layouts"])
+        return h._send(200, "{}")
+    except Exception as e:
+        return h._send(500, f"error: {type(e).__name__}", "text/plain")
+
+
+POST_ROUTES = {
+    "/api/session-mode": post_session_mode,
+    "/api/groups": post_groups,
+    "/api/agent/new": post_agent_new,
+    "/api/action": post_action,
+    "/api/layouts": post_layouts,
+}
+
 
 class H(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
@@ -460,127 +541,13 @@ class H(BaseHTTPRequestHandler):
         path, _, qs = self.path.partition("?")
         q = dict(x.split("=", 1) for x in qs.split("&") if "=" in x)
         try:
-            if path == "/api/events":
-                return self._events()
             if not path.startswith("/api/"):                 # страница и её модули — каталог web/
                 f = os.path.realpath(os.path.join(WEB, "index.html" if path == "/" else path.lstrip("/")))
                 if f.startswith(WEB + os.sep) and os.path.isfile(f):
                     return self._send(200, open(f, "rb").read(), MIME.get(os.path.splitext(f)[1], "application/octet-stream"))
-            if path == "/api/tree":
-                return self._send(200, json.dumps(cached("tree", 2, build_tree), ensure_ascii=False))
-            if path == "/api/role":                        # расход и пробуждения — из дашборда aia (его база, не своя)
-                name = unquote(q.get("name", ""))
-                if not re.match(r"^[A-Za-z0-9._-]{1,60}\Z", name):
-                    return self._send(400, "bad name", "text/plain")
-                try:
-                    days = int(q.get("days", "3"))
-                except ValueError:
-                    days = 3
-                days = days if 1 <= days <= 365 else (365 if days > 365 else 3)
-                return self._send(200, cached(("role", name, days), 15, lambda: role_data(name, days)))
-            if path == "/api/deepseek":                     # баланс DeepSeek и расход за 24 ч: по балансу и по нашему счёту; без ключа сеть не трогаем
-                def ds():
-                    cdeepseek.sample(DB)
-                    return json.dumps(cdeepseek.data(DB))
-                return self._send(200, cached("ds", 30, ds))
-            if path == "/api/limits":                      # лимиты подписок: слой aia limits и его кэш (limits.max_age); ошибка слоя — поле error, не 500
-                return self._send(200, cached("limits", 30, lambda: json.dumps(climits.data(), ensure_ascii=False)))
-            if path == "/api/session-mode":                # глобальный режим ящика ai-most: `aimost inbox global-mode --json`, кэш 5 с
-                return self._send(200, cached("session-mode", 5, lambda: json.dumps(csessionmode.state(), ensure_ascii=False)))
-            if path == "/api/usage-providers":              # расход по провайдерам/семействам за период: база расхода aia, только чтение; кэш 60 с
-                try:
-                    days = min(max(int(q.get("days", "3")), 1), 30)
-                except ValueError:
-                    return self._send(400, "bad days", "text/plain")
-                return self._send(200, cached(("usage-providers", days), 60, lambda: json.dumps(cusageprov.data(days))))
-            if path == "/api/usage-provider":               # один провайдер: модели, дни, peak/off-peak — база расхода aia, только чтение
-                alias = unquote(q.get("alias", ""))
-                if not re.match(r"^[A-Za-z0-9._()-]{1,60}\Z", alias):
-                    return self._send(400, "bad alias", "text/plain")
-                try:
-                    days = min(max(int(q.get("days", "3")), 1), 30)
-                except ValueError:
-                    return self._send(400, "bad days", "text/plain")
-                return self._send(200, cached(("usage-provider", alias, days), 60,
-                                              lambda: json.dumps(cusageprov.provider(alias, days))))
-            if path == "/api/usage-roles":                  # расход ролей за период: $ и % от подписки — те же числа, что aia usage report
-                try:
-                    days = min(max(int(q.get("days", "3")), 1), 30)
-                except ValueError:
-                    return self._send(400, "bad days", "text/plain")
-                return self._send(200, cached(("usage-roles", days), 60, lambda: json.dumps(cusageroles.data(days), ensure_ascii=False)))
-            if path == "/api/models":                       # расход всех ролей по моделям: база расхода aia, только чтение; кэш 60 с
-                try:
-                    days = min(max(int(q.get("days", "3")), 1), 30)
-                except ValueError:
-                    return self._send(400, "bad days", "text/plain")
-                return self._send(200, cached(("models", days), 60, lambda: json.dumps(cmodels.data(days))))
-            if path == "/api/providers":                    # алиасы для кнопок «поднять / перезапустить на …»
-                return self._send(200, json.dumps(actions.providers()))
-            if path == "/api/provider-sessions":            # {алиас: [имена]} — живые сессии, стоящие на провайдере сейчас
-                return self._send(200, json.dumps(actions.provider_sessions(cached("tree", 2, build_tree)), ensure_ascii=False))
-            if path == "/api/identities":                   # имена учёток-обёрток для выпадающих списков
-                return self._send(200, json.dumps(actions.identities()))
-            if path == "/api/identity-check":               # контракт обёртки (AIA_INNER) по имени учётки: {ok, missing}
-                try:
-                    return self._send(200, json.dumps(actions.identity_check(q.get("name", "")), ensure_ascii=False))
-                except ValueError as e:
-                    return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
-            if path == "/api/provider-models":              # {алиас: [модель, …]} из профилей провайдеров
-                return self._send(200, json.dumps(actions.provider_models()))
-            if path == "/api/provider-defaults":            # {алиас: модель по умолчанию} — профиль / объект конфига / sonnet
-                return self._send(200, json.dumps(actions.provider_defaults()))
-            if path == "/api/roles":                        # roles for the «new agent» form: *.md of the aia tab.agent_dirs
-                return self._send(200, json.dumps(actions.list_roles(), ensure_ascii=False))
-            if path == "/api/doc":                          # документ вкладки: текст из домашнего каталога, без кэша
-                return self._send(200, json.dumps(cdoc.read(unquote(q.get("path", ""))), ensure_ascii=False))
-            if path == "/api/actions":                      # журнал действий панели
-                return self._send(200, json.dumps({"actions": registry.recent(DB, 50)}, ensure_ascii=False))
-            if path == "/api/agents":                       # для агентов: кто жив, где, в каком статусе (только чтение)
-                return self._send(200, json.dumps({"agents": agent_card.flat(cached("tree", 2, build_tree))}, ensure_ascii=False))
-            if path == "/api/groups":
-                cached("tree", 2, build_tree)                 # первый запуск заводит файл групп
-                return self._send(200, json.dumps(registry.get_groups(DB), ensure_ascii=False))
-            if path == "/api/attention":
-                lim = cached("limits", 30, climits.data)
-                return self._send(200, json.dumps(attention.build(cached("tree", 2, build_tree),
-                                                                  limits=lim.get("subscriptions") or [],
-                                                                  alert_after=climits.alert_after()), ensure_ascii=False))
-            if path == "/api/agent":
-                name = unquote(q.get("name", ""))
-                known = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]}
-                if name not in known:
-                    return self._send(404, "no such agent", "text/plain")
-                if remote_item(name):
-                    return self._send(200, json.dumps(agent_card.remote_card(remote_item(name)), ensure_ascii=False))
-                it = next((i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"] if i["name"] == name), {})
-                mc = adapters.card_extra(name, it)
-                return self._send(200, json.dumps(agent_card.card(name, it, mc), ensure_ascii=False))
-            if path == "/api/job":                          # result of a long action started by POST /api/action ({"job": id})
-                with _lock:
-                    job = _jobs.get(q.get("id", ""))
-                    out = None if job is None else ({"done": True, **job["result"]} if job["done"] else {"done": False})
-                if out is None:
-                    return self._send(404, json.dumps({"error": "такой задачи нет"}, ensure_ascii=False))
-                return self._send(200, json.dumps(out, ensure_ascii=False))
-            if path == "/api/session-config":               # the configuration form of one local session: `aia session show` in process, cached 3 s
-                name = unquote(q.get("name", ""))
-                if not actions.NAME.match(name):
-                    return self._send(400, json.dumps({"error": "неверное имя"}, ensure_ascii=False))
-                items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
-                it = next((i for i in items if i["name"] == name), None)
-                if it is None:
-                    return self._send(404, json.dumps({"error": "такого агента нет"}, ensure_ascii=False))
-                if it.get("remote"):
-                    return self._send(400, json.dumps({"error": "удалённый агент: настройки его сессии здесь не меняются"}, ensure_ascii=False))
-                if it.get("launcher") in adapters.NAMES:
-                    return self._send(400, json.dumps({"error": "%s не сессия Claude: настроек сессии у неё нет" % it.get("launcher")}, ensure_ascii=False))
-                try:
-                    return self._send(200, json.dumps(cached(("cfg", name), 3, lambda: actions.session_show(name)), ensure_ascii=False))
-                except LookupError:
-                    return self._send(404, json.dumps({"error": "у сессии ещё нет рецепта — он появляется при первом запуске"}, ensure_ascii=False))
-            if path == "/api/layouts":
-                return self._send(200, json.dumps(read_layouts(), ensure_ascii=False))
+            route = GET_ROUTES.get(path)
+            if route:
+                return route(self, q)
         except Exception as e:                           # сервер не падает от одного запроса
             return self._send(500, f"error: {type(e).__name__}", "text/plain")
         self._send(404, "not found", "text/plain")
@@ -590,129 +557,10 @@ class H(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin") or ""
         if host not in HOSTS or (origin and re.sub(r"^https?://", "", origin).split(":")[0] not in HOSTS):
             return self._send(403, "not allowed", "text/plain")
-        if self.path == "/api/session-mode":           # глобальный режим ящика: `aimost inbox global-mode <value>`
-            try:
-                b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4000)) or b"{}")
-                value = str(b.get("value") or "")
-                if value not in csessionmode.VALUES:
-                    return self._send(400, json.dumps({"error": "режим: off, cli, auto или chat"}, ensure_ascii=False))
-                r = csessionmode.set_value(value)
-                _cache.pop("session-mode", None)
-                _cache.pop("tree", None)
-                EVENTS.publish(["mode", "tree"])
-                return self._send(200, json.dumps(r, ensure_ascii=False))
-            except ValueError as e:
-                return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
-            except Exception as e:
-                return self._send(500, f"error: {type(e).__name__}", "text/plain")
-        if self.path == "/api/groups":
-            try:
-                registry.set_groups(DB, json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}"),
-                                    {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]})
-                _cache.pop("tree", None)
-                EVENTS.publish(["tree"])
-                return self._send(200, "{}")
-            except ValueError as e:
-                return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
-            except Exception as e:
-                return self._send(500, f"error: {type(e).__name__}", "text/plain")
-        if self.path == "/api/agent/new":
-            try:
-                b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4000)) or b"{}")
-                idx = sess_index()
-                taken = {i["name"] for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]} | set(idx) | {i["name"] for i in tmux_items(idx)}
-                try:
-                    r = actions.run_new(str(b.get("kind")), str(b.get("name") or ""), str(b.get("role") or ""), str(b.get("dir") or ""), str(b.get("provider") or ""),
-                                        b.get("dry") is not False, taken, DB, model=str(b.get("model") or ""), identity=str(b.get("identity") or ""))
-                    _cache.pop("tree", None)
-                    if b.get("dry") is False:
-                        EVENTS.publish(["tree"])
-                except ValueError as e:
-                    return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
-                return self._send(200, json.dumps(r, ensure_ascii=False))
-            except subprocess.TimeoutExpired:
-                return self._send(504, json.dumps({"error": "команда не завершилась за 2 минуты"}, ensure_ascii=False))
-            except Exception as e:
-                return self._send(500, f"error: {type(e).__name__}", "text/plain")
-        if self.path == "/api/action":
-            try:
-                b = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 12000)) or b"{}")
-                try:
-                    model = str(b.get("model") or "")
-                    changes = b.get("changes")                       # {key: value} of the session configuration form (action `config`)
-                    force = b.get("force", False)
-                    if not isinstance(force, bool):
-                        raise ValueError("force: true или false")
-                    it = remote_item(str(b.get("name")))
-                    if it:                                           # remote agent: only the operator's configured `actions`, else read-only
-                        r = actions.run_remote(str(b.get("action")), it, (POLL.nodes if POLL else {}).get(it["node"]), str(b.get("provider") or ""), b.get("dry") is not False, DB, model=model, changes=changes, force=force)
-                        _cache.pop("tree", None)
-                        if b.get("dry") is False:
-                            EVENTS.publish(["tree"])
-                        return self._send(200, json.dumps(r, ensure_ascii=False))
-                    items = [i for g in cached("tree", 2, build_tree)["groups"] for i in g["items"]]
-                    names = {i["name"] for i in items}
-                    to = str(b.get("to") or "")
-                    adapters.check_action(str(b.get("name")), next((i for i in items if i["name"] == b.get("name")), None), str(b.get("action")),
-                                          str(b.get("provider") or ""), model, changes, force)   # mcode / codex / opencode: up, restart, close only
-                    live_names = set(sess_index()) | {i["name"] for i in items if i.get("launcher") in adapters.NAMES and i.get("live") is not False}
-                    args = (str(b.get("action")), str(b.get("name")), str(b.get("provider") or ""), b.get("dry") is not False, names, DB, live_names)
-                    if not args[3] and args[0] in LONG_ACTIONS:
-                        actions.build(args[0], args[1], args[2], False, args[4], model, changes, force, to)      # a bad request is a 400 now, not a failed job
-                        try:
-                            actions.claim(args[1], args[0])                  # a double click: the second identical request is a 409
-                        except actions.AlreadyRunning as e:
-                            return self._send(409, json.dumps({"error": str(e)}, ensure_ascii=False))
-
-                        def job_run():
-                            try:
-                                return actions.run(*args, model=model, changes=changes, force=force, to=to)
-                            finally:
-                                actions.release(args[1], args[0])
-                        try:
-                            jid = start_job(job_run)
-                        except BaseException:
-                            actions.release(args[1], args[0])
-                            raise
-                        _cache.pop("tree", None)
-                        return self._send(200, json.dumps({"job": jid}, ensure_ascii=False))
-                    if not args[3]:
-                        try:
-                            actions.claim(args[1], args[0])
-                        except actions.AlreadyRunning as e:
-                            return self._send(409, json.dumps({"error": str(e)}, ensure_ascii=False))
-                    try:
-                        r = actions.run(*args, model=model, changes=changes, force=force, to=to)
-                    finally:
-                        if not args[3]:
-                            actions.release(args[1], args[0])
-                    _cache.pop("tree", None)
-                    _cache.pop(("cfg", str(b.get("name"))), None)
-                    if b.get("dry") is False:
-                        EVENTS.publish(["tree"])
-                except ValueError as e:
-                    return self._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
-                return self._send(200, json.dumps(r, ensure_ascii=False))
-            except subprocess.TimeoutExpired:
-                return self._send(504, json.dumps({"error": "команда не завершилась за 2 минуты"}, ensure_ascii=False))
-            except Exception as e:
-                return self._send(500, f"error: {type(e).__name__}", "text/plain")
-        if self.path != "/api/layouts":
-            return self._send(404, "not found", "text/plain")
-        try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000)) or b"{}")
-            def valid(v):
-                if isinstance(v, list):
-                    return len(v) <= 12 and all(isinstance(x, str) for x in v)
-                return isinstance(v, dict) and isinstance(v.get("scheme"), str) and valid(v.get("slots"))
-            ok = isinstance(body, dict) and len(body) <= 50 and all(isinstance(k, str) and valid(v) for k, v in body.items())
-            if not ok:
-                return self._send(400, "bad layouts", "text/plain")
-            write_layouts(body)
-            EVENTS.publish(["layouts"])
-            return self._send(200, "{}")
-        except Exception as e:
-            return self._send(500, f"error: {type(e).__name__}", "text/plain")
+        route = POST_ROUTES.get(self.path)
+        if route:
+            return route(self)
+        return self._send(404, "not found", "text/plain")
 
     def log_message(self, *a):
         pass

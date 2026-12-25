@@ -127,6 +127,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `Test: panel/tests/test_web_static.py::Static::test_ui_system_tokens_live_in_the_root_and_rules_use_them`,
   `panel/tests/test_web_static.py::Static::test_ui_kit_components_are_shared_classes_and_all_sections_use_them`,
   `panel/tests/test_web_static.py::Static::test_the_slot_add_and_info_buttons_share_one_icon_button_class_and_height`.
+- Page state in **Сессии** is the address (no copy in the page): the search text `q=` (urlencoded), the active slot `as=` (omitted for the first), the period of the agent cards `d=` (1, 3, 7, 14; omitted for 3; one per page, as in «Расходы»); `q` and `as` are written without a history entry, every layout write keeps them (`panel/web/views/sessions/state.js`). `Test: panel/tests/test_web_static.py::Static::test_search_active_slot_and_card_period_are_in_the_address`.
 - Slot layout schemes in **Сессии** (`panel/web/views/sessions.js`, `SCHEMES`; the scheme key is the address `s=`):
   `1`, `2h`, `2v`, `3h`, `3v` (three slots stacked vertically, one column), `4`, `6`, `1+2`, `1+3`, `2+1`; each
   entry is `{n, t, a, l}` — slot capacity, `grid-template-areas`, the area of every slot, the `#schemes` button

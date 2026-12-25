@@ -34,6 +34,9 @@ DEFAULTS = {
         "poll": 3,
         "action": "compact",      # compact | clear: /clear instead of /compact for the scheduled reset
         "clear_timeout": 60,      # seconds to wait for the new session id after /clear
+        "codex_compact_timeout": 600,     # a Codex role: seconds to wait for the `compacted` event
+        "opencode_compact_timeout": 600,  # an OpenCode role: seconds to wait for compactionCount to grow (docs/opencode.md)
+        "opencode_wait_timeout": 120,     # an OpenCode role: seconds to wait for the session to be idle before compacting
     },
     "terminal": {
         "adapter": "",
@@ -111,6 +114,7 @@ DEFAULTS = {
         "enabled": True,
     },
     "transcript": {
+        "archive_db": "",       # the cold archive database ("" = {data}/transcript-archive.db)
         "archive_over_mb": 16,  # up/restart/close/tab open archive the prefix before the last compact_boundary when it is at least this big; 0 — off
     },
     "reply_shape": {
@@ -167,6 +171,169 @@ DEFAULTS = {
 }
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Schema: one line per leaf of DEFAULTS — `path: (type, doc)`. Types: int, num (int or float), bool, str, list, dict;
+# a trailing `?` also allows null. A `dict` entry is an open object (its children are not listed); a section (`compact`)
+# is not listed itself. tests/test_config.py checks that SCHEMA and DEFAULTS describe the same paths.
+SCHEMA = {
+    "home.pin": ("str", "where a session's home pin lives; {data} and {session_id} are expanded"),
+    "extra_steps.pre-compact": ("str", "project file of extra /pre-compact steps"),
+    "extra_steps.wake-up": ("str", "project file of extra /wake-up steps"),
+    "compact.context_max_age": ("int", "seconds a context.md may be old before the wake-up warns"),
+    "compact.ttl": ("int", "seconds a compact request lives"),
+    "compact.busy_ttl": ("int", "seconds a `.busy` request is retried by the idle pass"),
+    "compact.delay": ("num", "seconds to wait before typing /compact"),
+    "compact.wake_delay": ("num", "seconds between the compact and the /wake-up"),
+    "compact.busy_tries": ("int", "attempts to type while the pane is busy"),
+    "compact.busy_pause": ("num", "seconds between those attempts"),
+    "compact.bg_idle_timeout": ("int", "seconds a background compact waits for the session to go idle"),
+    "compact.bg_compact_timeout": ("int", "seconds a background compact waits for the compaction"),
+    "compact.poll": ("num", "seconds between polls while waiting for a session state"),
+    "compact.action": ("str", "compact | clear: what the scheduled reset types"),
+    "compact.clear_timeout": ("int", "seconds to wait for the new session id after /clear"),
+    "compact.codex_compact_timeout": ("int", "Codex role: seconds to wait for the compacted event"),
+    "compact.opencode_compact_timeout": ("int", "OpenCode role: seconds to wait for the compaction"),
+    "compact.opencode_wait_timeout": ("int", "OpenCode role: seconds to wait for idle before compacting"),
+    "terminal.adapter": ("str", "terminal adapter name ('' = detect)"),
+    "terminal.chunk": ("int", "characters typed per chunk"),
+    "terminal.chunk_pause": ("num", "seconds between chunks"),
+    "terminal.launcher_patterns": ("list", "command-line patterns that mark a pane as a Claude launcher"),
+    "tab.launch": ("list", "argv template of a new session tab"),
+    "tab.agent_dirs": ("list", "folders searched for role definitions"),
+    "tab.sessions": ("list", "tmux sessions the tabs live in"),
+    "tab.default_session": ("str", "tmux session used when none is named"),
+    "tab.verify_timeout": ("int", "seconds to wait for a new tab's session to appear"),
+    "tab.bg_args": ("list", "extra claude arguments for a background session"),
+    "idle.pct": ("num", "cache-window trigger: % of the window the context must reach"),
+    "idle.lead": ("int", "seconds before the 1h cache expires to compact"),
+    "idle.compact_pct": ("num", "token trigger as % of the session window"),
+    "idle.compact_tokens": ("int?", "explicit absolute token threshold (0 = off; null = use compact_pct)"),
+    "idle.min_growth": ("int", "tokens the context must grow before another idle compaction"),
+    "sleep.window": ("str", "nightly sleep window, local HH:MM-HH:MM"),
+    "restart.exit_timeout": ("int", "seconds to wait for a session to exit"),
+    "restart.up_timeout": ("int", "seconds to wait for a session to come back"),
+    "restart.watch": ("list", "extra paths watched for a restart"),
+    "restart.wrapper_adds": ("list", "extra arguments a wrapper adds to claude"),
+    "restart.fresh_env": ("bool", "restart with a fresh environment"),
+    "restart.env_from_pane": ("list", "variables copied from the old pane"),
+    "restart.env_drop": ("list", "variables dropped on restart"),
+    "deepseek": ("dict", "key source of the balance check: key_file + key_var, or key_env"),
+    "limits.max_age": ("int", "seconds a cached `aia limits` result is served"),
+    "limits.alert_after": ("int", "failed polls in a row before Attention shows a subscription"),
+    "limits.history_days": ("int", "days of snapshots kept in limits-history.jsonl"),
+    "limits.notify_role": ("str", "role whose inbox gets limit events ('' = none)"),
+    "limits.notify_pct": ("list", "used_percent thresholds that notify"),
+    "limits.notify_reset": ("bool", "notify when an alerted window resets"),
+    "limits.notify_cooldown": ("int", "seconds before the same role's limit stop is reported again"),
+    "agents": ("dict", "per-agent overrides: {name: {provider: {...}}}"),
+    "providers": ("dict", "alias -> launcher program"),
+    "mcode.wake_list": ("str", "wake-list file of MiniMax Code roles"),
+    "codex.wake_list": ("str", "wake-list file of Codex roles"),
+    "codex.sessions_map": ("str", "role -> Codex session id map"),
+    "codex.sessions_root": ("str", "folder of Codex rollouts"),
+    "opencode.wake_list": ("str", "wake-list file of OpenCode roles"),
+    "opencode.sessions_map": ("str", "role -> session id map ('' = state default)"),
+    "opencode.service_json": ("str", "V2 service discovery file ('' = state default)"),
+    "opencode.db": ("str", "V2 SQLite database ('' = data default)"),
+    "opencode.command": ("str", "the V2 binary"),
+    "protected_launcher_prefixes": ("list", "PATH name prefixes of account wrappers (identities)"),
+    "identities": ("list", "more identity wrapper names"),
+    "close.exit_timeout": ("int", "seconds `aia close` waits for the exit"),
+    "close.wrapper_markers": ("list", "command-line substrings of wrappers closed with claude"),
+    "ask_guard.enabled": ("bool", "block a turn that ends with an unasked question"),
+    "transcript.archive_db": ("str", "cold archive database ('' = {data}/transcript-archive.db)"),
+    "transcript.archive_over_mb": ("num", "archive a transcript prefix at this size (0 = off)"),
+    "reply_shape.mode": ("str", "off | remind | block"),
+    "reply_shape.short": ("int", "characters of a short reply"),
+    "reply_shape.paragraph_chars": ("int", "longest paragraph, characters"),
+    "reply_shape.paragraph_lines": ("int", "longest paragraph, lines"),
+    "reply_shape.code_share": ("num", "largest share of code in a reply"),
+    "session_config.pin_handled_by": ("str", "who handles the /session-config pin"),
+    "usage.days": ("int", "days of transcripts read"),
+    "usage.tz": ("str", "zone of the hour/weekday map ('' = this machine's)"),
+    "usage.mcode_journal": ("str", "JSONL journal of MiniMax Code spend ('' = not read)"),
+    "usage.mcode_provider": ("str", "subscription alias of mcode spend"),
+    "usage.codex_provider": ("str", "subscription alias of Codex spend"),
+    "usage.opencode_provider": ("str", "subscription alias of OpenCode spend"),
+    "usage.model_providers": ("dict", "{model-name prefix: subscription alias}"),
+    "usage.hosts": ("list", "extra Host names the dashboard answers to"),
+    "usage.weights": ("dict", "estimated token weights against the limit"),
+    "usage.prices": ("dict", "USD per 1M tokens by model prefix"),
+    "usage.price_aliases": ("dict", "model prefix -> price key"),
+    "usage.peak_utc": ("dict", "peak hours (UTC) and weekdays"),
+    "usage.off_peak_factor": ("num", "off-peak price as a share of the peak price"),
+    "context.tiers": ("list", "context thresholds (advice / require / autocompact)"),
+    "context.default_tiers": ("list?", "tiers used when a role has none"),
+    "context.windows": ("list", "[[model glob, tokens]]: the window by model"),
+}
+
+# "int" takes a float too: seconds and pauses are written as 0.5 (tests) or 1.5 (a person); only bool is not a number
+_TYPES = {"int": (int, float), "num": (int, float), "bool": (bool,), "str": (str,), "list": (list,), "dict": (dict,)}
+
+# Top-level keys of the same file that belong to other tools, and the fields that mark an object as a provider object
+# (provider and family objects sit at the top level next to the sections: `go`, `minimax`, `claude-ams2`, …).
+EXTERNAL_KEYS = ("nodes", "playbook")
+PROVIDER_FIELDS = ("preset", "oauth", "base_url", "model", "models", "subagent_model", "window", "key_file", "key_var",
+                   "key_env", "proxy", "tz", "url", "cmd", "dir", "journal", "price_usd_per_1m")
+
+
+def _type_ok(value, spec: str) -> bool:
+    if value is None and spec.endswith("?"):
+        return True
+    ok = _TYPES[spec.rstrip("?")]
+    if isinstance(value, bool) and bool not in ok:
+        return False
+    return isinstance(value, ok)
+
+
+def _tname(spec: str) -> str:
+    return {"int": "an integer", "num": "a number", "bool": "true/false", "str": "a string", "list": "a list",
+            "dict": "an object"}[spec.rstrip("?")] + (" or null" if spec.endswith("?") else "")
+
+
+def _walk(raw: dict, path: str):
+    cur = raw
+    for part in path.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return False, None
+        cur = cur[part]
+    return True, cur
+
+
+def _drop(raw: dict, path: str) -> None:
+    parts = path.split(".")
+    cur = raw
+    for part in parts[:-1]:
+        cur = cur[part]
+    del cur[parts[-1]]
+
+
+def _check_layer(raw: dict, label: str, errors: list) -> dict:
+    """The layer without values of the wrong type (each one adds a line to `errors`; the default stays)."""
+    raw = copy.deepcopy(raw)
+    for path, (spec, _doc) in SCHEMA.items():
+        if spec == "dict":      # an object default is guarded by _merge
+            continue
+        found, value = _walk(raw, path)
+        if found and not _type_ok(value, spec):
+            errors.append(f"{label}: {path}: expected {_tname(spec)}, got {type(value).__name__}; the default is kept")
+            _drop(raw, path)
+    return raw
+
+
+def _is_provider_object(name, value, aliases) -> bool:
+    if name in aliases or name in EXTERNAL_KEYS:
+        return True
+    return isinstance(value, dict) and any(f in value for f in PROVIDER_FIELDS)
+
+
+def _unknown_keys(raw: dict, label: str, aliases: set, errors: list) -> None:
+    for name, value in raw.items():
+        if name in DEFAULTS or name.startswith("_") or _is_provider_object(name, value, aliases):
+            continue
+        errors.append(f"{label}: unknown top-level key {name!r} (a typo? known: {', '.join(sorted(DEFAULTS))})")
+
+
 def _merge(base: dict, over: dict, errors: list | None = None, path: str = "") -> dict:
     """Override wins; but a non-dict over a dict default is a type error: the default stays, `errors` gets a line."""
     out = copy.deepcopy(base)
@@ -217,11 +384,21 @@ def _read(path: str, errors: list | None = None) -> dict:
         return {}
 
 
+def layer_paths(root: str) -> list:
+    """The two config files, weakest first: user, then project."""
+    return [os.path.join(config_home(), "config.json"), os.path.join(root, ".claude", "ai-most-agents.json")]
+
+
 def load(root: str | None = None) -> dict:
     root = root or project_root()
     errors: list = []
-    cfg = _merge(DEFAULTS, _read(os.path.join(config_home(), "config.json"), errors), errors)
-    cfg = _merge(cfg, _read(os.path.join(root, ".claude", "ai-most-agents.json"), errors), errors)
+    layers = [(p, _read(p, errors)) for p in layer_paths(root)]
+    cfg = copy.deepcopy(DEFAULTS)
+    for path, raw in layers:
+        cfg = _merge(cfg, _check_layer(raw, os.path.basename(path), errors), errors)
+    aliases = set(cfg.get("providers") or {}) if isinstance(cfg.get("providers"), dict) else set()
+    for path, raw in layers:
+        _unknown_keys(raw, os.path.basename(path), aliases, errors)
     cfg["_root"] = root
     cfg["_errors"] = errors
     return cfg

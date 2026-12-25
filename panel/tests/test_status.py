@@ -63,7 +63,7 @@ class Consumers(unittest.TestCase):
             self.assertIsNone(bad.search(_read(f)), f)
 
     def test_the_web_compares_codes_and_keeps_the_words_in_the_label_map(self):
-        for rel in ("app.js", "views/sessions.js", "views/agent.js", "views/attention.js", "ui/quick.js"):
+        for rel in ("app.js", "views/sessions.js", "views/agent.js", "views/attention.js", "ui/quick.js") + tuple("views/sessions/" + n for n in sorted(os.listdir(os.path.join(HERE, "web", "views", "sessions")))):
             js = _read(os.path.join(HERE, "web", rel))
             self.assertNotRegex(js, r"status\s*===?\s*'(работает|простой|ждёт вас|не запущен)'", rel)
         kit = _read(os.path.join(HERE, "web", "ui", "kit.js"))

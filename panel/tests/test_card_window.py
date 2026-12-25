@@ -24,7 +24,7 @@ class CardWindow(unittest.TestCase):
         os.makedirs(d + "/p")
         with open(d + "/p/%s.jsonl" % sid, "w") as f:
             f.write('{"message": {"usage": {"input_tokens": 100}}}\n')
-        with mock.patch.object(server, "_projects_dirs", lambda: [d]):
+        with mock.patch.object(server.ctree, "_projects_dirs", lambda: [d]):
             server._cache.clear()
             self.assertEqual(server.ctx_pct(sid, window=lambda t: 400), 25)
 

@@ -68,12 +68,12 @@ class Alerts(FakeAimost):
 
     def collect(self, cfg, now):
         self.now = now
-        old = limits._get_json
-        limits._get_json = self.get_json
+        old = limits.http._get_json
+        limits.http._get_json = self.get_json
         try:
             return limits.collect(cfg, refresh=True, now=now)
         finally:
-            limits._get_json = old
+            limits.http._get_json = old
 
     def local(self, t):
         return time.strftime("%d.%m %H:%M %Z", time.localtime(t))

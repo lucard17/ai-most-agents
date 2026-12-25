@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from . import config, tiers
+from . import cliargs, config, tiers
 
 
 def main(argv: list) -> int:
@@ -24,5 +24,4 @@ def main(argv: list) -> int:
         for row in cfg.get("context", {}).get("tiers") or []:
             print("\t".join(str(x) for x in row))
         return 0
-    print(__doc__, file=sys.stderr)
-    return 2
+    return cliargs.fail(__doc__)

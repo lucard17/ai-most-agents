@@ -7,13 +7,12 @@ from __future__ import annotations
 import os
 import sys
 
-from . import config
+from . import cliargs, config
 
 
 def main(argv: list) -> int:
     if len(argv) != 1:
-        print(__doc__, file=sys.stderr)
-        return 2
+        return cliargs.fail(__doc__)
     cfg = config.load()
     rel = (cfg.get("extra_steps") or {}).get(argv[0])
     if not rel:

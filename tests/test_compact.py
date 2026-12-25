@@ -924,6 +924,25 @@ class BusyRetry(Isolated):
         self.assertEqual(len(calls), 1, calls)
         self.assertIn("hash", calls[0][4])
 
+    def test_an_old_fired_request_whose_typing_run_still_holds_the_lock_is_left_alone(self):
+        # 26.12: a retry typed /compact at 00:43 and waited for the compaction; at 00:53 the old mtime made the request
+        # look orphaned, it expired and the notify role got a false "compaction did not start"
+        import test_locks_typing as tl
+        run(compact.request, ["f"])
+        fired = self.busy_path()[:-len(".busy")] + ".fired"
+        os.replace(self.busy_path()[:-len(".busy")], fired)
+        old = time.time() - 1000
+        os.utime(fired, (old, old))
+        with open(fired, encoding="utf-8") as f:
+            title = json.load(f)["title"]
+        p = tl.hold_lock("session-" + title)
+        try:
+            self.assertEqual(compact.retry_busy(self.cfg, []), 0)
+        finally:
+            tl.release(p)
+        self.assertTrue(os.path.exists(fired))
+        self.assertFalse(os.path.exists(self.busy_path()[:-len(".busy")] + ".expired"))
+
     def test_a_young_fired_request_is_left_alone(self):
         run(compact.request, ["f"])
         fired = self.busy_path()[:-len(".busy")] + ".fired"

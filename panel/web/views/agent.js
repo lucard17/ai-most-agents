@@ -92,12 +92,14 @@ function Params({ p }) {
     ${p.groups.map(g => html`<h4>${g.title}</h4><table><tbody>${g.rows.map(r => html`<tr><td>${r.label}</td><td>${val(r.value)}</td></tr>`)}</tbody></table>`)}</details>`;   // folded by default: the blocks about the session's work come first
 }
 
+const DAYS = [1, 3, 7, 14];
 const CAUSE = { mailbox: 'ящик', background: 'фон', 'tool-wait': 'после инструмента', user: 'вы', unknown: '?' };
 const idleFmt = s => s == null ? '' : s < 90 ? Math.round(s) + ' с' : s < 5400 ? Math.round(s / 60) + ' мин' : (s / 3600).toFixed(1) + ' ч';
 
 export function Agent({ name, onClose }) {
-  const [days, setDays] = useState(3);
   const route = useRoute();                                   // вкладка карточки — в адресе: &ct=cfg («Конфигурация»), пусто — «Обзор»
+  const days = DAYS.includes(+route.params.d) ? +route.params.d : 3;   // период расхода — в адресе: &d=7 (3 — умолчание, не пишется); один на страницу, как в «Расходах»
+  const setDays = d => navigate(route.path, { ...route.params, d: d === 3 ? '' : d });
   const [seenCfg, setSeenCfg] = useState(false); const [dirty, setDirty] = useState(false);
   const a = usePoll(name ? `/api/agent?name=${enc(name)}` : null, 5000, null);
   const tree = usePoll('/api/tree', 3000, { groups: [] });

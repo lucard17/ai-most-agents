@@ -5,13 +5,12 @@ from __future__ import annotations
 
 import sys
 
-from . import claude, config, launch, recipe, session_settings
+from . import claude, cliargs, config, launch, recipe, session_settings
 
 
 def main(argv: list) -> int:
     if len(argv) != 2 or argv[0] != "show":
-        print(__doc__, file=sys.stderr)
-        return 2
+        return cliargs.fail(__doc__)
     cfg = config.load()
     name = argv[1]
     rec = recipe.read(name) or {}

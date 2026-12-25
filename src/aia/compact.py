@@ -289,6 +289,24 @@ def _orphaned_fired(d: str, now: float, ttl: float) -> list:
     return out
 
 
+def _typing_alive(fired: str) -> bool:
+    """A typing run holds its session's lock from typing /compact until /wake-up (it may wait minutes for the
+    compaction): a held lock means the `.fired` request is in flight, not orphaned, however old its file is."""
+    try:
+        with open(fired, encoding="utf-8") as f:
+            title = str(json.load(f).get("title") or "")
+    except (OSError, ValueError):
+        return False
+    if not title:
+        return False
+    from . import locks
+    try:
+        with locks.session(title, wait=0, what="orphan check"):
+            return False
+    except locks.Busy:
+        return True
+
+
 def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
     """Retry the requests left in `.busy`: the pane input held text when /compact had to be typed, so nothing was
     typed over. Called by the idle pass: while the request is younger than `compact.busy_ttl` (900 s) and its session
@@ -303,7 +321,7 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
     acted = 0
     d = _dir()
     for name in _orphaned_fired(d, now, ttl):  # a typing run that died: its request is `.busy` again
-        if dry:
+        if dry or _typing_alive(os.path.join(d, name)):
             continue
         try:
             os.replace(os.path.join(d, name), os.path.join(d, name[:-len(".fired")] + ".busy"))

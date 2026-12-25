@@ -6,6 +6,12 @@ This file is the source of rules; `Test:` names the test that keeps each rule.
 
 ## The usage database (`aia usage`)
 
+Code: package `src/aia/usage/` — `db` (schema, lock, connection, migration, state), `common` (time constants, number
+coercion, zones), `pricing` (weights, `Pricing`), `claude_scan` (transcript reader), `attribution` (provider and family),
+`ingest` (Codex, mcode, OpenCode readers), `update`, `views` (report, models, providers, provider, compare, role page),
+`render` (text output), `cli`. `aia.usage` re-exports every name; the names tests patch (`BUSY_TIMEOUT`, `COMMIT_EVERY`,
+`scan`, `usage_of`, `_head_hash`, `update`) are looked up on the package by the submodules.
+
 `{data}/usage.db` (SQLite, schema version 3). It is read from the transcripts under every Claude Code config dir's
 `projects` directory (`<projects>/*/*.jsonl`, sub-agents in `<projects>/*/<session>/subagents/*.jsonl` — the main
 `~/.claude/projects` and each provider's own `claude/projects`, [`multi-provider.md`](multi-provider.md)), incrementally:
