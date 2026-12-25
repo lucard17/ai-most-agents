@@ -151,21 +151,11 @@ def _usage_follow(old: str, new: str, old_side: str, new_side: str) -> list:
 
 
 def _family(cfg: dict, alias: str) -> str:
-    for s in limits.subscriptions(cfg):
-        if s.get("alias") == alias:
-            return str(s.get("family") or "")
-    obj = providers.provider_object(cfg, alias) or {}
-    return str(obj.get("family") or obj.get("preset") or alias)
+    return usage.map_family(cfg, alias)
 
 
 def _launcher_family(cfg: dict, launcher: str) -> str:
-    base = os.path.basename(launcher or "claude") or "claude"
-    prov = base[len("claude-"):] if base.startswith("claude-") and base != "claude-" else base
-    obj = providers.provider_object(cfg, prov) or {}
-    fam = obj.get("family") if isinstance(obj.get("family"), str) and obj.get("family") else ""
-    if not fam:
-        fam = obj.get("preset") if isinstance(obj.get("preset"), str) and obj.get("preset") else prov
-    return str(fam)
+    return providers.family_of(cfg, launcher or "claude")
 
 
 def _model_plan(cfg: dict, name: str, launcher: str) -> Optional[tuple]:

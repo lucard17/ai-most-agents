@@ -50,8 +50,27 @@ update, never rewritten. The exception is the model-name map `usage.model_provid
 model names may differ only in case, `DeepSeek-Flash` vs `deepseek-flash`). The map fills in an event whose family is
 empty or differs from the alias's family (an old `minimax` event on a `go` model becomes `go`), on every update; an
 event whose family already equals the alias's family keeps the provider its launcher (recipe) gave it — a second
-subscription of the same family (`go-b`) stays itself. The recipe can lag behind: it is rewritten when a role restarts
+subscription of the same family (`go-b`) stays itself. The map is only a fallback: a value may also be `family:<name>` (`{"deepseek-v4.1-flash": "family:go"}`) for a model
+served by several subscriptions of one family — such an event gets the family and no alias, and an event whose family
+already is that one keeps the provider its launcher gave it (a model pinned to `go-a` no longer drags `go-b` events to
+`go-a`). The recipe can lag behind: it is rewritten when a role restarts
 on another launcher, while the model name is what the API answered.
+
+**The family rule (one place).** `providers.family_of(cfg, name)` — `name` is an alias, a provider or a launcher: an
+explicit `limits.providers.<name>` entry (`family`, else `source`) > the provider object's `family` > its `preset` > the
+provider itself; plain `claude` is `claude`. `limits.subscriptions`, the usage attribution (`usage.alias_family`,
+`_launcher_sub`) and `aia provider move` (`session_move`) all ask it; none derives a family on its own.
+
+**Repair of stored rows.** Every `aia usage update` (under the usage DB lock) first rewrites events whose `family`
+holds the provider alias itself while `family_of(alias)` is another family (`go-b/go-b` → `go-b/go`), then the usual
+pass fills the events with no provider where a recipe or launcher now answers. The first run that changes rows copies
+the database to `<db>.bak-<date>` (once per day); the CLI prints `repaired family of N events`; a second run changes
+nothing.
+`Test: tests/test_providers_family.py`,
+`tests/test_usage_provider.py::Attribution::test_an_event_with_a_stored_alias_family_keeps_its_launcher_provider_not_the_model_pin`,
+`tests/test_usage_provider.py::Attribution::test_a_family_value_of_the_model_map_gives_the_family_and_no_alias`,
+`tests/test_usage_provider.py::Attribution::test_map_family_reads_a_family_value_and_an_alias`,
+`tests/test_usage_provider.py::Attribution::test_update_repairs_the_family_of_stored_rows_once_with_a_backup`.
 `Test: tests/test_usage_provider.py::Attribution::test_the_recipe_launcher_names_the_provider_and_family`,
 `tests/test_usage_views.py::Attribution::test_model_providers_pin_the_subscription_over_the_recipe`,
 `tests/test_usage_views.py::Attribution::test_the_pin_outlives_a_later_recipe_change_and_update`,

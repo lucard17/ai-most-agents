@@ -6,6 +6,9 @@
   aia providers limits <provider>   the context limits a provider reports (`<base>/v1/models`, `limit.context`) next to
       the hand-written ceilings of its profile (`aia.max_context`). Read-only: nothing is written, the profile is edited
       by hand.
+  aia providers resolve <provider> [--agent ROLE] [--shell [--with-key]] [--json]   what `claude-<provider>` runs with
+      (provider_spec: config object, family defaults, <PROVIDER>_* env, provider folder); `--shell` prints `spec_<field>=`
+      assignments for bin/claude-compat, `--with-key` adds `spec_key=` (for that launcher's own process, never for a person)
   aia providers login --provider <alias> | setup-token --provider <alias> | auth-status --provider <alias>
       run the named Claude CLI sign-in command (`auth login` / `setup-token` / `auth status`) of a provider from the
       config `providers` list: the alias is checked against that list (`sub`, `go-b`, …) and its launcher is called with
@@ -22,7 +25,7 @@ import sys
 import urllib.request
 from typing import Callable, Optional, Tuple
 
-from . import config, launch, provider_dir, providers, tiers
+from . import config, launch, provider_dir, provider_spec, providers, tiers
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -94,7 +97,46 @@ def fetch(url: str, key: str) -> Tuple[Optional[dict], Optional[str]]:
         return None, str(e)
 
 
+def resolve(argv: list, cfg: Optional[dict] = None) -> int:
+    provider, role, shell, with_key, as_json = "", "", False, False, False
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--agent", "-n", "--name") and i + 1 < len(argv):
+            role = argv[i + 1]
+            i += 2
+            continue
+        if a == "--shell":
+            shell = True
+        elif a == "--with-key":
+            with_key = True
+        elif a == "--json":
+            as_json = True
+        elif a.startswith("-") or provider:
+            print(__doc__, file=sys.stderr)
+            return 2
+        else:
+            provider = a
+        i += 1
+    if not provider or (with_key and not shell):
+        print(__doc__, file=sys.stderr)
+        return 2
+    cfg = cfg if cfg is not None else config.load()
+    sp = provider_spec.spec(cfg, provider, role)
+    if shell:
+        key = provider_spec.key_of(cfg, provider, role)[0] if with_key else None
+        print(provider_spec.shell_assignments(sp, key))
+    elif as_json:
+        print(json.dumps(sp, indent=2, ensure_ascii=False))
+    else:
+        for f in provider_spec.FIELDS:
+            print("%s: %s" % (f, sp[f]))
+    return 0
+
+
 def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int:
+    if argv[:1] == ["resolve"]:
+        return resolve(argv[1:], cfg)
     if argv[:1] == ["init"]:
         provider, proxy, tz = "", "", ""
         i = 1

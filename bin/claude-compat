@@ -54,96 +54,21 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[i]}" in -n|--name) role="${args[i+1]:-$role}" ;; esac
 done
 
-# Settings: the config object of the provider, inheriting its family object ("preset"), overridden per agent by
-# "agents": {"<name>": {"<provider>": {...}}}. Keys: key_file + key_var (a KEY=value file and the variable in it),
-# key_env (name of an environment variable), model, subagent_model, base_url, window, proxy, tz, claude_dir.
-# <PROVIDER>_* wins over the config.
-cfg="${XDG_CONFIG_HOME:-$HOME/.config}/ai-most-agents/config.json"
-preset=""; kf=""; kv=""; ke=""; model=""; sub=""; base=""; kt=""; win=""; c_proxy=""; c_tz=""; c_cdir=""; oauth=""
-if [ -r "$cfg" ] && command -v python3 >/dev/null; then
-  IFS=$'\t' read -r preset kf kv ke model sub base kt win c_proxy c_tz c_cdir oauth < <(python3 -I - "$cfg" "$role" "$PROVIDER" <<'PY' 2>/dev/null || true
-import json, sys
-c = json.load(open(sys.argv[1]))
-role, name = sys.argv[2], sys.argv[3]
-raw = c.get(name) if isinstance(c.get(name), dict) else {}
-family = raw.get("preset") if isinstance(raw.get("preset"), str) and raw.get("preset") else name
-d = {}
-if family != name and isinstance(c.get(family), dict):
-    d.update(c[family])
-d.update(raw)
-d.update(((c.get("agents") or {}).get(role) or {}).get(name) or {})
-print("\t".join([family] + [str(d.get(k) or "-") for k in ("key_file", "key_var", "key_env", "model", "subagent_model", "base_url", "key_var_template", "window", "proxy", "tz", "claude_dir")]
-                + ["yes" if d.get("oauth") else "-"]))
-PY
-)
-  for v in preset kf kv ke model sub base kt win c_proxy c_tz c_cdir oauth; do [ "${!v}" = "-" ] && printf -v "$v" ''; done
-fi
-[ -n "$preset" ] || preset="$PROVIDER"
-case "$preset" in
-  deepseek) DEF_MODEL=deepseek-flash; DEF_SUB=deepseek-flash; DEF_BASE=https://api.deepseek.com/anthropic ;;
-  minimax)  DEF_MODEL=DeepSeek-Flash;  DEF_SUB=DeepSeek-Flash;  DEF_BASE=https://api.minimax.io/anthropic ;;
-  *) DEF_MODEL=""; DEF_SUB=""; DEF_BASE="" ;;
-esac
-
-# The provider folder: key, proxy, tz, claude/ (the account's own config dir).
+# Settings, provider folder, key and <PROVIDER>_* overrides are resolved in ONE place — src/aia/provider_spec.py
+# (docs/multi-provider.md). `aia providers resolve --shell --with-key` prints `spec_<field>=` assignments; the key value
+# lives only in this process (never shown to a person).
+self_bin="$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")"
+resolver=("$self_bin/aia" providers resolve "$PROVIDER" --shell --with-key)
+[ -n "$role" ] && resolver+=(--agent "$role")
+spec_out=$("${resolver[@]}") || { echo "$NAME: cannot resolve provider $PROVIDER (aia providers resolve failed)" >&2; exit 2; }
+[ -n "$spec_out" ] || { echo "$NAME: cannot resolve provider $PROVIDER (empty answer)" >&2; exit 2; }
+eval "$spec_out"
 pdir="${XDG_CONFIG_HOME:-$HOME/.config}/providers/$PROVIDER"
-pkey=""
-if [ -r "$pdir/key" ]; then
-  pkey=$(tr -d '[:space:]' < "$pdir/key" 2>/dev/null || true)
-fi
+preset="$spec_preset"; oauth="$spec_oauth"; PROXY="$spec_proxy"; TZVAL="$spec_tz"; CDIR="$spec_claude_dir"
+key="$spec_key"; src="$spec_key_source"; MODEL="$spec_model"; SUB="$spec_subagent_model"; BASE="$spec_base_url"; WIN="$spec_window"
 ptoken=""   # OAuth subscription: a long-lived token (claude setup-token) kept in <provider>/token, 600
-if [ -r "$pdir/token" ]; then
-  ptoken=$(tr -d '[:space:]' < "$pdir/token" 2>/dev/null || true)
-fi
-var="${ENVPFX}_PROXY"; PROXY="${!var:-}"
-if [ -z "$PROXY" ] && [ -r "$pdir/proxy" ]; then
-  PROXY=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$pdir/proxy" | head -1)
-fi
-[ -n "$PROXY" ] || PROXY="$c_proxy"
-var="${ENVPFX}_TZ"; TZVAL="${!var:-}"
-if [ -z "$TZVAL" ] && [ -r "$pdir/tz" ]; then
-  TZVAL=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$pdir/tz" | head -1)
-fi
-[ -n "$TZVAL" ] || TZVAL="$c_tz"
-var="${ENVPFX}_CLAUDE_CONFIG_DIR"; CDIR="${!var:-}"
-if [ -z "$CDIR" ] && [ -d "$pdir/claude" ]; then
-  CDIR="$pdir/claude"
-fi
-[ -n "$CDIR" ] || CDIR="$c_cdir"
-
-# Key: the provider folder's `key` (the whole file) first; else <PROVIDER>_API_KEY -> key_env -> key_file (template,
-# variable, or the whole file when neither is named).
-key=""; src=""
-if [ -n "$pkey" ]; then key="$pkey"; src="$pdir/key"; fi
-var="${ENVPFX}_API_KEY"
-if [ -z "$key" ] && [ -n "${!var:-}" ]; then key="${!var}"; src="env"; fi
-if [ -z "$key" ] && [ -n "$ke" ] && [ -n "${!ke:-}" ]; then key="${!ke}"; src="env"; fi
-if [ -z "$key" ] && [ -n "$kf" ] && [ -r "$kf" ]; then
-  if [ -n "$kt" ] && [ -n "$role" ]; then
-    # one key per agent by name: key_var_template "DEEPSEEK_KEY_{AGENT}" -> DEEPSEEK_KEY_CHAT_STEWARD
-    tv="${kt//\{AGENT\}/$(printf '%s' "$role" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')}"
-    key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${tv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
-    [ -n "$key" ] && src="$kf:$tv"
-  fi
-  if [ -z "$key" ] && [ -n "$kv" ]; then
-    # KEY=value or export KEY=value, optional quotes; the first match wins; read, never sourced
-    key=$(sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${kv}=[\"']?([^\"'#[:space:]]*)[\"']?.*/\2/p" "$kf" | head -1)
-    [ -n "$key" ] && src="$kf:$kv"
-  fi
-  if [ -z "$key" ] && [ -z "$kt" ] && [ -z "$kv" ]; then
-    # key_file alone: the whole file is the key (one line, trimmed)
-    key=$(tr -d '[:space:]' < "$kf")
-    [ -n "$key" ] && src="$kf"
-  fi
-fi
-var="${ENVPFX}_MODEL"; e_model="${!var:-}"
-var="${ENVPFX}_SUBAGENT_MODEL"; e_sub="${!var:-}"
-var="${ENVPFX}_BASE_URL"; e_base="${!var:-}"
-var="${ENVPFX}_WINDOW"; e_win="${!var:-}"
-MODEL="${e_model:-${model:-$DEF_MODEL}}"
-SUB="${e_sub:-${sub:-${DEF_SUB:-$MODEL}}}"
-BASE="${e_base:-${base:-$DEF_BASE}}"
-WIN="${e_win:-${win:-}}"
+if [ "$spec_token_present" = yes ]; then ptoken=$(tr -d '[:space:]' < "$pdir/token" 2>/dev/null || true); fi
+case "$src" in folder) src="$pdir/key" ;; esac
 key_show="missing"
 if [ -n "$oauth" ]; then key_show="n/a (oauth)"; elif [ -n "$key" ]; then key_show="found($src)"; fi
 if [ "${1:-}" = "--aia-show" ]; then   # what would run, the key never printed

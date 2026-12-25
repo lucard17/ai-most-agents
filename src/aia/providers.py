@@ -138,6 +138,29 @@ def provider_name_of(program: str) -> str:
     return ""
 
 
+def family_of(cfg: dict, name: str) -> str:
+    """The one rule of a provider's family: `name` is an alias, a provider or a launcher (`claude-go-b` → `go-b`).
+    An explicit `limits.providers.<name>` entry names it (`family`, else `source`); else the provider object's
+    `family`, else its `preset`; else the provider itself. Plain `claude` (or an empty name) is `claude`."""
+    base = os.path.basename(name or "") or "claude"
+    prov = provider_name_of(base) or base
+    lim = (cfg.get("limits") or {}).get("providers") if isinstance(cfg.get("limits"), dict) else None
+    for key in (base, prov):
+        ent = lim.get(key) if isinstance(lim, dict) else None
+        if isinstance(ent, str) and ent:
+            return ent
+        if isinstance(ent, dict):
+            v = ent.get("family") or ent.get("source")
+            if isinstance(v, str) and v:
+                return v
+    obj = provider_object(cfg, prov)
+    for k in ("family", "preset"):
+        v = obj.get(k)
+        if isinstance(v, str) and v:
+            return v
+    return prov
+
+
 def claude_dir_for(cfg: dict, program: str) -> str:
     """The provider's own CLAUDE_CONFIG_DIR for the launcher `claude-<provider>`: its provider folder's `claude/` when
     it exists, else the object's `claude_dir` field; "" — the main `~/.claude`."""
@@ -209,7 +232,7 @@ def provider_object(cfg: dict, name: str) -> dict:
     return out
 
 
-def compat_profile(cfg: dict, provider: str) -> dict:
+def compat_profile(cfg: dict, provider: str, role: str = "") -> dict:
     """The settings of a config-driven launcher (`claude-<provider>` → bin/claude-compat) made from its config object:
     the gateway env (address, default models, window), the default model, the ceilings (`aia.max_context` from `window`,
     per the object's `models`), and an `apiKeyHelper` that prints the key (`<launcher> --aia-key`) — the key itself is
@@ -217,16 +240,20 @@ def compat_profile(cfg: dict, provider: str) -> dict:
     session (`claude --bg`: its spare process inherits the daemon's environment, not the wrapper's) gets the gateway and
     the model too. An OAuth subscription (`"oauth": true` in the object) has no key and no base_url: the profile carries
     only the env (proxy, TZ, window, an optional model as `ANTHROPIC_MODEL`) and no apiKeyHelper/base_url, so the login
-    of the provider's own claude/ dir is what authenticates. {} — no such object."""
+    of the provider's own claude/ dir is what authenticates. {} — no such object.
+    Every value comes from `provider_spec.spec` (the one resolution, shared with bin/claude-compat): the family
+    defaults, the `<PROVIDER>_*` environment and the role's own `agents.<role>.<provider>` object included."""
+    from . import provider_spec
     sec = provider_object(cfg, provider)
     if not sec:
         return {}
-    oauth = bool(sec.get("oauth"))
-    model = sec.get("model") if isinstance(sec.get("model"), str) else ""
-    sub = sec.get("subagent_model") if isinstance(sec.get("subagent_model"), str) and sec.get("subagent_model") else model
+    sp = provider_spec.spec(cfg, provider, role)
+    oauth = bool(sp["oauth"])
+    model = str(sp["model"])
+    sub = str(sp["subagent_model"]) or model
     env = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
-    if not oauth and isinstance(sec.get("base_url"), str) and sec["base_url"]:
-        env["ANTHROPIC_BASE_URL"] = sec["base_url"]
+    if not oauth and sp["base_url"]:
+        env["ANTHROPIC_BASE_URL"] = sp["base_url"]
     if model:
         if oauth:
             env["ANTHROPIC_MODEL"] = model
@@ -234,19 +261,19 @@ def compat_profile(cfg: dict, provider: str) -> dict:
             env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
             env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
             env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = sub
-    win = sec.get("window")
+    win = sp["window"]
     try:
         win = int(win) if win and int(win) > 0 else 0
     except (TypeError, ValueError):
         win = 0
     if win:
         env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(win)
-    proxy = provider_value(provider, "proxy") or (sec.get("proxy").strip() if isinstance(sec.get("proxy"), str) else "")
+    proxy = str(sp["proxy"]).strip()
     if proxy:
         env["HTTPS_PROXY"] = proxy
         env["HTTP_PROXY"] = proxy
         env["ALL_PROXY"] = proxy
-    tz = provider_value(provider, "tz") or (sec.get("tz").strip() if isinstance(sec.get("tz"), str) else "")
+    tz = str(sp["tz"]).strip()
     if tz:
         env["TZ"] = tz
     prof = {"env": env}
@@ -258,7 +285,8 @@ def compat_profile(cfg: dict, provider: str) -> dict:
     if model:
         prof["model"] = model
     if win:
-        models = [m for m in (sec.get("models") or []) if isinstance(m, str) and m]
+        merged = provider_spec._merged(cfg, provider, role)[1]
+        models = [m for m in (merged.get("models") or []) if isinstance(m, str) and m]
         if model and model not in models:
             models.insert(0, model)
         if models:
@@ -266,7 +294,7 @@ def compat_profile(cfg: dict, provider: str) -> dict:
     return prof
 
 
-def profile_for(program: str, cfg: Optional[dict] = None) -> dict:
+def profile_for(program: str, cfg: Optional[dict] = None, role: str = "") -> dict:
     """The provider settings of a `claude-<provider>` launcher: its profile file (`~/.claude/providers/<p>.json`,
     as `tiers.provider_settings`), else the profile made from its config object (`compat_profile`); {} — neither."""
     from . import tiers
@@ -279,7 +307,7 @@ def profile_for(program: str, cfg: Optional[dict] = None) -> dict:
     if cfg is None:
         from . import config
         cfg = config.load()
-    return compat_profile(cfg, base[len("claude-"):])
+    return compat_profile(cfg, base[len("claude-"):], role)
 
 
 def models(cfg: dict) -> dict:

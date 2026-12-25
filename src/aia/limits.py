@@ -190,10 +190,7 @@ def subscriptions(cfg: dict) -> list:
             provider = base[len("claude-"):]
         else:
             provider = base or str(alias)
-        obj = providers.provider_object(cfg, provider) if provider else {}
-        fam = obj.get("family") if isinstance(obj.get("family"), str) and obj.get("family") else ""
-        if not fam:
-            fam = obj.get("preset") if isinstance(obj.get("preset"), str) and obj.get("preset") else provider
+        fam = providers.family_of(cfg, launcher or str(alias))
         out.append({"alias": str(alias), "family": str(fam), "provider": str(provider), "launcher": launcher})
     if _opts(cfg, "jev").get("journal") and not any(s["family"] == "jev" for s in out):
         out.append({"alias": "jev", "family": "jev", "provider": "jev", "launcher": ""})

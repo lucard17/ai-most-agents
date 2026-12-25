@@ -4,6 +4,24 @@ A provider is a folder and its own launcher (`claude-<provider>` → `bin/claude
 key, proxy, time zone and Claude Code config dir, and its limits, spend and sessions are counted per provider.
 This file is the source of rules; `Test:` names the tests that keep them.
 
+## One resolution of the provider
+
+The provider is resolved in ONE place: `src/aia/provider_spec.py` (`spec(cfg, provider, role, env)`, `key_of(...)`).
+It owns the precedence: family object < provider object < `agents.<role>.<provider>`; the built-in family defaults
+(deepseek, minimax) under them; `<PROVIDER>_MODEL|SUBAGENT_MODEL|BASE_URL|WINDOW|PROXY|TZ|CLAUDE_CONFIG_DIR` over all
+of it; the provider folder (`key`, `token`, `proxy`, `tz`, `claude/`); the key and where it came from. The spec never
+holds the key value (`key_source` says `folder`, `env` or `<file>:<VAR>`); `key_of` returns it for the process that
+uses it. `bin/claude-compat` has no copy of these rules: it asks `aia providers resolve <provider> [--agent ROLE]
+--shell --with-key` and, when that fails, stops with exit 2 and a message instead of running with empty values.
+`providers.compat_profile(cfg, provider, role)` (the Python `--settings` layer, `launch.build` passes the session
+name as the role) is built from the same spec, so a role's own model and the `<PROVIDER>_*` overrides reach it too.
+`providers.family_of` stays the one family rule (`spec()["family"]`); `preset` is the object's `preset` or the provider
+name (it picks the built-in defaults).
+
+`Test: tests/test_provider_spec.py::Matrix` (the launcher's `--aia-show` equals `spec()` field by field),
+`tests/test_provider_spec.py::ProfileFromSpec::test_role_own_model_reaches_the_python_profile_and_the_builder`,
+`tests/test_provider_spec.py::ProfileFromSpec::test_env_override_and_family_default_reach_the_profile`.
+
 ## The provider folder
 
 `$XDG_CONFIG_HOME/providers/<provider>/` (default `~/.config/providers/<provider>/`, mode 700; `$AIA_PROVIDERS_DIR`

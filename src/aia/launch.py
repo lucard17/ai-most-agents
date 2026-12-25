@@ -523,7 +523,7 @@ def build(cfg: dict, name: str, program: str, *, requested_window: Optional[int]
     there, is a warning; `strict` (restart run) makes it an error."""
     b = Launch()
     base = os.path.basename(program or "") or "claude"
-    profile = providers.profile_for(program, cfg)
+    profile = providers.profile_for(program, cfg, name)
     provider = _provider_program(cfg, program)
     listed = base in set(providers.table(cfg).values())
     if provider and listed and not profile:

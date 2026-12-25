@@ -550,10 +550,7 @@ def _launcher_sub(cfg: dict, program: str, smap: dict | None = None):
     if base in smap:
         return smap[base]
     prov = base[len("claude-"):] if base.startswith("claude-") and base != "claude-" else base
-    obj = providers.provider_object(cfg, prov) if prov else {}
-    fam = obj.get("family") if isinstance(obj.get("family"), str) and obj.get("family") else ""
-    if not fam:
-        fam = obj.get("preset") if isinstance(obj.get("preset"), str) and obj.get("preset") else prov
+    fam = providers.family_of(cfg, base)
     return prov, fam
 
 
@@ -622,20 +619,37 @@ def model_provider(model, mp: dict) -> str:
     return ""
 
 
-def _alias_family(cfg: dict, alias: str) -> str:
-    """The family of a subscription alias: from limits.subscriptions, else the provider object's family / preset."""
-    from . import limits, providers
-    try:
-        for s in limits.subscriptions(cfg):
-            if s["alias"] == alias:
-                return s["family"]
-    except Exception:
-        pass
-    obj = providers.provider_object(cfg, alias)
-    for k in ("family", "preset"):
-        if isinstance(obj.get(k), str) and obj.get(k):
-            return obj[k]
-    return alias
+FAMILY_PREFIX = "family:"
+
+
+def alias_family(cfg: dict, alias: str) -> str:
+    """The family of a subscription alias: `providers.family_of` on the alias itself when `limits.providers` names it,
+    else on its launcher (`providers` table), else on the name."""
+    from . import providers
+    lim = (cfg.get("limits") or {}).get("providers") if isinstance(cfg.get("limits"), dict) else None
+    if isinstance(lim, dict) and alias in lim:
+        return providers.family_of(cfg, alias)
+    return providers.family_of(cfg, str(providers.table(cfg).get(alias) or alias))
+
+
+_alias_family = alias_family
+
+
+def map_family(cfg: dict, value: str) -> str:
+    """The family a `usage.model_providers` value stands for: `family:<name>` is that family, else the alias's family."""
+    return value[len(FAMILY_PREFIX):] if value.startswith(FAMILY_PREFIX) else alias_family(cfg, value)
+
+
+def _map_sub(cfg: dict, value: str, default: tuple, cache: dict) -> tuple:
+    """(alias, family) of an event whose model the map names: an alias value is its own subscription; a `family:` value
+    gives the family and keeps the default alias only when that is of the same family (else no alias)."""
+    if value not in cache:
+        fam = map_family(cfg, value)
+        if value.startswith(FAMILY_PREFIX):
+            cache[value] = (default[0] if default[1] == fam else None, fam)
+        else:
+            cache[value] = (value, fam)
+    return cache[value]
 
 
 def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
@@ -664,18 +678,44 @@ def _resolve_providers(con: sqlite3.Connection, cfg: dict) -> None:
             con.execute("UPDATE events SET provider=?,family=? WHERE file=? AND provider IS NULL", (sub[0], sub[1], path))
     mp = model_providers(cfg)
     if mp:
-        fams: dict = {}
+        subs: dict = {}
         for (model,) in con.execute("SELECT DISTINCT model FROM events WHERE model IS NOT NULL").fetchall():
-            alias = model_provider(model, mp)
-            if not alias:
+            value = model_provider(model, mp)
+            if not value:
                 continue
-            if alias not in fams:
-                fams[alias] = _alias_family(cfg, alias)
-            fam = fams[alias]
-            # an event keeps the provider its launcher (recipe) gave it when that family is the model alias's family
-            # (a second subscription of the same family stays itself); another or no family is re-attributed to the alias
+            if value not in subs:
+                fam = map_family(cfg, value)
+                subs[value] = (None if value.startswith(FAMILY_PREFIX) else value, fam)
+            alias, fam = subs[value]
+            # the map is only a fallback: an event of the map's family keeps the provider its launcher (recipe) gave it;
+            # another or no family is re-attributed (to the alias; a `family:` value leaves the alias empty)
             con.execute("UPDATE events SET provider=?,family=? WHERE model=? AND COALESCE(family,'')<>?",
                         (alias, fam, model, fam))
+
+
+def repair_families(con: sqlite3.Connection, cfg: dict, db: str | None = None) -> int:
+    """Rows whose `family` holds the provider alias itself while the alias belongs to another family (`go-b/go-b`, the
+    family rule `providers.family_of` says `go`) get the rule's family. Idempotent. Before the first change the file is
+    copied once to `<db>.bak-<date>` (the sqlite backup API). Returns the number of events repaired."""
+    todo = [(p, alias_family(cfg, p)) for (p,) in
+            con.execute("SELECT DISTINCT provider FROM events WHERE provider IS NOT NULL AND provider=family").fetchall()]
+    todo = [(p, f) for p, f in todo if f and f != p]
+    if not todo:
+        return 0
+    if db:
+        bak = "%s.bak-%s" % (db, dt.date.today().isoformat())
+        if not os.path.exists(bak):
+            con.commit()
+            dst = sqlite3.connect(bak)
+            try:
+                con.backup(dst)
+            finally:
+                dst.close()
+            os.chmod(bak, 0o600)
+    n = 0
+    for p, f in todo:
+        n += con.execute("UPDATE events SET family=? WHERE provider=? AND family=?", (f, p, p)).rowcount
+    return n
 
 
 def _codex_sub(cfg: dict) -> tuple:
@@ -747,9 +787,7 @@ def _read_codex(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
             palias, pfam = alias, fam
             mprov = model_provider(model, mp)
             if mprov:
-                if mprov not in mfams:
-                    mfams[mprov] = _alias_family(cfg, mprov)
-                palias, pfam = mprov, mfams[mprov]
+                palias, pfam = _map_sub(cfg, mprov, (alias, fam), mfams)
             inp = _int(u.get("input_tokens"))
             cached = _int(u.get("cached_input_tokens"))
             cur = con.execute(
@@ -823,9 +861,7 @@ def _read_mcode(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
         palias, pfam = alias, fam
         mprov = model_provider(model, mp)
         if mprov:
-            if mprov not in mfams:
-                mfams[mprov] = _alias_family(cfg, mprov)
-            palias, pfam = mprov, mfams[mprov]
+            palias, pfam = _map_sub(cfg, mprov, (alias, fam), mfams)
         cur = con.execute(
             "INSERT OR IGNORE INTO events(mid,file,sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family) "
             "VALUES(?,?,?,0,?,?,?,?,?,0,?,?,?,?,?)",
@@ -906,9 +942,7 @@ def _read_opencode(con: sqlite3.Connection, cfg: dict, stats: Counter) -> None:
             palias, pfam = alias, fam
             mprov = model_provider(model, mp)
             if mprov:
-                if mprov not in mfams:
-                    mfams[mprov] = _alias_family(cfg, mprov)
-                palias, pfam = mprov, mfams[mprov]
+                palias, pfam = _map_sub(cfg, mprov, (alias, fam), mfams)
             cur = con.execute(
                 "INSERT OR IGNORE INTO events(mid,file,sid,side,ts,gap,waker,inp,out,cw1h,cw5m,cr,model,provider,family) "
                 "VALUES(?,?,?,0,?,?,?,?,?,0,?,?,?,?,?)",
@@ -964,6 +998,7 @@ def _update(rebuild: bool, days: int | None, progress=None) -> Counter:
                 con.commit()             # readers see the numbers grow during a long first build
             if progress:
                 progress(n, len(cand))
+        stats["repaired"] = repair_families(con, cfg, db_path())
         _resolve_providers(con, cfg)
         _read_mcode(con, cfg, stats)
         _read_codex(con, cfg, stats)
@@ -2108,6 +2143,8 @@ def main(argv: list) -> int:
             return 1
         print("%s: files checked %d, unchanged %d, read %d, rewritten %d, trimmed %d, skipped %d, bytes read %d, new events %d" % (
             cmd, s["checked"], s["unchanged"], s["read"], s["rewritten"], s["trimmed"], s["skipped"], s["bytes"], s["events"]))
+        if s["repaired"]:
+            print("repaired family of %d events" % s["repaired"])
         return 0
     if cmd == "providers":
         days, as_json, i = 14, False, 0

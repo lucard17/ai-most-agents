@@ -165,6 +165,56 @@ class Attribution(ProviderCase):
         self.assertEqual(self.rows("SELECT mid,provider,family FROM events ORDER BY mid"),
                          [("m1", "go", "go"), ("m2", "go", "go")])
 
+    GOCFG = {"providers": {"go": "claude-go", "go-a": "claude-go-a", "go-b": "claude-go-b"},
+             "go": {"base_url": "https://x.invalid/go"}, "go-a": {"preset": "go"}, "go-b": {"preset": "go"}}
+
+    def go_cfg(self, mp):
+        self.providers_cfg({**self.GOCFG, "usage": {"model_providers": mp}})
+
+    def test_an_event_with_a_stored_alias_family_keeps_its_launcher_provider_not_the_model_pin(self):
+        self.go_cfg({"deepseek-v4.1-flash": "go-a"})
+        self.recipe("alpha", "s1", "claude-go-b")
+        self.put("s1", [title("alpha"), turn(T0, "m1", model="deepseek-v4.1-flash")])
+        self.update()
+        con = sqlite3.connect(usage.db_path())
+        con.execute("UPDATE events SET provider='go-b', family='go-b'")     # a historic row: family holds the alias
+        con.commit()
+        con.close()
+        self.update()
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("go-b", "go")])
+
+    def test_a_family_value_of_the_model_map_gives_the_family_and_no_alias(self):
+        self.go_cfg({"deepseek-v4.1-flash": "family:go"})
+        self.put("s1", [title("alpha"), turn(T0, "m1", model="deepseek-v4.1-flash")])    # no recipe
+        self.recipe("beta", "s2", "claude-go-b")
+        self.put("s2", [title("beta"), turn(T0, "m2", model="deepseek-v4.1-flash")])
+        self.update()
+        self.assertEqual(self.rows("SELECT mid,provider,family FROM events ORDER BY mid"),
+                         [("m1", None, "go"), ("m2", "go-b", "go")])
+
+    def test_map_family_reads_a_family_value_and_an_alias(self):
+        self.go_cfg({"deepseek-v4.1-flash": "family:go"})
+        from aia import config
+        self.assertEqual(usage.map_family(config.load(), "family:go"), "go")
+        self.assertEqual(usage.map_family(config.load(), "go-b"), "go")
+
+    def test_update_repairs_the_family_of_stored_rows_once_with_a_backup(self):
+        self.go_cfg({})
+        self.recipe("alpha", "s1", "claude-go-b")
+        self.put("s1", [title("alpha"), ans(T0, "m1"), ans(T0 + 5, "m2")])
+        self.update()
+        con = sqlite3.connect(usage.db_path())
+        con.execute("UPDATE events SET provider='go-b', family='go-b'")
+        con.commit()
+        con.close()
+        stats = self.update()
+        self.assertEqual(stats["repaired"], 2)
+        self.assertEqual(self.rows("SELECT provider,family FROM events"), [("go-b", "go")] * 2)
+        baks = [f for f in os.listdir(os.path.dirname(usage.db_path())) if ".bak-" in f]
+        self.assertEqual(len(baks), 1)
+        self.assertEqual(self.update()["repaired"], 0)                      # idempotent: nothing left, no new backup
+        self.assertEqual(len([f for f in os.listdir(os.path.dirname(usage.db_path())) if ".bak-" in f]), 1)
+
     def test_transcripts_of_every_provider_config_dir_are_scanned(self):
         self.providers_cfg()
         os.environ.pop("AIA_PROJECTS", None)
