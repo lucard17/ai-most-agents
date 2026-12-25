@@ -5,9 +5,33 @@
 (симлинк наружу не пройдёт). Только текст: бинарник (NUL в байте) и файл больше MAX байт — ошибка с именем
 и размером. `mtime` — секунды эпохи.
 """
-import os
+import fnmatch, os
 
 MAX = 2 * 1024 * 1024          # 2 MB: документ читается целиком и отдаётся вкладкой
+
+
+SECRET_DIRS = (".ssh", ".gnupg", os.path.join(".config", "aimost", "bots"))
+SECRET_WORDS = ("key", "token", "secret")
+
+
+def _is_secret(p, home):
+    """A path the panel must not serve: credentials, keys, tokens (checked on the real path, before any read)."""
+    rel = os.path.relpath(p, home)
+    parts = rel.split(os.sep)
+    name = parts[-1].lower()
+    for d in SECRET_DIRS:
+        dp = d.split(os.sep)
+        if parts[:len(dp)] == dp:
+            return True
+    if len(parts) >= 4 and parts[:2] == [".config", "providers"] and "key" in parts[3:]:
+        return True
+    if name == ".env" or fnmatch.fnmatch(name, "*.env") or name == ".netrc" or name.startswith("credentials"):
+        return True
+    try:
+        st = os.stat(p)
+    except OSError:
+        return False
+    return (st.st_mode & 0o077) == 0 and any(w in name for w in SECRET_WORDS)
 
 
 def read(path):
@@ -24,6 +48,8 @@ def read(path):
     if p != home and not p.startswith(home + os.sep):
         return {"error": "только файлы в домашнем каталоге", "path": raw}
     name = os.path.basename(p) or p
+    if _is_secret(p, home):
+        return {"error": "secret file — not shown", "path": raw}
     try:
         st = os.stat(p)
     except OSError:

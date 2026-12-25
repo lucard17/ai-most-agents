@@ -21,7 +21,7 @@ class Served(Usage):
     def serve(self, **kw):
         kw.setdefault("wait_for", 30)   # a loaded machine must not turn the 1.5 s wait into a flaky test; the wait itself is tested with its own value
         srv = dashboard.make_server(0, **kw)
-        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.01), daemon=True)
         th.start()
 
         def threads_done():

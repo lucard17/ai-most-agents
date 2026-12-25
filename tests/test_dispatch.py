@@ -86,6 +86,22 @@ class T(Isolated):
         self.assertEqual(seen, [("idle", True), ("sleep", True)])
         self.assertIn("pass dry: limits skipped (dry-run), idle 0, sleep 0", self.log("dispatch"))
 
+    def test_json_stdout_is_one_document_with_what_a_step_printed(self):
+        def idl(cfg, dry, thr):
+            print("compacted worker-1")
+            return 1
+
+        with unittest.mock.patch.object(limits, "collect", return_value=[]), \
+             unittest.mock.patch.object(idle, "_pass", side_effect=idl), \
+             unittest.mock.patch.object(sleep, "_pass", return_value=0):
+            rc, out = out_of(cli.main, ["dispatch", "once", "--json"])
+            self.assertEqual(rc, 0, out)
+            d = json.loads(out)
+            self.assertEqual(d["steps"]["idle"], {"count": 1, "output": ["compacted worker-1"]})
+            self.assertNotIn("output", d["steps"]["sleep"])
+            rc, out = out_of(cli.main, ["dispatch", "once"])
+            self.assertIn("compacted worker-1", out)
+
     def test_cli_once_prints_the_summary_and_json_and_exits_1_on_a_step_error(self):
         with unittest.mock.patch.object(limits, "collect", return_value=[{"alias": "go-a"}]), \
              unittest.mock.patch.object(idle, "_pass", return_value=0), \

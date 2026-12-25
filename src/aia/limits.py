@@ -729,6 +729,11 @@ def _notify_alerts(cfg: dict, rows: list, now: float) -> None:
                     fired = sorted(set(fired) | {p for p in pcts if used >= p})
             cur[key] = {"resets_at": int(reset) if reset is not None else None,
                         "fired": fired, "used": round(used, 2)}
+        # a failed poll (no windows) or a window missing from this poll keeps its previous cell: otherwise the next
+        # good poll re-sends the thresholds already sent and a reset during the outage is not noticed
+        for key, cell in old.items():
+            if key not in cur and isinstance(cell, dict):
+                cur[key] = cell
         if cur:
             new_st[alias] = cur
     _write_notify(new_st)

@@ -78,6 +78,27 @@ class Read(unittest.TestCase):
         self.assertIn("больше", r["error"])
         self.assertEqual(r["size"], doc.MAX + 1)
 
+    def _mk(self, rel, mode=0o644, text="x"):
+        p = os.path.join(self.home, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+        os.chmod(p, mode)
+        return p
+
+    def test_secret_files_are_refused_unread(self):
+        secrets = [".config/providers/p1/key", ".config/providers/p1/claude/key", "proj/.env", "proj/prod.env", ".netrc",
+                   "proj/credentials.json", ".ssh/config", ".gnupg/pubring.kbx", ".config/aimost/bots/b.json"]
+        for rel in secrets:
+            r = doc.read(self._mk(rel, text="TOPSECRET"))
+            self.assertIn("secret file", r.get("error", ""), rel)
+            self.assertNotIn("content", r, rel)
+        r = doc.read(self._mk("proj/api_token.txt", mode=0o600))
+        self.assertIn("secret file", r.get("error", ""))
+        self.assertIn("content", doc.read(self._mk("proj/token-notes.md", mode=0o644)))   # not owner-only: allowed
+        self.assertIn("content", doc.read(self._mk("proj/plain.txt", mode=0o600)))        # owner-only but no secret word
+        self.assertIn("content", doc.read(self._mk(".config/providers/p1/notes.md")))
+
 
 class Api(unittest.TestCase):
     def setUp(self):
@@ -122,6 +143,24 @@ class Api(unittest.TestCase):
         st, r = self.get("/api/doc")
         self.assertEqual(st, 200)
         self.assertIn("путь", r["error"])
+
+    def test_role_days_is_parsed_clamped_and_never_a_500(self):
+        seen = []
+        old = server.role_data
+        server.role_data = lambda name, days: (seen.append(days), "{}")[1]
+        try:
+            for q in ("x", "-5", "0", "999", "7", ""):
+                req = urllib.request.Request("http://127.0.0.1:%d/api/role?name=r%d&days=%s" % (self.port, len(seen), q), headers={"Host": "localhost"})
+                try:
+                    with urllib.request.urlopen(req) as r:
+                        st = r.status
+                except urllib.error.HTTPError as e:
+                    st = e.code
+                    e.close()
+                self.assertEqual(st, 200, q)
+        finally:
+            server.role_data = old
+        self.assertEqual(seen, [3, 3, 3, 365, 7, 3])
 
 
 if __name__ == "__main__":

@@ -35,9 +35,9 @@ def _migrate(c, d):
     try:
         data = G.validate(json.load(open(g)))
         set_groups(c, data)
-        if "rank" in d:                                        # нет rank — порядок агентов не трогаем (переименование/удаление категории)
+        if "rank" in data:                                     # `d` is the state dir; the legacy rank lives in the validated data
             c.execute("UPDATE agents SET pos=NULL")
-            for i, a in enumerate(d["rank"]):
+            for i, a in enumerate(data["rank"]):
                 c.execute("INSERT INTO agents(name, seen, pos) VALUES(?,0,?) ON CONFLICT(name) DO UPDATE SET pos=excluded.pos", (a, i))
         c.execute("INSERT OR REPLACE INTO meta VALUES('seeded','1')")
         os.replace(g, g + ".migrated")

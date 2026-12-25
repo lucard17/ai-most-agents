@@ -125,20 +125,21 @@ def _wake_entries(cfg: dict) -> dict:
 
 def roles(cfg: dict) -> list:
     """Roles with a persistent home: [{name, kind: claude|mcode|codex, sid, cwd, home, live?, live_mcode?,
-    live_codex?, entry?, recipe?, wake?}]. A wake-list entry with `adapter = "codex"` decides the role's kind:
+    live_codex?, entry?, recipe?, wake?}]. A wake-list entry with `adapter = "codex"` or `"mcode"` decides the role's kind:
     a stale Claude recipe of the same name (a role moved from Claude to Codex) does not shadow it."""
     out, seen = [], set()
     live = claude.live()
     wake = _wake_entries(cfg)
     creg = codex.roles(cfg)
     oreg = opencode.roles(cfg)
+    mreg = mcode.roles(cfg)
     codex_wake = _wake_entries_path(codex.wake_list_path(cfg))
     try:
         names = sorted(n[:-5] for n in os.listdir(state.data_dir("recipes")) if n.endswith(".json"))
     except OSError:
         names = []
     for name in names:
-        if name in creg or name in oreg:
+        if name in creg or name in oreg or name in mreg:
             continue
         rec = recipe.read(name)
         if not rec:
@@ -156,7 +157,7 @@ def roles(cfg: dict) -> list:
         seen.add(name)
     for row in live:                                   # a live pinned session with no recipe file yet
         name = row.get("name") or ""
-        if not name or name in seen or name in creg or name in oreg:
+        if not name or name in seen or name in creg or name in oreg or name in mreg:
             continue
         sid = str(row.get("sessionId") or "")
         home_path = home.home_of(cfg, sid) if sid else None

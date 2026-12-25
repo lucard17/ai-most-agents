@@ -19,6 +19,11 @@ Declared state of a session, in this order of strength (a stronger one wins):
    `~/.config/providers/<p>/` (`key`, `proxy`, `tz`, `claude/` — its own `CLAUDE_CONFIG_DIR`, [`multi-provider.md`](multi-provider.md));
 5. the **config** — defaults.
 
+Config loading (`aia.config.load`): defaults <- user `config.json` <- project `.claude/ai-most-agents.json`. A file with a
+JSON syntax error is ignored (hooks keep working) but not silently: one warning line on stderr names the file and the
+position, and `cfg["_errors"]` lists it. An override of the wrong type over an object default (`{"compact": null}`) is
+dropped, the default stays, and `cfg["_errors"]` gets a line. `Test: tests/test_config.py`.
+
 Not a source: the **command line of the process that is running now**. It records the launch that was. It carries leftovers
 of every earlier configuration of the session (a profile of a provider the session has left, a snapshot of thresholds, a
 model). Reading it back as if it were the person's choice is what makes a session come back on the wrong model or
@@ -189,7 +194,7 @@ One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, t
   `tests/test_restart.py::ReturnCommand::test_a_session_without_a_recipe_is_refused_by_the_builder`,
   `tests/test_restart.py::Restart::test_a_session_without_a_recipe_is_recorded_first_and_then_restarted`,
   `tests/test_restart.py::ReturnCommand::test_leftovers_of_three_earlier_launches_do_not_come_back_on_plain_claude`,
-  `tests/test_restart.py::ReturnCommand::test_the_old_snapshot_of_plain_claude_is_not_an_explicit_layer`,
+  `tests/test_restart.py::ReturnCommand::test_the_old_snapshot_of_plain_claude_in_an_older_recipe_is_not_an_explicit_layer`,
   `tests/test_restart.py::ReturnCommand::test_a_persons_extras_and_hand_written_settings_survive`,
   `tests/test_restart.py::ReturnCommand::test_an_unknown_flag_the_person_set_survives_through_the_recipe`,
   `tests/test_restart.py::ReturnCommand::test_the_persons_edit_of_the_args_is_kept_against_the_live_line`,

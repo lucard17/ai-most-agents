@@ -44,6 +44,13 @@ class T(unittest.TestCase):
         R.init(self.c, self.d)                                        # повторно ничего не ломает
         self.assertEqual(R.get_groups(self.c)["order"], ["g1", "g2"])
 
+    def test_migrate_keeps_the_legacy_rank_whatever_the_state_dir_is_called(self):
+        d = os.path.join(self.d, "rank-dir")
+        os.mkdir(d)
+        json.dump({"order": ["g"], "assign": {"a": "g", "b": "g"}, "rank": ["b", "a"]}, open(d + "/groups.json", "w"))
+        R.init(self.c, d)
+        self.assertEqual(R.get_groups(self.c)["rank"], ["b", "a"])
+
     def test_agents_registry_and_forget(self):
         R.init(self.c, self.d)
         R.touch(self.c, ["a"], seed=["a", "b", "bad name"], now=100)

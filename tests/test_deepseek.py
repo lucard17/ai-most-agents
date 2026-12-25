@@ -49,7 +49,7 @@ class Case(Isolated):
         Fake.body = {"is_available": True, "balance_infos": [{"currency": "CNY", "total_balance": "99.00"},
                                                              {"currency": "USD", "total_balance": "12.34"}]}
         self.srv = HTTPServer(("127.0.0.1", 0), Fake)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=lambda: self.srv.serve_forever(poll_interval=0.01), daemon=True).start()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
         self.url = "http://127.0.0.1:%d/user/balance" % self.srv.server_address[1]

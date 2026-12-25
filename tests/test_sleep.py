@@ -281,6 +281,18 @@ class McodeRole(Base):
         self.assertIn("mcode exec", out)
         self.assertEqual(self.done(), {"mc-role": "2026-12-20"})
 
+    def test_a_stale_claude_recipe_does_not_shadow_the_mcode_role(self):
+        """A role moved from Claude to mcode still has an old Claude recipe: the wake list's adapter = mcode wins."""
+        self.pin(SID3, "mc-home")
+        self.recipe_of("mc-role", SID3)
+        self.assertEqual([r["kind"] for r in sleep.roles(aia_config.load()) if r["name"] == "mc-role"], ["mcode"])
+        with mock.patch.object(sleep.mcode, "windows", return_value=[]):
+            rc, out, _ = run("once")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(self.mcode_calls()), 1)
+        self.assertEqual([c for c in self.calls("claude") if "--resume" in c], [])
+        self.assertEqual(self.done(), {"mc-role": "2026-12-20"})
+
     def test_a_closed_role_with_relaunch_off_is_not_raised(self):
         self.write(os.environ["AIA_MCODE_WAKE_LIST"],
                    'version = 1\n\n[[entry]]\nname = "mc-role"\nadapter = "mcode"\nargs = ["--cwd", "%s"]\n' % self.project)

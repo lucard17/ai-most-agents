@@ -22,10 +22,13 @@ One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `ai
   `sleep.log`).
 - `--dry-run` passes dry to idle and sleep (prints what would be done, writes nothing) and skips the limits poll (no
   network, no history, no notifications).
-- `--json` prints `{"at", "dry", "steps": {"limits": {"count"…}, "idle": …, "sleep": …}, "duration_ms"}`.
+- `--json` prints `{"at", "dry", "steps": {"limits": {"count"…}, "idle": …, "sleep": …}, "duration_ms"}`; stdout is exactly
+  one JSON document: what a step prints meanwhile is not shown but kept as that step's `output` (list of lines, only when
+  non-empty). Without `--json` the steps print as before.
 - The domain does not include rebalance/spend rules (limits-based moves, `go-rebalance`): those are not part of the pass.
 - Test: `tests/test_dispatch.py::T::test_once_runs_limits_idle_sleep_in_order_and_writes_one_pass_line`,
   `test_a_failing_step_is_logged_and_never_hides_the_others`, `test_bad_sleep_window_is_a_step_error`,
   `test_dry_run_skips_the_limits_poll_and_passes_dry_to_idle_and_sleep`,
+  `test_json_stdout_is_one_document_with_what_a_step_printed`,
   `test_cli_once_prints_the_summary_and_json_and_exits_1_on_a_step_error`,
   `test_the_dispatch_timer_unit_runs_dispatch_once_every_five_minutes`.

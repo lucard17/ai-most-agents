@@ -162,9 +162,11 @@ class Isolated(unittest.TestCase):
         # on macOS the temp dir sits under /var, a symlink to /private/var: code under test and os.getcwd
         # report the resolved path, so every expectation must be built from the resolved one (CI 01.12)
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="aia-test-"))
-        self._env = {k: os.environ.get(k) for k in self.ENV_KEYS}
-        for k in self.ENV_KEYS:
-            os.environ.pop(k, None)
+        self._environ = dict(os.environ)  # tearDown puts back exactly this, whatever a test set or removed
+        for k in list(os.environ):
+            if k in self.ENV_KEYS or k.startswith(("CLAUDE", "AIA_", "TMUX")) \
+                    or k.upper() in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+                os.environ.pop(k, None)
         self.project = os.path.join(self.tmp, "project")
         os.makedirs(self.project)
         for d in ("state", "config", "projects/p", "proc"):
@@ -216,11 +218,8 @@ class Isolated(unittest.TestCase):
                     user=True)
 
     def tearDown(self):
-        for k, v in self._env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
+        os.environ.clear()
+        os.environ.update(self._environ)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def provider(self, name: str = "go", **over) -> dict:

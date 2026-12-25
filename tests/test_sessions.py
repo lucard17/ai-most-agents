@@ -302,6 +302,15 @@ class Up(Base):
         self.assertIn("(dry) aia tab open plain --cwd", out)
         self.assertNotIn("launcher", recipe.read("plain"))
 
+    def test_flag_value_missing_or_a_flag_is_refused(self):
+        for argv, flag in ((["plain", "--provider", "--dry"], "--provider"), (["plain", "--provider"], "--provider"),
+                           (["plain", "--model", "--dry"], "--model")):
+            with mock.patch.object(tab, "cmd_open") as m:
+                rc, out = out_of(sessions.up, argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("aia up: %s needs a value" % flag, out)
+            m.assert_not_called()
+
     def test_unknown_provider(self):
         rc, out = out_of(sessions.up, ["plain", "--provider", "evil"])
         self.assertEqual(rc, 2)

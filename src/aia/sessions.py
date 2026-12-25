@@ -90,11 +90,13 @@ def _take(argv: List[str]):
         if a == "--":
             rest = argv[i + 1:]
             break
-        if a == "--provider":
-            prov = argv[i + 1] if i + 1 < len(argv) else ""
-            i += 1
-        elif a == "--model":
-            model = argv[i + 1] if i + 1 < len(argv) else ""
+        if a in ("--provider", "--model"):
+            if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
+                raise ValueError("%s needs a value" % a)
+            if a == "--provider":
+                prov = argv[i + 1]
+            else:
+                model = argv[i + 1]
             i += 1
         elif a == "--dry":
             dry = True
@@ -427,7 +429,11 @@ def opencode_close(cfg: dict, name: str, yes: bool = True, force: bool = False) 
 
 
 def up(argv: List[str]) -> int:
-    pos, prov, dry, extra, model, ephem = _take(argv)
+    try:
+        pos, prov, dry, extra, model, ephem = _take(argv)
+    except ValueError as e:
+        print("aia up: %s" % e, file=sys.stderr)
+        return 2
     cfg = config.load()
     if len(pos) != 1:
         print(__doc__.strip().split("\n\n")[0], file=sys.stderr)

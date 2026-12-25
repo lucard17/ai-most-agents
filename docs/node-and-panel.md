@@ -51,20 +51,20 @@ Configured in `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/confi
   makes the node "unavailable": the last good answer stays on screen, marked down; once it is older than 3 intervals
   the cards are marked "stale"; a node that never answered has no cards. Fields are sanitized; item count capped at
   200. `Test: panel/tests/test_nodes.py::Poll::test_timeout_is_hard`,
-  `tests/test_nodes.py::Poll::test_stale_after_three_intervals_and_recovery`,
-  `tests/test_nodes.py::Poll::test_failure_after_success_keeps_the_last_answer_and_marks_it`.
+  `panel/tests/test_nodes.py::Poll::test_stale_after_three_intervals_and_recovery`,
+  `panel/tests/test_nodes.py::Poll::test_failure_after_success_keeps_the_last_answer_and_marks_it`.
 
 ## Remote agents in the tree
 
 - A remote agent is always named `name@node` (list, address `&a=`, categories, slots, saved layouts); local tmux
   windows with `@` in the name are ignored for that reason. A local window named like a remote agent does not hide it.
   `Test: panel/tests/test_nodes.py::Merge::test_remote_name_is_always_name_at_node`,
-  `tests/test_nodes.py::Tree::test_local_window_named_like_a_remote_agent_does_not_hide_it`.
+  `panel/tests/test_nodes.py::Tree::test_local_window_named_like_a_remote_agent_does_not_hide_it`.
 - Remote cards carry only what the node's answer holds — no usage, no process data, no params. Remote agents are not
   registered as known local agents, so local actions refuse them; a broken node does not break the tree.
   `Test: panel/tests/test_nodes.py::Merge::test_remote_card_has_no_usage_or_process_data`,
-  `tests/test_nodes.py::Tree::test_remote_agents_are_not_registered_as_known_local_ones`,
-  `tests/test_nodes.py::Tree::test_broken_node_does_not_break_the_tree`.
+  `panel/tests/test_nodes.py::Tree::test_remote_agents_are_not_registered_as_known_local_ones`,
+  `panel/tests/test_nodes.py::Tree::test_broken_node_does_not_break_the_tree`.
 
 ### Terminal and control (optional, off unless configured)
 
@@ -76,10 +76,10 @@ the node's current answer, is refused. A node without `attach` shows no terminal
 read-only behaviour. Restart and close ask first (the panel shows the command, you confirm), run the configured argv
 and are written to the action journal.
 `Test: panel/tests/test_nodes.py::RemoteConfig::test_expand_substitutes_only_inside_arguments_without_a_shell`,
-`tests/test_nodes.py::RemoteConfig::test_expand_refuses_bad_values`,
-`tests/test_nodes.py::RemoteConfig::test_no_attach_or_actions_means_read_only`,
-`tests/test_nodes.py::RemoteActions::test_dry_shows_the_command_and_runs_nothing`,
-`tests/test_nodes.py::RemoteActions::test_confirm_runs_the_argv_and_journals`.
+`panel/tests/test_nodes.py::RemoteConfig::test_expand_refuses_bad_values`,
+`panel/tests/test_nodes.py::RemoteConfig::test_no_attach_or_actions_means_read_only`,
+`panel/tests/test_nodes.py::RemoteActions::test_dry_shows_the_command_and_runs_nothing`,
+`panel/tests/test_nodes.py::RemoteActions::test_confirm_runs_the_argv_and_journals`.
 Security: use `ssh -o BatchMode=yes` with a key that can run only that command (`command="…"` in
 `authorized_keys`); keep passwords and keys out of the config; the reply is validated field by field before it is shown.
 
@@ -161,9 +161,10 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `#/sessions?doc=<abs or ~/path>` (encoded) puts the document into a slot on load (`docLink` →
   `place(docTok(path))`, like `a=<agent>` for the card) and `doc=` disappears into the state `o=`. The server
   reads only a regular text file whose real path is inside the panel user's home directory (`~` expands to it,
-  symlinks out are refused), refuses binaries (NUL byte) and files over 2 MB, answers 200
+  symlinks out are refused), refuses binaries (NUL byte) and files over 2 MB, refuses secret files before reading them (`{error, path}`: a `key` file under `~/.config/providers/*/`, `.env`/`*.env`, `.netrc`, `credentials*`, anything under `~/.ssh/`, `~/.gnupg/`, `~/.config/aimost/bots/`, and owner-only (no group/other bits) files whose name has key/token/secret), answers 200
   `{path, name, size, mtime, content}` or `{error, path, name, size?, mtime?}`; no cache.
-  `Test: panel/tests/test_doc.py`, `panel/tests/test_web_static.py::Static::test_document_tabs_live_in_the_slot_tab_strip_and_open_from_a_doc_link`.
+  `/api/role?days=` is parsed as an int, clamped to 1..365, a bad value falls back to 3.
+  `Test: panel/tests/test_doc.py` (`test_secret_files_are_refused_unread`), `panel/tests/test_registry.py::T::test_migrate_keeps_the_legacy_rank_whatever_the_state_dir_is_called`, `panel/tests/test_doc.py::Api::test_role_days_is_parsed_clamped_and_never_a_500`, `panel/tests/test_web_static.py::Static::test_document_tabs_live_in_the_slot_tab_strip_and_open_from_a_doc_link`.
 - **Zen mode** of **Сессии** (`z=1` in the address, kept by every state write in `writeState`): only the slots stay —
   the left navigation (`#nav`, `app.js`) and the `#side` panel with its gutter (`views/sessions.js`) get `.zen-hide`
   (`display:none`) and are not unmounted, so the sidebar/tree state is kept; everything else in the URL

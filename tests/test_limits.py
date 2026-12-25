@@ -55,7 +55,7 @@ class Case(Isolated):
             self.addCleanup(os.environ.pop, k, None)
         Fake.routes, Fake.seen = {}, []
         self.srv = HTTPServer(("127.0.0.1", 0), Fake)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=lambda: self.srv.serve_forever(poll_interval=0.01), daemon=True).start()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
@@ -1021,3 +1021,28 @@ class Anchor(Case):
                              {"status": "ok", "windows": [{"key": "5h", "used_percent": 1, "resets_at": 1797692206}]}, NOW)
         self.assertNotIn("anchor", row)
         self.assertEqual(json.loads(limits._hist_line(row, NOW))["w"], {"5h": 1})
+
+
+class NotifyAcrossFailedPoll(Case):
+    """A failed poll row has no windows: the notify state of its alias must survive it."""
+
+    def poll(self, cfg, used, resets, ok=True):
+        win = [{"key": "week", "used_percent": used, "resets_at": resets}] if ok else []
+        row = {"alias": "mm", "windows": win} if ok else {"alias": "mm", "status": "error"}
+        limits._notify_alerts(cfg, [row], NOW)
+
+    def test_a_failed_poll_neither_repeats_an_alert_nor_hides_a_reset(self):
+        sent = []
+        orig = limits.deliver.inbox_put
+        limits.deliver.inbox_put = lambda role, text, sender="": sent.append(text) or True
+        self.addCleanup(setattr, limits.deliver, "inbox_put", orig)
+        cfg = {"limits": {"notify_role": "watcher", "notify_pct": [90], "notify_reset": True}}
+        self.poll(cfg, 92.0, 1797700000)
+        self.assertEqual(len(sent), 1)
+        self.poll(cfg, 0, 0, ok=False)                      # failed poll
+        self.poll(cfg, 92.0, 1797700000)                    # same usage, same window: nothing new
+        self.assertEqual(len(sent), 1)
+        self.poll(cfg, 0, 0, ok=False)                      # failed again, the window resets meanwhile
+        self.poll(cfg, 1.0, 1798300000)
+        self.assertEqual(len(sent), 2)
+        self.assertIn("сброшено", sent[1])

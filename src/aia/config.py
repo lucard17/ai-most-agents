@@ -11,6 +11,7 @@ import copy
 import json
 import os
 import subprocess
+import sys
 
 DEFAULTS = {
     "home": {
@@ -167,11 +168,15 @@ DEFAULTS = {
 }
 
 
-def _merge(base: dict, over: dict) -> dict:
+def _merge(base: dict, over: dict, errors: list | None = None, path: str = "") -> dict:
+    """Override wins; but a non-dict over a dict default is a type error: the default stays, `errors` gets a line."""
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _merge(out[k], v)
+        if isinstance(out.get(k), dict) and not isinstance(v, dict):
+            if errors is not None:
+                errors.append(f"{path}{k}: expected an object, got {type(v).__name__}; the default is kept")
+        elif isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v, errors, f"{path}{k}.")
         else:
             out[k] = copy.deepcopy(v)
     return out
@@ -197,20 +202,29 @@ def config_home() -> str:
         os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ai-most-agents")
 
 
-def _read(path: str) -> dict:
+def _read(path: str, errors: list | None = None) -> dict:
+    """A missing file is {}; a JSON syntax error is {} too (hooks must work) but loud: one stderr line + `errors`."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError as e:
+        msg = f"{path}: not valid JSON (line {e.lineno}, column {e.colno}): {e.msg}; the file is ignored"
+        print(f"aia config: {msg}", file=sys.stderr)
+        if errors is not None:
+            errors.append(msg)
+        return {}
     except (OSError, ValueError):
         return {}
 
 
 def load(root: str | None = None) -> dict:
     root = root or project_root()
-    cfg = _merge(DEFAULTS, _read(os.path.join(config_home(), "config.json")))
-    cfg = _merge(cfg, _read(os.path.join(root, ".claude", "ai-most-agents.json")))
+    errors: list = []
+    cfg = _merge(DEFAULTS, _read(os.path.join(config_home(), "config.json"), errors), errors)
+    cfg = _merge(cfg, _read(os.path.join(root, ".claude", "ai-most-agents.json"), errors), errors)
     cfg["_root"] = root
+    cfg["_errors"] = errors
     return cfg
 
 

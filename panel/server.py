@@ -503,7 +503,11 @@ class H(BaseHTTPRequestHandler):
                 name = unquote(q.get("name", ""))
                 if not re.match(r"^[A-Za-z0-9._-]{1,60}\Z", name):
                     return self._send(400, "bad name", "text/plain")
-                days = min(int(q.get("days", "3")), 30)
+                try:
+                    days = int(q.get("days", "3"))
+                except ValueError:
+                    days = 3
+                days = days if 1 <= days <= 365 else (365 if days > 365 else 3)
                 return self._send(200, cached(("role", name, days), 15, lambda: role_data(name, days)))
             if path == "/api/deepseek":                     # баланс DeepSeek и расход за 24 ч: по балансу и по нашему счёту; без ключа сеть не трогаем
                 def ds():

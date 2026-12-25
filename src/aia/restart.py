@@ -985,20 +985,18 @@ def main(argv: list) -> int:
                 force = True
             elif a == "--dry":
                 dry = True
-            elif a == "--provider" and i + 1 < len(rest):
-                prov = rest[i + 1]
-                i += 1
-            elif a == "--model":
-                if i + 1 >= len(rest) or not rest[i + 1]:
-                    return _fail("--model needs a value", 2)
-                model = rest[i + 1]
-                i += 1
-            elif a in ("--wait", "--then") and i + 1 < len(rest):
-                if a == "--wait":
+            elif a in ("--provider", "--model", "--wait", "--then"):
+                if i + 1 >= len(rest) or rest[i + 1].startswith("--") or (a == "--model" and not rest[i + 1]):
+                    return _fail("%s needs a value" % a, 2)
+                if a == "--provider":
+                    prov = rest[i + 1]
+                elif a == "--model":
+                    model = rest[i + 1]
+                elif a == "--wait":
                     try:
                         wait = float(rest[i + 1])
                     except ValueError:
-                        break
+                        return _fail("--wait needs a number of seconds", 2)
                 else:
                     then = rest[i + 1]
                 i += 1

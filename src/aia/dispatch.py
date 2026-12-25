@@ -13,6 +13,8 @@ poll (nothing written, nothing delivered).
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import time
@@ -28,20 +30,25 @@ def _log(msg: str) -> None:
     state.log(C, msg)
 
 
-def once(cfg: Optional[dict] = None, dry: bool = False, now: Optional[float] = None) -> dict:
+def once(cfg: Optional[dict] = None, dry: bool = False, now: Optional[float] = None, capture: bool = False) -> dict:
     """One pass of the dispatcher. Returns {"at", "dry", "steps": {limits|idle|sleep: {"count", "error"?,
-    "skipped"?}}, "duration_ms"}. Never raises: a step's exception is its `error`, the other steps still run."""
+    "skipped"?, "output"?}}, "duration_ms"}. With `capture` what a step prints goes
+    into its `output` (list of lines) instead of stdout. Never raises: a step's exception is its `error`, the other steps still run."""
     cfg = config.load() if cfg is None else cfg
     t0 = time.time()
     out = {"at": int(state.now() if now is None else now), "dry": bool(dry), "steps": {}}
 
     def step(name, fn):
+        buf = io.StringIO()
         try:
-            out["steps"][name] = fn()
+            with contextlib.redirect_stdout(buf) if capture else contextlib.nullcontext():
+                out["steps"][name] = fn()
         except Exception as e:  # one step's surprise never hides the other two
             msg = "%s: %s" % (type(e).__name__, e)
             out["steps"][name] = {"count": 0, "error": msg}
             _log("%s: error %s" % (name, msg))
+        if capture and buf.getvalue().strip():
+            out["steps"][name]["output"] = buf.getvalue().splitlines()
 
     def _limits():
         if dry:
@@ -97,7 +104,7 @@ def main(argv: list) -> int:
         else:
             print(USAGE, file=sys.stderr)
             return 2
-    res = once(dry=dry)
+    res = once(dry=dry, capture=as_json)
     if as_json:
         print(json.dumps(res, ensure_ascii=False))
     else:

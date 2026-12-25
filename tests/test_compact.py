@@ -8,6 +8,7 @@ import os
 import threading
 import time
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import SCREEN_BUSY, SCREEN_EMPTY, SCREEN_NOFRAME, SID, Isolated
@@ -894,3 +895,38 @@ class BusyRetry(Isolated):
         self.assertIn("hash", calls[0][4])
         self.assertIn("/self-compact", calls[0][4])
         self.assertIn("expired", self.log())
+
+    def test_a_typing_run_that_raises_puts_the_request_back_to_busy(self):
+        run(compact.request, ["f"])
+        with mock.patch.object(terminal, "still_same", side_effect=RuntimeError("boom")):
+            stop_hook(SID)
+        self.assertTrue(os.path.exists(self.busy_path()))
+        self.assertFalse(os.path.exists(self.busy_path()[:-len(".busy")] + ".fired"))
+        self.assertIn("boom", self.log())
+
+    def test_an_orphaned_fired_request_expires_and_is_told_to_the_notify_role(self):
+        path = os.path.join(self.tmp, "aimost")
+        self.write(path, FAKE_AIMOST)
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        run(compact.request, ["f"])
+        fired = self.busy_path()[:-len(".busy")] + ".fired"
+        os.replace(self.busy_path()[:-len(".busy")], fired)
+        old = time.time() - 1000
+        os.utime(fired, (old, old))
+        cfg = config.load()
+        cfg["limits"]["notify_role"] = "owner"
+        n = compact.retry_busy(cfg, [])
+        self.assertEqual(n, 1)
+        self.assertFalse(os.path.exists(fired))
+        self.assertTrue(os.path.exists(self.busy_path()[:-len(".busy")] + ".expired"))
+        calls = self.calls("aimost")
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("hash", calls[0][4])
+
+    def test_a_young_fired_request_is_left_alone(self):
+        run(compact.request, ["f"])
+        fired = self.busy_path()[:-len(".busy")] + ".fired"
+        os.replace(self.busy_path()[:-len(".busy")], fired)
+        self.assertEqual(compact.retry_busy(self.cfg, [self.row]), 0)
+        self.assertTrue(os.path.exists(fired))

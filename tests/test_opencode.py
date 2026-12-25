@@ -152,7 +152,7 @@ class FakeV2:
             do_GET = do_POST = do_PATCH = do_DELETE = _do
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=lambda: self.srv.serve_forever(poll_interval=0.01), daemon=True)
         self.thread.start()
         self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
 

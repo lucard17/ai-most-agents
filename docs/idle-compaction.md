@@ -32,7 +32,11 @@ about to expire (`aia idle`). This file is the source of rules; `Test:` names th
    stays as `<sid>.json.busy` for the idle pass: it retries the typing while the request is younger than
    `compact.busy_ttl` (900 s) and its session is idle; past that the request becomes `.expired` and
    `limits.notify_role` is told through the ai-most inbox (`aimost inbox put <role>`, sender `aia-compact`); a new
-   request of the same session supersedes the busy one.
+   request of the same session supersedes the busy one. A typing run that raises is logged and its request goes back
+   to `.busy`; a `<sid>.json.fired` older than `compact.busy_ttl` (the run died without a result) is put back to `.busy`
+   by the idle pass and expires by the same rule
+   (`tests/test_compact.py::BusyRetry::test_a_typing_run_that_raises_puts_the_request_back_to_busy`,
+   `tests/test_compact.py::BusyRetry::test_an_orphaned_fired_request_expires_and_is_told_to_the_notify_role`).
    `Test: tests/test_compact.py::TmuxCompact::test_stop_types_compact_then_wake_up_once`,
    `tests/test_compact.py::TmuxCompact::test_busy_input_is_not_typed_over`,
    `tests/test_compact.py::TmuxCompact::test_pane_reused_is_not_typed_into`,

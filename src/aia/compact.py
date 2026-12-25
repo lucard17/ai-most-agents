@@ -279,6 +279,24 @@ def _notify(cfg: dict, text: str) -> None:
         deliver.inbox_put(role, text, sender="aia-compact")
 
 
+def _orphaned_fired(d: str, now: float, ttl: float) -> list:
+    """`<sid>.json.fired` files older than `ttl` without a newer `<sid>.json`: no live typing takes that long."""
+    out = []
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for name in names:
+        if not name.endswith(".json.fired"):
+            continue
+        try:
+            if now - os.stat(os.path.join(d, name)).st_mtime > ttl:
+                out.append(name)
+        except OSError:
+            pass
+    return out
+
+
 def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
     """Retry the requests left in `.busy`: the pane input held text when /compact had to be typed, so nothing was
     typed over. Called by the idle pass: while the request is younger than `compact.busy_ttl` (900 s) and its session
@@ -292,6 +310,14 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
     now = state.now()
     acted = 0
     d = _dir()
+    for name in _orphaned_fired(d, now, ttl):  # a typing run that died: its request is `.busy` again
+        if dry:
+            continue
+        try:
+            os.replace(os.path.join(d, name), os.path.join(d, name[:-len(".fired")] + ".busy"))
+            _log("retry %s: typing run left no result for over %d s — request back to .busy" % (name, int(ttl)))
+        except OSError:
+            pass
     try:
         names = sorted(os.listdir(d))
     except OSError:
@@ -477,6 +503,21 @@ def _type_opencode(cfg: dict, req: dict, sid: str, cc: dict) -> str:
 
 
 def type_(sid: str, delay: float = 0) -> int:
+    """The typing step. An exception in it must not leave `<sid>.json.fired` behind (the detached child's stderr goes
+    nowhere): it is logged and the request goes back to `.busy`, where the idle pass retries it or lets it expire."""
+    try:
+        return _type_run(sid, delay)
+    except Exception as e:
+        _log("type %s: failed with %s: %s — request back to .busy" % (sid, type(e).__name__, e))
+        fired = os.path.join(_dir(), sid + ".json.fired")
+        try:
+            os.replace(fired, fired[:-len(".fired")] + ".busy")
+        except OSError:
+            pass
+        return 1
+
+
+def _type_run(sid: str, delay: float = 0) -> int:
     if delay:
         time.sleep(float(delay))
     path = os.path.join(_dir(), sid + ".json.fired")

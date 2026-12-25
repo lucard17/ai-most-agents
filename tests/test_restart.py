@@ -182,6 +182,15 @@ class Restart(RestartWorld):
         self.assertEqual(rc, 0)
         self.assertNotIn("with ", out)
 
+    def test_run_flag_without_value_or_bad_wait_is_refused(self):
+        for argv, msg in ((("run", "probe", "--wait", "abc"), "aia restart: --wait needs a number of seconds"),
+                          (("run", "probe", "--provider", "--dry"), "aia restart: --provider needs a value"),
+                          (("run", "probe", "--wait"), "aia restart: --wait needs a value")):
+            rc, out, err = run(*argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn(msg, err)
+            self.assertNotIn("aia restart run", out)
+
     # ask / answer
     def test_ask_idle_types_the_question(self):  # oracle ask
         rc, out, err = run("ask", "probe")
