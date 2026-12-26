@@ -60,4 +60,7 @@ case "$env2" in *CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80*) ok "the autocompact thresh
 T send-keys -t agents:alice '/exit' Enter
 again() { [ "$(docker logs "$c" 2>&1 | grep -c 'start agent')" -ge 2 ]; }
 wait_for 60 again && ok "after /exit the supervisor starts the agent service again (a new session)" || fail "no restart after exit: $(docker logs "$c" 2>&1 | tail -4)"
+# copy reaches the viewer: tmux passes OSC 52 up and the mouse selects in tmux, as on the workstation
+[ "$(T show -gv set-clipboard 2>/dev/null)" = on ] && [ "$(T show -gv mouse 2>/dev/null)" = on ] && ok "tmux: set-clipboard on, mouse on (copy reaches the viewer's clipboard)" || fail "tmux clipboard/mouse: $(T show -gv set-clipboard 2>&1) $(T show -gv mouse 2>&1)"
+
 exit "$FAILED"

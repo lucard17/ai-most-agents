@@ -71,6 +71,9 @@ inner="$launcher \"\$@\"; exec bash"
 cmd="/opt/aia-bot/run-as.sh ${sec[*]} --cd $workdir $(id -un) -- bash -c '$inner' aia-pane --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-}"
 T new-session -d -s "$session" -n "$role" -c "$workdir" -x 200 -y 50 "$cmd"
 T set-option -t "$session" remain-on-exit on
+# copy from the session reaches the viewer's clipboard: an OSC 52 sent by the session (Claude Code copying a selection) or by
+# tmux copy mode passes up to the attached terminal (the panel's xterm, through ssh and docker exec), as on the workstation
+T set -g set-clipboard on; T set -g mouse on
 chmod 660 "$sock" 2>/dev/null || true
 trap 'T kill-server 2>/dev/null' TERM INT
 
