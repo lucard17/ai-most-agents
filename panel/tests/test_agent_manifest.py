@@ -28,10 +28,13 @@ class Api(unittest.TestCase):
         with open(os.path.join(self.agents, "devx", "agent.json"), "w") as f:
             json.dump({"version": 1, "name": "devx", "description": "d"}, f)
         git("init", "-q", cwd=self.agents)
+        git("config", "user.name", "t", cwd=self.agents)      # the code under test commits with the repo's own identity
+        git("config", "user.email", "t@t", cwd=self.agents)
         git("add", "-A", cwd=self.agents)
         git("commit", "-q", "-m", "init", cwd=self.agents)
         self.env = mock.patch.dict(os.environ, {"AIA_CONFIG_HOME": self.cfg, "AIA_STATE_DIR": os.path.join(self.root, "state"),
-                                                "XDG_STATE_HOME": os.path.join(self.root, "state"), "AIA_LOCK_DIR": os.path.join(self.root, "locks")})
+                                                "XDG_STATE_HOME": os.path.join(self.root, "state"), "AIA_LOCK_DIR": os.path.join(self.root, "locks"),
+                                                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull})
         self.env.start()
         server._cache.clear()
         self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H)

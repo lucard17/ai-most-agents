@@ -7,18 +7,22 @@ import server
 class T(unittest.TestCase):
     """sess_index: a live `claude --bg` session is an agent, a one-shot helper with a harness-derived name is not."""
 
+    ENV_DROP = ("AIA_PROVIDERS_DIR", "AIA_CLAUDE_CONFIG_DIRS", "AIA_CONFIG_HOME")
+
     def setUp(self):
         self.home = tempfile.mkdtemp()
-        self.old_home = os.environ.get("HOME")
+        self.old_env = {k: os.environ[k] for k in ("HOME", "XDG_CONFIG_HOME") + self.ENV_DROP if k in os.environ}
         os.environ["HOME"] = self.home
+        os.environ["XDG_CONFIG_HOME"] = os.path.join(self.home, ".config")  # providers_root() reads XDG_CONFIG_HOME first
+        for k in self.ENV_DROP:
+            os.environ.pop(k, None)
         self.dir = os.path.join(self.home, ".claude", "sessions")
         os.makedirs(self.dir)
 
     def tearDown(self):
-        if self.old_home is None:
-            os.environ.pop("HOME", None)
-        else:
-            os.environ["HOME"] = self.old_home
+        for k in ("HOME", "XDG_CONFIG_HOME") + self.ENV_DROP:
+            os.environ.pop(k, None)
+        os.environ.update(self.old_env)
 
     def put(self, pid, name, source="user"):
         j = {"pid": pid, "sessionId": "s-" + name, "name": name, "status": "idle"}
