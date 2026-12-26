@@ -312,7 +312,7 @@ setting stops the container instead of starting it without a model.
 | ---- | ---- | ---- |
 | `PROVIDER` | `AIA_BOT_PROVIDER` | `deepseek` (the default): `claude-deepseek` + the secret `deepseek-key` as `DEEPSEEK_API_KEY`, as before. `claude`: the Claude subscription (OAuth). Another name (`go`, `minimax`, ...): that `claude-compat` provider with an API key |
 | `PROXY` | `AIA_BOT_PROXY` | `http://host[:port]` (or `https://`): `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` of the session; its `host:port` joins the firewall's allowed set by itself, no allowlist line |
-| `TZ` | `AIA_BOT_TZ` | the session's time zone |
+| `TZ` | `AIA_BOT_TZ` | the time zone of the session and of every service of the role (the bridge's reminders included) |
 | `MODEL`, `SUBAGENT_MODEL` | `AIA_BOT_MODEL`, `AIA_BOT_SUBAGENT_MODEL` | the default model (`ANTHROPIC_MODEL`), the subagent model |
 | `WINDOW` | `AIA_BOT_WINDOW` | the context window in tokens (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, the ceiling for the hooks too) |
 | `BASE_URL` | `AIA_BOT_BASE_URL` | the endpoint of a provider other than deepseek/claude; MODEL is required with it too |

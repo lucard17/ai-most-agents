@@ -137,4 +137,11 @@ warn() { drun -e AIA_BOT_ROLE=alice -e DEEPSEEK_MODEL="$1" -e AIA_BOT_MODEL="$2"
 out=$(warn model-a model-b)
 case "$out" in *"WARNING: DEEPSEEK_MODEL='model-a'"*"MODEL='model-b'"*) ok "two different models: a loud warning says the environment wins" ;; *) fail "no warning: $out" ;; esac
 case "$(warn model-a model-a)" in *WARNING*) fail "a warning for equal models" ;; *) ok "equal models: no warning" ;; esac
+# one clock: the zone of provider.conf reaches every service started through run-as, not only the session
+z=$(tmpdir); printf 'PROVIDER=go\nTZ=Asia/Tokyo\n' > "$z/provider.conf"
+out=$(docker run --rm -v "$z:/etc/aia-bot:ro" --entrypoint /opt/aia-bot/run-as.sh "$IMAGE" agent -- date +%z 2>&1)
+[ "$out" = +0900 ] && ok "TZ of provider.conf is the zone of the role's processes" || fail "zone: $out"
+out=$(docker run --rm -v "$z:/etc/aia-bot:ro" -e AIA_BOT_TZ=UTC --entrypoint /opt/aia-bot/run-as.sh "$IMAGE" agent -- date +%z 2>&1)
+[ "$out" = +0000 ] && ok "AIA_BOT_TZ is stronger" || fail "zone with AIA_BOT_TZ: $out"
+
 exit "$FAILED"

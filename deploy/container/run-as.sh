@@ -22,7 +22,7 @@ IFS=: read -r _ _ uid gid _ home _ <<<"$pw"
 sdir=${AIA_BOT_SECRETS_DST:-/run/aia-secrets}
 
 env_args=(PATH="/opt/aia/bin:/usr/local/bin:/usr/bin:/bin:$home/.local/bin" "HOME=$home" "USER=$user" "TERM=${TERM:-xterm-256color}" "LANG=${LANG:-C.UTF-8}")
-for v in AIA_BOT_ROLE AIA_BOT_CONNECTION AIA_BOT_WAKE_RELAUNCH AIMOST_ROLE AIMOST_STATE_DIR AIMOST_CONFIG_DIR DEEPSEEK_MODEL DEEPSEEK_SUBAGENT_MODEL DEEPSEEK_BASE_URL DEEPSEEK_NO_BYPASS CLAUDE_CODE_MAX_CONTEXT_TOKENS AIA_CONTEXT_TIERS CLAUDE_AUTOCOMPACT_PCT_OVERRIDE AIA_BOT_CLAUDE_ARGS AIA_BOT_TMUX_SOCKET AIA_BOT_WORKDIR AIA_BOT_PANE_GRACE WORKSPACE_DIR TMUX TMUX_PANE AIA_HOME_PIN AIA_BOT_PROVIDER AIA_BOT_PROXY AIA_BOT_TZ AIA_BOT_MODEL AIA_BOT_SUBAGENT_MODEL AIA_BOT_WINDOW AIA_BOT_BASE_URL AIA_BOT_PROVIDER_CONF AIA_BOT_SECRETS_DST AI_PLAN_HOME GITLAB_HOST AIA_BOT_MP_SYNC MP_DIR MP_GIT_URL MP_GIT_BASE MP_REPOS; do
+for v in AIA_BOT_ROLE AIA_BOT_CONNECTION AIA_BOT_WAKE_RELAUNCH AIMOST_ROLE AIMOST_STATE_DIR AIMOST_CONFIG_DIR DEEPSEEK_MODEL DEEPSEEK_SUBAGENT_MODEL DEEPSEEK_BASE_URL DEEPSEEK_NO_BYPASS CLAUDE_CODE_MAX_CONTEXT_TOKENS AIA_CONTEXT_TIERS CLAUDE_AUTOCOMPACT_PCT_OVERRIDE AIA_BOT_CLAUDE_ARGS AIA_BOT_TMUX_SOCKET AIA_BOT_WORKDIR AIA_BOT_PANE_GRACE WORKSPACE_DIR TMUX TMUX_PANE AIA_HOME_PIN AIA_BOT_PROVIDER AIA_BOT_PROXY AIA_BOT_TZ AIA_BOT_RESUME AIA_BOT_MODEL AIA_BOT_SUBAGENT_MODEL AIA_BOT_WINDOW AIA_BOT_BASE_URL AIA_BOT_PROVIDER_CONF AIA_BOT_SECRETS_DST AI_PLAN_HOME GITLAB_HOST AIA_BOT_MP_SYNC MP_DIR MP_GIT_URL MP_GIT_BASE MP_REPOS; do
   [ -n "${!v:-}" ] && env_args+=("$v=${!v}")
 done
 if [ -r "${AIA_BOT_PASS_ENV:-/etc/aia-bot/pass-env}" ]; then
@@ -38,6 +38,13 @@ if [ -z "$prov" ] && [ -r "${AIA_BOT_PROVIDER_CONF:-/etc/aia-bot/provider.conf}"
   prov=$(awk -F= '!/^[[:space:]]*#/ && $1 == "PROVIDER" { sub(/^[^=]*=/, ""); print; exit }' "${AIA_BOT_PROVIDER_CONF:-/etc/aia-bot/provider.conf}")
 fi
 prov=${prov:-deepseek}
+# one clock for every process of the role: the session's zone (AIA_BOT_TZ, else TZ= of provider.conf) is the zone of the bridge's
+# dispatcher too - a reminder the session sets for "08:15" or by cron must not move when the dispatcher counts the next time
+tz=${AIA_BOT_TZ:-}
+if [ -z "$tz" ] && [ -r "${AIA_BOT_PROVIDER_CONF:-/etc/aia-bot/provider.conf}" ]; then
+  tz=$(awk -F= '!/^[[:space:]]*#/ && $1 == "TZ" { sub(/^[^=]*=/, ""); print; exit }' "${AIA_BOT_PROVIDER_CONF:-/etc/aia-bot/provider.conf}")
+fi
+case "$tz" in ''|*[!A-Za-z0-9_+/-]*) ;; *) env_args+=("TZ=$tz") ;; esac
 case "$prov" in *[!a-z0-9-]*) prov=deepseek ;; esac
 pvar=$(printf '%s' "$prov" | tr 'a-z' 'A-Z' | tr '-' '_')
 # the context window from compose (CLAUDE_CODE_MAX_CONTEXT_TOKENS) reaches a provider launcher as <PROVIDER>_WINDOW: claude-compat drops
