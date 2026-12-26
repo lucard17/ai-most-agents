@@ -603,6 +603,9 @@ class Static(unittest.TestCase):
         self.assertIn("post('/api/agent/set'", sec)                                        # the manifest goes through the core's one write path
         self.assertIn("action: 'config', name, changes: { ['plugins.' + key]: value }", sec)   # the session switch: the existing session-settings POST
         self.assertNotIn("/api/agent/plugin", sec)
+        self.assertIn('id="ag-fallback"', sec)                                             # the provider chain and the current move: a read-only line
+        for word in ("Запасные провайдеры", "переехала с"):
+            self.assertIn(word, sec)
         for word in ("в агенте", "в сессии", "Проход агентов", "provider: 'провайдер'", "agent: 'агент'", "session: 'сессия'"):
             self.assertIn(word, sec)
         self.assertIn("ag: p.ag || ''", read("views/sessions/state.js"))                    # survives every state write

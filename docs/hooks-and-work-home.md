@@ -66,12 +66,17 @@ is reported to `limits.notify_role`'s ai-most inbox as
 `<role> встала по лимиту: <error> (подписка <provider>)` (`aimost inbox put <target> … --from <role>`); the role comes
 from the recipe by session id (else the session title, else the cwd basename) and the provider from the recipe's
 launcher without `claude-`. One report per role+error per `limits.notify_cooldown` (default 600 s, kept in
-`{data}/limit-stops.json`); an empty `notify_role` only logs. Other error classes are silent.
+`{data}/limit-stops.json`); an empty `notify_role` only logs. Other error classes are silent. Besides that notice, every
+failure of a provider class (`hooks.classify_failure`: rate_limit, overloaded, server_error, connection, billing — the one
+place the classes are decided) is appended to `{state}/fallback/<session>.jsonl` for the provider fallback
+(`docs/fallback.md`); the hook never restarts anything.
 `Test: tests/test_limit_watch.py::StopFailure::test_a_limit_stop_is_reported_once_and_a_cooldown_applies`,
 `tests/test_limit_watch.py::StopFailure::test_non_limit_errors_are_silent_and_a_quota_text_counts`,
 `tests/test_limit_watch.py::StopFailure::test_empty_notify_role_and_missing_recipe_still_report_the_role_name`,
 `tests/test_limit_watch.py::StopFailure::test_the_hook_cli_dispatches_stop_failure_and_exits_zero`,
-`tests/test_limit_watch.py::StopFailure::test_the_plugin_declares_the_stop_failure_hook`.
+`tests/test_limit_watch.py::StopFailure::test_the_plugin_declares_the_stop_failure_hook`,
+`tests/test_fallback.py::Classifier::test_the_sample_errors_get_their_class`,
+`tests/test_fallback.py::Hook::test_the_stop_failure_hook_appends_the_failure_and_restarts_nothing`.
 
 ### `SessionStart` — `session-start`
 

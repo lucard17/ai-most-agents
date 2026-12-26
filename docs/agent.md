@@ -32,6 +32,7 @@ Schema v1 — all keys optional except `version`:
 | `session` | session-setting keys used as the agent's default (`tiers`, `window`, `model`, `ping`/`ping.*`); the session overrides it. Layer "agent" of the effective settings (L2a); an invalid value is skipped with a warning |
 | `plugins` | `name@marketplace` to bool: the agent's plugin switches over the provider's own `enabledPlugins`; the session's `plugins` override them (L2a) |
 | `secrets` | list of NAMES only |
+| `fallback` | list of provider aliases: the chain the agent's session moves along on repeated API errors or a full subscription (`docs/fallback.md`); over `fallback.chain` of the config |
 
 An unknown key is a warning, not an error. A manifest value that looks like a secret (the same rules as `aia pack`)
 is an error line in `check` naming the key and the rule, never the text.
@@ -137,7 +138,7 @@ the body lists them. A pushed commit is never rewritten.
   (exit 1) or nothing knows the name (exit 2).
   Test: tests/test_agent_write.py::Adopt.
 - `aia agent set <name> key=value...` — edits the manifest: top-level keys (`description role place state sleep harness
-  provider model`, `secrets=a,b`), `session.<key>=v` (the session layer; `ping.*` kept in a nested `ping`),
+  provider model`, `secrets=a,b`, `fallback=sub-a,api`), `session.<key>=v` (the session layer; `ping.*` kept in a nested `ping`),
   `plugins.<name@marketplace>=on|off`; `-` removes a key. Checked like `check`: a value that adds an error is refused and
   NOTHING is written or committed. One commit per call naming the changed keys; no change, no commit.
   Test: tests/test_agent_write.py::Set.

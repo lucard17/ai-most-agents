@@ -7,6 +7,7 @@
   aia idle set|unset|ls|once|check …   compact idle sessions before their prompt cache expires (check: token threshold, exit 10 when acted)
   aia sleep once|ls [--dry-run]        nightly sleep pass for roles with a persistent home (window 03:00-05:00)
   aia dispatch once [--dry-run] [--json]  one pass: limits + idle compaction + nightly sleep + desired state (= aia agent reconcile)
+  aia fallback ls [--json]             per session: provider, chain, failures, headroom, what the pass would do (docs/fallback.md)
   aia offpeak [--json] [--at EPOCH]    is it peak or off-peak now (`usage.peak_utc`) and when the next window starts
   aia restart ls|ask|answer|run <name> [--provider P] [--dry] …   restart sessions one by one, idle and asked first
   aia key set|rm|ls|path             one DeepSeek token per agent in the key file (hidden prompt, never printed)
@@ -53,7 +54,7 @@ from . import __version__
 
 MODULES = {"home": "cli_home", "compact": "compact", "clear": "compact:clear_main", "tab": "tab", "idle": "idle", "sleep": "sleep", "dispatch": "dispatch", "offpeak": "offpeak", "restart": "session:cli_restart",
            "key": "cli_key", "pack": "cli_pack", "stats": "stats", "usage": "usage", "dashboard": "dashboard", "tiers": "cli_tiers", "launch": "cli_launch", "providers": "cli_providers", "steps": "cli_steps", "hook": "hooks", "recipe": "cli_recipe", "session": "session", "node": "node", "transcript": "transcript", "limits": "limits",
-           "identity": "identity_tool", "up": "session:cli_up", "close": "session:cli_close", "provider": "sessions:provider", "check": "sessions:check", "forget": "session:cli_forget", "codex-hooks": "codex_hooks", "session-config": "session_config", "config": "cli_config", "agent": "cli_agent"}
+           "identity": "identity_tool", "up": "session:cli_up", "close": "session:cli_close", "provider": "sessions:provider", "check": "sessions:check", "forget": "session:cli_forget", "codex-hooks": "codex_hooks", "session-config": "session_config", "config": "cli_config", "agent": "cli_agent", "fallback": "fallback"}
 MOVED = ("aia playbook moved to ai-playbooks: install the ai-playbooks plugin and use `aipb playbook …` "
          "(github.com/lucard17/ai-playbooks)")
 

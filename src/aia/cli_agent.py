@@ -69,6 +69,11 @@ def render(d: dict) -> str:
     for k, e in d["desired"].items():
         L.append("    %-12s %-12s (%s)" % (k, _v(e["value"]), e["source"]))
     L.append("  reconcile: %s" % _v(d.get("reconcile")))
+    fb = d.get("fallback") or {}
+    L.append("  fallback   %s%s" % (", ".join(fb.get("chain") or []) or "no chain",
+                                   " (%s)" % fb["source"] if fb.get("chain") else ""))
+    if fb.get("moved"):
+        L.append("             moved %s -> %s (%s)" % (fb["moved"]["from"], fb["moved"]["to"], _v(fb["moved"].get("why"))))
     L.append("  problems   %s" % ("none" if not d["problems"] else ""))
     for x in d["problems"]:
         L.append("    - " + x)

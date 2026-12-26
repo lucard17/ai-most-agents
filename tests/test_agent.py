@@ -183,7 +183,7 @@ class Show(Base):
         self.assertEqual(rc, 0)
         d = json.loads(out)
         self.assertEqual(set(d), {"name", "known", "folder", "manifest", "role", "harness", "recipe", "live", "live_status",
-                                  "launch", "session", "agent_layer", "home", "memory", "plugins", "desired", "reconcile", "problems"})
+                                  "launch", "session", "agent_layer", "home", "memory", "plugins", "desired", "fallback", "reconcile", "problems"})
         self.assertEqual(set(d["launch"]), {"provider", "model", "window"})
         self.assertEqual(set(d["home"]), {"path", "context"})
         self.assertEqual(set(d["memory"]), {"path", "exists", "files"})

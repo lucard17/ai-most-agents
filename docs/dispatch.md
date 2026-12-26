@@ -4,8 +4,8 @@ The pass is **`aia agent reconcile [--dry-run] [--json]`** (`docs/agent.md`, "Re
 synonym — the same code path and the same log line — and the timer keeps calling it until the unit is switched.
 `aia dispatch once [--dry-run] [--json]` is the one scheduled pass of the session dispatcher (the session domain is
 `src/aia/session.py`, `docs/session-lifecycle.md`; the pass sits above it and runs its scheduled jobs). It runs the
-three jobs that used to be three separate user timers, in this order, with the same rules and thresholds, plus a fourth
-step, `desired`:
+three jobs that used to be three separate user timers, in this order, with the same rules and thresholds, plus two
+more steps, `fallback` and `desired`:
 
 1. **limits** — `aia limits --refresh` (`limits.collect(cfg, refresh=True, now=…)`): poll the subscriptions, append the
    history, send threshold/reset events (`docs/usage-and-spend.md`);
@@ -13,7 +13,10 @@ step, `desired`:
    the first try), then compact idle sessions by the cache window or the token threshold (`docs/idle-compaction.md`);
 3. **sleep** — `aia sleep once` (`sleep._pass`): inside `sleep.window` nudge the roles with a persistent home to
    `/sleep` (`docs/hooks-and-work-home.md`); an agent whose manifest says `sleep: false` is skipped there (`sleep.roles`);
-4. **desired** — `agent.reconcile_pass`: bring the agents with a manifest to their `state` (`docs/agent.md`). Config
+4. **fallback** — `fallback.once`: a live Claude session with a provider chain moves along it on repeated API errors or a
+   nearly full subscription, and back when it is healthy (`docs/fallback.md`). `fallback.mode` `apply` (default) | `report`;
+   no chain — nothing happens; `--dry-run` never restarts.
+5. **desired** — `agent.reconcile_pass`: bring the agents with a manifest to their `state` (`docs/agent.md`). Config
    `agent.reconcile` = `report` (default: only lists what it would raise) | `apply`; `agent.reconcile_max` (2 raises per
    pass); `agent.reconcile_backoff` (1800 s before a failed raise is tried again). `--dry-run` never raises.
 
@@ -23,7 +26,7 @@ One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `ai
 
 - **One failure never hides the next step**: a step's exception becomes its `error` in the result and in `dispatch.log`,
   the other steps still run; the command exits 1 when any step failed, 0 otherwise, 2 on bad arguments.
-- **One pass line**: every pass appends `pass: limits N, idle N, sleep N, desired N (0.4s)` (or `pass dry: …`, `… error (…)`,
+- **One pass line**: every pass appends `pass: limits N, idle N, sleep N, fallback N, desired N (0.4s)` (or `pass dry: …`, `… error (…)`,
   `… skipped (dry-run)`) to `{state}/dispatch.log`; the steps keep their own detailed logs (`limits.log`, `idle.log`,
   `sleep.log`).
 - `--dry-run` passes dry to idle and sleep (prints what would be done, writes nothing) and skips the limits poll (no
@@ -38,7 +41,8 @@ One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `ai
   `test_json_stdout_is_one_document_with_what_a_step_printed`,
   `test_cli_once_prints_the_summary_and_json_and_exits_1_on_a_step_error`,
   `test_the_dispatch_timer_unit_runs_dispatch_once_every_five_minutes`,
-  `tests/test_agent_reconcile.py::Entry::test_dispatch_once_and_agent_reconcile_run_the_same_steps`.
+  `tests/test_agent_reconcile.py::Entry::test_dispatch_once_and_agent_reconcile_run_the_same_steps`,
+  `tests/test_fallback.py::Pass::test_the_dispatcher_pass_runs_the_fallback_step_before_desired_and_obeys_dry_run`.
 - One pass at a time: `aia dispatch once` (like `aia idle once|check` and `aia sleep once`) runs under
   `locks.held("dispatch", 0)`. A second pass that starts meanwhile does not wait: it logs "pass skipped: another pass is
   running", prints that (with `--json`: `{"skipped": true, "reason": …, "holder": …}`) and exits 0. Inside the pass each

@@ -16,6 +16,14 @@ export function verdictText(line) {
   return k ? VERDICT[k] + (s.length > k.length ? s.slice(k.length) : '') : s;
 }
 
+// запасные провайдеры (`aia fallback`): цепочка и, если сессия сейчас переехала, откуда и куда — только чтение
+export function fallbackText(f) {
+  const chain = (f && f.chain) || [];
+  if (!chain.length) return 'Запасные провайдеры: цепочки нет — сессия остаётся на своём провайдере';
+  const mv = f.moved ? ` · сейчас переехала с ${f.moved.from} на ${f.moved.to}` : '';
+  return `Запасные провайдеры: ${chain.join(' → ')}${mv}`;
+}
+
 // строки плагинов: объединение действующих (провайдер ← агент ← сессия) и записанных в манифесте
 export function pluginRows(v) {
   const eff = (v.plugins && v.plugins.effective) || {}, man = (v.plugins && v.plugins.manifest) || {};
@@ -80,6 +88,7 @@ export function AgentSection({ name }) {
           ${sel('ag-sleep-sel', des.sleep && des.sleep.value != null ? (des.sleep.value ? 'on' : 'off') : '', [['', 'сон по умолчанию'], ['on', 'спать ночью'], ['off', 'не спать ночью']],
             val => saveAgent({ sleep: val || null }))}</div></div>`}
       <div id="ag-reconcile" class="dim">Проход агентов: ${verdictText(v.reconcile)}</div>
+      <div id="ag-fallback" class="dim">${fallbackText(v.fallback)}</div>
       ${rows.length ? html`<table id="ag-plugins"><thead><tr><td>Плагин</td><td title="записывается в манифест агента">в агенте</td><td title="своё значение сессии; действует после запуска">в сессии</td><td>действует</td></tr></thead><tbody>
         ${rows.map(p => html`<tr data-plugin=${p.name}><td>${p.name}</td>
           <td>${hasManifest ? html`<input type="checkbox" class="pl-agent" disabled=${busy} checked=${p.agent != null ? p.agent : p.base} onChange=${ev => saveAgent({ ['plugins.' + p.name]: ev.target.checked })} />

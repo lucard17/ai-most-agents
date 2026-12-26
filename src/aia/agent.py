@@ -20,7 +20,7 @@ from . import config, home, launch_plan, providers, recipe, session_settings, wa
 VERSION = 1
 STATES = ("running", "asleep", "off")
 KEYS = {"version": int, "name": str, "description": str, "role": str, "place": str, "state": str, "sleep": bool,
-        "harness": str, "provider": str, "model": str, "session": dict, "plugins": dict, "secrets": list}
+        "harness": str, "provider": str, "model": str, "session": dict, "plugins": dict, "secrets": list, "fallback": list}
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -111,6 +111,8 @@ def manifest_problems(data: dict) -> List[str]:
         problems.append("error: manifest `secrets` must list names (strings)")
     if isinstance(data.get("plugins"), dict) and not all(isinstance(x, bool) for x in data["plugins"].values()):
         problems.append("error: manifest `plugins` must map a name to true/false")
+    if isinstance(data.get("fallback"), list) and not all(isinstance(x, str) and x for x in data["fallback"]):
+        problems.append("error: manifest `fallback` must list provider names (strings)")
     problems += _secret_problems(data)
     return problems
 
@@ -256,10 +258,20 @@ def _view(cfg: dict, name: str) -> dict:
         "plugins": dict(_plugins(cfg, str(provider) if provider else "", name, session_settings.of(name)),
                         manifest=(man or {}).get("plugins") if isinstance((man or {}).get("plugins"), dict) else {}),
         "desired": desired,
+        "fallback": _fallback_view(cfg, name),
         "reconcile": _reconcile_line(cfg, name, bool(live)),
         "problems": problems,
     })
     return out
+
+
+def _fallback_view(cfg: dict, name: str) -> dict:
+    """The provider fallback of the agent (docs/fallback.md): its chain (manifest, else `fallback.chain`) and the move now."""
+    try:
+        from . import fallback
+        return fallback.view(cfg, name)
+    except Exception:
+        return {"chain": [], "source": "none", "moved": None}
 
 
 def _reconcile_line(cfg: dict, name: str, live: bool) -> str:

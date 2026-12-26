@@ -519,6 +519,11 @@ def apply_set(cfg: dict, name: str, items: List[str], via: str = "cli") -> int:
                     new["session"] = sess
                 else:
                     new.pop("session", None)
+            elif key == "fallback":
+                if drop:
+                    new.pop("fallback", None)
+                else:
+                    new["fallback"] = [x for x in raw.split(",") if x]
             elif key == "secrets":
                 names_ = [x for x in raw.split(",") if x]
                 if drop:
@@ -534,7 +539,7 @@ def apply_set(cfg: dict, name: str, items: List[str], via: str = "cli") -> int:
                         return cliargs.fail("aia agent set: %s: %s" % (key, err))
                     new[key] = val
             else:
-                return cliargs.fail("aia agent set: unknown key %r (keys: %s, secrets, session.<key>, plugins.<name>)"
+                return cliargs.fail("aia agent set: unknown key %r (keys: %s, secrets, fallback, session.<key>, plugins.<name>)"
                                     % (key, " ".join(TOP_KEYS)))
             labels.append(_label(key, raw))
         errs = _new_errors(old_errors, new)
@@ -557,7 +562,7 @@ def _set(argv: List[str]) -> int:
     except cliargs.Bad:
         return cliargs.fail("usage: aia agent set <name> key=value...   (`-` removes a key)")
     if len(pos) < 2:
-        return cliargs.fail("usage: aia agent set <name> key=value...   (`-` removes a key; keys: %s secrets session.<key> "
+        return cliargs.fail("usage: aia agent set <name> key=value...   (`-` removes a key; keys: %s secrets fallback session.<key> "
                             "plugins.<name>)" % " ".join(TOP_KEYS))
     bad = _bad_name(pos[0], "set")
     if bad is not None:

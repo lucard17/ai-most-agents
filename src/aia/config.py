@@ -58,6 +58,20 @@ DEFAULTS = {
         "reconcile_max": 2,        # at most this many raises per pass
         "reconcile_backoff": 1800, # seconds before a raise that failed is tried again
     },
+    "fallback": {
+        "mode": "apply",        # report | apply: the pass's `fallback` step only logs what it would do, or moves the session
+        "chain": [],            # provider aliases a session moves along when its agent's manifest has no `fallback`; empty = nothing moves
+        "errors": 2,            # failed turns of one session (of `classes`) within `window` that move it
+        "window": 600,          # seconds
+        "classes": ["rate_limit", "overloaded", "server_error", "connection", "billing"],
+        "headroom_pct": 90,     # a chain provider is taken only while every limit window of it is below this percent
+        "move_pct": 95,         # the session's own subscription this full moves it BEFORE a failure
+        "back_pct": 80,         # back to the own subscription once it is below this percent ...
+        "quiet": 1800,          # ... and the session saw no failure and no move for this many seconds
+        "daily_usd": 5,         # most USD a money-based (API) provider may spend per 24 hours before the session no longer moves there
+        "max_moves": 2,         # at most this many moves per pass
+        "backoff": 1800,        # seconds a session whose move failed is left alone
+    },
     "idle": {
         "pct": 70,
         "lead": 600,
@@ -252,6 +266,18 @@ SCHEMA = {
     "close.wrapper_markers": ("list", "command-line substrings of wrappers closed with claude"),
     "ask_guard.enabled": ("bool", "block a turn that ends with an unasked question"),
     "transcript.archive_db": ("str", "cold archive database ('' = {data}/transcript-archive.db)"),
+    "fallback.mode": ("str", "report | apply: the pass's `fallback` step logs what it would do, or moves the session (docs/fallback.md)"),
+    "fallback.chain": ("list", "provider aliases a session moves along when its agent's manifest has no `fallback`"),
+    "fallback.errors": ("int", "failed turns of one session within `window` that move it to the next provider"),
+    "fallback.window": ("int", "seconds the failed turns are counted in"),
+    "fallback.classes": ("list", "failure classes that count: rate_limit overloaded server_error connection billing"),
+    "fallback.headroom_pct": ("num", "a chain provider is taken only while every limit window of it is below this percent"),
+    "fallback.move_pct": ("num", "the session's own subscription this full moves it before a failure"),
+    "fallback.back_pct": ("num", "the own subscription below this percent lets the session come back"),
+    "fallback.quiet": ("int", "seconds without a failure (and since the move) before the session goes back"),
+    "fallback.daily_usd": ("num", "most USD a money-based provider may spend per 24 hours before sessions stop moving there"),
+    "fallback.max_moves": ("int", "most moves per pass"),
+    "fallback.backoff": ("int", "seconds a session whose move failed is left alone"),
     "transcript.archive_over_mb": ("num", "archive a transcript prefix at this size (0 = off)"),
     "reply_shape.mode": ("str", "off | remind | block"),
     "reply_shape.short": ("int", "characters of a short reply"),

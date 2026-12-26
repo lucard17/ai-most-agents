@@ -209,6 +209,33 @@ LIMIT_STOP_ERRORS = ("rate_limit", "billing_error", "account_on_hold")
 LIMIT_TEXT = re.compile(r"rate.?limit|quota|usage.?limit|limit reached|insufficient|credit|exhaust|"
                         r"лимит|квот|额度|余额", re.I)
 STOP_ALERTS_NAME = "limit-stops.json"
+_BILLING_TEXT = re.compile(r"billing|insufficient|credit|balance|payment|余额|баланс", re.I)
+_RATE_TEXT = re.compile(r"rate.?limit|quota|usage.?limit|limit reached|too many requests|\b429\b|exhaust|лимит|квот|额度", re.I)
+_OVERLOAD_TEXT = re.compile(r"overload|\b529\b|capacity", re.I)
+_SERVER_TEXT = re.compile(r"\b5\d\d\b|server.?error|internal error|bad gateway|service unavailable|gateway time|upstream|"
+                          r"unavailable", re.I)
+_CONN_TEXT = re.compile(r"ECONN\w*|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|socket hang up|connection (?:error|reset|refused|"
+                        r"closed|lost)|network|fetch failed|timed? ?out|unable to connect|terminated", re.I)
+
+
+def classify_failure(err: str, detail: str = "") -> str:
+    """The class of a failed turn for the provider fallback (docs/fallback.md), from the StopFailure `error` field and its
+    text: billing | rate_limit | overloaded | server_error | connection, or "" (not a provider failure: a rejected key,
+    an invalid request, an output cut). The one place the classes are decided."""
+    err = str(err or "")
+    if err in ("billing_error", "account_on_hold") or (_BILLING_TEXT.search(detail) and err not in ("rate_limit",)):
+        return "billing"
+    if err == "rate_limit" or _RATE_TEXT.search(detail):
+        return "rate_limit"
+    if err in ("authentication_failed", "invalid_request", "max_output_tokens"):
+        return ""
+    if err == "overloaded" or _OVERLOAD_TEXT.search(detail):
+        return "overloaded"
+    if err == "server_error" or _SERVER_TEXT.search(detail):
+        return "server_error"
+    if err in ("connection", "network_error") or _CONN_TEXT.search(detail):
+        return "connection"
+    return ""
 
 
 def _stop_alert_allowed(role: str, err: str, cooldown: float, now: float) -> bool:
@@ -246,12 +273,15 @@ def _stop_alert_record(role: str, err: str, now: float) -> None:
 
 
 def stop_failure(data: dict) -> None:
-    """StopFailure: the turn failed with an API error. A limit-class failure (`rate_limit`, `billing_error`,
+    """StopFailure: the turn failed with an API error. Every failure of a provider class (`classify_failure`) is also
+    appended to `{state}/fallback/<name>.jsonl` for the provider fallback. A limit-class failure (`rate_limit`, `billing_error`,
     `account_on_hold`, or an error text naming a quota / limit) is reported to `limits.notify_role`'s ai-most inbox:
     role, error class and its subscription; one report per role+error within `limits.notify_cooldown` seconds."""
     err = str(data.get("error") or "unknown")
     detail = " ".join(str(x) for x in (data.get("error_details"), data.get("last_assistant_message")) if x)
-    if err not in LIMIT_STOP_ERRORS and not LIMIT_TEXT.search(detail):
+    cls = classify_failure(err, detail)
+    limit_class = err in LIMIT_STOP_ERRORS or bool(LIMIT_TEXT.search(detail))
+    if not cls and not limit_class:
         return
     from . import deliver, limits
     cfg = config.load(data.get("cwd") or None)
@@ -261,6 +291,14 @@ def stop_failure(data: dict) -> None:
     rec = (s.recipe or None) if s else None
     if not name:
         name = os.path.basename(str(data.get("cwd") or "").rstrip("/")) or "?"
+    if cls:  # the provider fallback reads this file; the hook itself never restarts anything
+        try:
+            from . import fallback
+            fallback.record_failure(name, str((rec or {}).get("launcher") or ""), cls, time.time())
+        except Exception as e:
+            state.log("hooks", "StopFailure record %s: %r" % (name, e))
+    if not limit_class:
+        return
     target = limits.notify_role(cfg)
     launcher = str((rec or {}).get("launcher") or "")
     sub = launcher[7:] if launcher.startswith("claude-") else (launcher or "?")
