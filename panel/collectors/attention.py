@@ -35,7 +35,7 @@ def notifications(limit=15, path=None):
     return out[-limit:][::-1]
 
 
-def build(tree, path=None, limits=None, alert_after=3):
+def build(tree, path=None, limits=None, alert_after=3, asks=None):
     items = [dict(i, group=g["name"]) for g in tree["groups"] for i in g["items"]]
     wait = [i for i in items if i.get("status") == sts.WAITING_YOU]
     unread = sorted((i for i in items if i.get("unread")), key=lambda i: -i["unread"])
@@ -54,4 +54,6 @@ def build(tree, path=None, limits=None, alert_after=3):
         if n >= after:
             lim.append({"alias": r.get("alias") or "?", "family": r.get("family") or "", "error": r.get("error") or "?",
                         "error_count": n, "last_ok": r.get("last_ok"), "error_since": r.get("error_since")})
-    return {"waiting": wait, "unread": unread, "notifications": notifications(path=path), "limits": lim, "total": len(items)}
+    a = asks or {}
+    return {"waiting": wait, "unread": unread, "notifications": notifications(path=path), "limits": lim, "total": len(items),
+            "asks": a.get("asks") or [], "asks_available": bool(a.get("available"))}

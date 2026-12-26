@@ -1,6 +1,8 @@
 // Раздел «Внимание» (главная): что ждёт вас прямо сейчас.
 import { useEffect } from 'preact/hooks';
-import { html, usePoll, navigate, enc, fmtIdle, statusClass, parseHash } from '/ui/kit.js';
+import { useState } from 'preact/hooks';
+import { html, usePoll, navigate, enc, fmtIdle, statusClass, parseHash, useRoute } from '/ui/kit.js';
+import { AskRow } from '/ui/asks.js';
 
 const at = t => t ? new Date(t * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 
@@ -13,8 +15,16 @@ function Row({ i }) {
 
 export function Attention({ onClose }) {
   const d = usePoll('/api/attention', 4000, null);
+  const route = useRoute();
+  const [tick, setTick] = useState(0);                       // after an answer: ask again at once
+  const aq = usePoll('/api/asks?n=' + tick, 5000, null);
+  const asks = aq && aq.available ? aq.asks : [];            // no `ask` in aimost: the section is not drawn
+  const open = route.params.q || '';                         // the opened question is in the address (`q=<id>`)
+  const toggle = q => navigate(route.path, { ...route.params, q: open === q ? '' : q });
   useEffect(() => { const f = e => e.key === 'Escape' && onClose(); addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, []);
   const body = !d ? html`<div class="dim">загрузка…</div>` : html`<div>
+    ${asks.length ? html`<h3>❓ Вопросы агентов <small class="dim">${asks.length}</small></h3>
+      <div class="list">${asks.map(a => html`<${AskRow} a=${a} open=${open === a.q} onToggle=${() => toggle(a.q)} onDone=${() => setTick(tick + 1)} />`)}</div>` : null}
     <h3>✋ Ждут вас <small class="dim">${d.waiting.length}</small></h3>
     <div class="list">${d.waiting.map(i => html`<${Row} i=${i} />`)}${!d.waiting.length && html`<div class="dim">никто не ждёт</div>`}</div>
     <h3>✉ Непрочитанное в ящиках <small class="dim">${d.unread.length}</small></h3>

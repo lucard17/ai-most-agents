@@ -169,7 +169,10 @@ Tells the session its real context size at its thresholds.
   on it), with a hint how to rewrite it; single quotes, backslash escapes and the body of `$( … )` are not flagged.
   Codex normalises its shell tool to `tool_name: "Bash"` with `tool_input.command`, so the same hook and deny answer
   (`hookSpecificOutput.permissionDecision: "deny"`, `permissionDecisionReason`) work on its `PreToolUse` payload.
-  `Test: tests/test_bash_lint.py::BashLint::test_brace_in_double_quotes_is_denied_with_a_hint`,
+  It also refuses a command that calls the panel's answer endpoint (`/api/ask/answer` with curl, wget, python, node …):
+  a session never answers a question for the owner (`docs/node-and-panel.md`, "Questions").
+  `Test: tests/test_bash_lint.py::BashLint::test_a_session_cannot_call_the_panels_answer_endpoint`,
+  `tests/test_bash_lint.py::BashLint::test_brace_in_double_quotes_is_denied_with_a_hint`,
   `tests/test_bash_lint.py::BashLint::test_safe_shapes_pass_silently`,
   `tests/test_bash_lint.py::BashLint::test_codex_pre_tool_use_payload_uses_the_same_normalised_tool_name`.
 

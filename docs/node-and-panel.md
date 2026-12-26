@@ -501,6 +501,31 @@ page's own state). `/api/agents` carries `status` (a code, see above) and `statu
 `Test: panel/tests/test_agent.py`, `panel/tests/test_params.py`,
 `panel/tests/test_builder_api.py::Api::test_provider_models_endpoint_answers_json`.
 
+### Questions
+
+Agents' questions to the owner live in ai-most's registry (`aimost ask`); the panel keeps no copy: it calls
+`aimost ask ls --open --json` (`collectors/asks.py`; `ask ls` asks the chat server per card and can take ~15 s, so `latest()` serves the last read at once and refreshes in a thread — the tree and Attention never wait; timeout 40 s), `show <q>` on demand and
+`answer <q> --part N (--option n | --text t) --where panel --json`. An aimost without `ask` (or none, or a failing call)
+is `available: false`: nothing of the feature is drawn, no error shown.
+- `GET /api/asks[?name=<session>]` — `{available, asks, by_role}`; a session's questions match by role name, a terminal
+  question also by the session id the card knows. `GET /api/ask?q=<id>` — one question (`show`), 404 when unknown.
+  `/api/attention` carries `asks` and `asks_available`; the tree items carry `asks` (the count behind the badge "❓ N").
+- Attention (`m=attention`) has a section "Questions of agents": one row per open question (role, title, age, where it
+  was asked chat|terminal|local, the mirror's place); the opened one is in the address, `&q=<id>`.
+- Answer: only a question without a card in chat (`post` empty) gets buttons per option, a free-text field per part
+  (multi-choice: option numbers as text, `1,3`) and `POST /api/ask/answer {q, part, option|text}` — ai-most's result
+  (`accepted`, `already` with where, by and the answer, `refused` with why and the card's link) is shown as it is. A
+  question with a card shows a link to the chat instead. A terminal question still open in its dialog carries the note
+  "open in the terminal of <session>"; the panel does not decide, ai-most does. Typing a choice into an open terminal
+  dialog is not done here.
+- Guard: the POST has the same protection as the panel's other POSTs (Host and, when sent, `Origin` checked; there is no
+  token), so a session could reach it with curl; the `bash-lint` hook refuses a Bash command with the endpoint's path
+  and a network tool or client library, with a one-line reason. It stops steered text, not a determined process of the
+  same user (the real wall is a separate OS user for agents).
+`Test: panel/tests/test_asks.py::Collector`, `panel/tests/test_asks.py::Latest`, `panel/tests/test_asks.py::Answer`, `panel/tests/test_asks.py::Attention`,
+`panel/tests/test_asks.py::Routes`, `panel/tests/test_asks.py::Page`,
+`tests/test_bash_lint.py::BashLint::test_a_session_cannot_call_the_panels_answer_endpoint`.
+
 ### The desktop app (Electron)
 
 `panel/electron/` is a thin Electron shell around the same page: a window with its own dock icon and the .desktop

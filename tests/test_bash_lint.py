@@ -67,6 +67,19 @@ class BashLint(unittest.TestCase):
         self.assertEqual(got["hookSpecificOutput"]["hookEventName"], "PreToolUse")
         self.assertEqual(got["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_a_session_cannot_call_the_panels_answer_endpoint(self):
+        for cmd in ["curl -s -X POST http://agents.localhost/api/ask/answer -d '{\"q\":\"ask-1\",\"option\":1}'",
+                    "wget -qO- --post-data='{}' http://127.0.0.1:8767/api/ask/answer",
+                    "python3 -c 'import urllib.request as u; u.urlopen(\"http://agents.localhost/api/ask/answer\")'",
+                    "cd /tmp && curl http://agents.localhost/api/ask/answer"]:
+            got = run(cmd)
+            self.assertIsNotNone(got, cmd)
+            self.assertEqual(got["hookSpecificOutput"]["permissionDecision"], "deny", cmd)
+            self.assertIn("/api/ask/answer", got["hookSpecificOutput"]["permissionDecisionReason"])
+        for cmd in ["curl -s http://agents.localhost/api/asks", "curl http://agents.localhost/api/attention",
+                    "grep -rn ask/answer /tmp/notes.md", "cat docs/ask.md"]:
+            self.assertIsNone(run(cmd), cmd)
+
     def test_other_tools_and_bad_input_are_silent(self):
         self.assertIsNone(run('echo "${X}"', tool="Read"))
         old = sys.stdin

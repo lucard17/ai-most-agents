@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents, doc as cdoc, adapters, status as sts
+from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, asks as casks, inbox_mode as cinboxmode, events as cevents, doc as cdoc, adapters, status as sts
 from collectors import tree as ctree, jobs as cjobs, manifest as cmanifest
 from collectors.cache import _cache, _lock, cached
 from collectors.tree import sess_index, tmux_items, ctx_pct, log_model, unread, _mark_name   # the readers live in collectors/tree.py
@@ -39,7 +39,15 @@ def start_job(fn):
 
 def build_tree():
     """The agent tree (`collectors/tree.py`) over this server's database, node poller and readers (looked up here, so a test can replace them)."""
-    return ctree.build_tree(DB, POLL, lambda: sess_index(), lambda idx: tmux_items(idx))
+    t = ctree.build_tree(DB, POLL, lambda: sess_index(), lambda idx: tmux_items(idx))
+    try:                                                # the badge "❓ N" of open questions (ai-most's registry; failure — no badge)
+        asks = casks.latest()["asks"]
+        if asks:
+            idx = sess_index()
+            casks.attach([i for g in t["groups"] for i in g["items"]], asks, lambda n: (idx.get(n) or {}).get("sid"))
+    except Exception:
+        pass
+    return t
 
 
 NOTIF_LOG = os.path.expanduser("~/.local/state/notif-log/log.jsonl")
@@ -274,7 +282,22 @@ def get_attention(h, q):
     lim = cached("limits", 30, climits.data)
     return h._send(200, json.dumps(attention.build(cached("tree", 2, build_tree),
                                                    limits=lim.get("subscriptions") or [],
-                                                   alert_after=climits.alert_after()), ensure_ascii=False))
+                                                   alert_after=climits.alert_after(),
+                                                   asks=casks.latest()), ensure_ascii=False))
+
+
+def get_asks(h, q):                                    # open questions of agents (ai-most's registry); ?name= — one session's
+    d = casks.latest()
+    name = unquote(q.get("name", ""))
+    if name:
+        idx = sess_index()
+        d = dict(d, asks=casks.for_item(d["asks"], name, (idx.get(name) or {}).get("sid")))
+    return h._send(200, json.dumps(d, ensure_ascii=False))
+
+
+def get_ask(h, q):                                     # one question, on demand: `aimost ask show`
+    a = casks.show(unquote(q.get("q", "")))
+    return h._send(200 if a else 404, json.dumps(a or {"error": "нет такого вопроса"}, ensure_ascii=False))
 
 
 def get_agent(h, q):
@@ -349,6 +372,8 @@ GET_ROUTES = {
     "/api/agents": get_agents,
     "/api/groups": get_groups,
     "/api/attention": get_attention,
+    "/api/asks": get_asks,
+    "/api/ask": get_ask,
     "/api/agent": get_agent,
     "/api/agent/view": get_agent_view,
     "/api/job": get_job,
@@ -373,6 +398,20 @@ def post_session_mode(h):                              # глобальный р
         _cache.pop("session-mode", None)
         _cache.pop("tree", None)
         EVENTS.publish(["mode", "tree"])
+        return h._send(200, json.dumps(r, ensure_ascii=False))
+    except ValueError as e:
+        return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+    except Exception as e:
+        return h._send(500, f"error: {type(e).__name__}", "text/plain")
+
+
+def post_ask_answer(h):                                # {q, part, option|text} → `aimost ask answer … --where panel`; ai-most decides, its result goes back as is
+    try:
+        b = _body(h, 8000)
+        r = casks.answer(b.get("q"), b.get("part", 1), b.get("option"), b.get("text"))
+        casks.invalidate()
+        _cache.pop("tree", None)
+        EVENTS.publish(["tree"])
         return h._send(200, json.dumps(r, ensure_ascii=False))
     except ValueError as e:
         return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
@@ -554,6 +593,7 @@ def post_layouts(h):
 
 POST_ROUTES = {
     "/api/session-mode": post_session_mode,
+    "/api/ask/answer": post_ask_answer,
     "/api/groups": post_groups,
     "/api/agent/new": post_agent_new,
     "/api/agent/set": post_agent_set,

@@ -106,7 +106,7 @@ of git.
   `aia transcript db archive|ls|verify|extract` (`archive-db`) — the cold SQLite archive of every projects-dir file
   (zstd blobs deduplicated by sha256 + file index, `{data}/transcript-archive.db`); `aia key set|rm|ls|path`,
   `aia pack <agent>`.
-- **Panel** (`docs/node-and-panel.md`, `panel/CLAUDE.md`): services `agents-web` (127.0.0.1:8767, `agents.localhost` via
+- **Panel** (`docs/node-and-panel.md`, `panel/CLAUDE.md`; agents' open questions to the owner — Attention row, card badge, answer without a chat card via `aimost ask answer --where panel`): services `agents-web` (127.0.0.1:8767, `agents.localhost` via
   nginx), `ttyd-agents` (7682, terminals), `aia-dashboard` (8765, spend), tmux session `agents`; sections Sessions
   (role/category tree, cards, session settings, document tabs `#/sessions?doc=<path>` with `GET /api/doc`,
   Providers/limits, inbox mode — the global switch and each session's effective cli/chat badge), Attention, Spend; API `/api/…`,

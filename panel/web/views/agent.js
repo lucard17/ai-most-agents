@@ -8,6 +8,7 @@ import { Config } from '/views/config.js';
 import { AgentSection } from '/views/agentsec.js';
 import { ModelInput, ProviderSelect, modelProblem } from '/ui/modelfield.js';
 import { Modal } from '/ui/modal.js';
+import { AskRow } from '/ui/asks.js';
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 // провайдер live-сессии: её AIA_LAUNCHER (`claude-go` → go, `claude-minimax` → minimax); пусто — обычный claude
@@ -103,6 +104,9 @@ export function Agent({ name, onClose }) {
   const setDays = d => navigate(route.path, { ...route.params, d: d === 3 ? '' : d });
   const [seenCfg, setSeenCfg] = useState(false); const [dirty, setDirty] = useState(false);
   const a = usePoll(name ? `/api/agent?name=${enc(name)}` : null, 5000, null);
+  const [askTick, setAskTick] = useState(0);
+  const aq = usePoll(name ? `/api/asks?name=${enc(name)}&n=${askTick}` : null, 5000, null);   // open questions of this session (no `ask` in aimost: nothing is drawn)
+  const [askOpen, setAskOpen] = useState('');
   const tree = usePoll('/api/tree', 3000, { groups: [] });
   const items = tree.groups.flatMap(g => g.items.map(i => ({ ...i, group: g.name })));
   const it = items.find(i => i.name === name);
@@ -187,6 +191,8 @@ export function Agent({ name, onClose }) {
           : html`<button id="mcode-restart" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); hdrRun('restart'); }}>↻ Перезапустить</button>
                  <button id="mcode-close" disabled=${!!hdrBusy} onClick=${e => { e.stopPropagation(); hdrRun('close'); }}>✕ Закрыть сессию</button>`}
         ${hdrBusy ? html`<span class="dim">выполняется…</span>` : null}</div></div>` : html`<${Controls} provider=${ctl.provider} model=${ctl.model} setProvider=${p => setCtl(c => ({ ...c, provider: p }))} setModel=${m => setCtl(c => ({ ...c, model: m }))} />`}
+      ${aq && aq.available && aq.asks.length ? html`<div class="card" id="ct-asks"><b>❓ Вопросы агента <small class="dim">${aq.asks.length}</small></b>
+        <div class="list">${aq.asks.map(x => html`<${AskRow} a=${x} open=${askOpen === x.q || aq.asks.length === 1} onToggle=${() => setAskOpen(askOpen === x.q ? '' : x.q)} onDone=${() => setAskTick(askTick + 1)} />`)}</div></div>` : null}
       <div class="card"><b>Ящик</b><div>непрочитано: ${a.inbox.unread} из ${a.inbox.total}</div>${a.inbox_mode ? html`<div id="ct-inbox-mode">режим ящика: ${a.inbox_mode.mode}${a.inbox_mode.value === 'auto' ? ' (auto → ' + a.inbox_mode.mode + ')' : ' (личный ' + a.inbox_mode.value + ')'} · ${a.inbox_mode.source}</div>` : null}</div>
       ${canCfg ? null : html`<${Params} p=${a.params} />`}   // no configuration tab (remote, mcode): the block stays in the overview
     </div>

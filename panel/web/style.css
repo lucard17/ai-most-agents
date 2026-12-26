@@ -314,3 +314,7 @@ body.dragging .dropz{display:flex}
 .md hr{margin:1em 0;border:0;border-top:1px solid var(--line)}
 .md table.md-tbl{margin:.6em 0;border-collapse:collapse}.md table.md-tbl th,.md table.md-tbl td{padding:3px var(--sp-4);border:1px solid var(--line);text-align:left}.md table.md-tbl th{color:var(--dim);font-weight:normal}
 .dot.docd{background:var(--link)}
+.askb{background:var(--chip-cli-bg);color:var(--chip-cli-fg);cursor:pointer}
+.it.ask{flex-direction:column;align-items:stretch;cursor:default}.it.ask .asktop{cursor:pointer;display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:baseline}.it.ask .asktitle{flex:1 1 20em;word-break:break-word}
+.askctl{padding:var(--sp-3) 0 0 15px}.askpart{margin-bottom:var(--sp-3)}.askpart .row{display:flex;gap:var(--sp-2);flex-wrap:wrap;margin-top:var(--sp-2)}.askpart input[type=text]{flex:1 1 14em}
+.asknote{font-size:var(--fs-sm);opacity:.7}.askres{margin-top:var(--sp-2)}.askres.bad{color:var(--bad)}
