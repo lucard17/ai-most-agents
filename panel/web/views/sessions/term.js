@@ -1,6 +1,7 @@
 // The live terminal of a tmux window (ttyd behind /term/) and the pause while an agent moves between slots.
 import { html, enc, isPaletteKey } from '/ui/kit.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
+import { attachClipboard } from '/views/sessions/osc52.js';
 
 // Провайдеры (aia limits): строка подписки — общий кирпич /ui/limits.js (тот же вид в «Расходах»).
 // Агент, переезжающий из слота в слот: пока старый терминал закрывает соединение, новый не открывается (иначе два клиента
@@ -35,6 +36,7 @@ function Term({ item, onEnter, active }) {
         const w = f.current.contentWindow, t = w.term;
         if (t && t.attachCustomKeyEventHandler) {
           clearInterval(t0);
+          attachClipboard(w, t);   // copy in the session (OSC 52) -> the desktop clipboard
           t.attachCustomKeyEventHandler(e => {
             if (e.type !== 'keydown' || e.key !== 'Enter' || e.isComposing || e.altKey || e.metaKey || !(e.ctrlKey !== e.shiftKey)) return true;
             e.preventDefault(); t.input(e.ctrlKey ? '\x1b[13;5u' : '\x1b[13;2u', true); return false;   // 5 = Ctrl, 2 = Shift

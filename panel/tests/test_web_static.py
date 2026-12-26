@@ -618,7 +618,7 @@ class Static(unittest.TestCase):
 
     def test_the_sessions_page_is_split_into_parts(self):
         parts = sorted(os.listdir(os.path.join(WEB, "views", "sessions")))
-        self.assertEqual(parts, ["card.js", "filters.js", "hooks.js", "list.js", "meta.js", "newagent.js", "rank.js", "slot.js", "state.js", "term.js"])
+        self.assertEqual(parts, ["card.js", "filters.js", "hooks.js", "list.js", "meta.js", "newagent.js", "osc52.js", "rank.js", "slot.js", "state.js", "term.js"])
         with open(os.path.join(WEB, "views", "sessions.js"), encoding="utf-8") as f:
             self.assertLess(len(f.read().splitlines()), 200)                           # the page itself only composes the parts
 
