@@ -27,6 +27,7 @@ run install -d -m 750 -o 1000 -g 1000 "$var/$role/state"   # the chat bridge's s
 [ -e "$etc/$role/conf/allowlist.txt" ] || run install -m 644 "$here/allowlist.example.txt" "$etc/$role/conf/allowlist.txt"
 [ -e "$etc/$role/conf/secrets.conf" ] || run install -m 644 "$here/secrets.example.conf" "$etc/$role/conf/secrets.conf"
 [ -e "$etc/$role/conf/services.conf" ] || run install -m 644 "$here/services.example.conf" "$etc/$role/conf/services.conf"
+[ -e "$etc/$role/conf/timers.conf" ] || run install -m 644 "$here/timers.example.conf" "$etc/$role/conf/timers.conf"
 [ -e "$etc/$role/conf/connection.env.example" ] || run install -m 644 "$here/connection.env.example" "$etc/$role/conf/connection.env.example"
 [ -e "$etc/$role/conf/provider.conf.example" ] || run install -m 644 "$here/provider.conf.example" "$etc/$role/conf/provider.conf.example"
 [ -e "$etc/$role/conf/mp.conf.example" ] || run install -m 644 "$here/mp.conf.example" "$etc/$role/conf/mp.conf.example"

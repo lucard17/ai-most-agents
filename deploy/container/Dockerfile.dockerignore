@@ -10,4 +10,5 @@
 !deploy/container/*.sh
 !deploy/container/*.json
 !deploy/container/*.conf
+!deploy/container/timers.py
 !deploy/container/bin/claude-capped

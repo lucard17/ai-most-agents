@@ -82,7 +82,7 @@ On the host, per role `<role>`:
 | Path | What |
 | ---- | ---- |
 | `/etc/aia-bot/<role>/compose.yaml` | the compose file (from `compose.example.yaml`) |
-| `/etc/aia-bot/<role>/conf/` | mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`) |
+| `/etc/aia-bot/<role>/conf/` | mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `timers.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`) |
 | `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key` (or `claude-token` / `<provider>-key`), and for the tools `ssh-key`, `plan-env`, `glab-token`, and for the chat bridge `bot-token`, `edge-secret` (mode 600, root) |
 | `/etc/aia-bot/<role>/env` | systemd `EnvironmentFile` of the unit (`AIA_BOT_*` values compose maps: workdir, home pin, provider overrides, mp sync, ...) |
 | `/var/lib/aia-bot/<role>/home` | the agent's home: Claude transcripts and config, the writable workspace clone (`work/mp`), work home, memory |
@@ -375,6 +375,8 @@ never removes files, so the order does not matter.
 **Bridge.** Two bridges must never run with one token: switch the old bridge of the role off before the container starts
 (`EXCLUDE=<role>` in its connection, remove its token, `aimost wake rm <role>`, restart its `link` and `dispatch`).
 
+**Timers.** The role's PC timers move too, and are then disabled on the PC: `role-transfer.sh timers <role>` lists them (see "Timers").
+
 **Back (container -> workstation), checklist.** Stop the container. From the home volume take `work/mp/temp/<role>` ->
 `<workspace>/temp/<role>`; `.claude/agents/<role>.md`; `.claude/agent-memory/<role>`; the project memory
 (`.claude/projects/<escaped workdir>/memory`, or `.config/providers/claude/claude/projects/<escaped workdir>/memory` for the
@@ -384,6 +386,35 @@ settings from `conf/provider.conf` and the tiers from the env file into the work
 the provider config). Put the token back, remove `EXCLUDE`, `aimost wake add <role> --adapter claude`, restart the old
 `link`/`dispatch`, then start the session. (The recipe the container's `aia` recorded is not copied: its launcher is the
 container's.)
+
+## Timers
+
+A role's duties at a time (check something, put an event into its inbox) were systemd user timers on the owner's PC; with the PC
+off nobody runs them. The container has no cron and no systemd, so the `timers` service of the layer (`timers.sh`, run by
+`supervise.sh` as the agent, in `services.default.conf`) runs them from `/etc/aia-bot/<role>/conf/timers.conf`
+(`timers.example.conf`; `install-host.sh` lays out the file with comments only). No file, or no valid line: the service exits 0
+and sleeps (nothing restarts in a loop).
+
+Line: `name  schedule  [timeout=N]  command...` (`#` comments; the command goes through `bash -c` as the agent):
+
+| Schedule | Meaning |
+| ---- | ---- |
+| `every <N>m` / `every <N>h` | the first run after the start plus a jitter of up to 60 s, then N after each start (like `OnUnitActiveSec`) |
+| `at HH:MM[,HH:MM...] [TZ]` | every day on the wall clock; `TZ` is an IANA name such as `Europe/Moscow` (default: the container's zone) |
+| `cron <min> <hour>` | the two fields only: `*`, `*/N`, `a`, `a-b`, `a-b/N`, comma lists, in the container's zone. `*:00/15` is `cron */15 *`, `00/2:00:30` is `cron 0 */2` (seconds are dropped) |
+
+- One run per name at a time: when the previous run is still going at the next time, that time is skipped and logged.
+- `timeout=` (seconds, or `30s`/`10m`/`2h`; default 30 minutes): the run's process group is killed.
+- A bad line (unknown schedule, bad field, no command, duplicate name) is logged and skipped; the others still run.
+- Missed runs are not made up, except `at`: if the container was down at today's time and starts within 6 hours after it, and the
+  timer has not run since, it runs once at the start (logged as a catch-up).
+- Output: `~/.local/state/aia-timers/<name>.log` (a file over 256 KB is rotated to `<name>.log.1`), the last run and its exit
+  in `<name>.json` (`last_start`, `last_end`, `exit`, `timed_out`, `running`). The scheduler's own lines go to the container log.
+
+**Moving a PC timer.** Put its line in the role's `timers.conf`, restart the container, then **disable the PC timer**
+(`systemctl --user disable --now <name>.timer`): the same job on two machines runs twice. To find the candidates, on the PC:
+`deploy/container/role-transfer.sh timers <role>` lists the user timers whose `ExecStart` mentions the role (schedule and
+command); it only reads, the person decides. `OnCalendar` -> `at`/`cron`, `OnUnitActiveSec` -> `every`.
 
 ## Workspace layer
 

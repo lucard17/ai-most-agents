@@ -3,6 +3,7 @@
 #   role-transfer.sh export <role> --out <file.tar.gz> [options]     on the workstation, where the role lives now
 #   role-transfer.sh import <role> --in <file.tar.gz> [options]      on the container host, as root, with the role's container stopped
 #   role-transfer.sh remote <role> --host <host> [--container <name>] [--out FILE]   on the machine that sends events for the role
+#   role-transfer.sh timers <role> [--units-dir DIR]                 on the workstation: list its systemd user timers that run the role's scripts
 #
 # export collects into one tar.gz:
 #   meta/role.json, meta/provider.json, meta/recipe.json   what was read: the work home, the cwd, the launcher, the provider settings
@@ -47,17 +48,17 @@
 #                     <etc-root>/<role>/conf/aimost/remote/<local-role>.json on its host)
 set -euo pipefail
 die() { echo "role-transfer: $*" >&2; exit 1; }
-usage() { sed -n '2,47p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,48p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 py() { python3 -I "$@"; }
 
 cmd=${1:-}; [ -n "$cmd" ] || usage; shift
-case "$cmd" in export|import|remote) ;; -h|--help|help) usage ;; *) die "unknown command '$cmd' (export | import | remote)" ;; esac
+case "$cmd" in export|import|remote|timers) ;; -h|--help|help) usage ;; *) die "unknown command '$cmd' (export | import | remote | timers)" ;; esac
 role=${1:-}; [ -n "$role" ] || usage; shift
 case "$role" in *[!A-Za-z0-9._-]*) die "bad role name '$role'" ;; esac
 
 out= in= home= claude_dir= agents_dir= state_dir= ai_dir= config= connection=
 home_root=/var/lib/aia-bot etc_root=/etc/aia-bot workdir=/home/agent/work/mp home_rel=
-host= container= force=0
+host= container= force=0 units_dir=
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out=${2:-}; shift 2 ;;
@@ -75,6 +76,7 @@ while [ $# -gt 0 ]; do
     --home-rel) home_rel=${2:-}; shift 2 ;;
     --host) host=${2:-}; shift 2 ;;
     --container) container=${2:-}; shift 2 ;;
+    --units-dir) units_dir=${2:-}; shift 2 ;;
     --force) force=1; shift ;;
     -h|--help) usage ;;
     *) die "unknown option '$1'" ;;
@@ -379,5 +381,21 @@ with open(out, "w", encoding="utf-8") as f:
 PY
   chmod 600 "$out" 2>/dev/null || true
   echo "role-transfer: $role remote -> $out" >&2
+  ;;
+timers)
+  # read-only: the human decides. A timer moved into the container's timers.conf must be DISABLED here, or the job runs twice.
+  units_dir=${units_dir:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}
+  n=0
+  for tf in "$units_dir"/*.timer; do
+    [ -e "$tf" ] || continue
+    unit=$(sed -n 's/^Unit=//p' "$tf" | head -1); unit=${unit:-$(basename "$tf" .timer).service}
+    sf="$units_dir/$unit"; [ -e "$sf" ] || continue
+    ex=$(sed -n 's/^ExecStart=//p' "$sf" | grep -F -- "$role" || true)
+    [ -n "$ex" ] || continue
+    n=$((n + 1))
+    echo "$(basename "$tf"): $(grep -E '^(OnCalendar|OnUnitActiveSec|OnBootSec|OnUnitInactiveSec)=' "$tf" | tr '\n' ' ')"
+    printf '%s\n' "$ex" | sed 's/^/    ExecStart=/'
+  done
+  echo "role-transfer: $n timer(s) of $role in $units_dir; put each in the container's timers.conf, then: systemctl --user disable --now <name>.timer" >&2
   ;;
 esac
