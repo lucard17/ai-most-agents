@@ -161,7 +161,7 @@ class Listing(Base):
         self.assertEqual(rows["from-manifest"]["provider"], "go")
         self.assertEqual(rows["from-role"]["role"], True)
         self.assertEqual(rows["from-recipe"]["role"], False)
-        self.assertEqual(set(rows["from-role"]), {"name", "harness", "provider", "live", "manifest", "role"})
+        self.assertEqual(set(rows["from-role"]), {"name", "harness", "provider", "live", "manifest", "role", "desired"})
         rc, text, _ = cli("ls")
         self.assertIn("from-wake", text)
 
@@ -183,7 +183,7 @@ class Show(Base):
         self.assertEqual(rc, 0)
         d = json.loads(out)
         self.assertEqual(set(d), {"name", "known", "folder", "manifest", "role", "harness", "recipe", "live", "live_status",
-                                  "launch", "session", "agent_layer", "home", "memory", "plugins", "desired", "problems"})
+                                  "launch", "session", "agent_layer", "home", "memory", "plugins", "desired", "reconcile", "problems"})
         self.assertEqual(set(d["launch"]), {"provider", "model", "window"})
         self.assertEqual(set(d["home"]), {"path", "context"})
         self.assertEqual(set(d["memory"]), {"path", "exists", "files"})

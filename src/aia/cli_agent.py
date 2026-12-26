@@ -1,4 +1,5 @@
-"""aia agent show <name> [--json] | ls [--json] | check <name> — one read-only view of an agent (docs/agent.md).
+"""aia agent show <name> [--json] | ls [--json] | check <name> — one read-only view of an agent (docs/agent.md);
+aia agent reconcile [--dry-run] [--json] — the scheduled pass (= aia dispatch once).
 
 `show`: role, harness, recipe, provider/model/window, session settings with their source, home, memory, plugins,
 desired state, problems; exit 2 for a name nothing knows. `ls`: every known agent, one row. `check`: the manifest's
@@ -66,6 +67,7 @@ def render(d: dict) -> str:
     L.append("  desired state:")
     for k, e in d["desired"].items():
         L.append("    %-12s %-12s (%s)" % (k, _v(e["value"]), e["source"]))
+    L.append("  reconcile: %s" % _v(d.get("reconcile")))
     L.append("  problems   %s" % ("none" if not d["problems"] else ""))
     for x in d["problems"]:
         L.append("    - " + x)
@@ -79,14 +81,17 @@ def _ls(cfg: dict, as_json: bool) -> int:
     if as_json:
         print(json.dumps(rows, ensure_ascii=False, indent=1))
         return 0
-    print("%-28s %-9s %-14s %-8s %-9s %s" % ("name", "harness", "provider", "state", "manifest", "role"))
+    print("%-28s %-9s %-14s %-8s %-8s %-9s %s" % ("name", "harness", "provider", "state", "desired", "manifest", "role"))
     for r in rows:
-        print("%-28s %-9s %-14s %-8s %-9s %s" % (r["name"], r["harness"], _v(r["provider"]), "live" if r["live"] else "stopped",
-                                                  "yes" if r["manifest"] else "no", "yes" if r["role"] else "no"))
+        print("%-28s %-9s %-14s %-8s %-8s %-9s %s" % (r["name"], r["harness"], _v(r["provider"]), "live" if r["live"] else "stopped",
+                                                       _v(r["desired"]), "yes" if r["manifest"] else "no", "yes" if r["role"] else "no"))
     return 0
 
 
 def main(argv: list) -> int:
+    if argv and argv[0] == "reconcile":
+        from . import dispatch
+        return dispatch.main(["once"] + argv[1:])
     if not argv or argv[0] not in ("show", "ls", "check"):
         return cliargs.fail(__doc__)
     cmd = argv[0]

@@ -131,7 +131,8 @@ def roles(cfg: dict) -> list:
             order = [a for a in harness.ADAPTERS if a in regs] + [a for a in regs if a not in harness.ADAPTERS]
             skip = set().union(*(regs[a] for a in order[:order.index(h.name)]))
         out += h.sleep_roles(cfg, skip)
-    return out
+    from . import agent      # the manifest's `sleep: false` takes the agent out of the night's pass — here, the one place
+    return [r for r in out if not agent.sleep_off(cfg, r["name"])]
 
 
 def _claude_roles(cfg: dict, exclude: set) -> list:

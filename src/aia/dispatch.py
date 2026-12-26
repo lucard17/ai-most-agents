@@ -1,11 +1,12 @@
-"""aia dispatch — the session dispatcher's one scheduled pass.
+"""aia dispatch — the session dispatcher's one scheduled pass; the same pass is `aia agent reconcile`.
 
-  aia dispatch once [--dry-run] [--json]   one pass: limits sample, idle compaction, nightly sleep
+  aia dispatch once [--dry-run] [--json]   one pass: limits sample, idle compaction, nightly sleep, desired state
 
-The pass runs the same three jobs the separate timers did, with the same rules and thresholds:
+The pass runs the same jobs the separate timers did, with the same rules and thresholds:
   limits  `aia limits --refresh`  — poll the subscriptions, append the history, notify thresholds/resets;
   idle    `aia idle once`         — compact idle sessions (cache window / token threshold);
-  sleep   `aia sleep once`        — inside `sleep.window`, nudge the roles with a persistent home to /sleep.
+  sleep   `aia sleep once`        — inside `sleep.window`, nudge the roles with a persistent home to /sleep;
+  desired the agents' manifests     — `agent.reconcile_pass`: raise an agent whose manifest says `running` (docs/agent.md).
 One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `aia dispatch once`. A failing step is
 logged and never hides the others. Every pass writes one summary line to `dispatch.log`; the steps keep their own
 detailed logs (`limits.log`, `idle.log`, `sleep.log`). `--dry-run` passes dry to idle and sleep and skips the limits
@@ -23,7 +24,7 @@ from typing import Optional
 from . import config, idle, limits, locks, sleep, state
 
 C = "dispatch"
-STEPS = ("limits", "idle", "sleep")
+STEPS = ("limits", "idle", "sleep", "desired")
 
 
 def _log(msg: str) -> None:
@@ -67,7 +68,12 @@ def once(cfg: Optional[dict] = None, dry: bool = False, now: Optional[float] = N
 
     step("limits", _limits)
     step("idle", _idle)
+    def _desired():
+        from . import agent
+        return agent.reconcile_pass(cfg, dry, now)
+
     step("sleep", _sleep)
+    step("desired", _desired)
     out["duration_ms"] = int((time.time() - t0) * 1000)
     _log("pass%s: %s (%.1fs)" % (" dry" if dry else "", ", ".join(summary_line(out["steps"], name) for name in STEPS),
                                  (time.time() - t0)))

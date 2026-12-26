@@ -66,8 +66,8 @@ of git.
   and force, `aia session-config` (`{data}/opencode-settings/<role>.json`), sleep, panel collector, `aia usage`
   events and `aia stats` rows from `opencode.db`; OpenCode has no Stop/PostToolUse hooks: budget tiers are stored,
   not delivered; `/self-restart` unsupported there.
-- **Session dispatcher pass** (`aia dispatch once [--dry-run] [--json]`, `aia-dispatch.timer` every 5 min): one pass
-  runs limits sample + idle compaction + nightly sleep in that order, same rules and thresholds as the three commands;
+- **Session dispatcher pass** (`aia agent reconcile [--dry-run] [--json]`, synonym `aia dispatch once`, `aia-dispatch.timer` every 5 min): one pass
+  runs limits sample + idle compaction + nightly sleep + the manifests' desired state (`agent.reconcile` report|apply) in that order, same rules and thresholds as the three commands;
   a failing step is logged and never hides the others; one summary line per pass in `dispatch.log` (`docs/dispatch.md`).
 - **Idle compaction** (`aia idle set|unset|ls|once|check`, run by `aia dispatch once`): triggers — the cache window
   (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`

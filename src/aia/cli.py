@@ -6,7 +6,7 @@
   aia tab open|bg|attach|ls …          start a named session or role in a tab or in the background
   aia idle set|unset|ls|once|check …   compact idle sessions before their prompt cache expires (check: token threshold, exit 10 when acted)
   aia sleep once|ls [--dry-run]        nightly sleep pass for roles with a persistent home (window 03:00-05:00)
-  aia dispatch once [--dry-run] [--json]  one dispatcher pass: limits sample + idle compaction + nightly sleep
+  aia dispatch once [--dry-run] [--json]  one pass: limits + idle compaction + nightly sleep + desired state (= aia agent reconcile)
   aia offpeak [--json] [--at EPOCH]    is it peak or off-peak now (`usage.peak_utc`) and when the next window starts
   aia restart ls|ask|answer|run <name> [--provider P] [--dry] …   restart sessions one by one, idle and asked first
   aia key set|rm|ls|path             one DeepSeek token per agent in the key file (hidden prompt, never printed)

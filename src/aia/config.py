@@ -54,6 +54,9 @@ DEFAULTS = {
     },
     "agent": {
         "dirs": ["~/.config/ai-most-agents/agents"],  # folders of agents: <dir>/<name>/agent.json (docs/agent.md); first wins
+        "reconcile": "report",     # report | apply: the `desired` step of the pass only lists what it would raise, or raises
+        "reconcile_max": 2,        # at most this many raises per pass
+        "reconcile_backoff": 1800, # seconds before a raise that failed is tried again
     },
     "idle": {
         "pct": 70,
@@ -208,6 +211,9 @@ SCHEMA = {
     "tab.verify_timeout": ("int", "seconds to wait for a new tab's session to appear"),
     "tab.bg_args": ("list", "extra claude arguments for a background session"),
     "agent.dirs": ("list", "folders of agents (<dir>/<name>/agent.json); the first one holding the name wins"),
+    "agent.reconcile": ("str", "report | apply: the pass's `desired` step lists what it would raise, or raises (docs/agent.md)"),
+    "agent.reconcile_max": ("int", "most raises of agents per pass"),
+    "agent.reconcile_backoff": ("int", "seconds before an agent whose raise failed is raised again"),
     "idle.pct": ("num", "cache-window trigger: % of the window the context must reach"),
     "idle.lead": ("int", "seconds before the 1h cache expires to compact"),
     "idle.compact_pct": ("num", "token trigger as % of the session window"),

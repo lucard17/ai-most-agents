@@ -73,7 +73,27 @@ the plugin layer lines. No manifest changes nothing.
 Test: tests/test_agent_layer.py::Precedence, tests/test_agent_layer.py::Plugins,
 tests/test_agent.py::Show::test_the_manifest_session_dict_is_shown_and_is_the_effective_default.
 
+## Reconcile (L5a)
+
+`aia agent reconcile [--dry-run] [--json]` is the scheduled pass (`docs/dispatch.md`; `aia dispatch once` is a synonym):
+limits, idle, sleep, then the step **desired**. For each agent with a manifest and a `state` it compares the manifest with the world:
+
+| manifest | world | verdict |
+| --- | --- | --- |
+| `place` is not `local` | - | `not here`, nothing done |
+| `running` | not live, has a recipe | `would raise` (apply mode: raised as `aia up <name>` does, under the session lock with wait 0; Busy: skipped this pass) |
+| `running` | not live, no recipe | `no recipe`, never raised |
+| `running` | raised and failed lately | `backoff until …` (`agent.reconcile_backoff`, state `{state}/agent/reconcile.json`) |
+| `off` | live | `should be off` — only reported, never closed |
+| `asleep` | any | nothing yet |
+
+Config `agent.reconcile` = `report` (default: only lists) | `apply`; `agent.reconcile_max` (default 2 raises per pass);
+`agent.reconcile_backoff` (default 1800 s). `--dry-run` never raises, even in apply mode. The manifest's `sleep: false`
+takes the agent out of the nightly `/sleep` (`sleep.roles`); `true` or absent: the old rule. `aia agent ls` shows the
+manifest `state` as `desired`; `aia agent show` prints `reconcile: <verdict>`.
+Test: tests/test_agent_reconcile.py::Desired, tests/test_agent_reconcile.py::Sleep, tests/test_agent_reconcile.py::Entry.
+
 ## Not yet
 
 Later stages: a per-agent `agents/` subset (needs a decision), applying manifest `provider`/`cwd`/`args`; `pack`, `deploy`,
-`new`, `edit`, `retire`, `reconcile`. None of them exists in L1.
+`new`, `edit`, `retire`.

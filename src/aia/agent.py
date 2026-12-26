@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import List, Optional, Tuple
 
 from . import config, home, launch_plan, providers, recipe, session_settings, wakelist
@@ -250,9 +251,17 @@ def view(cfg: dict, name: str) -> dict:
         "plugins": dict(_plugins(cfg, str(provider) if provider else "", name, session_settings.of(name)),
                         manifest=(man or {}).get("plugins") if isinstance((man or {}).get("plugins"), dict) else {}),
         "desired": desired,
+        "reconcile": _reconcile_line(cfg, name, bool(live)),
         "problems": problems,
     })
     return out
+
+
+def _reconcile_line(cfg: dict, name: str, live: bool) -> str:
+    v = reconcile_verdict(cfg, name, live)
+    if not v:
+        return "not managed"
+    return v["verdict"] + (" " + v["detail"] if v["verdict"] == "backoff" else "")
 
 
 def row(cfg: dict, name: str, live_names: Optional[set] = None) -> Optional[dict]:
@@ -280,4 +289,118 @@ def row(cfg: dict, name: str, live_names: Optional[set] = None) -> Optional[dict
     else:
         live = name in live_names
     return {"name": name, "harness": harness.role(cfg, name) or "claude", "provider": prov, "live": live,
-            "manifest": bool(mpath), "role": bool(role)}
+            "manifest": bool(mpath), "role": bool(role), "desired": (man or {}).get("state")}
+
+
+# reconcile: the pass's `desired` step (docs/agent.md "Reconcile") -----------------------------------------------------
+
+def sleep_off(cfg: dict, name: str) -> bool:
+    """True when the manifest says `sleep: false` (the nightly /sleep skips the agent). No manifest or `true`: today's rule."""
+    man, _p = load_manifest(cfg, name)
+    return bool(man) and man.get("sleep") is False
+
+
+def _backoff_path() -> str:
+    from . import state
+    return os.path.join(state.state_dir("agent"), "reconcile.json")
+
+
+def _failures() -> dict:
+    try:
+        with open(_backoff_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def reconcile_verdict(cfg: dict, name: str, live: Optional[bool] = None, now: Optional[float] = None) -> Optional[dict]:
+    """What the pass would do about `name`: {"verdict": would raise|ok|not here|should be off|asleep|no recipe|backoff,
+    "detail"}; None when the agent has no manifest or no `state` (not managed)."""
+    from . import session, state
+    man, _p = load_manifest(cfg, name)
+    if not man or man.get("state") not in STATES:
+        return None
+    if (man.get("place") or "local") != "local":
+        return {"verdict": "not here", "detail": "place %s" % man.get("place")}
+    if live is None:
+        try:
+            live = bool(session.Session(name, cfg).live)
+        except Exception:
+            live = False
+    st = man["state"]
+    if st == "off":
+        return {"verdict": "should be off" if live else "ok", "detail": ""}
+    if st == "asleep":
+        return {"verdict": "asleep", "detail": "nothing is done for it yet"}
+    if live:
+        return {"verdict": "ok", "detail": ""}
+    if not recipe.read(name):
+        return {"verdict": "no recipe", "detail": "nothing to raise it from"}
+    until = float((_failures().get(name) or {}).get("until") or 0)
+    now = state.now() if now is None else now
+    if until > now:
+        return {"verdict": "backoff", "detail": "until %s" % time.strftime("%H:%M:%S", time.localtime(until)), "until": until}
+    return {"verdict": "would raise", "detail": ""}
+
+
+def _note_raise(name: str, until: Optional[float], rc) -> None:
+    """Remember a failed raise (until when not to try again) or forget it after a good one."""
+    from . import locks
+
+    def fn(d):
+        if until is None:
+            d.pop(name, None)
+        else:
+            d[name] = {"until": until, "rc": str(rc)}
+    locks.update_json(_backoff_path(), fn, "agent-reconcile", 0)
+
+
+def reconcile_pass(cfg: dict, dry: bool = False, now: Optional[float] = None) -> dict:
+    """The `desired` step. Report mode (`agent.reconcile` default) prints what it would raise; apply mode raises an
+    agent whose manifest says `running` and whose session is not live, the way `aia up <name>` does, under the session
+    lock (wait 0), at most `agent.reconcile_max` per pass, a failed raise not again before `agent.reconcile_backoff`.
+    A session that should be off is only reported — never closed. -> {"count": raised or would-raise}."""
+    from . import locks, sessions, state
+    c = cfg.get("agent") or {}
+    apply = c.get("reconcile") == "apply" and not dry
+    cap = int(c.get("reconcile_max") if c.get("reconcile_max") is not None else 2)
+    pause = int(c.get("reconcile_backoff") if c.get("reconcile_backoff") is not None else 1800)
+    t = state.now() if now is None else now
+    count = raised = 0
+    for name in names(cfg):
+        if not manifest_path(cfg, name):
+            continue
+        v = reconcile_verdict(cfg, name, None, t)
+        if not v:
+            continue
+        if v["verdict"] != "would raise":
+            if v["verdict"] not in ("ok", "asleep"):
+                print("%s: %s%s" % (name, v["verdict"], " (%s)" % v["detail"] if v["detail"] else ""))
+            continue
+        if not apply:
+            print("%s: would raise%s" % (name, "" if dry else " (agent.reconcile = report)"))
+            count += 1
+            continue
+        if raised >= cap:
+            print("%s: would raise — over agent.reconcile_max (%d), next pass" % (name, cap))
+            continue
+        try:
+            with locks.session(name, 0, "reconcile raise of " + name):
+                rc = sessions.up([name])
+        except locks.Busy as e:
+            print("%s: busy this pass (%s)" % (name, e))
+            continue
+        except Exception as e:
+            rc = "%s: %s" % (type(e).__name__, e)
+        raised += 1
+        count += 1
+        if rc == 0:
+            print("%s: raised" % name)
+            state.log("dispatch", "agent %s raised" % name)
+            _note_raise(name, None, rc)
+        else:
+            print("%s: raise failed (%s) — not again for %d s" % (name, rc, pause))
+            state.log("dispatch", "agent %s raise failed (%s)" % (name, rc))
+            _note_raise(name, t + pause, rc)
+    return {"count": count}
