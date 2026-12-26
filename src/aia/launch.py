@@ -496,6 +496,23 @@ def unset_prefix(identity: Optional[str]) -> str:
     return "unset %s && " % " ".join(LEAK)
 
 
+NO_BG = "CLAUDE_CODE_DISABLE_AGENT_VIEW"   # Claude Code: no `/background`, `--bg`, `claude agents`, on-demand daemon
+
+
+def no_bg_prefix(cfg: Optional[dict], name: str) -> str:
+    """`CLAUDE_CODE_DISABLE_AGENT_VIEW=1 ` for the line typed into an INTERACTIVE tab (`aia tab open`, the return after
+    a restart): inside the tab `/background` is refused, so the role is not sent to the background (where Claude Code
+    closes an idle session after an hour). Only this process: `claude --bg`, `claude agents --json` of the tools and the
+    provider's settings never carry it. `tab.block_bg: false` turns it off, `tab.bg_allowed` (name globs) keeps it off
+    for those sessions; "" then."""
+    tab = (cfg or {}).get("tab") or {}
+    if not tab.get("block_bg", True):
+        return ""
+    if any(fnmatch.fnmatchcase(name or "", str(g)) for g in tab.get("bg_allowed") or []):
+        return ""
+    return NO_BG + "=1 "
+
+
 def runner(identity: Optional[str], program: Optional[str]) -> tuple:
     """(program to run, env to set) of a launch that is not typed into a shell (`claude --bg`). With an identity: the
     wrapper with `AIA_INNER` and `AIA_IDENTITY` set; without: the program, and both variables removed (value `None`)."""

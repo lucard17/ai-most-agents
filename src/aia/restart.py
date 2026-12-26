@@ -514,8 +514,8 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
         _log("run %s: refused: %s" % (name, "; ".join(bad)))
         return _fail("%r: %s" % (name, "; ".join(bad)))
     typed_launch = lb.compose(identity, launch[0], launch[1:]) if launch else launch
-    back = "cd %s && %s%s%s" % (shlex.quote(cwd), lb.unset_prefix(identity),
-                                "AIA_EPHEMERAL=1 " if rrec.get("ephemeral") else "", lb.shell_join(typed_launch))
+    back = "cd %s && %s%s%s%s" % (shlex.quote(cwd), lb.unset_prefix(identity), lb.no_bg_prefix(cfg, name),
+                                  "AIA_EPHEMERAL=1 " if rrec.get("ephemeral") else "", lb.shell_join(typed_launch))
     cc = cfg["compact"]
     # read before /exit: the process and its environment are gone afterwards
     pid_env = procs.environ(pid)

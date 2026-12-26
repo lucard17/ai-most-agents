@@ -27,7 +27,7 @@ FAKE = textwrap.dedent('''\
     with open(os.path.join(T, "envs"), "a") as f:  # the markers a fake was started with
         f.write(json.dumps(["%(tool)s", sorted(k for k in os.environ if k.startswith(("CLAUDE", "PLAN_")))]) + "\\n")
     with open(os.path.join(T, "env_values"), "a") as f:  # selected values for assertions that need them
-        f.write(json.dumps(["%(tool)s", {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "TZ", "AIA_EPHEMERAL")}]) + "\\n")
+        f.write(json.dumps(["%(tool)s", {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "TZ", "AIA_EPHEMERAL", "CLAUDE_CODE_DISABLE_AGENT_VIEW")}]) + "\\n")
     world_path = os.path.join(T, "world.json")
     world = json.load(open(world_path)) if os.path.exists(world_path) else {}
     def save():
@@ -214,7 +214,7 @@ class Isolated(unittest.TestCase):
         # fast timings for every test
         self.config({"compact": {"busy_tries": 2, "busy_pause": 0, "wake_delay": 0, "poll": 0, "delay": 0,
                                  "bg_idle_timeout": 0, "bg_compact_timeout": 0},
-                     "terminal": {"chunk_pause": 0}, "tab": {"verify_timeout": 1}, "restart": {"exit_timeout": 1}},
+                     "terminal": {"chunk_pause": 0}, "tab": {"verify_timeout": 1, "block_bg": False}, "restart": {"exit_timeout": 1}},
                     user=True)
 
     def tearDown(self):

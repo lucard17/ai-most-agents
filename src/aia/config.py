@@ -51,6 +51,8 @@ DEFAULTS = {
         "default_session": "agents",
         "verify_timeout": 40,
         "bg_args": ["--dangerously-skip-permissions"],
+        "block_bg": True,     # an interactive tab gets CLAUDE_CODE_DISABLE_AGENT_VIEW=1: no `/background` inside it
+        "bg_allowed": [],     # name globs of sessions that may still be sent to the background by hand
     },
     "agent": {
         "dirs": ["~/.config/ai-most-agents/agents"],  # folders of agents: <dir>/<name>/agent.json (docs/agent.md); first wins
@@ -224,6 +226,8 @@ SCHEMA = {
     "tab.default_session": ("str", "tmux session used when none is named"),
     "tab.verify_timeout": ("int", "seconds to wait for a new tab's session to appear"),
     "tab.bg_args": ("list", "extra claude arguments for a background session"),
+    "tab.block_bg": ("bool", "an interactive tab refuses /background (CLAUDE_CODE_DISABLE_AGENT_VIEW=1 in its environment)"),
+    "tab.bg_allowed": ("list", "name globs of sessions whose tab keeps /background"),
     "agent.dirs": ("list", "folders of agents (<dir>/<name>/agent.json); the first one holding the name wins"),
     "agent.reconcile": ("str", "report | apply: the pass's `desired` step lists what it would raise, or raises (docs/agent.md)"),
     "agent.reconcile_max": ("int", "most raises of agents per pass"),

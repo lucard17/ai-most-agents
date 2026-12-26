@@ -352,6 +352,13 @@ class Restart(RestartWorld):
         # /exit into Claude's input — submit (Ctrl+X Enter); the return command into the shell — a plain Enter
         self.assertEqual(self.load_world()["tmux"]["zs1"]["panes"][0]["keys"], ["submit", "enter"])
 
+    def test_the_return_line_keeps_the_block_of_background_in_the_tab(self):
+        self.config({"tab": {"block_bg": True}}, user=True)   # the helper turns it off for the exact-line tests
+        rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.lines()[-1], self.expected_back().replace(
+            "&& claude", "&& CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude", 1))
+
     def test_a_session_without_a_recipe_is_recorded_first_and_then_restarted(self):
         """The one place the live command line is read is the recorder: `run` records the recipe of a session that has none,
         then builds the return line from it."""

@@ -127,6 +127,20 @@ class Open(Base):
         self.assertIn("AIA_EPHEMERAL=1 claude", self.tab_command("ops"))
         self.assertEqual(self.tab_command("reviewer").count("AIA_EPHEMERAL=1"), 1)
 
+    def test_interactive_tab_blocks_background_by_environment_and_the_config_can_turn_it_off(self):
+        self.config({"tab": {"block_bg": True}}, user=True)   # the helper turns it off for the exact-line tests
+        rc, _, err = run(["open", "reviewer", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("CLAUDE_CODE_DISABLE_AGENT_VIEW=1 claude", self.tab_command("reviewer"))
+        self.config({"tab": {"bg_allowed": ["ops*"]}}, user=True)
+        rc, _, err = run(["open", "ops", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("CLAUDE_CODE_DISABLE_AGENT_VIEW", self.tab_command("ops"))
+        self.config({"tab": {"block_bg": False}}, user=True)
+        rc, _, err = run(["open", "reviewer", "--name", "reviewer-2", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("CLAUDE_CODE_DISABLE_AGENT_VIEW", self.tab_command("reviewer-2"))
+
     def test_resumes_last_session_of_the_name_from_role_dir_with_bars(self):  # oracle 1, 2
         self.session_file(self.project, SID_A, "reviewer", age=100)
         self.session_file(self.project, SID_B, "reviewer", age=50)   # most recent of this name
@@ -527,6 +541,19 @@ class Background(Base):
         vals = self.env_values("claude")
         idx = next(i for i, c in enumerate(calls) if "--bg" in c)
         self.assertEqual(vals[idx].get("AIA_EPHEMERAL"), "1")
+
+    def test_bg_never_carries_the_agent_view_block(self):
+        """The block is for the interactive tab only: `claude --bg` and its relaunch must work."""
+        os.environ["CLAUDE_CODE_DISABLE_AGENT_VIEW"] = "1"   # a session that has it starts `aia tab bg`
+        try:
+            rc, _, err = run(["bg", "reviewer", "--name", "reviewer-nb", "/inbox"])
+        finally:
+            os.environ.pop("CLAUDE_CODE_DISABLE_AGENT_VIEW", None)
+        self.assertEqual(rc, 0, err)
+        calls = self.calls("claude")
+        idx = next(i for i, c in enumerate(calls) if "--bg" in c)
+        self.assertIsNone(self.env_values("claude")[idx]["CLAUDE_CODE_DISABLE_AGENT_VIEW"])
+        self.assertNotIn("CLAUDE_CODE_DISABLE_AGENT_VIEW", " ".join(calls[idx]))
 
     def test_bg_of_a_provider_session_carries_the_provider(self):
         """tab.py bg used to call the tiers without the program: the provider's address and model were dropped."""

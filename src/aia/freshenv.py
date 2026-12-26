@@ -27,6 +27,11 @@ DROP = ["CLAUDECODE", "CLAUDE_CODE_*", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_PR
 KEEP = ["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]
 
 
+# the tab's own block of `/background` (launch.no_bg_prefix): a `*_DISABLE_*` setting that every other process aia starts
+# must NOT inherit — `claude --bg` and `claude agents --json` stop working with it
+NO_BG = "CLAUDE_CODE_DISABLE_AGENT_VIEW"
+
+
 def manager_env() -> Dict[str, str]:
     """The user service manager's environment, {} where there is none (macOS, containers)."""
     try:
@@ -75,7 +80,7 @@ def without_markers(env: Dict[str, str], extra: Optional[Iterable[str]] = None) 
     2026-11-28: a tmux session created by `aia tab open` gave every claude in it "Transcript saving is off — inherited
     CLAUDE_CODE_CHILD_SESSION marker")."""
     drop = DROP + list(_configured_drop() if extra is None else extra)
-    out = {k: v for k, v in env.items() if ("_DISABLE_" in k and k.startswith("CLAUDE_CODE_")) or not _dropped(k, drop)}
+    out = {k: v for k, v in env.items() if k != NO_BG and (("_DISABLE_" in k and k.startswith("CLAUDE_CODE_")) or not _dropped(k, drop))}
     if out.get("PATH"):
         out["PATH"] = clean_path(out["PATH"])
     return out

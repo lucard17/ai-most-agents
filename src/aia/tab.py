@@ -301,7 +301,8 @@ def cmd_open(argv: List[str]) -> int:
     args = plan.argv
     # the tab stays after the session ends: what it ended with is visible
     # --home rides to the session as AIA_HOME_PIN; its SessionStart hook pins it (see home spec); --ephemeral — as AIA_EPHEMERAL
-    command = "cd %s && %s%s%s%s; exec bash" % (shlex.quote(wd), launch.unset_prefix(identity),
+    command = "cd %s && %s%s%s%s%s; exec bash" % (shlex.quote(wd), launch.unset_prefix(identity),
+                                              launch.no_bg_prefix(cfg, name),
                                               "AIA_EPHEMERAL=1 " if ephem else "",
                                               ("AIA_HOME_PIN=%s " % shlex.quote(home_dir)) if home_dir else "",
                                               launch.shell_join(args))

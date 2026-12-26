@@ -318,6 +318,17 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
   panel's «Новый агент» uses it. The line typed is `AIA_INNER=<provider> AIA_IDENTITY=<identity> <identity> …`.
   `Test: tests/test_tab.py::Open::test_resumes_last_session_of_the_name_from_role_dir_with_bars`,
   `tests/test_tab.py::Open::test_role_with_a_recipe_resumes_its_conversation_from_another_directory`.
+- **No `/background` in an interactive tab.** The line `aia tab open` types (and the line `aia restart` types for the
+  return) starts with `CLAUDE_CODE_DISABLE_AGENT_VIEW=1`: Claude Code then refuses `/background` and `/bg` inside the
+  tab (a role sent to the background by hand was closed by Claude Code after an hour idle). Only that process carries
+  the variable: `aia tab bg`, `claude --bg` and its relaunch, and the tools' own `claude agents --json` never do (a
+  `CLAUDE_CODE_*` variable of a calling session is dropped — `freshenv`), and nothing is written into the provider's
+  `settings.json` (it would break `--bg`, the bridge's relaunch and the liveness poll). `tab.block_bg: false` turns it
+  off for all, `tab.bg_allowed` (name globs) for those sessions. The session stays an ordinary interactive one for
+  `claude agents --json` and `aia restart ls`.
+  `Test: tests/test_tab.py::Open::test_interactive_tab_blocks_background_by_environment_and_the_config_can_turn_it_off`,
+  `tests/test_tab.py::Background::test_bg_never_carries_the_agent_view_block`,
+  `tests/test_restart.py` (the typed return line starts with the variable).
 - `aia tab bg <role> [--name <name>] [--resume <uuid>] [--model <m>] [--no-verify] [--ephemeral] ["<prompt>"]` — a background session
   (`claude --bg`); with `--resume` the prompt defaults to `/wake-up`, the home pin moves to the new session id. The
   recipe's own `args` (the person's extras) are carried; a `--model` of the recipe is replaced by the call's or the
