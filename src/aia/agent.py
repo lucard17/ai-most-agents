@@ -205,7 +205,7 @@ def _memory(name: str) -> dict:
     return {"path": p, "exists": os.path.isdir(p), "files": n}
 
 
-def view(cfg: dict, name: str) -> dict:
+def _view(cfg: dict, name: str) -> dict:
     """The assembled agent (JSON-able). `known` is False when nothing at all names it."""
     from . import harness, session
     problems: List[str] = []
@@ -409,3 +409,10 @@ def reconcile_pass(cfg: dict, dry: bool = False, now: Optional[float] = None) ->
             state.log("dispatch", "agent %s raise failed (%s)" % (name, rc))
             _note_raise(name, t + pause, rc)
     return {"count": count}
+
+
+def view(cfg: dict, name: str) -> dict:
+    """The assembled agent (see `_view`); one reading of the live sessions for the whole view."""
+    from . import claude
+    with claude.snapshot():
+        return _view(cfg, name)

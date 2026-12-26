@@ -8,6 +8,7 @@ config dir with its own sessions and transcripts. `$AIA_CLAUDE` replaces the `cl
 from __future__ import annotations
 
 import glob
+import contextlib
 import json
 import os
 import re
@@ -106,12 +107,32 @@ def _registry_rows(d: str) -> list:
     return out
 
 
+_SNAPSHOT: Optional[list] = None
+
+
+@contextlib.contextmanager
+def snapshot():
+    """Inside the block every `agents()` call returns one reading taken at entry (a view that asks "is it live?" several
+    times pays for `claude agents --json` once). Nested blocks reuse the outer reading."""
+    global _SNAPSHOT
+    if _SNAPSHOT is not None:
+        yield
+        return
+    _SNAPSHOT = agents()
+    try:
+        yield
+    finally:
+        _SNAPSHOT = None
+
+
 def agents(rows: Optional[list] = None) -> list:
     """Live sessions of every config dir, merged; each row carries `_dir` — the config dir it came from. A provider's
     own dir has its own supervisor: `claude agents --json` runs once per dir with `CLAUDE_CONFIG_DIR`. A fresh
     interactive session that the command does not list yet is taken from the dir's session registry (`_registry`)."""
     if rows is not None:
         return rows
+    if _SNAPSHOT is not None:
+        return _SNAPSHOT
     out: list = []
     main = os.path.realpath(_main_dir())
     for d in config_dirs():

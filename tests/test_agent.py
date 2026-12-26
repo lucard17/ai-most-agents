@@ -250,3 +250,20 @@ class Show(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Snapshot(unittest.TestCase):
+    def test_the_live_sessions_are_read_once_inside_a_snapshot(self):
+        from aia import claude
+        from unittest import mock
+        calls = []
+
+        def fake_run(args, **kw):
+            calls.append(args)
+            return mock.Mock(stdout="[]")
+        with mock.patch.object(claude, "run", fake_run), mock.patch.object(claude, "config_dirs", lambda: ["/nonexistent-dir"]):
+            with claude.snapshot():
+                claude.agents(); claude.by_name("x"); claude.live()
+            self.assertEqual(len(calls), 1)
+            claude.agents()
+            self.assertEqual(len(calls), 2)  # outside the block every call reads again
