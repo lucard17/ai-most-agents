@@ -19,7 +19,9 @@ cleanup() {
 }
 trap cleanup EXIT
 ensure_image() {
-  docker image inspect "$IMAGE" >/dev/null 2>&1 && return 0
+  # always built from the working tree (the layer cache makes a repeat cheap): an image left from an earlier run would test old
+  # code; run.sh builds once and tells the files so
+  [ -n "${AIA_TEST_IMAGE_READY:-}" ] && docker image inspect "$IMAGE" >/dev/null 2>&1 && return 0
   echo "building $IMAGE ..."
   local pa=(); [ -n "${HTTPS_PROXY:-}" ] && pa=(--network host --build-arg "HTTPS_PROXY=$HTTPS_PROXY" --build-arg "HTTP_PROXY=${HTTP_PROXY:-$HTTPS_PROXY}")
   docker build -q "${pa[@]}" -f "$ROOT/deploy/container/Dockerfile" -t "$IMAGE" "$ROOT" >/dev/null || { echo "FAIL: image build"; exit 1; }

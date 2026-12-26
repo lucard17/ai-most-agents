@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 skip_without_docker
 had=0; docker image inspect "$IMAGE" >/dev/null 2>&1 && had=1
-ensure_image
+ensure_image; export AIA_TEST_IMAGE_READY=1
 # the files are independent (own containers, networks, temp dirs): AIA_TEST_JOBS of them at a time, each output printed whole
 rc=0; logs=$(mktemp -d); TMPS+=("$logs")
 one() { bash "$1" > "$2/$(basename "$1").log" 2>&1; r=$?; echo "== $(basename "$1")"; cat "$2/$(basename "$1").log"; return "$r"; }

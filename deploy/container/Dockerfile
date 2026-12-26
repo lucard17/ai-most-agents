@@ -8,8 +8,8 @@ ARG AIA_BOT_PERMISSIONS=bypass
 # the ai-most chat bridge (public repository): a full commit of main (or a release tag with AIMOST_COMMIT naming its commit);
 # a tag can be moved, a commit cannot: the build stops when the ref points elsewhere
 ARG AIMOST_REPO=https://github.com/lucard17/ai-most.git
-ARG AIMOST_REF=092f8c724b730e1e1b04718f1e67fd4811926a51
-ARG AIMOST_COMMIT=092f8c724b730e1e1b04718f1e67fd4811926a51
+ARG AIMOST_REF=b2a255eb5b9c5677603372236f3a97b8276a6bd8
+ARG AIMOST_COMMIT=b2a255eb5b9c5677603372236f3a97b8276a6bd8
 # the role's tools: node (for ai-plan, the engine behind ai-tools/bin/plan), glab (same version as on the workstation), ai-plan itself
 ARG NODE_VERSION=24.15.0
 ARG GLAB_VERSION=1.53.0
@@ -19,8 +19,8 @@ ARG AI_PLAN_COMMIT=9f9c9ee5f927d50d98a35a747076ed9928b9a639
 # ai-playbooks (`aipb`, the CLI of the playbook plugin on the chat server). The sha MUST match the plugin package installed on the
 # chat server: the CLI and the server's routes are one version. Bump both together.
 ARG AIPB_REPO=https://github.com/lucard17/ai-playbooks.git
-ARG AIPB_REF=6e80db5c4976716eb9564975b43b7c9a77b0e2c9
-ARG AIPB_COMMIT=6e80db5c4976716eb9564975b43b7c9a77b0e2c9
+ARG AIPB_REF=593f647123cfe4c32e7315d14bfb4ba1b0899cb8
+ARG AIPB_COMMIT=593f647123cfe4c32e7315d14bfb4ba1b0899cb8
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
