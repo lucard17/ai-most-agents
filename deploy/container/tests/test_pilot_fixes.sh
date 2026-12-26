@@ -21,6 +21,7 @@ echo 'localhost' > /t/etc/alice/conf/allowlist.txt; echo 'URL=x' > /t/etc/alice/
 echo '{}' > /t/etc/alice/conf/aimost/remote/bob.json; echo 'Host x' > /t/etc/alice/conf/ssh/config
 echo '{}' > /t/etc/alice/conf/ssh/config.d/a.conf
 chmod 600 /t/etc/alice/conf/allowlist.txt /t/etc/alice/conf/connection.env /t/etc/alice/conf/aimost/remote/bob.json /t/etc/alice/conf/ssh/config /t/etc/alice/conf/ssh/config.d/a.conf
+mkdir -p /t/etc/_shared/guards; echo '#!/bin/sh' > /t/etc/_shared/guards/g.sh; chmod 700 /t/etc/_shared/guards/g.sh; echo 'A=1' > /t/etc/_shared/connection.env; chmod 600 /t/etc/_shared/connection.env
 echo 'SECRET' > /t/etc/alice/secrets/deepseek-key; chmod 600 /t/etc/alice/secrets/deepseek-key
 bash /src/install-host.sh alice >/dev/null 2>&1
 bash /src/install-host.sh alice >/dev/null 2>&1   # a second run changes nothing
@@ -32,6 +33,8 @@ for p in allowlist.txt connection.env aimost/remote/bob.json ssh/config ssh/conf
 done
 [ "$(stat -c %a /t/etc/alice)" = 700 ] && [ "$(stat -c %a /t/etc/alice/secrets)" = 700 ] || { echo "the role dir or secrets dir opened"; exit 1; }
 [ "$(stat -c %a /t/etc/alice/secrets/deepseek-key)" = 600 ] || { echo "a secret file changed mode"; exit 1; }
+[ "$(stat -c %a /t/etc/_shared/guards/g.sh)" = 755 ] || { echo "a shared guard is $(stat -c %a /t/etc/_shared/guards/g.sh), not executable"; exit 1; }
+[ "$(stat -c %a /t/etc/_shared/connection.env)" = 644 ] || { echo "the shared file changed"; exit 1; }
 [ -x /t/bin/aia-put-gate ] || { echo "the gate is not installed"; exit 1; }
 EOT
   out=$(drun -v "$D:/src:ro" -v "$stub:/stub:ro" -v "$d/modes.sh:/modes.sh:ro" -- bash /modes.sh 2>&1); rc=$?

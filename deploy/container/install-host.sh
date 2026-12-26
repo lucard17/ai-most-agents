@@ -37,7 +37,7 @@ run install -d -m 750 -o 1000 -g 1000 "$var/$role/state"   # the chat bridge's s
 run chmod 755 "$etc/$role/conf"
 for sub in aimost ssh ai-playbooks mp-workspace bin; do [ ! -d "$etc/$role/conf/$sub" ] || run find "$etc/$role/conf/$sub" -type d -exec chmod 755 {} +; done
 run find "$etc/$role/conf" -type f -exec chmod 644 {} +
-run find "$etc/_shared" -type f -exec chmod 644 {} +
+run find "$etc/_shared" -type f -exec chmod u=rwX,go=rX {} +   # X: a shared guard script (hooks of every role) stays executable
 # the role's own scripts for timers (conf/bin/, seen as /etc/aia-bot/bin/): root-owned, read-only in the container, executable
 [ ! -d "$etc/$role/conf/bin" ] || run find "$etc/$role/conf/bin" -type f -exec chmod 755 {} +
 run install -m 644 "$here/aia-bot@.service" "$unitdir/aia-bot@.service"
