@@ -53,6 +53,24 @@ check "the launcher claude-claude is linked into the agent's ~/.local/bin" sh -c
 check "config.json: the claude object and providers map are merged, other keys stay" sh -c 'jq -e ".keep == true and .claude.preset == \"claude\" and .claude.oauth == true and .claude.model == \"opus[1m]\" and .claude.window == 1000000 and .providers.claude == \"claude-claude\"" "$1/.config/ai-most-agents/config.json"' _ "$o/home"
 check "the work dir is trusted in the provider's own .claude.json" sh -c 'jq -e ".projects[\"/home/agent/work\"].hasTrustDialogAccepted == true" "$1/.config/providers/claude/claude/.claude.json"' _ "$o/home"
 
+# --- 1b. a named OAuth account (claude-ams2): its own folder, token file, launcher and trusted config dir ------------------
+a="$d/ams2"; mkdir -p "$a/conf" "$a/secrets" "$a/home/.config/ai-most-agents" "$d/out-a"
+printf 'PROVIDER=claude-ams2\nPROXY=http://127.0.0.1:3128\nMODEL=opus[1m]\n' > "$a/conf/provider.conf"
+printf 'claude-ams2-token agent\n' > "$a/conf/secrets.conf"; printf 'localhost\n' > "$a/conf/allowlist.txt"
+printf 'sk-ant-oat01-ams2-token' > "$a/secrets/claude-ams2-token"
+sed 's#/out/oauth.env#/out/ams2.env#' "$d/fake-claude" > "$d/fake-claude-a"; chmod 755 "$d/fake-claude-a"
+owner "$a/home"
+c=$(newname ams2); CONTAINERS+=("$c")
+docker run -d --name "$c" --cap-add NET_ADMIN --cap-add NET_RAW -e AIA_BOT_ROLE=alice \
+  -v "$a/conf:/etc/aia-bot:ro" -v "$a/secrets:/run/secrets:ro" -v "$a/home:/home/agent" \
+  -v "$d/fake-claude-a:/usr/local/bin/claude:ro" -v "$d/out-a:/out" "$IMAGE" >/dev/null
+wait_for 30 test -s "$d/out-a/ams2.env" || fail "the claude-ams2 session did not reach the launcher: $(docker logs "$c" 2>&1 | tail -6)"
+case "$(cat "$d/out-a/ams2.env" 2>/dev/null)" in *token=present*) ok "provider claude-ams2: the OAuth token reaches claude" ;; *) fail "ams2 token: $(cat "$d/out-a/ams2.env" 2>&1)" ;; esac
+docker logs "$c" 2>&1 | grep -q 'agent-session: provider claude-ams2, launcher claude-claude-ams2' && ok "the session started through claude-claude-ams2" || fail "ams2 launcher: $(docker logs "$c" 2>&1 | tail -3)"
+check "claude-ams2: the token of claude-ams2-token is in its own provider folder" sh -c '[ "$(cat "$1/.config/providers/claude-ams2/token")" = sk-ant-oat01-ams2-token ] && [ ! -e "$1/.config/providers/claude" ]' _ "$a/home"
+check "claude-ams2: config.json has the OAuth object and claude-claude-ams2" sh -c 'jq -e ".\"claude-ams2\".oauth == true and .providers.\"claude-ams2\" == \"claude-claude-ams2\"" "$1/.config/ai-most-agents/config.json"' _ "$a/home"
+check "claude-ams2: the work dir is trusted in its own config dir" sh -c 'jq -e ".projects[\"/home/agent/work\"].hasTrustDialogAccepted == true" "$1/.config/providers/claude-ams2/claude/.claude.json"' _ "$a/home"
+
 # --- 2. a missing OAuth token stops the container ---------------------------------------------------------------------------
 m="$d/missing"; mkdir -p "$m/conf" "$m/secrets" "$m/home"
 printf 'PROVIDER=claude\n' > "$m/conf/provider.conf"; printf 'claude-token agent optional\n' > "$m/conf/secrets.conf"; printf 'localhost\n' > "$m/conf/allowlist.txt"

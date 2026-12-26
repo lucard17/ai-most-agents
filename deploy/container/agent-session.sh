@@ -40,7 +40,7 @@ workdir=${AIA_BOT_WORKDIR:-$HOME/work}   # e.g. the read-only workspace tree or 
 [ -f "$HOME/.claude.json" ] || printf '{"hasCompletedOnboarding":true}\n' > "$HOME/.claude.json"
 # the folder trust dialog ("Is this a project you trust?") would stop the session at its first prompt: the start directory is trusted
 # by the operator's choice of workdir, so mark it (a merge: the rest of the file stays). A provider with its own claude dir
-# (the OAuth subscription: ~/.config/providers/claude/claude) trusts the workdir in its own .claude.json too.
+# (the OAuth subscription: ~/.config/providers/<claude|claude-name>/claude) trusts the workdir in its own .claude.json too.
 trust_dir() {
   local f=$1 d=$2 t
   mkdir -p "$(dirname "$f")"
@@ -52,7 +52,7 @@ trust_dir() {
   fi
 }
 trust_dir "$HOME/.claude.json" "$workdir"
-if [ "$provider" = claude ]; then trust_dir "$HOME/.config/providers/claude/claude/.claude.json" "$workdir"; fi
+case "$provider" in claude|claude-*) trust_dir "$HOME/.config/providers/$provider/claude/.claude.json" "$workdir" ;; esac
 mkdir -p "$HOME/.claude"
 strict=$(jq -r '.allowManagedPermissionRulesOnly // false' /etc/claude-code/managed-settings.json 2>/dev/null || echo false)
 [ "$strict" = true ] || [ -f "$HOME/.claude/settings.json" ] || printf '{"skipDangerousModePermissionPrompt":true}\n' > "$HOME/.claude/settings.json"

@@ -28,7 +28,7 @@
 #   <home-root>/<role>/home/.claude/agents/<role>.md          the role definition
 #   <home-root>/<role>/home/.claude/agent-memory/<role>/      agent memory
 #   <home-root>/<role>/home/.claude/projects/<cwd>/memory/    project memory for the default claude dir, and the same under
-#                                                             .config/providers/claude/claude/ for the Claude subscription provider
+#                                                             .config/providers/<provider>/claude/ for a Claude subscription provider
 #   <home-root>/<role>/state/                                 ai-most state (inbox, reminders, asks, marks, link)
 #   <etc-root>/<role>/conf/provider.conf                      PROVIDER, MODEL, SUBAGENT_MODEL, WINDOW, BASE_URL (PROXY/TZ kept)
 #   <etc-root>/<role>/env                                     AIA_BOT_WORKDIR, AIA_HOME_PIN, AIA_BOT_MP_SYNC=1, AIA_CONTEXT_TIERS
@@ -246,7 +246,7 @@ elif l.startswith("claude-") and l != "claude":
     name = l[len("claude-"):]
     o = object_of(name)
     oauth = bool(o.get("oauth"))
-    prov["provider"] = "claude" if oauth else name
+    prov["provider"] = name if (not oauth or name.startswith("claude")) else "claude"   # an OAuth account keeps its name (claude-ams2): its folder, config dir and token
     if not oauth and isinstance(o.get("base_url"), str):
         prov["base_url"] = o["base_url"]
 else:
@@ -320,7 +320,8 @@ PY
   fi
   proj=$(escpath "$workdir")
   if [ -d "$stage/memory/project" ] && [ -n "$(ls -A "$stage/memory/project" 2>/dev/null)" ]; then
-    for cd in "$hvol/.claude" "$hvol/.config/providers/claude/claude"; do
+    pname=$(printf '%s' "$m_prov" | jq -r '.provider // empty' 2>/dev/null); case "$pname" in claude|claude-*) ;; *) pname=claude ;; esac
+    for cd in "$hvol/.claude" "$hvol/.config/providers/$pname/claude"; do
       mkdir -p "$cd/projects/$proj/memory"; cp -a "$stage/memory/project/." "$cd/projects/$proj/memory/"
     done
   fi

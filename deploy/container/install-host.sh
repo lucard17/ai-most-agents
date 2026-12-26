@@ -45,7 +45,7 @@ cat <<MSG
 Next steps for role "$role":
   1. Build the image (needs the internet once):      deploy/container/bin/aia-bot build
   2. Put the role's model key in:                    sudo deploy/container/bin/aia-bot key $role
-     (DeepSeek: the default, secret deepseek-key. Claude subscription: conf/provider.conf PROVIDER=claude + aia-bot key $role claude-token)
+     (DeepSeek: the default, secret deepseek-key. Claude subscription: conf/provider.conf PROVIDER=claude or claude-<account> + aia-bot key $role claude-token)
   3. Edit the allowlist for the role:                $etc/$role/conf/allowlist.txt
   4. Put the role's agent definition (claude --agent $role) in $var/$role/home/.claude/agents/$role.md
      (for a moved role: deploy/container/role-transfer.sh import, see README "Moving a role in and out")

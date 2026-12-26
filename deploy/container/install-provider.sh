@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prepare the role's model provider in the agent's home, at every container start, before the agent service.
 # Runs as the agent (run-as.sh agent). Settings: the environment AIA_BOT_* wins over /etc/aia-bot/provider.conf (KEY=VALUE):
-#   PROVIDER / AIA_BOT_PROVIDER   deepseek (default) | claude (OAuth subscription) | any other claude-compat provider (API key)
+#   PROVIDER / AIA_BOT_PROVIDER   deepseek (default) | claude or claude-<name> (OAuth subscription, e.g. claude-ams2: its own folder,
+#                                 config dir and token) | any other claude-compat provider (API key)
 #   PROXY / AIA_BOT_PROXY         http://host:port (or https://) — the provider's proxy; also allowed by the firewall
 #   TZ / AIA_BOT_TZ               the session's time zone
 #   MODEL / AIA_BOT_MODEL, SUBAGENT_MODEL / AIA_BOT_SUBAGENT_MODEL, WINDOW / AIA_BOT_WINDOW, BASE_URL / AIA_BOT_BASE_URL
@@ -9,7 +10,7 @@
 #   ~/.config/providers/<provider>/proxy, tz         when set
 #   ~/.config/ai-most-agents/config.json             the provider object {..., model, window, ...} and providers.<p> =
 #                                                    claude-<p> (other keys of the file stay); nothing for a bare deepseek
-#   ~/.config/providers/claude/token  (600)          the OAuth token: from the secret file claude-token
+#   ~/.config/providers/<claude*>/token  (600)       the OAuth token: from the secret file <provider>-token, else claude-token
 #   ~/.config/providers/<provider>/key (600)         the API key of another provider: from the secret file <provider>-key
 #   ~/.local/bin/claude-<provider> -> /opt/aia/bin/claude-compat  the launcher on PATH (a provider other than deepseek)
 # The DeepSeek key stays the run-as secret DEEPSEEK_API_KEY=deepseek-key (the launcher gets it from the environment).
@@ -41,6 +42,7 @@ sub=${AIA_BOT_SUBAGENT_MODEL:-}
 win=${AIA_BOT_WINDOW:-}
 base=${AIA_BOT_BASE_URL:-}
 
+oauth=; case "$provider" in claude|claude-*) oauth=1 ;; esac
 case "$provider" in
   deepseek|claude) ;;
   *) case "$provider" in [a-z0-9]*) ;; *) die "bad provider name '$provider'" ;; esac ;;
@@ -75,11 +77,11 @@ mkdir -p "$cfgdir/ai-most-agents" "$HOME/.local/bin"
 pdir="$cfgdir/providers/$provider"
 
 # the provider object for config.json: only the fields this run sets; {} — nothing to write
-obj=$(python3 -I - "$provider" "$proxy" "$tz" "$model" "$sub" "$win" "$base" <<'PY'
+obj=$(python3 -I - "$provider" "$proxy" "$tz" "$model" "$sub" "$win" "$base" "$oauth" <<'PY'
 import json, sys
-provider, proxy, tz, model, sub, win, base = sys.argv[1:8]
+provider, proxy, tz, model, sub, win, base, oauth = sys.argv[1:9]
 o = {}
-if provider == "claude":
+if oauth:
     o.update({"preset": "claude", "oauth": True})
 for k, v in (("base_url", base), ("model", model), ("subagent_model", sub), ("proxy", proxy), ("tz", tz)):
     if v:
@@ -92,10 +94,11 @@ PY
 
 declare -A wrote=()
 if [ "$provider" != "deepseek" ]; then
-  case "$provider" in
-    claude)
-      tok=$(secret_value claude-token) || die "provider claude needs the secret file claude-token in $sdir (claude setup-token; list it in secrets.conf as 'claude-token agent')"
-      [ -n "$tok" ] || die "secret file claude-token is empty"
+  case "$oauth" in
+    1)
+      tf=$provider-token; secret_value "$tf" >/dev/null 2>&1 || tf=claude-token
+      tok=$(secret_value "$tf") || die "provider $provider needs the secret file $provider-token or claude-token in $sdir (claude setup-token; list it in secrets.conf as '<file> agent')"
+      [ -n "$tok" ] || die "secret file $tf is empty"
       wrote[token]=$tok ;;
     *)
       key=$(secret_value "$provider-key") || die "provider $provider needs the secret file $provider-key in $sdir (list it in secrets.conf as '$provider-key agent')"
@@ -105,7 +108,7 @@ if [ "$provider" != "deepseek" ]; then
       [ -n "$model" ] || die "provider $provider needs MODEL in provider.conf (or AIA_BOT_MODEL)" ;;
   esac
 fi
-if [ "$provider" = "claude" ]; then
+if [ -n "$oauth" ]; then
   # the account's own claude/ dir: provider_dir.py (run by the launcher) symlinks and seeds it; make sure it exists and is ours
   mkdir -p "$pdir/claude"; chmod 700 "$pdir/claude"
 fi
