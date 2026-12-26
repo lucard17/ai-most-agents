@@ -65,6 +65,25 @@ out=$(bash "$RT" import alice --in "$d/alice.tgz" --home-root "$d/vm-home" --etc
 [ "$rc" = 0 ] && ok "a second import: exit 0" || fail "second import ($rc): $out"
 [ "$(grep -c '^AIA_BOT_WORKDIR=' "$d/vm-etc/alice/env")" = 1 ] && ok "a second import does not duplicate the env keys" || fail "env after second import: $(cat "$d/vm-etc/alice/env")"
 
+# --- import --keep-config: a prepared host config is not overwritten; a missing one is still written ----------------
+printf 'PROVIDER=mine\nMODEL=my-model\n' > "$d/vm-etc/alice/conf/provider.conf"; printf 'AIA_HOME_PIN=/home/agent/work/mp/temp/other\n' > "$d/vm-etc/alice/env"
+out=$(bash "$RT" import alice --in "$d/alice.tgz" --keep-config --home-root "$d/vm-home" --etc-root "$d/vm-etc" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$d/vm-etc/alice/conf/provider.conf")" = "$(printf 'PROVIDER=mine\nMODEL=my-model')" ] && [ "$(cat "$d/vm-etc/alice/env")" = "AIA_HOME_PIN=/home/agent/work/mp/temp/other" ] && ok "import --keep-config leaves provider.conf and env as they are" || fail "keep-config ($rc): $out"
+out=$(bash "$RT" import alice --in "$d/alice.tgz" --keep-config --home-root "$d/k-home" --etc-root "$d/k-etc" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qx "PROVIDER=claude-ams2" "$d/k-etc/alice/conf/provider.conf" && grep -q "^AIA_HOME_PIN=" "$d/k-etc/alice/env" && ok "import --keep-config writes them when they are missing" || fail "keep-config, nothing there ($rc): $out"
+
+# --- aia-bot like: the config of a new role from an existing one ----------------------------------------------------
+L="$d/like"; mkdir -p "$L/old/conf/bin" "$L/old/conf/aimost/remote" "$L/old/secrets" "$L/new/conf" "$L/new/secrets"
+printf 'URL=https://chat.example.com\nSESSIONS=old\n' > "$L/old/conf/connection.env"; echo x > "$L/old/conf/bin/job"
+echo '{}' > "$L/old/conf/aimost/remote/new.json"; echo '{}' > "$L/old/conf/aimost/remote/peer.json"
+echo compose > "$L/old/compose.yaml"; printf 'A=1\nAIA_HOME_PIN=/home/agent/work/mp/temp/old\n' > "$L/old/env"; echo topsecret > "$L/old/secrets/bot-token"
+like() { AIA_BOT_ETC="$L" bash "$ROOT/deploy/container/bin/aia-bot" like "$@" 2>&1; }
+out=$(like new old); rc=$?
+[ "$rc" = 0 ] && grep -qx SESSIONS=new "$L/new/conf/connection.env" && grep -qx AIA_HOME_PIN=/home/agent/work/mp/temp/new "$L/new/env" && grep -qx A=1 "$L/new/env" && [ -f "$L/new/compose.yaml" ] && ok "aia-bot like: conf, compose and env from the other role, its own SESSIONS and home pin" || fail "like ($rc): $out"
+[ ! -e "$L/new/conf/bin" ] && [ ! -e "$L/new/conf/aimost/remote/new.json" ] && [ -e "$L/new/conf/aimost/remote/peer.json" ] && ok "aia-bot like: the other role's scripts and a forward to itself are left out" || fail "like leftovers: $(find "$L/new")"
+[ -z "$(ls -A "$L/new/secrets")" ] && case "$out" in *topsecret*) false ;; *bot-token*) true ;; *) false ;; esac && ok "aia-bot like: secrets are named, never copied or printed" || fail "like secrets: $out"
+out=$(like none old); [ $? != 0 ] && ok "aia-bot like: refused before install-host.sh" || fail "like without a layout: $out"
+
 # --- another provider: a key provider (go-c) from the workstation config object ------------------------------------
 home2="$ws/temp/bob"; mkdir -p "$home2"; echo bob > "$home2/context.md"
 cat > "$ai/recipes/bob.json" <<EOF

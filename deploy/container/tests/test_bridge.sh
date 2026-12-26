@@ -133,4 +133,25 @@ mkdir -p "$d/state"; drun -v "$d/state:/var/lib/aimost" -- sh -c 'mkdir -p /var/
 out=$(docker run --rm --network "$net" --cap-add NET_ADMIN --cap-add NET_RAW "${envs[@]}" -v "$d/fw-good:/etc/aia-bot:ro" -v "$d/secrets:/run/secrets:ro" -v "$d/state:/var/lib/aimost" "$IMAGE" \
       exec sh -c 'stat -c "%u %n" /var/lib/aimost/link/main.alice.json' 2>&1)
 case "$out" in *"1000 /var/lib/aimost/link/main.alice.json"*) ok "a root-owned file in the state volume is chowned to the agent at start" ;; *) fail "state ownership: $out" ;; esac
+# ---- the host-wide override (_shared/connection.env) and --reload ----------------------------------------------------------
+mkdir -p "$d/shared"; sed '/^CHANNEL_OWNERS=/d' "$d/template.env" > "$d/ov.env"; printf 'CHANNEL_OWNERS=a:old\n' >> "$d/ov.env"; mkconf ov "$d/ov.env"
+printf '# shared\nCHANNEL_OWNERS=a:one,b:two\nSESSIONS=mallory\nEDGE_SECRET=leak-999\nnot a line\n' > "$d/shared/connection.env"
+O=(-v "$d/ov:/etc/aia-bot:ro" -v "$d/shared:/etc/aia-bot-shared:ro" -v "$d/secrets:/run/secrets:ro" "${envs[@]}")
+out=$(drun "${O[@]}" -- sh -c "$setup; grep -E '^(CHANNEL_OWNERS|SESSIONS|EDGE_SECRET)=' /home/agent/.config/aimost/connections/main.env" 2>&1)
+case "$out" in *"CHANNEL_OWNERS=a:one,b:two"*) case "$out" in *a:old*) fail "the template's value stayed: $out" ;; *) ok "the shared CHANNEL_OWNERS replaces the role's" ;; esac ;; *) fail "shared override: $out" ;; esac
+case "$out" in *leak-999*|*mallory*) fail "SESSIONS or a secret came from the shared file: $out" ;; *"SESSIONS is not allowed"*) ok "SESSIONS and secrets in the shared file are skipped, the value is not printed" ;; *) fail "no warning for SESSIONS: $out" ;; esac
+c=$(newname reload); CONTAINERS+=("$c")
+docker run -d --name "$c" --cap-add NET_ADMIN --cap-add NET_RAW "${O[@]}" "$IMAGE" >/dev/null
+lp() { docker exec "$c" pgrep -f 'aimost link serve' | sort | tr '\n' ' '; }
+dp() { docker exec "$c" pgrep -f 'aimost dispatch serve' | sort | tr '\n' ' '; }
+sp() { docker exec "$c" pgrep -f 'agent-session.sh' | sort | tr '\n' ' '; }
+for _ in $(seq 1 30); do [ -n "$(lp)" ] && [ -n "$(dp)" ] && break; sleep 1; done
+sleep 2; l1=$(lp); d1=$(dp); s1=$(sp)
+printf 'CHANNEL_OWNERS=a:three\n' > "$d/shared/connection.env"
+out=$(docker exec "$c" /opt/aia-bot/run-as.sh agent -- /opt/aia-bot/install-bridge.sh --reload 2>&1)
+check "--reload rewrites the live connection" docker exec "$c" grep -qx 'CHANNEL_OWNERS=a:three' /home/agent/.config/aimost/connections/main.env
+for _ in $(seq 1 15); do l2=$(lp); [ -n "$l2" ] && [ "$l2" != "$l1" ] && break; sleep 1; done
+[ -n "$l1" ] && [ -n "$l2" ] && [ "$l2" != "$l1" ] && ok "--reload restarts link (the supervisor starts it again)" || fail "link: before '$l1', after '$l2': $out"
+[ -n "$d1" ] && [ "$(dp)" = "$d1" ] && [ -n "$s1" ] && [ "$(sp)" = "$s1" ] && ok "--reload leaves dispatch and the session alone" || fail "dispatch '$d1' -> '$(dp)', session '$s1' -> '$(sp)'"
+docker rm -f "$c" >/dev/null 2>&1
 exit "$FAILED"

@@ -37,6 +37,8 @@
 #   --etc-root DIR    default /etc/aia-bot         (<DIR>/<role>/{conf,env})
 #   --workdir PATH    the container work directory (default /home/agent/work/mp; must be under /home/agent/)
 #   --home-rel PATH   where the home goes under the work directory (default from meta/role.json: temp/<role>)
+#   --keep-config     leave an existing conf/provider.conf and env as they are (the host's config is already prepared, e.g. by
+#                     `aia-bot like`); a missing one is still written
 # The model key itself is not in the tar: put it with `aia-bot key <role> <secret-file>` (claude-token, go-key, deepseek-key);
 # the proxy of the target network (PROXY=) and the allowlist are the container host's own.
 #
@@ -55,7 +57,7 @@
 #                     <etc-root>/<role>/conf/aimost/remote/<local-role>.json on its host)
 set -euo pipefail
 die() { echo "role-transfer: $*" >&2; exit 1; }
-usage() { sed -n '2,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,57p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 py() { python3 -I "$@"; }
 
 cmd=${1:-}; [ -n "$cmd" ] || usage; shift
@@ -65,11 +67,12 @@ case "$role" in *[!A-Za-z0-9._-]*) die "bad role name '$role'" ;; esac
 
 out= in= home= claude_dir= agents_dir= state_dir= ai_dir= config= connection=
 home_root=/var/lib/aia-bot etc_root=/etc/aia-bot workdir=/home/agent/work/mp home_rel=
-host= ssh_cmd= container= force=0 units_dir= gate=0 ssh_user= peers=()
+host= ssh_cmd= container= force=0 units_dir= keep_config=0 gate=0 ssh_user= peers=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out=${2:-}; shift 2 ;;
     --in) in=${2:-}; shift 2 ;;
+    --keep-config) keep_config=1; shift ;;
     --home) home=${2:-}; shift 2 ;;
     --claude-dir) claude_dir=${2:-}; shift 2 ;;
     --agents-dir) agents_dir=${2:-}; shift 2 ;;
@@ -329,6 +332,7 @@ PY
   if [ -d "$stage/aimost" ]; then cp -a "$stage/aimost/." "$svol/"; fi
 
   # provider.conf: the keys from the provider metadata; PROXY, TZ and other lines already there stay
+  if [ "$keep_config" = 1 ] && [ -s "$cdir/provider.conf" ]; then echo "role-transfer: $cdir/provider.conf kept" >&2; else
   py - "$cdir/provider.conf" "$force" "$m_prov" <<'PY'
 import json, os, sys
 path, force, raw = sys.argv[1], sys.argv[2] == "1", sys.argv[3]
@@ -360,10 +364,12 @@ if out or want:
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + ("\n" if out else ""))
 PY
+  fi
   chmod 644 "$cdir/provider.conf" 2>/dev/null || true
 
   # env file of the systemd unit (EnvironmentFile, compose maps the names): the working tree, the home pin, the clone
   envf="$etc_root/$role/env"
+  if [ "$keep_config" = 1 ] && [ -s "$envf" ]; then echo "role-transfer: $envf kept" >&2; else
   py - "$envf" "$workdir" "$workdir/$home_rel" "${m_prov}" <<'PY'
 import json, os, sys
 path, workdir, pin, raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -389,6 +395,7 @@ for k, v in want.items():
 with open(path, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
 PY
+  fi
   chmod 644 "$envf" 2>/dev/null || true
 
   # the container runs as uid 1000 (agent): files copied in as root must be the agent's (the entrypoint fixes them too)

@@ -92,7 +92,8 @@ On the host, per role `<role>`:
 | Path | What |
 | ---- | ---- |
 | `/etc/aia-bot/<role>/compose.yaml` | the compose file (from `compose.example.yaml`) |
-| `/etc/aia-bot/<role>/conf/` | (755, files 644: no secrets here, the agent reads it; `install-host.sh` fixes the modes on re-run) mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `timers.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`), for playbooks `aipb.conf` and `ai-playbooks/config.json` |
+| `/etc/aia-bot/<role>/conf/` | (755, files 644: no secrets here, the agent reads it; `install-host.sh` fixes the modes on re-run) mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `timers.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`), for playbooks `aipb.conf` and `ai-playbooks/config.json`; `mp-workspace/hosts.conf` (the workspace tools' ssh map) and `bin/` (the role's own scripts for timers) |
+| `/etc/aia-bot/_shared/` | mounted into every role at `/etc/aia-bot-shared` read-only: `connection.env`, the host-wide override of the roles' chat connections (no secrets) |
 | `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key` (or `claude-token` / `<provider>-key`), and for the tools `ssh-key`, `plan-env`, `glab-token`, and for the chat bridge `bot-token`, `edge-secret` (mode 600, root) |
 | `/etc/aia-bot/<role>/env` | systemd `EnvironmentFile` of the unit (`AIA_BOT_*` values compose maps: workdir, home pin, provider overrides, mp sync, ...) |
 | `/var/lib/aia-bot/<role>/home` | the agent's home: Claude transcripts and config, the writable workspace clone (`work/mp`), work home, memory |
@@ -103,7 +104,8 @@ Config files:
 
 - `allowlist.txt`: one `host[:port]` per line, `#` comments, port 443 by default; a private IPv4 network (`192.168.150.0/24:22`, inside 10/8, 172.16/12, 192.168/16) for hosts reached over a private link — a public range is refused. Model providers never go here (see "No path around the proxy").
 - `secrets.conf`: `<file> <owner> [optional]`; a missing required file stops the container.
-- `provider.conf`: the model provider, its proxy, model and window — see "Model provider".
+- `provider.conf`: the model provider, its proxy, model and window — see "Model provider". For `deepseek`, `DEEPSEEK_MODEL` in the role's
+  `env` file beats `MODEL` here; when both are set and differ, the start log has a `WARNING`. Set the model in one place.
 - `mp.conf`: the writable workspace repository and its nested repositories — see "Writable workspace and tools".
 - `services.conf`: `name[?secret-file] user command`. Default: `agent`, the tmux session `agents` with one window named after the
   role running `claude-deepseek --agent <role> -n <role>` (or `claude-claude`, `claude-<provider>` — the launcher of the
@@ -175,6 +177,18 @@ sudo deploy/container/bin/aia-bot key <role> edge-secret
 # secrets.conf: the lines of secrets.example.conf (bot-token, edge-secret agent optional); services.conf: the default has link and dispatch
 # compose: AIA_BOT_CONNECTION=<name of the connection on the machine the role comes from>, so the cursor file name matches
 ```
+
+**Settings shared by all roles.** Each role has its own copy of the connection, so a setting that is the same for everybody
+(`CHANNEL_OWNERS`: which role gets a channel's untagged posts) would drift. Put it once into the host's
+`/etc/aia-bot/_shared/connection.env`: its keys replace the same keys of every role's `conf/connection.env`. `SESSIONS` and
+secret-like keys are skipped with a warning. It is applied at container start; for running roles:
+
+```bash
+deploy/container/bin/aia-bot shared-sync          # all running roles, or: shared-sync <role>
+```
+
+This rewrites the live connection and restarts only the `link` service; the session and `dispatch` keep running. A role made
+before this needs the `_shared` volume line of `compose.example.yaml` in its `compose.yaml` and one container restart.
 
 **Hooks.** `install-settings.sh` writes the hooks of both plugins into the managed settings (root-owned, 644), each
 `${CLAUDE_PLUGIN_ROOT}` replaced by the plugin's directory in the image: the aia engine's (`/opt/aia/bin/aia-hook`: stop, session start,
@@ -349,7 +363,7 @@ its own **writable clone** inside the home volume (`/home/agent/work/mp`): an or
 commits and `git push` over ssh, as in the workstation workspace.
 
 - `conf/mp.conf` (see `mp.conf.example`): `MP_GIT_URL` (the workspace repository, ssh URL), `MP_GIT_BASE` (base for nested
-  repositories: `<base>/<name>.git`), `MP_REPOS` (nested repositories to clone inside: `ai-tools`, ...), `MP_DIR` (default
+  repositories: `<base>/<name>.git`), `MP_REPOS` (nested repositories to clone inside, separated by spaces or commas: `ai-tools`, ...), `MP_DIR` (default
   `$HOME/work/mp`).
 - `mp-clone.sh sync` (also on `PATH`; from the host: `deploy/container/bin/aia-bot mp <role>`) clones what is missing with
   the role's own key: existing checkouts are left alone (never cleaned, reset or pulled — a dirty tree and role files stay);
@@ -362,6 +376,10 @@ commits and `git push` over ssh, as in the workstation workspace.
   the secret `ssh-key` becomes `~/.ssh/id_ed25519` (600; a removed secret leaves no file). Name the git host and
   `IdentityFile ~/.ssh/id_ed25519` there; git runs with `GIT_TERMINAL_PROMPT=0`, a missing key or an unknown host fails at
   once. Add the git host to `allowlist.txt` (ssh is often a port other than 443: `gitlab.example.com:2222`).
+- `conf/mp-workspace/hosts.conf` -> `~/.config/mp-workspace/hosts.conf` (600), the ssh map the workspace tools read. On a
+  workstation it goes through a jump host; an empty file `conf/mp-workspace/drop-proxyjump` next to it removes the `ProxyJump`
+  lines, for a container that reaches the hosts directly. It is rebuilt at every start: a copy put into the home by hand is lost.
+- `~/p/mp` is a symlink to `~/work/mp` (made at start when `~/p/mp` does not exist), for scripts that expect the workspace there.
 - `AIA_BOT_WORKDIR=/home/agent/work/mp` (compose env / `/etc/aia-bot/<role>/env`) starts the session in the clone;
   `AIA_HOME_PIN=/home/agent/work/mp/temp/<role>` pins the role's work home (where `context.md` lives).
 - **Tools in the image**: `git`, `openssh-client`, `node` v24 (the engine of `plan`), `glab` 1.53.0 (the workstation's
@@ -406,6 +424,22 @@ into the home volume, the ai-most state into the state volume, writes the provid
 claude-token` / `deepseek-key` / `<provider>-key`), fill `PROXY` for the target network, the allowlist, `mp.conf`,
 `conf/ssh/`, `connection.env`, and start the container.
 
+**Checklist of a move.** Each line was a real failure of a move:
+
+1. The config: `install-host.sh <role>`, then `aia-bot like <role> <a role that works>` copies `conf/`, `compose.yaml` and `env`
+   (its own `SESSIONS` and home pin; never secrets). Check `provider.conf` and `timers.conf`: they are the other role's.
+2. The secrets are this role's own: model key, `bot-token`, `ssh-key`, `glab-token`, `plan-env`. Compare the model key with the
+   source by hash, and make sure the endpoint behind it knows the model name.
+3. `import --keep-config`, so the prepared `provider.conf` and `env` are not overwritten. Look for private keys in the imported home.
+4. The role's public ssh key is on the GitLab account it uses, and that account can read **every** repository of `MP_REPOS`:
+   one it cannot read stops the clone. The key is also on every host the role works with: try one of each network.
+5. `conf/mp-workspace/hosts.conf`, when the role uses the workspace's host tools.
+6. Timers: lines in `timers.conf`, scripts in `conf/bin/`, then run each once by hand; disable them at the source.
+7. The chat bot is off at the source (`EXCLUDE`), the session there is closed.
+8. The forward of the role's inbox (`role-transfer.sh remote`) is replaced on **every** machine that writes to it; an old one
+   keeps sending to the old place.
+9. Send the role a message and get an answer: it proves the model, the proxy and the inbox in both directions.
+
 **Home directory.** A home inside the workspace goes to `temp/<role>`; a home that was its own cwd (the session ran in
 `temp/<role>`) also goes to `temp/<role>`, the session starts in the workspace root and the home pin points at
 `<workdir>/temp/<role>`. Run `aia-bot mp <role>` (or start with `AIA_BOT_MP_SYNC=1`) to have the workspace clone; the clone
@@ -449,6 +483,9 @@ Line: `name  schedule  [timeout=N]  command...` (`#` comments; the command goes 
   timer has not run since, it runs once at the start (logged as a catch-up).
 - Output: `~/.local/state/aia-timers/<name>.log` (a file over 256 KB is rotated to `<name>.log.1`), the last run and its exit
   in `<name>.json` (`last_start`, `last_end`, `exit`, `timed_out`, `running`). The scheduler's own lines go to the container log.
+
+**A role's own scripts** go to `/etc/aia-bot/<role>/conf/bin/` on the host (root-owned; `install-host.sh` makes them executable)
+and are called as `/etc/aia-bot/bin/<script>`; the agent cannot change them. Bring what a script calls next to itself too.
 
 **Moving a PC timer.** Put its line in the role's `timers.conf`, restart the container, then **disable the PC timer**
 (`systemctl --user disable --now <name>.timer`): the same job on two machines runs twice. To find the candidates, on the PC:

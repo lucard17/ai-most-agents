@@ -132,4 +132,9 @@ wait_for 60 idle || fail "the key-provider session did not come up: $(docker log
 docker logs "$c" 2>&1 | grep -q 'agent-session: provider go, launcher claude-go' && ok "the session started through claude-go" || fail "e2e launcher: $(docker logs "$c" 2>&1 | tail -3)"
 T send-keys -t agents:alice 'hello' Enter
 wait_for 30 sh -c "docker exec -u agent $c grep -q custom-title \$(docker exec -u agent $c sh -c 'ls /home/agent/.claude/projects/*/*.jsonl')" && ok "the session on the key provider answers the stand-in model" || fail "no transcript title"
+# --- DEEPSEEK_MODEL of the environment against MODEL of provider.conf -------------------------------------------------------
+warn() { drun -e AIA_BOT_ROLE=alice -e DEEPSEEK_MODEL="$1" -e AIA_BOT_MODEL="$2" --user agent -- sh -c 'HOME=/home/agent /opt/aia-bot/install-provider.sh' 2>&1; }
+out=$(warn model-a model-b)
+case "$out" in *"WARNING: DEEPSEEK_MODEL='model-a'"*"MODEL='model-b'"*) ok "two different models: a loud warning says the environment wins" ;; *) fail "no warning: $out" ;; esac
+case "$(warn model-a model-a)" in *WARNING*) fail "a warning for equal models" ;; *) ok "equal models: no warning" ;; esac
 exit "$FAILED"

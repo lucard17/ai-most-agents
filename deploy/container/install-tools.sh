@@ -4,6 +4,9 @@
 #   ~/.ssh/id_ed25519 (600)      the role's own ssh key (git push over ssh, ssh to the hosts): secret file ssh-key
 #   ~/.config/aiplan/env (600)   PLAN_URL, PLAN_TOKEN, PLAN_AGENT for ai-tools/bin/plan: secret file plan-env
 #   ~/.config/glab-cli/config.yml (600)   glab default config: secret glab-token + GITLAB_HOST (both needed)
+#   ~/.config/mp-workspace/hosts.conf (600)   the workspace tools' ssh map, from /etc/aia-bot/mp-workspace/hosts.conf; when
+#                                the same folder has `drop-proxyjump`, the ProxyJump lines are removed (a container reaches hosts directly)
+#   ~/p/mp -> ~/work/mp          a symlink, only when ~/p/mp does not exist (scripts that expect the workspace at ~/p/mp)
 #   ~/.gitconfig                 from /etc/aia-bot/gitconfig, when mounted (name and email for the role's commits)
 # A removed secret leaves no copy behind (the file is deleted). Nothing here is required: a role without ssh, plan or git
 # identity starts without those files. agent-session.sh also passes the secret
@@ -56,6 +59,27 @@ if [ -s "$sdir/glab-token" ] && [ -n "${GITLAB_HOST:-}" ]; then
     "$ghost" "$ghost" "$gtok" "$ghost" "$gproto" > "$HOME/.config/glab-cli/config.yml"
   chmod 600 "$HOME/.config/glab-cli/config.yml"
   echo "install-tools: glab config written to ~/.config/glab-cli/config.yml (host $ghost)" >&2
+fi
+
+# the workspace tools' ssh map (lib/host-ssh reads ~/.config/mp-workspace/hosts.conf). On a workstation it goes through a jump host;
+# in the container the hosts are reached directly: `drop-proxyjump` next to the file removes the ProxyJump lines. Rebuilt at every start.
+rm -f "$HOME/.config/mp-workspace/hosts.conf"
+if [ -f "$confd/mp-workspace/hosts.conf" ]; then
+  mkdir -p "$HOME/.config/mp-workspace"; chmod 700 "$HOME/.config/mp-workspace"
+  if [ -e "$confd/mp-workspace/drop-proxyjump" ]; then
+    { grep -viE '^[[:space:]]*ProxyJump([[:space:]=]|$)' "$confd/mp-workspace/hosts.conf" || true; } > "$HOME/.config/mp-workspace/hosts.conf"
+    echo "install-tools: hosts.conf written to ~/.config/mp-workspace (ProxyJump lines dropped)" >&2
+  else
+    cp "$confd/mp-workspace/hosts.conf" "$HOME/.config/mp-workspace/hosts.conf"
+    echo "install-tools: hosts.conf written to ~/.config/mp-workspace" >&2
+  fi
+  chmod 600 "$HOME/.config/mp-workspace/hosts.conf"
+fi
+
+# scripts that expect the workspace at ~/p/mp: a symlink to the writable clone, only when ~/p/mp is not there (a real directory,
+# a link or a dangling link of the operator's stays). The target is created by mp-clone.sh (may not exist yet).
+if [ ! -e "$HOME/p/mp" ] && [ ! -L "$HOME/p/mp" ]; then
+  mkdir -p "$HOME/p"; ln -s "$HOME/work/mp" "$HOME/p/mp"
 fi
 
 # git identity, when the operator gives one

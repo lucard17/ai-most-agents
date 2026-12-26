@@ -70,6 +70,12 @@ if [ -n "$base" ]; then
 fi
 [ -z "$tz" ] || case "$tz" in *[!A-Za-z0-9_+/-]*) die "bad TZ '$tz'" ;; esac
 
+# DEEPSEEK_MODEL in the container environment (the role's env file -> compose) is read by the claude-deepseek launcher and beats
+# MODEL of provider.conf: say so loudly when both are set and differ (the session would run a model the operator did not mean)
+if [ "$provider" = deepseek ] && [ -n "${DEEPSEEK_MODEL:-}" ] && [ -n "$model" ] && [ "$DEEPSEEK_MODEL" != "$model" ]; then
+  echo "install-provider: WARNING: DEEPSEEK_MODEL='$DEEPSEEK_MODEL' (the role's env file) and MODEL='$model' (provider.conf or AIA_BOT_MODEL) differ; the session runs DEEPSEEK_MODEL, the environment wins. Remove one of them." >&2
+fi
+
 secret_value() { [ -s "$sdir/$1" ] && tr -d '\r\n' < "$sdir/$1"; }   # a secret's value; fails when the file is missing or empty
 
 umask 077

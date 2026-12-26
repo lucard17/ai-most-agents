@@ -6,7 +6,7 @@
 # Settings: the environment wins over /etc/aia-bot/mp.conf (KEY=VALUE, '#' comments):
 #   MP_GIT_URL   the workspace repository (required; ssh URL)
 #   MP_GIT_BASE  base for nested repositories: <MP_GIT_BASE>/<name>.git (optional)
-#   MP_REPOS     nested repositories to clone inside the workspace, space separated: "ai-tools" (a full URL is used as is);
+#   MP_REPOS     nested repositories to clone inside the workspace, separated by spaces or commas: "ai-tools sl-back" or "ai-tools,sl-back" (a full URL is used as is);
 #                list only repositories the role's GitLab account can read (an unreadable one stops the sync)
 #   MP_DIR       where the workspace lives (default $HOME/work/mp)
 # The clone is a normal writable git checkout: worktrees, branches, commits and `git push` over ssh work as on a workstation;
@@ -61,7 +61,8 @@ else
   finish_init "$dir" "$url"
 fi
 
-for name in ${MP_REPOS:-}; do
+repos=${MP_REPOS:-}; repos=${repos//,/ }
+for name in $repos; do
   case "$name" in
     ssh://*|https://*|git@*) rurl=$name; rdir=${name##*/}; rdir=${rdir%.git} ;;
     ''|*[!A-Za-z0-9._-]*) die "bad repo name '$name' (a plain name under the workspace, or a full URL)" ;;

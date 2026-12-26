@@ -55,6 +55,7 @@ services:
       # - /opt/workspace:mode=755,size=256m   # the tree synced from git at start (root writes it, then makes it read-only)
     volumes:
       - /etc/aia-bot/${AIA_BOT_ROLE}/conf:/etc/aia-bot:ro          # allowlist.txt, secrets.conf, services.conf, pass-env, commands.allow, workspace.conf, connection.env, aimost/
+      - /etc/aia-bot/_shared:/etc/aia-bot-shared:ro                # host-wide overrides of every role's connection (connection.env: CHANNEL_OWNERS, ...); optional files
       - /etc/aia-bot/${AIA_BOT_ROLE}/secrets:/run/secrets:ro       # deepseek-key, bot-token, edge-secret
       - /var/lib/aia-bot/${AIA_BOT_ROLE}/home:/home/agent          # transcripts, work home, memory, claude config
       - /var/lib/aia-bot/${AIA_BOT_ROLE}/run:/var/lib/aia          # tmux.sock: the host attaches here

@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 root=$(cd "$here/../.." && pwd)
 etc=${AIA_BOT_ETC:-/etc/aia-bot}; var=${AIA_BOT_VAR:-/var/lib/aia-bot}
 image=${AIA_BOT_IMAGE:-aia-bot:latest}
-usage() { echo "usage: aia-bot build | up|down|logs|attach|status|mp <role> | key <role> [secret-file]" >&2; exit 2; }
+usage() { echo "usage: aia-bot build | shared-sync [role] | like <new role> <existing role> | up|down|logs|attach|status|mp <role> | key <role> [secret-file]" >&2; exit 2; }
 cmd=${1:-}; [ -n "$cmd" ] || usage; shift
 if [ "$cmd" = build ]; then
   args=(); [ -n "${CLAUDE_CODE_VERSION:-}" ] && args+=(--build-arg "CLAUDE_CODE_VERSION=$CLAUDE_CODE_VERSION")
@@ -13,6 +13,20 @@ if [ "$cmd" = build ]; then
   # behind a local proxy the build needs the host network (127.0.0.1 is the proxy there)
   [ -n "${HTTPS_PROXY:-}" ] && args+=(--network host --build-arg "HTTPS_PROXY=$HTTPS_PROXY" --build-arg "HTTP_PROXY=${HTTP_PROXY:-$HTTPS_PROXY}")
   exec docker build "${args[@]}" -f "$here/Dockerfile" -t "$image" "$root"
+fi
+if [ "$cmd" = shared-sync ]; then
+  # the host-wide connection override (/etc/aia-bot/_shared/connection.env) -> the live connection of each running role container,
+  # then only its `link` service restarts (the supervisor starts it again); the session is not touched. One role, or all running.
+  if [ -n "${1:-}" ]; then roles=("$1"); else
+    mapfile -t roles < <(docker ps --filter 'name=^aia-bot-' --format '{{.Names}}' | sed 's/^aia-bot-//')
+  fi
+  rc=0
+  for r in "${roles[@]}"; do
+    case "$r" in *[!A-Za-z0-9_-]*|'') echo "bad role name '$r'" >&2; rc=2; continue ;; esac
+    echo "== $r"
+    docker exec "aia-bot-$r" /opt/aia-bot/run-as.sh agent -- /opt/aia-bot/install-bridge.sh --reload || { echo "shared-sync: $r failed" >&2; rc=1; }
+  done
+  exit "$rc"
 fi
 role=${1:-}; [ -n "$role" ] || usage
 case "$role" in *[!A-Za-z0-9_-]*) echo "bad role name" >&2; exit 2 ;; esac
@@ -29,6 +43,24 @@ case "$cmd" in
   attach) sock="$var/$role/run/tmux.sock"
           [ -S "$sock" ] || { echo "no tmux socket at $sock (is the container running?)" >&2; exit 1; }
           exec tmux -S "$sock" attach -t agents ;;
+  like)   # the config of a new role from an existing one: conf/, compose.yaml, env. Never copies secrets, never starts anything.
+          from=${2:-}; [ -n "$from" ] || usage
+          case "$from" in *[!A-Za-z0-9_-]*|_*) echo "bad role name" >&2; exit 2 ;; esac
+          [ "$from" != "$role" ] || { echo "the same role twice" >&2; exit 2; }
+          [ -d "$etc/$role/conf" ] || { echo "no $etc/$role/conf: run install-host.sh $role first" >&2; exit 1; }
+          [ -d "$etc/$from/conf" ] && [ -f "$etc/$from/compose.yaml" ] || { echo "no config of $from in $etc/$from" >&2; exit 1; }
+          [ -z "$(docker ps -q --filter "name=^aia-bot-$role\$" 2>/dev/null)" ] || { echo "aia-bot-$role is running: stop it first" >&2; exit 1; }
+          keep="$etc/$role/conf.before-$(date +%Y%m%d-%H%M%S)"; mv "$etc/$role/conf" "$keep"
+          cp -a "$etc/$from/conf" "$etc/$role/conf"
+          rm -rf "$etc/$role/conf/bin"                              # the other role's own scripts
+          rm -f "$etc/$role/conf/aimost/remote/$role.json"          # no forward of its own inbox
+          [ ! -f "$etc/$role/conf/connection.env" ] || sed -i "s/^SESSIONS=.*/SESSIONS=$role/" "$etc/$role/conf/connection.env"
+          cp "$etc/$from/compose.yaml" "$etc/$role/compose.yaml"
+          if [ -f "$etc/$from/env" ]; then   # the home pin: the same parent folder, this role's name
+            sed -E "s#^(AIA_HOME_PIN=.*/)[^/]+/?\$#\1$role#" "$etc/$from/env" > "$etc/$role/env"; chmod 644 "$etc/$role/env"
+          fi
+          echo "config of $role made from $from (the old conf: $keep)"
+          echo "check: conf/timers.conf and conf/provider.conf are $from's; secrets are not copied: $(ls "$etc/$from/secrets" 2>/dev/null | tr '\n' ' ')" ;;
   key)    name=${2:-deepseek-key}   # deepseek-key (default), or another secret file: bot-token, edge-secret, plan-env, ...
           case "$name" in *[!a-z0-9-]*|'') echo "bad secret file name" >&2; exit 2 ;; esac
           dir="$etc/$role/secrets"; mkdir -p "$dir"; chmod 700 "$etc/$role" "$dir" 2>/dev/null || true

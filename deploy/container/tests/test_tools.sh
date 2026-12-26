@@ -53,6 +53,18 @@ printf 'deepseek-key agent\n' > "$t/conf/secrets.conf"; rm -f "$t/secrets/ssh-ke
 run-tools || fail "install-tools failed without the optional secrets"
 check "without the secrets: no ssh key, no plan env, the ssh config stays" sh -c '[ ! -e "$1/.ssh/id_ed25519" ] && [ ! -e "$1/.config/aiplan/env" ] && [ -f "$1/.ssh/config" ]' _ "$t/home"
 
+# --- 2b. the workspace ssh map and ~/p/mp ------------------------------------------------------------------------------------
+mkdir -p "$t/conf/mp-workspace"; printf 'Host a\n  HostName 192.0.2.1\n  ProxyJump gate\nHost b\n  proxyjump=gate\n  Port 22\n' > "$t/conf/mp-workspace/hosts.conf"
+map=/home/agent/.config/mp-workspace/hosts.conf
+H() { docker run --rm -v "$t/home:/home/agent" -v "$t/conf:/conf:ro" --entrypoint "" "$IMAGE" sh -c "$1" 2>&1; }   # the home is the agent's (uid 1000): look from inside
+run-tools; H "[ \$(stat -c %a $map) = 600 ] && cmp -s $map /conf/mp-workspace/hosts.conf" && ok "conf/mp-workspace/hosts.conf is copied as it is, mode 600" || fail "hosts.conf copy"
+touch "$t/conf/mp-workspace/drop-proxyjump"; run-tools
+H "! grep -qi proxyjump $map && grep -q 192.0.2.1 $map && grep -q 'Port 22' $map" && ok "drop-proxyjump removes only the ProxyJump lines" || fail "drop-proxyjump: $(H "cat $map")"
+rm -r "$t/conf/mp-workspace"; run-tools; H "[ ! -e $map ]" && ok "a removed hosts.conf leaves no copy" || fail "stale hosts.conf"
+H '[ "$(readlink /home/agent/p/mp)" = /home/agent/work/mp ]' && ok "~/p/mp points at ~/work/mp" || fail "~/p/mp: $(H 'ls -la /home/agent/p')"
+H 'rm /home/agent/p/mp && mkdir /home/agent/p/mp && chown -R 1000:1000 /home/agent/p'; run-tools
+H '[ -d /home/agent/p/mp ] && [ ! -L /home/agent/p/mp ]' && ok "an existing ~/p/mp is left alone" || fail "~/p/mp was replaced"
+
 # --- 3. mp-clone.sh: what is missing is cloned; existing checkouts and untracked files are left alone (git stand-in) --------
 m="$d/mp"; mkdir -p "$m/bin" "$m/out" "$m/home" "$m/conf"
 cat > "$m/bin/git" <<'STUB'
@@ -91,6 +103,11 @@ log=$(cat "$m/out/git.log")
 case "$log" in *"init -q"*) ok "the non-empty directory gets a git history (init)" ;; *) fail "init: $log" ;; esac
 case "$log" in *"fetch -q origin"*"checkout -q -B main origin/main"*) ok "the workspace branch is fetched and checked out" ;; *) fail "fetch/checkout: $log" ;; esac
 check "the untracked role home survives the init clone" test -f "$m2/home/work/mp/temp/alice/context.md"
+
+# commas work as well as spaces
+: > "$m/out/git.log"
+out=$(MP -e MP_REPOS="ai-tools,third, fourth"); rc=$?
+[ "$rc" = 0 ] && grep -q '/team/third.git ' "$m/out/git.log" && grep -q '/team/fourth.git ' "$m/out/git.log" && ok "MP_REPOS takes commas and spaces" || fail "commas ($rc): $out"
 
 # refusals
 out=$(MP -e MP_REPOS="bad/name"); rc=$?

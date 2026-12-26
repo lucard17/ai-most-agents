@@ -9,7 +9,8 @@ sudo_chown
 printf 'localhost\n' > "$d/etc/conf/allowlist.txt"
 printf 'deepseek-key agent\n' > "$d/etc/conf/secrets.conf"; printf 'tok' > "$d/etc/secrets/deepseek-key"
 printf 'dummy agent echo up >> /home/agent/dummy.log; sleep 1\n' > "$d/etc/conf/services.conf"
-sed -e "s#/etc/aia-bot/\${AIA_BOT_ROLE}#$d/etc#g" -e "s#/var/lib/aia-bot/\${AIA_BOT_ROLE}#$d/var#g" \
+mkdir -p "$d/shared"
+sed -e "s#/etc/aia-bot/_shared#$d/shared#g" -e "s#/etc/aia-bot/\${AIA_BOT_ROLE}#$d/etc#g" -e "s#/var/lib/aia-bot/\${AIA_BOT_ROLE}#$d/var#g" \
     "$ROOT/deploy/container/compose.example.yaml" > "$d/compose.yaml"
 export AIA_BOT_ROLE=$role AIA_BOT_IMAGE=$IMAGE
 CONTAINERS+=("aia-bot-$role")
