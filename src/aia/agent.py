@@ -92,6 +92,11 @@ def load_manifest(cfg: dict, name: str) -> Tuple[Optional[dict], List[str]]:
         return None, ["error: %s is not readable JSON (%s)" % (path, type(e).__name__)]
     if not isinstance(data, dict):
         return None, ["error: %s is not a JSON object" % path]
+    return data, manifest_problems(data)
+
+
+def manifest_problems(data: dict) -> List[str]:
+    """The problems of a manifest dict (lines starting `error: ` or `warning: `): the rules `check` and the writers share."""
     problems: List[str] = []
     if data.get("version") != VERSION:
         problems.append("error: manifest `version` must be %d (got %r)" % (VERSION, data.get("version")))
@@ -107,7 +112,7 @@ def load_manifest(cfg: dict, name: str) -> Tuple[Optional[dict], List[str]]:
     if isinstance(data.get("plugins"), dict) and not all(isinstance(x, bool) for x in data["plugins"].values()):
         problems.append("error: manifest `plugins` must map a name to true/false")
     problems += _secret_problems(data)
-    return data, problems
+    return problems
 
 
 def names(cfg: dict) -> List[str]:

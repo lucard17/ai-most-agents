@@ -3,7 +3,7 @@
 An **agent** is the package a role lives in: its role text, the harness it runs on, the provider and model, the
 session settings it starts with, its home and memory, the plugins of its provider, and (optionally) where it should
 live and in what state. Today these are scattered (role `.md`, return recipe, session settings, wake lists); `aia agent`
-shows them as one read-only view and adds an optional manifest. Stage L1 writes nothing anywhere.
+shows them as one view and adds an optional manifest; the viewing verbs (`show`, `ls`, `check`) write nothing, the writing verbs are below.
 
 | Layer | What it is |
 | --- | --- |
@@ -36,7 +36,7 @@ Schema v1 — all keys optional except `version`:
 An unknown key is a warning, not an error. A manifest value that looks like a secret (the same rules as `aia pack`)
 is an error line in `check` naming the key and the rule, never the text.
 
-## Commands (read-only)
+## Commands (read-only: show, ls, check)
 
 - `aia agent show <name> [--json]` — one block: manifest, role (path, realpath, `description`, `model`, and a mismatch
   flag when the manifest's role and the launched role file differ), harness (and its wake-list entry), recipe, live,
@@ -93,7 +93,59 @@ takes the agent out of the nightly `/sleep` (`sleep.roles`); `true` or absent: t
 manifest `state` as `desired`; `aia agent show` prints `reconcile: <verdict>`.
 Test: tests/test_agent_reconcile.py::Desired, tests/test_agent_reconcile.py::Sleep, tests/test_agent_reconcile.py::Entry.
 
+## Writing verbs (stage W)
+
+`aia agent new | adopt | set | retire | restore` (`src/aia/agent_write.py`) are the only writers of an agent folder
+`<agent.dirs[0]>/<name>/` (the panel will call the same code). The name `archive` is reserved.
+
+**One commit per save.** Every write is atomic (`locks.atomic_write_json`) under the lock `agent-<name>`, then ONE commit
+in the git repo that holds the folder, subject `chore(agent): <name> <what> (<via>)` (Conventional Commits, ASCII; `via` is `cli`), e.g.
+`chore(agent): devops plugins superpowers off (cli)`. Only the agent's own paths are added and committed
+(`git add -A -- <paths>`, `git commit -- <paths>`): other uncommitted or staged files of the repo stay as they are. No push.
+A folder outside any git repo is written and the commit is skipped with `not in a git repo: written, no commit`. A refusing
+commit hook: its message is printed on stderr, the file stays written, exit 1.
+Test: tests/test_agent_write.py::New::test_flags_write_the_manifest_and_commit_only_the_folder,
+tests/test_agent_write.py::New::test_outside_git_the_file_is_written_and_no_commit_is_made,
+tests/test_agent_write.py::New::test_a_refusing_commit_hook_keeps_the_file_and_exits_1,
+tests/test_agent_write.py::Set::test_unrelated_dirty_files_are_not_committed.
+
+- `aia agent new <name> [--description TEXT] [--role PATH] [--provider P] [--model M] [--place P] [--state S] [--sleep on|off]
+  [--plugin NAME=on|off]... [--yes]` — the wizard. With stdin a terminal and no `--yes`, each value not given as a flag is
+  asked (defaults shown in brackets, Enter takes them; a bad answer is asked again; the description is required). `--yes`
+  takes the defaults for everything not given (no `state`: not managed). Not a terminal and no `--yes`: a missing required
+  flag (`--description`) exits 2 listing it. Values are checked by the manifest rules (`agent.manifest_problems`) and
+  `session_settings.check`; a secret-looking value is refused (key path and rule, never the text); an existing agent
+  folder or manifest is refused (exit 1).
+  Test: tests/test_agent_write.py::New::test_non_tty_without_yes_names_the_missing_flag_and_writes_nothing,
+  tests/test_agent_write.py::New::test_yes_takes_the_defaults,
+  tests/test_agent_write.py::New::test_an_existing_agent_is_refused,
+  tests/test_agent_write.py::New::test_a_secret_looking_value_is_refused_without_echo,
+  tests/test_agent_write.py::New::test_a_bad_flag_value_is_a_usage_error,
+  tests/test_agent_write.py::New::test_a_scripted_tty_run_asks_what_was_not_given,
+  tests/test_agent_write.py::New::test_tty_asks_again_on_a_bad_answer_and_skips_given_flags.
+- `aia agent adopt <name>` — a manifest for an existing flat role from what `show` sees: version, name, `description` (role
+  frontmatter), `provider` and `model` when a recipe exists, `place: local`; no `state`. Refused when a manifest exists
+  (exit 1) or nothing knows the name (exit 2).
+  Test: tests/test_agent_write.py::Adopt.
+- `aia agent set <name> key=value...` — edits the manifest: top-level keys (`description role place state sleep harness
+  provider model`, `secrets=a,b`), `session.<key>=v` (the session layer; `ping.*` kept in a nested `ping`),
+  `plugins.<name@marketplace>=on|off`; `-` removes a key. Checked like `check`: a value that adds an error is refused and
+  NOTHING is written or committed. One commit per call naming the changed keys; no change, no commit.
+  Test: tests/test_agent_write.py::Set.
+- `aia agent retire <name> [--yes]` — without `--yes` prints the plan and changes nothing (exit 0). With `--yes`: closes the
+  live session as `aia close <name> --yes` does (it must close, else nothing else changes), removes the recipe, forgets the
+  name in the panel registry, and moves the folder to `<dir>/archive/<name>/` with `git mv` (one commit
+  `chore(agent): <name> retire (cli)`). The role file, the bot, the inbox, the home and the memory are NOT touched; the plan lists
+  their paths so a person can archive them.
+  Test: tests/test_agent_write.py::Retire::test_without_yes_it_prints_the_plan_and_changes_nothing,
+  tests/test_agent_write.py::Retire::test_yes_closes_forgets_removes_the_recipe_and_git_mvs_to_archive,
+  tests/test_agent_write.py::Retire::test_a_session_that_does_not_close_stops_everything,
+  tests/test_agent_write.py::Retire::test_outside_git_the_folder_moves_without_a_commit.
+- `aia agent restore <name>` — moves `<dir>/archive/<name>/` back (`git mv`, one commit `chore(agent): <name> restore (cli)`) and
+  prints `aia up <name>`; it does not raise the agent. Refused when nothing is archived or the folder exists.
+  Test: tests/test_agent_write.py::Retire::test_restore_moves_it_back_in_one_commit_and_does_not_raise_it.
+
 ## Not yet
 
-Later stages: a per-agent `agents/` subset (needs a decision), applying manifest `provider`/`cwd`/`args`; `pack`, `deploy`,
-`new`, `edit`, `retire`.
+Later stages: a per-agent `agents/` subset (needs a decision), applying manifest `provider`/`cwd`/`args`; `pack`, `deploy`;
+the panel editor (L6) on top of `agent_write.apply_set`.

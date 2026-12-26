@@ -1,5 +1,6 @@
 """aia agent show <name> [--json] | ls [--json] | check <name> — one read-only view of an agent (docs/agent.md);
-aia agent reconcile [--dry-run] [--json] — the scheduled pass (= aia dispatch once).
+aia agent reconcile [--dry-run] [--json] — the scheduled pass (= aia dispatch once);
+aia agent new|adopt|set|retire|restore — the writing verbs (src/aia/agent_write.py, docs/agent.md): each save is one commit.
 
 `show`: role, harness, recipe, provider/model/window, session settings with their source, home, memory, plugins,
 desired state, problems; exit 2 for a name nothing knows. `ls`: every known agent, one row. `check`: the manifest's
@@ -92,6 +93,9 @@ def main(argv: list) -> int:
     if argv and argv[0] == "reconcile":
         from . import dispatch
         return dispatch.main(["once"] + argv[1:])
+    if argv and argv[0] in ("new", "adopt", "set", "retire", "restore"):
+        from . import agent_write
+        return agent_write.main(argv[0], argv[1:])
     if not argv or argv[0] not in ("show", "ls", "check"):
         return cliargs.fail(__doc__)
     cmd = argv[0]

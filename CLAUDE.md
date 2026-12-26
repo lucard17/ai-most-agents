@@ -47,6 +47,11 @@ of git.
   `aia check` (a live session runs around its own wrapper); `aia identity ls|check|fix|undo` — the account wrapper
   contract (AIA_INNER / AIA_IDENTITY); external launcher wrappers are their own scripts that hand
   `claude --settings <profile>` or env.
+- **Agent layer** (`docs/agent.md`): `aia agent show|ls|check` read an agent (manifest `<agent.dirs[0]>/<name>/agent.json` plus what
+  exists today); `aia agent new|adopt|set|retire|restore` write it — atomic under a per-agent lock, one commit per save in the
+  agent folder's git repo (only its own paths, no push; `agent <name>: <what> (cli)`), `new` is a wizard (questions on a
+  terminal, every answer also a flag, `--yes` takes defaults), `retire` archives to `<dir>/archive/<name>/` (`restore` brings
+  it back); `aia agent reconcile` — the scheduled pass.
 - **Providers**: `providers` (alias → launcher), `protected_launcher_prefixes`, `identities`, `agents.<name>.<provider>`,
   `aia provider <name>`; a provider folder `~/.config/providers/<provider>/` (`key`, `proxy`, `tz`, `claude/` — its own
   `CLAUDE_CONFIG_DIR`, see `docs/multi-provider.md`; `aia providers init <provider>`), limits/usage/panel per provider;
