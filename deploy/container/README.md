@@ -64,6 +64,8 @@ sudo deploy/container/install-host.sh alice
 #    "unavailable in region", build through the provider proxy: HTTPS_PROXY=http://<proxy-host>:<port> deploy/container/bin/aia-bot build
 deploy/container/bin/aia-bot build               # CLAUDE_CODE_VERSION=... and AIA_BOT_PERMISSIONS=... may be set;
                                                  # HTTPS_PROXY in the environment is passed to the build (host network)
+#    a role that works on infrastructure (ansible, terraform, promtool ...): `aia-bot build devops` after it (Dockerfile.devops, the
+#    versions are its build arguments) and `image: aia-bot-devops:latest` in the role's compose.yaml
 # 4. the role's model key, typed hidden, written mode 600 (deepseek-key by default; a Claude subscription role:
 #    conf/provider.conf PROVIDER=claude, then `aia-bot key alice claude-token`)
 sudo deploy/container/bin/aia-bot key alice

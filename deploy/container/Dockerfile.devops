@@ -1,0 +1,68 @@
+# aia-bot-devops - the role image plus the programs infrastructure roles check their changes with: ansible, ansible-lint, terraform,
+# promtool, amtool, shellcheck, yamllint, nginx (nginx -t), rsync, nc, ip/ss. No docker client: a docker socket is root on the host.
+# Build: deploy/container/bin/aia-bot build, then deploy/container/bin/aia-bot build devops. A role takes it with
+# AIA_BOT_IMAGE=aia-bot-devops:latest as the `image:` of its compose.yaml.
+ARG BASE=aia-bot:latest
+FROM ${BASE}
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ARG HTTPS_PROXY=
+ARG HTTP_PROXY=
+ARG TERRAFORM_VERSION=1.13.2
+ARG TERRAFORM_SHA256=b7554c87f36dbb2231d54c4277cbbddf58ae8ba916fa97461564836a2c4954c0
+ARG PROMETHEUS_VERSION=3.13.2
+ARG PROMETHEUS_SHA256=0e8c4d46101bd025ea8265e377d2caabc57f488fc1be1c367f37db69ea41be6f
+ARG ALERTMANAGER_VERSION=0.31.0
+ARG ALERTMANAGER_SHA256=74fc59f4cb6bb2f17b72bbd23e18e067d558fa4529f0ee43603e26b8f495cede
+ARG SHELLCHECK_VERSION=0.10.0
+ARG SHELLCHECK_SHA256=6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
+ARG UV_VERSION=0.13.16
+ARG UV_SHA256=26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806
+ARG ANSIBLE_CORE_VERSION=2.22.1
+ARG ANSIBLE_LINT_VERSION=26.11.1
+# <repository of github.com/ansible-collections>@<commit>, space separated: from git, so a build does not need the Galaxy server
+# (ansible.posix 2.2.2, community.docker 5.4.2 with its library_inventory_filtering 1.1.5, community.general 9.5.13)
+ARG ANSIBLE_COLLECTIONS="ansible.posix@e98d9a0756458be1ac710988498000973889075c \
+community.library_inventory_filtering@5f70dd8678885157cb186e8b64382a30cab3e12f \
+community.docker@ade613b433b4511d918141ad926b88b5c623a207 community.general@12b000ac76575620a6de655e81187d48a251f296"
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends rsync netcat-openbsd iproute2 iputils-ping nginx-light unzip yamllint \
+ && rm -rf /var/lib/apt/lists/*
+
+# single binaries, each checked by its sha256
+RUN set -eux; d=$(mktemp -d); cd "$d"; \
+    get() { curl -fsSL --retry 3 -o "$2" "$1"; echo "$3  $2" | sha256sum -c -; }; \
+    get "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" t.zip "${TERRAFORM_SHA256}"; \
+    unzip -q t.zip terraform; \
+    get "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz" p.tgz "${PROMETHEUS_SHA256}"; \
+    tar -xzf p.tgz --strip-components=1 --wildcards '*/promtool'; \
+    get "https://github.com/prometheus/alertmanager/releases/download/v${ALERTMANAGER_VERSION}/alertmanager-${ALERTMANAGER_VERSION}.linux-amd64.tar.gz" a.tgz "${ALERTMANAGER_SHA256}"; \
+    tar -xzf a.tgz --strip-components=1 --wildcards '*/amtool'; \
+    get "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" s.txz "${SHELLCHECK_SHA256}"; \
+    tar -xJf s.txz --strip-components=1 --wildcards '*/shellcheck'; \
+    install -m 755 -o root -g root terraform promtool amtool shellcheck /usr/local/bin/; cd /; rm -rf "$d"
+
+# ansible-core needs a newer Python than the base has: uv brings its own; everything under /opt/ansible, owned by root
+RUN set -eux; d=$(mktemp -d); cd "$d"; \
+    curl -fsSL --retry 3 -o uv.tgz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"; \
+    echo "${UV_SHA256}  uv.tgz" | sha256sum -c -; tar -xzf uv.tgz --strip-components=1; \
+    export UV_PYTHON_INSTALL_DIR=/opt/ansible/python UV_CACHE_DIR="$d/cache"; \
+    ./uv venv -q --python 3.13 /opt/ansible/venv; \
+    ./uv pip install -q --python /opt/ansible/venv/bin/python "ansible-core==${ANSIBLE_CORE_VERSION}" "ansible-lint==${ANSIBLE_LINT_VERSION}"; \
+    for c in ${ANSIBLE_COLLECTIONS}; do \
+      git init -q "$d/c"; git -C "$d/c" fetch -q --depth 1 "https://github.com/ansible-collections/${c%@*}.git" "${c#*@}"; \
+      git -C "$d/c" checkout -q FETCH_HEAD; \
+      HOME="$d" /opt/ansible/venv/bin/ansible-galaxy collection install --no-deps -p /usr/share/ansible/collections "$d/c"; rm -rf "$d/c"; \
+    done; \
+    for b in ansible ansible-playbook ansible-galaxy ansible-inventory ansible-vault ansible-lint; do ln -s "/opt/ansible/venv/bin/$b" "/usr/local/bin/$b"; done; \
+    chmod -R go-w,a+rX /opt/ansible /usr/share/ansible; cd /; rm -rf "$d"
+
+# the build proves itself: every program runs as the role's user and is the pinned one
+RUN setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=/tmp/check bash -euc 'mkdir -p $HOME; cd $HOME; \
+    has() { local want=$1 out; shift; out=$("$@" 2>&1) || true; case "$out" in *"$want"*) ;; *) echo "$*: no $want in: $out" >&2; exit 1 ;; esac; }; \
+    has "v$0" terraform version; has "version $1" promtool --version; has "version $2" amtool --version; has "version: $3" shellcheck --version; \
+    has "core $4" ansible --version; has "$5" ansible-lint --version; for c in ansible.posix community.docker community.library_inventory_filtering_v1 "community.general *9.5.13"; do ansible-galaxy collection list 2>/dev/null | grep -q "^$c"; done; \
+    printf -- "- hosts: localhost\n  gather_facts: false\n  tasks:\n    - ansible.builtin.ping:\n" > p.yml; \
+    has "ok=1" ansible-playbook -i localhost, -c local p.yml; has nginx nginx -v; \
+    for b in rsync nc ip ss yamllint unzip; do command -v $b >/dev/null; done; rm -rf $HOME' \
+    "${TERRAFORM_VERSION}" "${PROMETHEUS_VERSION}" "${ALERTMANAGER_VERSION}" "${SHELLCHECK_VERSION}" "${ANSIBLE_CORE_VERSION}" "${ANSIBLE_LINT_VERSION}"
