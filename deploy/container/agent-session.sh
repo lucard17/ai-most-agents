@@ -82,7 +82,9 @@ fi
 proven=
 no_resume() { if [ -n "$sid" ] && [ -z "$proven" ]; then mkdir -p "$(dirname "$try")"; echo "$sid" > "$try"; fi; }
 inner="$launcher \"\$@\"; exec bash"
-cmd="/opt/aia-bot/run-as.sh ${sec[*]} --cd $workdir $(id -un) -- bash -c '$inner' aia-pane --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-} $resume"
+agentdef=${AIA_BOT_AGENT:-}; agentdef=${agentdef:-$role}   # the agent definition, when it is not named as the role
+case "$agentdef" in *[!A-Za-z0-9_-]*) echo "agent-session: bad AIA_BOT_AGENT" >&2; exit 2 ;; esac
+cmd="/opt/aia-bot/run-as.sh ${sec[*]} --cd $workdir $(id -un) -- bash -c '$inner' aia-pane --agent $agentdef -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-} $resume"
 T new-session -d -s "$session" -n "$role" -c "$workdir" -x 200 -y 50 "$cmd"
 T set-option -t "$session" remain-on-exit on
 # copy from the session reaches the viewer's clipboard: an OSC 52 sent by the session (Claude Code copying a selection) or by

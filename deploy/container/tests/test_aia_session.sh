@@ -9,10 +9,10 @@
 . "$(dirname "$0")/lib.sh"; skip_without_docker; ensure_image
 d=$(tmpdir); mkdir -p "$d/conf" "$d/secrets" "$d/home/.claude/agents"
 printf 'localhost\n' > "$d/conf/allowlist.txt"; printf 'deepseek-key agent\n' > "$d/conf/secrets.conf"; printf 'k-ds' > "$d/secrets/deepseek-key"
-printf -- '---\nname: alice\ndescription: test role\n---\nYou are a test role.\n' > "$d/home/.claude/agents/alice.md"
+printf -- '---\nname: alice-def\ndescription: test role\n---\nYou are a test role.\n' > "$d/home/.claude/agents/alice-def.md"   # the definition has a name of its own (AIA_BOT_AGENT)
 docker run --rm -v "$d/home:/h" --entrypoint "" "$IMAGE" chown -R 1000:1000 /h
 c=$(newname sess); CONTAINERS+=("$c")
-docker run -d --name "$c" --cap-add NET_ADMIN --cap-add NET_RAW -e AIA_BOT_ROLE=alice -e DEEPSEEK_BASE_URL=http://127.0.0.1:8099 -e AIA_BOT_PANE_GRACE=8 \
+docker run -d --name "$c" --cap-add NET_ADMIN --cap-add NET_RAW -e AIA_BOT_ROLE=alice -e AIA_BOT_AGENT=alice-def -e DEEPSEEK_BASE_URL=http://127.0.0.1:8099 -e AIA_BOT_PANE_GRACE=8 \
   -e CLAUDE_CODE_MAX_CONTEXT_TOKENS=200000 -e AIA_CONTEXT_TIERS="50 70 80" -e CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80 \
   -v "$d/conf:/etc/aia-bot:ro" -v "$d/secrets:/run/secrets:ro" -v "$d/home:/home/agent" -v "$HERE/fixtures/fake_model.py:/opt/fake_model.py:ro" "$IMAGE" >/dev/null
 A() { docker exec -u agent "$c" "$@"; }

@@ -28,6 +28,9 @@ services:
       AIA_BOT_PERMISSIONS: ${AIA_BOT_PERMISSIONS:-bypass}   # bypass | dontAsk
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-}
       AIA_BOT_CONNECTION: ${AIA_BOT_CONNECTION:-main}      # the chat bridge's connection name: the cursor file is link/<name>.<role>.json
+      AIA_BOT_AGENT: ${AIA_BOT_AGENT:-}                    # the agent definition when it is not named as the role
+      AIA_BOT_RESUME: ${AIA_BOT_RESUME:-}                  # 0 = a new conversation at every start (default: the last one goes on)
+      AIA_BOT_CLAUDE_ARGS: ${AIA_BOT_CLAUDE_ARGS:-}        # extra flags of claude
       # the model provider (provider.conf.example; the provider.conf mounted in conf/ fills what is empty here). Empty = deepseek, as before.
       AIA_BOT_PROVIDER: ${AIA_BOT_PROVIDER:-}              # deepseek | claude | another claude-compat provider (go, minimax, ...)
       AIA_BOT_PROXY: ${AIA_BOT_PROXY:-}                    # http://host:port of the provider's proxy (also allowed by the firewall)

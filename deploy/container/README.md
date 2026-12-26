@@ -618,7 +618,8 @@ wake-up into the role's own tmux pane (the socket in the run volume; `run-as.sh`
 a shell stays after claude exits, and the return command is typed into it. A pane that has had no claude process for
 `AIA_BOT_PANE_GRACE` seconds (default 90; also passed to the service) counts as exited and the supervisor starts the session again.
 A restart of the container (or of the session) goes on with the role's last conversation in its start directory; a conversation
-that does not come up is left and a new one starts; `AIA_BOT_RESUME=0` in the role's `env` - always a new one. Pin the work home
+that does not come up is left and a new one starts; `AIA_BOT_RESUME=0` in the role's `env` - always a new one. `AIA_BOT_AGENT=<name>` there - the role runs on a definition with another name
+(two workers of one definition). Pin the work home
 in the home volume (`aia home set ~/homes/<role>`): the default `<repo>/.work/` needs a git tree the role can write to, which the read-only
 workspace is not.
 
