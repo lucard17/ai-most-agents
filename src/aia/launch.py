@@ -173,6 +173,11 @@ def any_profile(value: str, cwd: str = "") -> bool:
     if cwd and not os.path.isabs(path):
         path = os.path.join(cwd, path)
     path = os.path.realpath(path)
+    # the proxy/TZ file `bin/claude-compat` writes for its own launch, `<providers dir>/<provider>/claude-settings.json`: kept in
+    # a recipe it outlives the provider folder (a renamed provider), and the launcher that sees a `--settings` adds none
+    own = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "providers")
+    if os.path.basename(path) == "claude-settings.json" and os.path.dirname(os.path.dirname(path)) == os.path.realpath(own):
+        return True
     return os.path.dirname(path) == d and path.endswith(".json") and not path.endswith(".aia.json")
 
 

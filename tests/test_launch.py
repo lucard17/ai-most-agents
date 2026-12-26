@@ -8,6 +8,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from aia import launch
 
@@ -177,6 +178,16 @@ class Layers(Base):
 
 
 class OwnProfile(Base):
+    def test_the_launchers_proxy_settings_file_is_not_carried_into_a_recipe(self):
+        """claude-compat passes its own <providers>/<p>/claude-settings.json (proxy, TZ) as `--settings`; recorded in a recipe it
+        outlived a renamed provider folder, and a launcher that sees a `--settings` adds none: no proxy after the return."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": d}):
+            own = os.path.join(d, "providers", "old", "claude-settings.json")          # the folder is already gone
+            for form in (["--settings", own], ["--settings=" + own]):
+                self.assertEqual(launch.carried(form + ["--plugin-dir", "/opt/p"], ("claude-old",)), ["--plugin-dir", "/opt/p"])
+            mine = os.path.join(d, "mine", "claude-settings.json")                     # the person's own file stays
+            self.assertEqual(launch.carried(["--settings", mine], ("claude-old",)), ["--settings", mine])
+
     def test_the_launchers_own_profile_as_an_explicit_settings_is_not_a_layer(self):
         self.profile(env={"ANTHROPIC_DEFAULT_SONNET_MODEL": "m-flash",
                           "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "200000"})
