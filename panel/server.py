@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, inbox_mode as cinboxmode, events as cevents, doc as cdoc, adapters, status as sts
-from collectors import tree as ctree, jobs as cjobs
+from collectors import tree as ctree, jobs as cjobs, manifest as cmanifest
 from collectors.cache import _cache, _lock, cached
 from collectors.tree import sess_index, tmux_items, ctx_pct, log_model, unread, _mark_name   # the readers live in collectors/tree.py
 import store
@@ -289,6 +289,14 @@ def get_agent(h, q):
     return h._send(200, json.dumps(agent_card.card(name, it, mc), ensure_ascii=False))
 
 
+def get_agent_view(h, q):                              # the agent as the core assembles it (`aia agent show --json`): manifest, desired state, plugins, reconcile verdict
+    name = unquote(q.get("name", ""))
+    if not cmanifest.valid_name(name):
+        return h._send(400, json.dumps({"error": "неверное имя агента"}, ensure_ascii=False))
+    actions._ensure_path()
+    return h._send(200, json.dumps(cached(("agent-view", name), 3, lambda: cmanifest.view(name)), ensure_ascii=False, default=str))
+
+
 def get_job(h, q):                                     # result of a long action started by POST /api/action ({"job": id})
     out = cjobs.state(q.get("id", ""))
     if out is None:
@@ -342,6 +350,7 @@ GET_ROUTES = {
     "/api/groups": get_groups,
     "/api/attention": get_attention,
     "/api/agent": get_agent,
+    "/api/agent/view": get_agent_view,
     "/api/job": get_job,
     "/api/session-config": get_session_config,
     "/api/layouts": get_layouts,
@@ -400,6 +409,30 @@ def post_agent_new(h):
         return h._send(200, json.dumps(r, ensure_ascii=False))
     except subprocess.TimeoutExpired:
         return h._send(504, json.dumps({"error": "команда не завершилась за 2 минуты"}, ensure_ascii=False))
+    except Exception as e:
+        return h._send(500, f"error: {type(e).__name__}", "text/plain")
+
+
+def post_agent_set(h):                                 # edit the manifest: the core's `apply_set` (one write path, commits by itself)
+    try:
+        b = _body(h, 12000)
+        name = str(b.get("name") or "")
+        if not cmanifest.valid_name(name):
+            return h._send(400, json.dumps({"error": "неверное имя агента"}, ensure_ascii=False))
+        actions._ensure_path()
+        try:
+            r = cmanifest.set_items(name, b.get("items"))
+        except cmanifest.Busy as e:
+            return h._send(409, json.dumps({"error": str(e)}, ensure_ascii=False))
+        except ValueError as e:
+            return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+        finally:
+            _cache.pop(("agent-view", name), None)
+            _cache.pop(("cfg", name), None)
+        _cache.pop("tree", None)
+        EVENTS.publish(["tree"])
+        r["view"] = cmanifest.view(name)
+        return h._send(200, json.dumps(r, ensure_ascii=False, default=str))
     except Exception as e:
         return h._send(500, f"error: {type(e).__name__}", "text/plain")
 
@@ -491,6 +524,7 @@ POST_ROUTES = {
     "/api/session-mode": post_session_mode,
     "/api/groups": post_groups,
     "/api/agent/new": post_agent_new,
+    "/api/agent/set": post_agent_set,
     "/api/action": post_action,
     "/api/layouts": post_layouts,
 }

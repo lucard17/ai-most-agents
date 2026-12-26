@@ -6,7 +6,7 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { Modal } from '/ui/modal.js';
 import { ModelInput, MODEL_RE, MODEL_RULE, modelsOf, modelForProvider } from '/ui/modelfield.js';
 
-const SRC = { session: 'сессия', role: 'роль', provider: 'провайдер', config: 'конфиг', default: 'по умолчанию', recipe: 'рецепт' };
+const SRC = { session: 'своё', agent: 'из агента', role: 'роль', provider: 'провайдер', config: 'конфиг', default: 'по умолчанию', recipe: 'рецепт' };
 const OPT = { off: 'выкл', remind: 'напомнить', force: 'принудительно', compact: '/compact', clear: '/clear', cli: 'терминал', chat: 'чат', auto: 'авто', block: 'блок', default: 'по умолчанию' };
 const GROUPS = [
   ['Запуск', [['provider', 'Провайдер', 'select'], ['identity', 'Учётка', 'select'], ['model', 'Модель', 'model'], ['cwd', 'Каталог', 'text'], ['args', 'Доп. флаги (args)', 'text']]],
@@ -17,6 +17,8 @@ const GROUPS = [
 ];
 const LABEL = Object.fromEntries(GROUPS.flatMap(g => g[1]).map(([k, l]) => [k, l]));
 const NO_CLEAR = ['provider', 'cwd', 'inbox_mode'];           // у них нет «по умолчанию»: движок отказывает
+// ключи, которые слой «агент» манифеста принимает (`session_settings.KEYS`): кнопка «сделать умолчанием агента» только у них
+export const AGENT_KEY = k => k === 'tiers' || k === 'window' || k === 'model' || k.startsWith('ping.');
 const TIER_NAMES = ['совет', 'требование', 'автосжатие'];
 
 const norm = v => Array.isArray(v) ? v.map(String).join(',') : v == null ? '' : String(v);
@@ -58,6 +60,7 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
   const [modal, setModal] = useState(null);                     // {dry, res, busy}
   const [fix, setFix] = useState(null);                         // «Починить обёртку…»: {name, dry, dryRc, res, busy, fixed}
   const [ident, setIdent] = useState(null);                     // контракт обёртки выбранной учётки: {name, ok, missing}
+  const [hasManifest, setHasManifest] = useState(false);     // у агента этой сессии есть папка с манифестом: кнопка «сделать умолчанием агента»
   const [idTick, setIdTick] = useState(0);                      // +1 после починки или отката: перечитать проверку
   const fixRef = useRef(false);
   const load = async () => {
@@ -67,7 +70,19 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
       setLoadErr(''); setData(j);
     } catch { setLoadErr('ошибка запроса к панели'); }
   };
-  useEffect(() => { if (visible) load(); }, [name, visible]);
+  const loadManifest = async () => {
+    try { const r = await fetch('/api/agent/view?name=' + encodeURIComponent(name)); const j = r.ok ? await r.json() : null; setHasManifest(!!(j && j.manifest && j.manifest.present)); } catch { setHasManifest(false); }
+  };
+  useEffect(() => { if (visible) { load(); loadManifest(); } }, [name, visible]);
+  const makeDefault = async (k, e) => {                      // копирует своё значение сессии в манифест агента; своё значение остаётся
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setNote(null);
+    try {
+      const r = await post('/api/agent/set', { name, items: { ['session.' + k]: norm(e.own) } }); const j = await r.json();
+      setNote(r.ok ? { text: 'Умолчание агента: ' + (LABEL[k] || k) + (j.commit ? ' (коммит ' + j.commit + ')' : ' — ' + (j.note || 'без изменений')) } : { bad: true, text: j.error || 'не удалось записать в манифест' });
+    } catch { setNote({ bad: true, text: 'ошибка запроса к панели' }); }
+    busyRef.current = false; setBusy(false);
+  };
   const keys = data ? data.keys : {};
   const changes = {}; const bad = {};
   for (const k of Object.keys(keys)) {
@@ -203,6 +218,7 @@ export function Config({ name, visible, onDirty, api, onHdr }) {
         ${clearable && (e.own != null || draft[k] === null) ? html`<button class="btn inline dflt" id=${'d-' + k} onClick=${() => set(k, draft[k] === null ? undefined : null)}>${draft[k] === null ? 'отмена' : (k === 'home' || k === 'identity' ? 'снять' : 'по умолчанию')}</button>` : null}</div>
       ${k === 'identity' && ident && !ident.ok ? html`<div class="fixnote" id="idfix-note"><span class="bad">Обёртка не исполняет AIA_INNER: смена провайдера не подействует</span>
         <button class="btn inline" id="idfix-open" onClick=${openFix}>Починить обёртку…</button></div>` : null}
+      ${hasManifest && AGENT_KEY(k) && e.own != null && draft[k] === undefined ? html`<div><button class="btn inline mkdef" id=${'ag-' + k} disabled=${busy} title="записать это значение в манифест агента; своё значение сессии остаётся" onClick=${() => makeDefault(k, e)}>сделать умолчанием агента</button></div>` : null}
       ${draft[k] === null ? html`<div class="dim">${k === 'identity' ? 'при сохранении учётка будет снята (запуск без обёртки)' : 'при сохранении вернётся значение по умолчанию'}</div>` : null}
       ${e.range && kind === 'num' ? html`<div class="dim">от ${e.range[0]} до ${e.range[1]}</div>` : null}
       ${e.value == null && e.detail ? html`<div class="dim">по умолчанию: ${e.detail}</div>` : e.detail ? html`<div class="dim">${e.detail}</div>` : null}

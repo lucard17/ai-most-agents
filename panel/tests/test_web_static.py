@@ -594,6 +594,35 @@ class Static(unittest.TestCase):
         with open(os.path.join(WEB, "views", "sessions.js"), encoding="utf-8") as f:
             self.assertLess(len(f.read().splitlines()), 200)                           # the page itself only composes the parts
 
+    def test_the_agent_section_is_collapsed_by_default_and_its_open_state_is_in_the_address(self):
+        sec = read("views/agentsec.js")
+        self.assertIn("const open = route.params.ag === '1';", sec)                      # URL = state: &ag=1
+        self.assertIn("ag: open ? '' : '1'", sec)                                          # collapsed by default, not written when closed
+        self.assertIn("usePoll(open ?", sec)                                               # nothing is fetched while it is closed
+        self.assertIn("/api/agent/view?name=", sec)
+        self.assertIn("post('/api/agent/set'", sec)                                        # the manifest goes through the core's one write path
+        self.assertIn("action: 'config', name, changes: { ['plugins.' + key]: value }", sec)   # the session switch: the existing session-settings POST
+        self.assertNotIn("/api/agent/plugin", sec)
+        for word in ("в агенте", "в сессии", "Проход агентов", "provider: 'провайдер'", "agent: 'агент'", "session: 'сессия'"):
+            self.assertIn(word, sec)
+        self.assertIn("ag: p.ag || ''", read("views/sessions/state.js"))                    # survives every state write
+        self.assertIn("<${AgentSection} key=${name} name=${name} />", read("views/agent.js"))
+        self.assertIn("url === '/api/agent/set'", read("ui/kit.js"))
+
+    def test_the_settings_rows_say_own_or_from_the_agent_and_offer_make_default_only_with_a_manifest(self):
+        cfg = read("views/config.js")
+        self.assertIn("session: 'своё', agent: 'из агента'", cfg)
+        self.assertIn("AGENT_KEY = k => k === 'tiers' || k === 'window' || k === 'model' || k.startsWith('ping.')", cfg)
+        self.assertIn("hasManifest && AGENT_KEY(k) && e.own != null", cfg)               # a flat role gets no button (L6b)
+        self.assertIn("сделать умолчанием агента", cfg)
+        self.assertIn("'session.' + k", cfg)
+        self.assertNotIn("завести агента", cfg)
+        self.assertNotIn("завести агента", read("views/agentsec.js"))
+
+    def test_the_panels_text_calls_the_five_minute_pass_the_agents_pass(self):
+        for rel in ("views/agentsec.js", "views/config.js", "views/agent.js", "app.js"):
+            self.assertNotRegex(read(rel).lower(), r"диспетчер|dispatcher")
+
 
 if __name__ == "__main__":
     unittest.main()

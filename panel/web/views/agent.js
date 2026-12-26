@@ -5,6 +5,7 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { Lines, Bars, Legend, fmtTok } from '/ui/chart.js';
 import { ModelSpend } from '/ui/models.js';
 import { Config } from '/views/config.js';
+import { AgentSection } from '/views/agentsec.js';
 import { ModelInput, ProviderSelect, modelProblem } from '/ui/modelfield.js';
 import { Modal } from '/ui/modal.js';
 
@@ -177,6 +178,7 @@ export function Agent({ name, onClose }) {
     <div style=${cfg ? 'display:none' : ''}>${!a ? html`<div class="dim">загрузка…</div>` : html`
     <div class="cards">
       ${a.focus ? html`<div class="card" id="ct-focus"><b>Фокус <small class="dim">focus.md · что сейчас и что дальше</small></b><div style="white-space:pre-wrap">${a.focus}</div></div>` : null}
+      ${canCfg ? html`<${AgentSection} key=${name} name=${name} />` : null}
       <div class="card"><b>Сессия</b>${it && isExt(it) ? (it.live === false ? html`<div class="dim">процесса нет — не запущена (${it.launcher})</div>` : html`<div>${it.mark ? it.mark + ' ' : ''}${statusLabel(it.status)}${it.idle != null ? ' · ' + ago(it.idle) : ''}</div><div class="dim">${it.launcher}${it.tsession ? ' · tmux ' + it.tsession : ''}</div>`) : a.live ? html`<div>запущена ${ago(a.started_ago)}</div><div>статус сменился ${ago(a.status_ago)}</div><div class="dim">pid ${a.pid} · Claude Code ${a.version}</div><div class="dim">${a.cwd}</div>` : html`<div class="dim">процесса нет — не запущена</div>`}</div>
       <div class="card"><b>Модель и контекст</b><div>${it && it.model || (has && r.models[0] && r.models[0].model) || '—'} ${provOf(it) ? html`<span class="lc" title="провайдер">${provOf(it)}</span>` : null}</div>${it && it.ctx != null ? html`<div>контекст занят на ${it.ctx}%</div>` : null}${has ? html`<div class="dim">сжатий за ${days} д: ${r.compacts_total}</div>` : null}</div>
       <div class="card"><b>Расход за ${days} д</b>${has && cost != null ? html`<div title="по прайсу провайдера (пик и непик по времени ответа); баланс на сайте провайдера обновляется с задержкой">расход за ${days} д: ${money(cost)} по прайсу</div>` : null}${prs.length ? html`<div class="prov-spend" title="по подпискам: $ по прайсу (модели с ценой); % — оценка доли роли в окнах лимита подписки (как aia usage report)">${prs.map(p => html`<div><b>${p.provider}</b>${'cost_usd' in p ? ' · ' + money(p.cost_usd) : ''}${limitStr(p.limit_pct) ? html` · <span class="dim" title="доля роли в лимите подписки: used_percent × токены роли в окне / токены подписки">${limitStr(p.limit_pct)}</span>` : null}</div>`)}</div>` : null}${has ? html`<div>вывод ${fmtTok(r.summary.tokens.output)} · ответов ${r.summary.requests}</div><div class="dim">чтение кэша ${fmtTok(r.summary.tokens.cache_read)} · субагентов ${r.subagents_total}</div><div class="dim">пробуждения: ${Object.entries(r.causes).map(([k, v]) => (CAUSE[k] || k) + ' ' + v).join(' · ')}</div>` : html`<div class="dim">нет данных дашборда</div>`}</div>

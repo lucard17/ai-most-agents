@@ -140,6 +140,7 @@ SENDER = os.environ.get("AIA_PANEL_USER") or "user"      # от чьего им�
 ACTIONS = ("up", "restart", "compact", "close", "forget", "config", "copy", "identity-fix", "identity-undo")
 IDENTITY_ACTIONS = ("identity-fix", "identity-undo")
 CONFIG_MAX_VALUE = 300
+PLUGIN_KEY = re.compile(r"^plugins\.[A-Za-z0-9._-]+@[A-Za-z0-9._-]+\Z")
 COMPACT_TEXT = "панель → {n}: пожалуйста, сожмись (/self-compact) на ближайшей границе шага; если сейчас нельзя — скажи почему."
 
 
@@ -157,7 +158,7 @@ def _config_args(changes):
     allowed = edit_keys()
     out = []
     for k, v in changes.items():
-        if k not in allowed:
+        if k not in allowed and not PLUGIN_KEY.match(str(k)):      # plugins.<name@marketplace>: the session's own plugin switch (on|off|default)
             raise ValueError("настройка «%s» не из списка" % k)
         if v is None:
             v = "default"

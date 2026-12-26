@@ -145,7 +145,25 @@ tests/test_agent_write.py::Set::test_unrelated_dirty_files_are_not_committed.
   prints `aia up <name>`; it does not raise the agent. Refused when nothing is archived or the folder exists.
   Test: tests/test_agent_write.py::Retire::test_restore_moves_it_back_in_one_commit_and_does_not_raise_it.
 
+## The panel's agent card (L6a)
+
+The panel is one more caller of the core, nothing is re-implemented (`panel/collectors/manifest.py`): `GET /api/agent/view?name=<n>`
+is `agent.view` as JSON (the name by the core's `NAME_OK` rule and not `archive`, else 400; `/api/agent` stays the session card);
+`POST /api/agent/set {name, items: {key: value|null}}` is `agent_write.apply_set(..., via="panel")` (`null` is `-`, a bool is
+on/off), the answer is `{commit: sha|null, note, out, view}` (the new view). The core's refusal is a 400 with its own message
+(nothing written), a held agent lock is a 409. One commit per save, as for the CLI (subject ends `(panel)`).
+In the session card: every settings row shows its source (`own` — «своё», `agent` — «из агента»); an own value of a key the
+manifest's session layer accepts (`tiers window model ping.*`) gets «сделать умолчанием агента» (`POST set session.<key>=<value>`;
+the session keeps its own value), only when the agent has a manifest folder (a flat role: no button until L6b). The collapsed
+section «Агент» (`&ag=1` in the address) shows the desired state (place, state, sleep — state and sleep are editable), the pass
+verdict («Проход агентов» = `aia agent reconcile`), the plugins with two switches — «в агенте» (`plugins.<name>` into the manifest) and
+«в сессии» (the existing `POST /api/action {action:"config", changes:{"plugins.<name>": on|off|null}}` = `aia session set`) — and
+the problems.
+Test: panel/tests/test_agent_manifest.py, panel/tests/test_web_static.py::Static::test_the_agent_section_is_collapsed_by_default_and_its_open_state_is_in_the_address,
+panel/tests/test_web_static.py::Static::test_the_settings_rows_say_own_or_from_the_agent_and_offer_make_default_only_with_a_manifest,
+panel/tests/test_web_static.py::Static::test_the_panels_text_calls_the_five_minute_pass_the_agents_pass.
+
 ## Not yet
 
 Later stages: a per-agent `agents/` subset (needs a decision), applying manifest `provider`/`cwd`/`args`; `pack`, `deploy`;
-the panel editor (L6) on top of `agent_write.apply_set`.
+the panel wizard for a new agent and «завести агента» for a flat role (L6b).

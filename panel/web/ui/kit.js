@@ -32,7 +32,7 @@ const EV = { es: null, open: false, subs: new Set(), state: new Set() };
 export function topicsFor(url) {
   if (!url) return [];
   const p = url.split('?')[0];
-  if (p === '/api/tree' || p === '/api/agents' || p === '/api/agent' || p === '/api/groups' || p === '/api/provider-sessions') return ['tree'];
+  if (p === '/api/tree' || p === '/api/agents' || p === '/api/agent' || p === '/api/agent/view' || p === '/api/groups' || p === '/api/provider-sessions') return ['tree'];
   if (p === '/api/attention') return ['tree', 'limits'];
   if (p === '/api/limits') return ['limits'];
   if (p === '/api/session-mode') return ['mode'];
@@ -59,7 +59,7 @@ export function watchTopics(topics, fn, onState) {
 // Локальный толчок после действия: затронутые адреса перезапрашиваются сразу, не дожидаясь события с сервера.
 export const bump = topics => evFire(topics || ['tree']);
 const POST_TOPICS = url => url === '/api/session-mode' ? ['mode', 'tree'] : url === '/api/layouts' ? ['layouts']
-  : (url === '/api/action' || url === '/api/agent/new' || url === '/api/groups') ? ['tree'] : [];
+  : (url === '/api/action' || url === '/api/agent/new' || url === '/api/agent/set' || url === '/api/groups') ? ['tree'] : [];
 
 // Опрос JSON-адреса: сразу по событию своей темы (SSE), а таймер — запасной путь (частый, пока поток закрыт;
 // редкий, пока открыт); пока вкладка браузера скрыта — в сеть не ходит.

@@ -40,8 +40,8 @@ const writeState = (scheme, T, collapsed, info = new Set(), cards = new Set()) =
   const cd = [...cards].filter(n => T.some(S => S.tabs.includes(n)));
   navigate('/sessions', {
   s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), i: on.join(''),
-  f: cd.map(enc).join(','), a: '', l: p.l || '', z: p.z || '', sb: p.sb || '', st: p.st || '', q: p.q || '', as: p.as || '', d: p.d || '',
-  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open; `l=1` (limits open), `z=1` (zen mode), `sb=1` (side panel collapsed), `st=1` (sidetop collapsed), `q` (search), `as` (active slot) and `d` (card period) survive every state write
+  f: cd.map(enc).join(','), a: '', l: p.l || '', z: p.z || '', sb: p.sb || '', st: p.st || '', q: p.q || '', as: p.as || '', d: p.d || '', ag: p.ag || '',
+  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open; `l=1` (limits open), `z=1` (zen mode), `sb=1` (side panel collapsed), `st=1` (sidetop collapsed), `q` (search), `as` (active slot) and `d` (card period) and `ag` (the card's agent section is open) survive every state write
 
 // границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
 const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));
