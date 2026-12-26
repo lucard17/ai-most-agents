@@ -1,0 +1,54 @@
+{
+ "name": "two",
+ "spec": {
+  "context": "",
+  "parts": [
+   {
+    "title": "Color",
+    "text": "Which color should the button be?",
+    "options": [
+     "Red",
+     "Green",
+     "Blue"
+    ],
+    "explain": [
+     "warm and loud",
+     "calm",
+     "neutral"
+    ]
+   },
+   {
+    "title": "Size",
+    "text": "Which size should it have?",
+    "options": [
+     "Small",
+     "Large"
+    ],
+    "explain": [
+     "fits a phone",
+     "fills the screen"
+    ]
+   }
+  ]
+ },
+ "answer": {
+  "1": "Blue",
+  "2": "Large"
+ },
+ "outcome": "typed",
+ "steps": [
+  {
+   "screen": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  deepseek-flash · API Usage Billing\n ▝▝   ▝▝   @alice · ~/work\n\n⚠ Model \"deepseek-flash\" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see https://code.claude.com/docs/en/model-config\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Green\n\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color   Size   Submit\n\n  Which color should the button be?\n  ❯ 1. Red\n       warm and loud\n    2. Green\n       calm\n    3. Blue\n       neutral\n    4. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "3"
+  },
+  {
+   "screen": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  deepseek-flash · API Usage Billing\n ▝▝   ▝▝   @alice · ~/work\n\n⚠ Model \"deepseek-flash\" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see https://code.claude.com/docs/en/model-config\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Green\n\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color ✔   Size   Submit\n\n  Which size should it have?\n  ❯ 1. Small\n       fits a phone\n    2. Large\n       fills the screen\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "2"
+  },
+  {
+   "screen": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  deepseek-flash · API Usage Billing\n ▝▝   ▝▝   @alice · ~/work\n\n⚠ Model \"deepseek-flash\" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see https://code.claude.com/docs/en/model-config\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Green\n\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask  Color ✔   Size ✔   Submit\n\n  Color:  Blue\n  Size:   Large\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "1"
+  }
+ ],
+ "final": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  deepseek-flash · API Usage Billing\n ▝▝   ▝▝   @alice · ~/work\n\n⚠ Model \"deepseek-flash\" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see https://code.claude.com/docs/en/model-config\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Green\n\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n\n\n\n\n\n\n\n\n\n\n✢ Thinking… (running Stop hooks… 1/2 · 0s · ↓ 4 tokens)\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  deepseek-flash  [░░░░░░░░░░░░░░░░░░░░] 0%\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt\n"
+}

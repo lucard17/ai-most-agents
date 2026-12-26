@@ -1,0 +1,54 @@
+{
+ "name": "multi_text",
+ "spec": {
+  "context": "",
+  "parts": [
+   {
+    "title": "Checks",
+    "text": "Which checks should run before the release?\n\nSeveral may be chosen: type their numbers with ✍️ own answer, e.g. 1,3.\n• 1 — Unit tests\n• 2 — Linter\n• 3 — End to end",
+    "options": [
+     "Unit tests",
+     "Linter",
+     "End to end"
+    ],
+    "explain": [
+     "fast",
+     "style only",
+     "slow but real"
+    ],
+    "multi": true
+   }
+  ]
+ },
+ "answer": {
+  "1": "only the docs, please"
+ },
+ "outcome": "typed",
+ "steps": [
+  {
+   "screen": "\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Checks\n\n  Which checks should run before the release?\n  ❯ 1. [ ] Unit tests\n           fast\n    2. [ ] Linter\n           style only\n    3. [ ] End to end\n           slow but real\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "Down"
+  },
+  {
+   "screen": "\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Checks\n\n  Which checks should run before the release?\n    1. [ ] Unit tests\n           fast\n  ❯ 2. [ ] Linter\n           style only\n    3. [ ] End to end\n           slow but real\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "Down"
+  },
+  {
+   "screen": "\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Checks\n\n  Which checks should run before the release?\n    1. [ ] Unit tests\n           fast\n    2. [ ] Linter\n           style only\n  ❯ 3. [ ] End to end\n           slow but real\n    4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "Down"
+  },
+  {
+   "screen": "\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Checks\n\n  Which checks should run before the release?\n    1. [ ] Unit tests\n           fast\n    2. [ ] Linter\n           style only\n    3. [ ] End to end\n           slow but real\n  ❯ 4. [ ] Type something else\n       Submit\n\n  ↑/↓ to navigate · enter to confirm · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "text": "only the docs, please"
+  },
+  {
+   "screen": "\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Checks\n\n  Which checks should run before the release?\n    1. [ ] Unit tests\n           fast\n    2. [ ] Linter\n           style only\n    3. [ ] End to end\n           slow but real\n  ❯ 4. [✔] only the docs, please\n       Submit\n\n  ↑/↓ to navigate · enter to confirm · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "Down"
+  },
+  {
+   "screen": "\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Checks\n\n  Which checks should run before the release?\n    1. [ ] Unit tests\n           fast\n    2. [ ] Linter\n           style only\n    3. [ ] End to end\n           slow but real\n    4. [✔] only the docs, please\n  ❯    Submit\n\n  ↑/↓ to navigate · enter to confirm · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "Enter"
+  }
+ ],
+ "final": "\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Green\n\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → a colour of my own second line\n\n● ok\n\n✻ Cooked for 0s · done 9:17 PM\n\n❯ ASK-TWO\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → \"only the docs, please\"\n\n● ok\n\n✻ Brewed for 0s · done 9:17 PM\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  deepseek-flash  [░░░░░░░░░░░░░░░░░░░░] 0%\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+}

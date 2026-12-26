@@ -1,0 +1,31 @@
+{
+ "name": "md",
+ "spec": {
+  "context": "",
+  "parts": [
+   {
+    "title": "Md",
+    "text": "Use `make build` or **make all** for the _release_?\nSecond line of the question.",
+    "options": [
+     "`make build`",
+     "**make all**"
+    ],
+    "explain": [
+     "one target",
+     "every target"
+    ]
+   }
+  ]
+ },
+ "answer": {
+  "1": "**make all**"
+ },
+ "outcome": "typed",
+ "steps": [
+  {
+   "screen": "\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → \"only the docs, please\"\n\n● ok\n\n✻ Brewed for 0s · done 9:17 PM\n\n❯ ASK-MIX\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Linter, End to end\n     · Which color should the button be? → own text\n\n● ok\n\n✻ Brewed for 0s · done 9:18 PM\n\n❯ ASK-LONG\n\n● Answered Claude's questions:\n  ⎿  · Как выкатывать новую версию сервиса на боевые хосты, если ночью идёт большая загрузка данных, а половина машин уже обновлена на прошлой неделе и откатывать их нежелательно, потому что миграции\n     базы данных там уже применены и обратного пути без простоя нет? → Катить по одному хосту прямо сейчас\n\n● ok\n\n✻ Cogitated for 0s · done 9:18 PM\n\n❯ ASK-MD\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Md\n\n  │ Use `make build` or **make all** for the _release_?\n  │ Second line of the question.\n  ❯ 1. `make build`\n       one target\n    2. **make all**\n       every target\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "2"
+  }
+ ],
+ "final": "● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → \"only the docs, please\"\n\n● ok\n\n✻ Brewed for 0s · done 9:17 PM\n\n❯ ASK-MIX\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Linter, End to end\n     · Which color should the button be? → own text\n\n● ok\n\n✻ Brewed for 0s · done 9:18 PM\n\n❯ ASK-LONG\n\n● Answered Claude's questions:\n  ⎿  · Как выкатывать новую версию сервиса на боевые хосты, если ночью идёт большая загрузка данных, а половина машин уже обновлена на прошлой неделе и откатывать их нежелательно, потому что миграции\n     базы данных там уже применены и обратного пути без простоя нет? → Катить по одному хосту прямо сейчас\n\n● ok\n\n✻ Cogitated for 0s · done 9:18 PM\n\n❯ ASK-MD\n\n● Answered Claude's questions:\n  ⎿  · Use `make build` or **make all** for the _release_? Second line of the question. → **make all**\n\n● ok\n\n✻ Churned for 0s · done 9:18 PM\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  deepseek-flash  [░░░░░░░░░░░░░░░░░░░░] 0%\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+}

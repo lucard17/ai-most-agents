@@ -19,7 +19,9 @@ of git.
 - `deploy/mem0/` + `bin/aia-mem0` — the Mem0 block (Qdrant, bge-m3 on CPU, REST + MCP server, DeepSeek extraction; local
   ports only; `docs/mem0.md`).
 - `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `report`, `self-clear`, `self-compact`,
-  `self-restart`, `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint`.
+  `self-restart`, `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint|ask-watch` (`ask-watch`: an answer given in chat is typed into
+  the open AskUserQuestion dialog, `ask_answer.*`; `aia ask once` — one such pass, in `aia dispatch once`
+  with `ask_answer.dispatch`).
 - `docs/` — **the behaviour canon**: each part is ruled by a document with `Test:` lines; when code and document
   disagree, check the test; when behaviour changes, change the rule and its test together. Index — `docs/README.md`.
 

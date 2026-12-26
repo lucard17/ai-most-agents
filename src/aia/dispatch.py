@@ -6,8 +6,9 @@ The pass runs the same jobs the separate timers did, with the same rules and thr
   limits  `aia limits --refresh`  — poll the subscriptions, append the history, notify thresholds/resets;
   idle    `aia idle once`         — compact idle sessions (cache window / token threshold);
   sleep   `aia sleep once`        — inside `sleep.window`, nudge the roles with a persistent home to /sleep;
+  ask     `aia ask once`            — only with `ask_answer.dispatch`: type answers given in chat into open dialogs.
   fallback a session whose provider fails or fills up moves along its chain, and back (`fallback.once`, docs/fallback.md);
-  desired the agents' manifests     — `agent.reconcile_pass`: raise an agent whose manifest says `running` (docs/agent.md).
+  desired the agents' manifests     — `agent.reconcile_pass`: raise an agent whose manifest says `running` (docs/agent.md);
 One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `aia dispatch once`. A failing step is
 logged and never hides the others. Every pass writes one summary line to `dispatch.log`; the steps keep their own
 detailed logs (`limits.log`, `idle.log`, `sleep.log`). `--dry-run` passes dry to idle and sleep and skips the limits
@@ -25,7 +26,7 @@ from typing import Optional
 from . import config, idle, limits, locks, sleep, state
 
 C = "dispatch"
-STEPS = ("limits", "idle", "sleep", "fallback", "desired")
+STEPS = ("limits", "idle", "sleep", "ask", "fallback", "desired")
 
 
 def _log(msg: str) -> None:
@@ -67,6 +68,16 @@ def once(cfg: Optional[dict] = None, dry: bool = False, now: Optional[float] = N
             return {"count": 0, "error": "bad sleep.window"}
         return {"count": n}
 
+    def _ask():
+        conf = cfg.get("ask_answer") or {}
+        if not (conf.get("enabled", True) and conf.get("dispatch")):
+            return {"count": 0, "skipped": "off"}
+        from . import ask_answer
+        verdicts = ask_answer.once(cfg, dry, now)
+        for q, verdict in verdicts:
+            print("ask %s %s" % (q, verdict))
+        return {"count": sum(v == ("would type" if dry else "typed") for _, v in verdicts)}
+
     step("limits", _limits)
     step("idle", _idle)
     def _desired():
@@ -78,6 +89,7 @@ def once(cfg: Optional[dict] = None, dry: bool = False, now: Optional[float] = N
         return fallback.once(cfg, dry, now)
 
     step("sleep", _sleep)
+    step("ask", _ask)
     step("fallback", _fallback)
     step("desired", _desired)
     out["duration_ms"] = int((time.time() - t0) * 1000)

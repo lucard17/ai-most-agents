@@ -1,0 +1,31 @@
+{
+ "name": "long",
+ "spec": {
+  "context": "",
+  "parts": [
+   {
+    "title": "Деплой",
+    "text": "Как выкатывать новую версию сервиса на боевые хосты, если ночью идёт большая загрузка данных, а половина машин уже обновлена на прошлой неделе и откатывать их нежелательно, потому что миграции базы данных там уже применены и обратного пути без простоя нет?",
+    "options": [
+     "Подождать до утра и выкатить всё разом …",
+     "Катить по одному хосту прямо сейчас"
+    ],
+    "explain": [
+     "Подождать до утра и выкатить всё разом под присмотром дежурного инженера — безопаснее всего, но задержка на полсуток и весь релиз переезжает на рабочий день, когда клиенты активны",
+     "быстро, но при сбое загрузка встанет на середине"
+    ]
+   }
+  ]
+ },
+ "answer": {
+  "1": "Катить по одному хосту прямо сейчас"
+ },
+ "outcome": "typed",
+ "steps": [
+  {
+   "screen": "  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → \"only the docs, please\"\n\n● ok\n\n✻ Brewed for 0s · done 9:17 PM\n\n❯ ASK-MIX\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Linter, End to end\n     · Which color should the button be? → own text\n\n● ok\n\n✻ Brewed for 0s · done 9:18 PM\n\n❯ ASK-LONG\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Деплой\n\n  │ Как выкатывать новую версию сервиса на боевые хосты, если ночью идёт большая загрузка данных, а половина машин уже обновлена на прошлой неделе и откатывать их нежелательно, потому что миграции\n  │ базы данных там уже применены и обратного пути без простоя нет?\n  ❯ 1. Подождать до утра и выкатить всё разом под присмотром дежурного инженера\n       безопаснее всего, но задержка на полсуток и весь релиз переезжает на рабочий день, когда клиенты активны\n    2. Катить по одному хосту прямо сейчас\n       быстро, но при сбое загрузка встанет на середине\n    3. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "2"
+  }
+ ],
+ "final": "  ⎿  · Which color should the button be? → Blue\n     · Which size should it have? → Large\n\n● ok\n\n✻ Crunched for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Unit tests, End to end\n\n● ok\n\n✻ Sautéed for 0s · done 9:17 PM\n\n❯ ASK-MULTI\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → \"only the docs, please\"\n\n● ok\n\n✻ Brewed for 0s · done 9:17 PM\n\n❯ ASK-MIX\n\n● Answered Claude's questions:\n  ⎿  · Which checks should run before the release? → Linter, End to end\n     · Which color should the button be? → own text\n\n● ok\n\n✻ Brewed for 0s · done 9:18 PM\n\n❯ ASK-LONG\n\n● Answered Claude's questions:\n  ⎿  · Как выкатывать новую версию сервиса на боевые хосты, если ночью идёт большая загрузка данных, а половина машин уже обновлена на прошлой неделе и откатывать их нежелательно, потому что миграции\n     базы данных там уже применены и обратного пути без простоя нет? → Катить по одному хосту прямо сейчас\n\n● ok\n\n✻ Cogitated for 0s · done 9:18 PM\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  deepseek-flash  [░░░░░░░░░░░░░░░░░░░░] 0%\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+}

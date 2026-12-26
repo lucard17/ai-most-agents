@@ -176,6 +176,54 @@ Tells the session its real context size at its thresholds.
   `tests/test_bash_lint.py::BashLint::test_safe_shapes_pass_silently`,
   `tests/test_bash_lint.py::BashLint::test_codex_pre_tool_use_payload_uses_the_same_normalised_tool_name`.
 
+## An answer from chat closes the terminal dialog
+
+A question asked with `AskUserQuestion` is also mirrored into chat by the bridge ai-most. An answer given there (or in a
+panel) only changes the bridge's record; this part types it into the dialog, which otherwise stays open.
+
+1. PreToolUse of `AskUserQuestion` (`aia-hook ask-watch`) starts one detached watcher per tool use (`aia ask watch`) and
+   returns at once with no output: it never delays or refuses the question. No watcher for a subagent, a background or
+   `-p` session, a session outside tmux, without `aimost`, or with `ask_answer.enabled: false`.
+   `Test: tests/test_ask_answer.py::Hook::test_starts_one_detached_watcher`, `tests/test_ask_answer.py::Hook::test_no_watcher`,
+   `tests/test_ask_answer.py::Hook::test_one_watcher_per_tool_use`.
+2. The watcher reads the record (`aimost ask ls|show`) every `ask_answer.poll` s (3). It ends when the question is
+   answered in the terminal or cancelled, the transcript has the dialog's tool result, the session process is gone, or
+   after `ask_answer.max_hours` (24). A failing `aimost` call is retried.
+   `Test: tests/test_ask_answer.py::Watch::test_ends_without_a_key`,
+   `tests/test_ask_answer.py::Watch::test_part_of_an_answer_waits_and_a_failing_aimost_is_retried`.
+3. It types only an answer from chat or a panel that covers every question of the dialog, under the session's lock, and
+   only while the screen shows this very dialog: at the bottom of the pane, with the question's text and every option's
+   label and description (compared without whitespace). The screen is read before every key and checked after it. An
+   input line, another question, a cut-off question or a pane in copy mode get no key; after `ask_answer.tries` (5)
+   failed tries it gives up. `Test: tests/test_ask_answer.py::NothingPressed::test_another_question_on_the_screen`,
+   `tests/test_ask_answer.py::NothingPressed::test_the_same_question_with_other_options`,
+   `tests/test_ask_answer.py::NothingPressed::test_an_input_line_and_a_closed_dialog`,
+   `tests/test_ask_answer.py::NothingPressed::test_a_question_cut_off_by_a_small_pane`,
+   `tests/test_ask_answer.py::Watch::test_gives_up_after_the_tries`, `tests/test_ask_answer.py::Watch::test_a_locked_session_is_not_typed_into`.
+4. A single choice is picked by its number; a multi-select sets each checkbox and confirms; several questions are
+   walked in order and the submit screen is confirmed only when it lists these answers. An answer that is not an option's
+   label goes into the "Type something" row as one line without control characters (at most 1500 characters); a text
+   somebody already typed there is left alone. `Test: tests/test_ask_answer.py::Keys::test_single_choice`,
+   `tests/test_ask_answer.py::Keys::test_free_text_goes_to_the_type_something_row_on_one_line`,
+   `tests/test_ask_answer.py::Keys::test_multi_select_and_its_free_text`, `tests/test_ask_answer.py::Keys::test_several_questions_and_the_submit_screen`,
+   `tests/test_ask_answer.py::NothingPressed::test_text_somebody_else_typed_is_left_alone`,
+   `tests/test_ask_answer.py::NothingPressed::test_the_submit_screen_is_not_sent_with_other_answers`.
+5. The log `ask-answer.log` in the state dir has the question id, the tool id and the outcome, never the question or the
+   answer. `Test: tests/test_ask_answer.py::Watch::test_an_answer_is_typed_and_the_log_holds_no_text`.
+
+6. `aia ask once [--dry-run]` is the same for sessions that run without the hook: one pass over the bridge's dialog
+   questions asked in the last 24 h and answered in chat or a panel. A key is pressed only for a live session whose pane
+   shows that dialog and whose transcript has the call without its result, through the same code and the same per-dialog
+   lock as the watcher, so the two never press together. It prints `<q> <verdict>`; `--dry-run` presses nothing
+   (`would type`). `aia dispatch once` runs it with `ask_answer.dispatch: true` (default off).
+   `Test: tests/test_ask_answer.py::Once::test_the_open_dialog_of_a_live_session_is_answered`,
+   `tests/test_ask_answer.py::Once::test_dry_run_presses_nothing`,
+   `tests/test_ask_answer.py::Once::test_no_key_for_a_closed_old_or_watched_question`,
+   `tests/test_ask_answer.py::Once::test_the_dispatcher_runs_the_pass_only_when_switched_on`.
+
+The screens are those of Claude Code 2.1.358 (`tests/fixtures/ask/`); a version that draws the dialog differently gets
+no key. End to end: `deploy/container/tests/test_ask_answer.sh`.
+
 ## Skills and project extra steps
 
 The plugin's skills: `home` (pin/show the work home), `pre-compact` (move state into files before compaction),

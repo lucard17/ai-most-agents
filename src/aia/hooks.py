@@ -8,6 +8,8 @@ stop-failure  — a turn failed with an API error (Claude Code StopFailure): a l
 session-start — home spec: tell the session its pinned home.
 budget        — context spec: real context size; advice / require /self-compact at the session's thresholds.
 bash-lint     — refuse a Bash command with `${` inside double quotes (it would stop for a permission prompt).
+ask-watch     — PreToolUse of AskUserQuestion: start the watcher that types an answer given in chat into
+                the dialog (ask_answer).
 rm-home       — home spec (hygiene): allow a plain `rm` inside the session's own folders, silent elsewhere.
 Every hook exits 0; output only as hook JSON on stdout.
 """
@@ -20,7 +22,7 @@ import re
 import sys
 import time
 
-from . import bash_lint, claude, config, effective, home, procs, recipe, rm_home, session, state
+from . import ask_answer, bash_lint, claude, config, effective, home, procs, recipe, rm_home, session, state
 
 
 def _emit(event: str, text: str) -> None:
@@ -320,7 +322,7 @@ def main(argv: list) -> int:
     except ValueError:
         data = {}
     fn = {"stop": stop, "stop-failure": stop_failure, "session-start": session_start, "budget": budget,
-          "prompt": prompt, "rm-home": rm_home.handle, "bash-lint": bash_lint.handle}.get(argv[0] if argv else "")
+          "prompt": prompt, "rm-home": rm_home.handle, "bash-lint": bash_lint.handle, "ask-watch": ask_answer.hook}.get(argv[0] if argv else "")
     if fn:
         try:
             fn(data if isinstance(data, dict) else {})

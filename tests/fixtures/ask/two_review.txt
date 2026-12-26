@@ -1,0 +1,50 @@
+
+❯ ASK-MD
+
+● Declined to answer Claude's questions:
+  ⎿  · Use `make build` or **make all** for the _release_? Second line of the question. (`make build` / **make all**)
+
+❯ ASK-PREVIEW
+
+● ok
+
+✻ Crunched for 0s · done 9:08 PM
+
+❯ ASK-PREVIEW
+  ⎿  Invalid tool parameters
+
+● ok
+
+✻ Baked for 0s · done 9:08 PM
+
+❯ ASK-MIX
+
+● Interrupted · no answer saved for Claude's questions:
+  ⎿  · Which checks should run before the release? (Unit tests / Linter / End to end)
+     · Which color should the button be? (Red / Green / Blue)
+
+❯ ASK-ONE
+
+● Answered Claude's questions:
+  ⎿  · Which color should the button be? → own colour, 42
+
+● ok
+
+✻ Baked for 0s · done 9:10 PM
+
+❯ ASK-TWO
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color ✔   Size ✔   Submit
+
+  Color:  Green
+  Size:   Small
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─

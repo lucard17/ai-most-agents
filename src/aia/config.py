@@ -143,6 +143,13 @@ DEFAULTS = {
     "ask_guard": {
         "enabled": True,
     },
+    "ask_answer": {
+        "enabled": True,      # an answer given in chat or a panel is typed into the open question dialog
+        "poll": 3,            # seconds between reads of the question's record
+        "tries": 5,           # attempts while the screen is not that dialog
+        "max_hours": 24,      # the watcher of one dialog ends after this
+        "dispatch": False,    # `aia dispatch once` also runs `aia ask once` (sessions without the hook)
+    },
     "transcript": {
         "archive_db": "",       # the cold archive database ("" = {data}/transcript-archive.db)
         "archive_over_mb": 16,  # up/restart/close/tab open archive the prefix before the last compact_boundary when it is at least this big; 0 — off
@@ -283,6 +290,11 @@ SCHEMA = {
     "close.exit_timeout": ("int", "seconds `aia close` waits for the exit"),
     "close.wrapper_markers": ("list", "command-line substrings of wrappers closed with claude"),
     "ask_guard.enabled": ("bool", "block a turn that ends with an unasked question"),
+    "ask_answer.enabled": ("bool", "type an answer given in chat into the open question dialog"),
+    "ask_answer.poll": ("num", "seconds between reads of the question's record"),
+    "ask_answer.tries": ("int", "attempts while the screen is not that dialog"),
+    "ask_answer.max_hours": ("num", "hours after which the watcher of a dialog ends"),
+    "ask_answer.dispatch": ("bool", "the dispatcher pass also types answers into the dialogs of sessions without the hook"),
     "transcript.archive_db": ("str", "cold archive database ('' = {data}/transcript-archive.db)"),
     "fallback.mode": ("str", "report | apply: the pass's `fallback` step logs what it would do, or moves the session (docs/fallback.md)"),
     "fallback.chain": ("list", "provider aliases a session moves along when its agent's manifest has no `fallback`"),

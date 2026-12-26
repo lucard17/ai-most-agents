@@ -1,0 +1,33 @@
+{
+ "name": "one",
+ "spec": {
+  "context": "",
+  "parts": [
+   {
+    "title": "Color",
+    "text": "Which color should the button be?",
+    "options": [
+     "Red",
+     "Green",
+     "Blue"
+    ],
+    "explain": [
+     "warm and loud",
+     "calm",
+     "neutral"
+    ]
+   }
+  ]
+ },
+ "answer": {
+  "1": "Green"
+ },
+ "outcome": "typed",
+ "steps": [
+  {
+   "screen": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  deepseek-flash · API Usage Billing\n ▝▝   ▝▝   @alice · ~/work\n\n⚠ Model \"deepseek-flash\" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see https://code.claude.com/docs/en/model-config\n\n❯ ASK-ONE\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  Ask · Color\n\n  Which color should the button be?\n  ❯ 1. Red\n       warm and loud\n    2. Green\n       calm\n    3. Blue\n       neutral\n    4. Type something else\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n",
+   "key": "2"
+  }
+ ],
+ "final": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  deepseek-flash · API Usage Billing\n ▝▝   ▝▝   @alice · ~/work\n\n⚠ Model \"deepseek-flash\" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see https://code.claude.com/docs/en/model-config\n\n❯ ASK-ONE\n\n● Answered Claude's questions:\n  ⎿  · Which color should the button be? → Green\n\n● ok\n\n✻ Baked for 0s · done 9:17 PM\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  deepseek-flash  [░░░░░░░░░░░░░░░░░░░░] 0%\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+}

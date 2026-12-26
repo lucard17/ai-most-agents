@@ -1,0 +1,50 @@
+
+
+❯ ASK-LONG
+
+● Answered Claude's questions:
+  ⎿  · Как выкатывать новую версию сервиса на боевые хосты, если ночью идёт большая загрузка данных, а половина машин уже обновлена на прошлой неделе и откатывать их нежелательно, потому что миграции
+     базы данных там уже применены и обратного пути без простоя нет? → Подождать до утра и выкатить всё разом под присмотром дежурного инженера
+
+● ok
+
+✻ Crunched for 0s · done 9:07 PM
+
+❯ ASK-MD
+
+● Declined to answer Claude's questions:
+  ⎿  · Use `make build` or **make all** for the _release_? Second line of the question. (`make build` / **make all**)
+
+❯ ASK-PREVIEW
+
+● ok
+
+✻ Crunched for 0s · done 9:08 PM
+
+❯ ASK-PREVIEW
+  ⎿  Invalid tool parameters
+
+● ok
+
+✻ Baked for 0s · done 9:08 PM
+
+❯ ASK-MIX
+
+● Interrupted · no answer saved for Claude's questions:
+  ⎿  · Which checks should run before the release? (Unit tests / Linter / End to end)
+     · Which color should the button be? (Red / Green / Blue)
+
+❯ ASK-ONE
+
+● Answered Claude's questions:
+  ⎿  · Which color should the button be? → own colour, 42
+
+● ok
+
+✻ Baked for 0s · done 9:10 PM
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── alice ─
+❯ half typed line
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  deepseek-flash  [░░░░░░░░░░░░░░░░░░░░] 0%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
