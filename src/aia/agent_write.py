@@ -9,6 +9,8 @@ its message is printed, the file stays written, exit 1. Exit codes: 0 done; 1 re
 from __future__ import annotations
 
 import os
+import time
+import re
 import subprocess
 import sys
 from typing import Callable, List, Optional, Tuple
@@ -61,11 +63,50 @@ def commit(paths: List[str], message: str, top: Optional[str] = None) -> Tuple[s
     d = _git(["diff", "--cached", "--quiet", "--"] + paths, top)
     if d.returncode == 0:
         return "nochange", ""
-    r = _git(["commit", "-q", "-m", _ascii(message), "--"] + paths, top)
+    amend, message = _squash(top, paths, _ascii(message))
+    r = _git(["commit", "-q"] + (["--amend"] if amend else []) + ["-m", message, "--"] + paths, top)
     if r.returncode != 0:
         return "failed", (r.stderr.strip() + "\n" + r.stdout.strip()).strip()
     s = _git(["rev-parse", "--short", "HEAD"], top)
     return "committed", s.stdout.strip()
+
+
+SQUASH_SECONDS = 300
+_SUBJ = re.compile(r"^(chore\(agent\): \S+) (.*) \(([a-z]+)\)$")
+
+
+def _squash(top: str, paths: List[str], message: str) -> Tuple[bool, str]:
+    """Fold this save into the previous commit when that one is the same agent's own save, younger than
+    `SQUASH_SECONDS`, not on any remote branch yet, and touches nothing outside `paths` -> (amend?, message). Five quick
+    switches in the panel make one commit; history and revert stay per agent."""
+    m = _SUBJ.match(message)
+    if not m:
+        return False, message
+    head = _git(["log", "-1", "--format=%ct%n%B"], top)
+    if head.returncode != 0 or not head.stdout.strip():
+        return False, message
+    when, _, body = head.stdout.partition("\n")
+    lines = [x for x in body.strip().splitlines() if x.strip()]
+    pm = _SUBJ.match(lines[0]) if lines else None
+    try:
+        young = time.time() - int(when) < SQUASH_SECONDS
+    except ValueError:
+        young = False
+    life = ("new", "adopt", "retire", "restore")  # lifecycle steps stay their own commits; only edits fold
+    if not (pm and pm.group(1) == m.group(1) and young) or m.group(2) in life or pm.group(2) in life:
+        return False, message
+    if _git(["branch", "-r", "--contains", "HEAD"], top).stdout.strip():
+        return False, message  # already pushed: never rewrite
+    tops = [os.path.relpath(os.path.realpath(p), os.path.realpath(top)) for p in paths]
+    files = _git(["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "HEAD"], top).stdout.split()
+    if not files or not all(any(f == t or f.startswith(t.rstrip("/") + "/") for t in tops) for f in files):
+        return False, message  # the previous commit holds other paths: keep it as it is
+    items = [x[2:] for x in lines[1:] if x.startswith("- ")] or [pm.group(2)]
+    items.append(m.group(2))
+    subject = "%s %s (%s)" % (m.group(1), "; ".join(items), m.group(3))
+    if len(subject) > 100:
+        subject = "%s %d changes (%s)" % (m.group(1), len(items), m.group(3))
+    return True, subject + "\n\n" + "\n".join("- " + x for x in items) + "\n"
 
 
 def _report_commit(status: str, text: str, name: str) -> int:

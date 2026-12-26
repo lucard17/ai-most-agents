@@ -109,6 +109,15 @@ tests/test_agent_write.py::New::test_outside_git_the_file_is_written_and_no_comm
 tests/test_agent_write.py::New::test_a_refusing_commit_hook_keeps_the_file_and_exits_1,
 tests/test_agent_write.py::Set::test_unrelated_dirty_files_are_not_committed.
 
+Quick edits fold: a save whose previous commit is the same agent's own edit (not `new`, `adopt`, `retire`, `restore`),
+younger than 5 minutes, not on any remote branch yet and touching only this agent's paths is amended into it — the
+subject joins the parts (`chore(agent): devops state off; plugins p@x off (panel)`, over 100 characters → `N changes`),
+the body lists them. A pushed commit is never rewritten.
+`Test: tests/test_agent_write.py::Squash::test_quick_edits_of_one_agent_fold_into_one_commit`,
+`tests/test_agent_write.py::Squash::test_an_old_edit_is_not_folded`,
+`tests/test_agent_write.py::Squash::test_a_pushed_edit_is_not_rewritten`,
+`tests/test_agent_write.py::Squash::test_another_agent_or_a_lifecycle_step_is_not_folded`.
+
 - `aia agent new <name> [--description TEXT] [--role PATH] [--provider P] [--model M] [--place P] [--state S] [--sleep on|off]
   [--plugin NAME=on|off]... [--yes]` — the wizard. With stdin a terminal and no `--yes`, each value not given as a flag is
   asked (defaults shown in brackets, Enter takes them; a bad answer is asked again; the description is required). `--yes`

@@ -342,3 +342,43 @@ class Retire(Repo):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Squash(Repo):
+    """Quick edits of one agent fold into one commit (l17 26.12: склеивать за 5 минут)."""
+
+    def setUp(self):
+        super().setUp()
+        cli("new", "alpha", "--description", "d")
+        self.base = self.count()
+
+    def test_quick_edits_of_one_agent_fold_into_one_commit(self):
+        cli("set", "alpha", "state=off")
+        cli("set", "alpha", "plugins.p@x=off")
+        cli("set", "alpha", "model=sonnet")
+        self.assertEqual(self.count(), self.base + 1)
+        s = self.subject()
+        self.assertTrue(s.startswith("chore(agent): alpha ") and s.endswith("(cli)"), s)
+        for part in ("state off", "plugins p@x off", "model sonnet"):
+            self.assertIn(part, s)
+        self.assertEqual(self.mf("alpha")["model"], "sonnet")
+
+    def test_an_old_edit_is_not_folded(self):
+        cli("set", "alpha", "state=off")
+        with mock.patch.object(agent_write, "SQUASH_SECONDS", 0):
+            cli("set", "alpha", "model=sonnet")
+        self.assertEqual(self.count(), self.base + 2)
+
+    def test_a_pushed_edit_is_not_rewritten(self):
+        cli("set", "alpha", "state=off")
+        sha = git(self.dir1, "rev-parse", "HEAD")
+        git(self.dir1, "update-ref", "refs/remotes/origin/main", sha)
+        cli("set", "alpha", "model=sonnet")
+        self.assertEqual(self.count(), self.base + 2)
+        self.assertEqual(git(self.dir1, "rev-parse", "HEAD~1"), sha)
+
+    def test_another_agent_or_a_lifecycle_step_is_not_folded(self):
+        cli("set", "alpha", "state=off")
+        cli("new", "beta", "--description", "d")
+        cli("set", "beta", "state=off")
+        self.assertEqual(self.count(), self.base + 3)
