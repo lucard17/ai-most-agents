@@ -101,7 +101,7 @@ On the host, per role `<role>`:
 
 Config files:
 
-- `allowlist.txt`: one `host[:port]` per line, `#` comments, port 443 by default.
+- `allowlist.txt`: one `host[:port]` per line, `#` comments, port 443 by default; a private IPv4 network (`192.168.150.0/24:22`, inside 10/8, 172.16/12, 192.168/16) for hosts reached over a private link — a public range is refused. Model providers never go here (see "No path around the proxy").
 - `secrets.conf`: `<file> <owner> [optional]`; a missing required file stops the container.
 - `provider.conf`: the model provider, its proxy, model and window — see "Model provider".
 - `mp.conf`: the writable workspace repository and its nested repositories — see "Writable workspace and tools".
@@ -204,7 +204,7 @@ allows only that subcommand (what `/inbox` runs: `aimost inbox unread <role> --a
 needs, checking it in a real session as for any rule. Add a wider line only knowingly.
 
 **Network.** Outbound only; the bridge opens no port. REST and the websocket (`wss://<host>/api/v4/websocket`) go to the host and port of the
-connection's `URL`, so `<chat host>` (443) in `allowlist.txt` is enough, plus the model's host (`api.deepseek.com`). The edge address
+connection's `URL`, so `<chat host>` (443) in `allowlist.txt` is enough; the model goes through the provider's `PROXY` (its host in `allowlist.txt` is refused). The edge address
 `EDGE_PUBLIC` is what the chat server uses to reach its edge and is not needed from the container. 
 
 **No plan client.** The bridge needs no `plan` command or plan token: the image has neither, and the template does not enable the `plan`

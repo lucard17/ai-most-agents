@@ -5,7 +5,8 @@
 #   init-firewall.sh --refresh  re-resolve the allowlist and replace the allowed set atomically
 #   init-firewall.sh --loop     --refresh every $AIA_BOT_REFRESH_SECONDS (600)
 #   init-firewall.sh --selftest prove the rules: policy DROP, the allowed set present, an unlisted address unreachable
-# Allowlist (/etc/aia-bot/allowlist.txt): one `host[:port]` per line, '#' comments, port 443 by default.
+# Allowlist (/etc/aia-bot/allowlist.txt): one `host[:port]` per line (or a private IPv4 network `a.b.c.d/len:port` inside
+# 10/8, 172.16/12, 192.168/16), '#' comments, port 443 by default.
 # A model-provider host (provider-hosts.sh: Anthropic, OpenCode, DeepSeek, MiniMax, OpenAI ... plus the optional conf/provider-hosts)
 # in the allowlist stops the start: the model is reached only through PROXY. The selftest also proves the provider is not reachable directly.
 # With AIA_BOT_WORKSPACE_SYNC=1 the host of WORKSPACE_GIT_URL is added to the allowed set (see workspace-sync.sh).
@@ -42,6 +43,15 @@ entries() {
     host=${line%%:*}; port=443
     case "$line" in *:*) port=${line##*:} ;; esac
     case "$port" in ''|*[!0-9]*) die "bad port in '$line'" ;; esac
+    if [[ "$host" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}/([0-9]{1,2})$ ]]; then
+      # a private IPv4 network (RFC 1918) only: a public range could open a path around the proxy
+      local o1=${BASH_REMATCH[1]} o2=${BASH_REMATCH[2]} len=${BASH_REMATCH[3]}
+      { [ "$o1" = 10 ] && [ "$len" -ge 8 ]; } || { [ "$o1" = 172 ] && [ "$o2" -ge 16 ] && [ "$o2" -le 31 ] && [ "$len" -ge 12 ]; } \
+        || { [ "$o1" = 192 ] && [ "$o2" = 168 ] && [ "$len" -ge 16 ]; } \
+        || die "network '$host' is not a private IPv4 range (10/8, 172.16/12, 192.168/16)"
+      [ "$len" -le 32 ] || die "bad prefix in '$line'"
+      echo "$host $port"; n=$((n + 1)); continue
+    fi
     case "$host" in ''|*[!A-Za-z0-9._-]*) die "bad host in '$line'" ;; esac
     provider_host_match "$host" && die "provider host $host must go through PROXY, remove it from $(basename "$allow")"
     echo "$host $port"; n=$((n + 1))
@@ -64,7 +74,7 @@ resolved() {
   local host port a
   while read -r host port; do
     local got=0
-    if [[ "$host" =~ ^[0-9.]+$ ]]; then echo "4 $host $port"; continue; fi
+    if [[ "$host" =~ ^[0-9.]+(/[0-9]+)?$ ]]; then echo "4 $host $port"; continue; fi
     for a in $(getent ahostsv4 "$host" 2>/dev/null | awk '{print $1}' | sort -u); do echo "4 $a $port"; got=1; done
     for a in $(getent ahostsv6 "$host" 2>/dev/null | awk '{print $1}' | sort -u); do echo "6 $a $port"; got=1; done
     [ "$got" = 1 ] || echo "init-firewall: warning: $host does not resolve" >&2

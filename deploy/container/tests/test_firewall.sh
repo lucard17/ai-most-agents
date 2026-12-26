@@ -42,4 +42,12 @@ printf '# only a comment\n' > "$d/conf/allowlist.txt"
 check "a comment-only allowlist: the container exits non-zero" drun "${C[@]}" -- sh -c '! /opt/aia-bot/entrypoint.sh supervise'
 printf 'nonexistent.invalid\n' > "$d/conf/allowlist.txt"
 check "an allowlist where nothing resolves: exits non-zero" drun "${C[@]}" -- sh -c '! /opt/aia-bot/entrypoint.sh supervise'
+# private IPv4 networks may be listed (hosts reached over a private link); a public range is refused (a path around the proxy)
+printf 'good.test:8080\n192.168.150.0/24:22\n10.61.0.0/16:22\n' > "$d/conf/allowlist.txt"
+check "a private network entry becomes a rule" drun "${C[@]}" -- sh -c '/opt/aia-bot/init-firewall.sh && iptables -S | grep -q -- "-d 192.168.150.0/24 .*--dport 22" && iptables -S | grep -q -- "-d 10.61.0.0/16 .*--dport 22"'
+for bad in 0.0.0.0/0 8.8.8.0/24 172.32.0.0/16 192.169.0.0/16 10.0.0.0/7; do
+  printf 'good.test:8080\n%s:443\n' "$bad" > "$d/conf/allowlist.txt"
+  check "a public or too wide network is refused: $bad" drun "${C[@]}" -- sh -c '! /opt/aia-bot/init-firewall.sh'
+done
+printf '# test\ngood.test:8080\n' > "$d/conf/allowlist.txt"
 exit "$FAILED"
