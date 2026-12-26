@@ -27,6 +27,7 @@ cat > "$d/fake-claude" <<'FAKE'
   echo "model=${ANTHROPIC_MODEL:-unset}"
   echo "win=${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-unset}"
   echo "proxy=${HTTPS_PROXY:-unset}"
+  echo "allproxies=${HTTPS_PROXY:-}|${HTTP_PROXY:-}|${ALL_PROXY:-}"
   echo "tz=${TZ:-unset}"
 } > /out/oauth.env
 sleep 3
@@ -43,6 +44,7 @@ case "$env" in *token=present*) ok "provider claude: the OAuth token of the secr
 case "$env" in *model=opus\[1m\]*) ok "provider claude: the model comes from provider.conf" ;; *) fail "oauth model: $env" ;; esac
 case "$env" in *win=1000000*) ok "provider claude: the window comes from provider.conf" ;; *) fail "oauth window: $env" ;; esac
 case "$env" in *proxy=http://127.0.0.1:3128*) ok "provider claude: the proxy comes from provider.conf" ;; *) fail "oauth proxy: $env" ;; esac
+case "$env" in *allproxies=http://127.0.0.1:3128\|http://127.0.0.1:3128\|http://127.0.0.1:3128*) ok "provider claude: HTTPS_PROXY, HTTP_PROXY and ALL_PROXY are all set" ;; *) fail "oauth all proxies: $env" ;; esac
 case "$env" in *tz=Europe/Amsterdam*) ok "provider claude: the time zone comes from provider.conf" ;; *) fail "oauth tz: $env" ;; esac
 docker logs "$c" 2>&1 | grep -q 'agent-session: provider claude, launcher claude-claude' && ok "the session started through claude-claude" || fail "launcher line: $(docker logs "$c" 2>&1 | tail -3)"
 check "the token file is in the provider folder, mode 600, and the secret's value" sh -c 'umask 077; [ "$(stat -c %a "$1/.config/providers/claude/token")" = 600 ] && [ "$(cat "$1/.config/providers/claude/token")" = sk-ant-oat01-dummy-token ]' _ "$o/home"

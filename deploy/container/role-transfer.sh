@@ -2,7 +2,9 @@
 # Move a role between a workstation and a container host (deploy/container), and set up the forwarding of its inbox.
 #   role-transfer.sh export <role> --out <file.tar.gz> [options]     on the workstation, where the role lives now
 #   role-transfer.sh import <role> --in <file.tar.gz> [options]      on the container host, as root, with the role's container stopped
-#   role-transfer.sh remote <role> --host <host> [--container <name>] [--out FILE]   on the machine that sends events for the role
+#   role-transfer.sh remote <role> --host <host>|--ssh "<ssh command>" [--container <name>] [--out FILE]   on the machine that sends events for the role
+#   role-transfer.sh remote <role> --gate --host <host> [--user U] [--out FILE]   roles on ONE host: the gate script does the docker exec
+#   role-transfer.sh peers <host> <role> <role>...                    write the --gate configs between all these roles into their conf/aimost/remote/
 #   role-transfer.sh timers <role> [--units-dir DIR]                 on the workstation: list its systemd user timers that run the role's scripts
 #
 # export collects into one tar.gz:
@@ -41,6 +43,11 @@
 # remote writes the ai-most forwarding config of a role (the file ~/.config/aimost/remote/<role>.json of the sender's machine,
 # docs/forwarding.md of ai-most): every write into the role's inbox on that machine is sent to the far side.
 #   --host HOST       ssh destination that runs the role (an ~/.ssh/config alias works); BatchMode=yes, no password prompt
+#   --ssh "CMD"       instead of --host: the whole ssh command prefix as it works from a shell, no alias needed, e.g.
+#                     --ssh "ssh -F /path/ssh_config -l deploy 203.0.113.5"; the far side is appended to it
+#   --gate            roles of ONE container host: the config is `ssh [-l U] HOST put-json <role>`; the host's authorized_keys line is
+#                     restrict,command="/usr/local/bin/aia-put-gate" (bin/aia-put-gate, installed by install-host.sh), which accepts only that
+#   --user U          with --gate: the ssh user on the host
 #   --container NAME  the role's container on that host:
 #                     ssh HOST docker exec -i NAME /opt/aia-bot/run-as.sh agent -- aimost inbox put-json <role>
 #                     without --container: the role runs on HOST directly (ssh HOST aimost inbox put-json <role>)
@@ -48,17 +55,17 @@
 #                     <etc-root>/<role>/conf/aimost/remote/<local-role>.json on its host)
 set -euo pipefail
 die() { echo "role-transfer: $*" >&2; exit 1; }
-usage() { sed -n '2,48p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 py() { python3 -I "$@"; }
 
 cmd=${1:-}; [ -n "$cmd" ] || usage; shift
-case "$cmd" in export|import|remote|timers) ;; -h|--help|help) usage ;; *) die "unknown command '$cmd' (export | import | remote | timers)" ;; esac
+case "$cmd" in export|import|remote|peers|timers) ;; -h|--help|help) usage ;; *) die "unknown command '$cmd' (export | import | remote | peers | timers)" ;; esac
 role=${1:-}; [ -n "$role" ] || usage; shift
 case "$role" in *[!A-Za-z0-9._-]*) die "bad role name '$role'" ;; esac
 
 out= in= home= claude_dir= agents_dir= state_dir= ai_dir= config= connection=
 home_root=/var/lib/aia-bot etc_root=/etc/aia-bot workdir=/home/agent/work/mp home_rel=
-host= container= force=0 units_dir=
+host= ssh_cmd= container= force=0 units_dir= gate=0 ssh_user= peers=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out=${2:-}; shift 2 ;;
@@ -75,13 +82,44 @@ while [ $# -gt 0 ]; do
     --workdir) workdir=${2:-}; shift 2 ;;
     --home-rel) home_rel=${2:-}; shift 2 ;;
     --host) host=${2:-}; shift 2 ;;
+    --ssh) ssh_cmd=${2:-}; shift 2 ;;
+    --gate) gate=1; shift ;;
+    --user) ssh_user=${2:-}; shift 2 ;;
     --container) container=${2:-}; shift 2 ;;
     --units-dir) units_dir=${2:-}; shift 2 ;;
     --force) force=1; shift ;;
     -h|--help) usage ;;
+    [!-]*) [ "$cmd" = peers ] || die "unexpected argument '$1'"; peers+=("$1"); shift ;;
     *) die "unknown option '$1'" ;;
   esac
 done
+
+# remote_json OUT ROLE: the forwarding config that puts events into ROLE's inbox on the far side
+remote_json() {
+  mkdir -p "$(dirname "$1")"
+  py - "$1" "$host" "$2" "$container" "$ssh_cmd" "$gate" "$ssh_user" <<'PY'
+import json, shlex, sys
+out, host, role, container, ssh_cmd, gate, user = sys.argv[1:8]
+if ssh_cmd:
+    cmd = shlex.split(ssh_cmd)
+    if len(cmd) < 2 or cmd[0] != "ssh":
+        sys.exit("role-transfer: --ssh must be a command starting with ssh and naming a host")
+    if "BatchMode=yes" not in ssh_cmd:
+        cmd[1:1] = ["-o", "BatchMode=yes"]
+else:
+    cmd = ["ssh", "-o", "BatchMode=yes"] + (["-l", user] if user else []) + [host]
+if gate == "1":
+    cmd += ["put-json", role]   # the forced command on the host (bin/aia-put-gate) adds the docker exec itself
+elif container:
+    cmd += ["docker", "exec", "-i", container, "/opt/aia-bot/run-as.sh", "agent", "--", "aimost", "inbox", "put-json", role]
+else:
+    cmd += ["aimost", "inbox", "put-json", role]
+with open(out, "w", encoding="utf-8") as f:
+    json.dump({"cmd": cmd, "timeout_s": 25, "attempts": 2}, f, ensure_ascii=False)
+    f.write("\n")
+PY
+  chmod 644 "$1" 2>/dev/null || true   # no secrets in it; a file in conf/ is read by the agent inside the container
+}
 
 # the file name Claude Code gives a cwd under projects/: every character that is not a letter or a digit becomes '-'
 escpath() { printf '%s' "$1" | sed 's/[^A-Za-z0-9-]/-/g'; }
@@ -360,27 +398,31 @@ PY
   ;;
 
 remote)
-  [ -n "$host" ] || die "remote needs --host <ssh destination>"
-  case "$host" in *[[:space:]]*|'') die "bad host '$host'" ;; esac
+  [ -n "$host$ssh_cmd" ] || die "remote needs --host <ssh destination> or --ssh \"<ssh command>\""
+  [ -z "$host" ] || [ -z "$ssh_cmd" ] || die "--host and --ssh are alternatives"
+  case "$host" in *[[:space:]]*) die "bad host '$host'" ;; esac
   if [ -n "$container" ]; then
     case "$container" in *[!A-Za-z0-9_.-]*|'') die "bad container name '$container'" ;; esac
   fi
+  [ "$gate" = 0 ] || { [ -n "$host" ] && [ -z "$container" ] || die "--gate needs --host and no --container (the gate on the host finds the container)"; }
+  [ -z "$ssh_user" ] || [ "$gate" = 1 ] || die "--user belongs to --gate (otherwise put -l <user> into --ssh)"
   [ -n "$out" ] || out="${XDG_CONFIG_HOME:-$HOME/.config}/aimost/remote/$role.json"
-  mkdir -p "$(dirname "$out")"
-  py - "$out" "$host" "$role" "$container" <<'PY'
-import json, sys
-out, host, role, container = sys.argv[1:5]
-cmd = ["ssh", "-o", "BatchMode=yes", host]
-if container:
-    cmd += ["docker", "exec", "-i", container, "/opt/aia-bot/run-as.sh", "agent", "--", "aimost", "inbox", "put-json", role]
-else:
-    cmd += ["aimost", "inbox", "put-json", role]
-with open(out, "w", encoding="utf-8") as f:
-    json.dump({"cmd": cmd, "timeout_s": 25, "attempts": 2}, f, ensure_ascii=False)
-    f.write("\n")
-PY
-  chmod 600 "$out" 2>/dev/null || true
+  remote_json "$out" "$role"
   echo "role-transfer: $role remote -> $out" >&2
+  ;;
+peers)
+  # role = the host the senders reach from inside their containers; the rest = the roles of one container host
+  host=$role
+  [ "${#peers[@]}" -ge 2 ] || die "peers <host> <role> <role>...: at least two roles"
+  gate=1
+  for r in "${peers[@]}"; do case "$r" in *[!a-z0-9-]*|'') die "bad role name '$r' (a-z, 0-9, '-')" ;; esac; done
+  for r in "${peers[@]}"; do
+    for t in "${peers[@]}"; do
+      [ "$r" != "$t" ] || continue
+      remote_json "$etc_root/$r/conf/aimost/remote/$t.json" "$t"
+      echo "role-transfer: $r -> $t: $etc_root/$r/conf/aimost/remote/$t.json" >&2
+    done
+  done
   ;;
 timers)
   # read-only: the human decides. A timer moved into the container's timers.conf must be DISABLED here, or the job runs twice.

@@ -6,11 +6,14 @@
 #   init-firewall.sh --loop     --refresh every $AIA_BOT_REFRESH_SECONDS (600)
 #   init-firewall.sh --selftest prove the rules: policy DROP, the allowed set present, an unlisted address unreachable
 # Allowlist (/etc/aia-bot/allowlist.txt): one `host[:port]` per line, '#' comments, port 443 by default.
+# A model-provider host (provider-hosts.sh: Anthropic, OpenCode, DeepSeek, MiniMax, OpenAI ... plus the optional conf/provider-hosts)
+# in the allowlist stops the start: the model is reached only through PROXY. The selftest also proves the provider is not reachable directly.
 # With AIA_BOT_WORKSPACE_SYNC=1 the host of WORKSPACE_GIT_URL is added to the allowed set (see workspace-sync.sh).
 set -euo pipefail
 allow=${AIA_BOT_ALLOWLIST:-/etc/aia-bot/allowlist.txt}
 resolv=${AIA_BOT_RESOLV:-/etc/resolv.conf}
 chain=AIA_ALLOW
+. "$(dirname "${BASH_SOURCE[0]}")/provider-hosts.sh"
 die() { echo "init-firewall: $*" >&2; exit 1; }
 
 # the proxy of the model provider: AIA_BOT_PROXY, else PROXY= of /etc/aia-bot/provider.conf -> `host port` (empty when none)
@@ -40,12 +43,14 @@ entries() {
     case "$line" in *:*) port=${line##*:} ;; esac
     case "$port" in ''|*[!0-9]*) die "bad port in '$line'" ;; esac
     case "$host" in ''|*[!A-Za-z0-9._-]*) die "bad host in '$line'" ;; esac
+    provider_host_match "$host" && die "provider host $host must go through PROXY, remove it from $(basename "$allow")"
     echo "$host $port"; n=$((n + 1))
   done < "$allow"
   # the git host of the workspace layer comes from its config (workspace.conf / WORKSPACE_GIT_URL), never from this script
   # (closed: WORKSPACE_FIREWALL_CLOSE_AFTER_SYNC=1 and the sync is done - the host is no longer allowed)
   if [ "${AIA_BOT_WORKSPACE_SYNC:-}" = 1 ] && [ ! -e "${AIA_BOT_WORKSPACE_CLOSED:-/run/aia-workspace-closed}" ]; then
     local hp; hp=$("$(dirname "$0")/workspace-sync.sh" --print-host) || die "workspace sync is on but its git host is unknown"
+    provider_host_match "${hp%%:*}" && die "provider host ${hp%%:*} must go through PROXY, it cannot be the workspace git host"
     echo "${hp%%:*} ${hp##*:}"; n=$((n + 1))
   fi
   # the provider's proxy (provider.conf / AIA_BOT_PROXY): the model has to be reachable through it
@@ -129,6 +134,13 @@ refresh() {
   echo "init-firewall: refreshed, $(grep -c . "$tmp") allowed address(es)" >&2
 }
 
+# a TCP connect from the agent user (root only drops to it; the selftest runs as root in the container)
+tcp_connect() {
+  local run=(timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2")
+  if [ "$(id -u)" = 0 ] && id agent >/dev/null 2>&1; then run=("$(dirname "${BASH_SOURCE[0]}")/run-as.sh" agent -- "${run[@]}"); fi
+  "${run[@]}" 2>/dev/null
+}
+
 selftest() {
   entries >/dev/null
   local ok=1 t
@@ -148,6 +160,17 @@ selftest() {
   for a in 192.0.2.1 198.51.100.7; do
     if timeout 3 bash -c "exec 3<>/dev/tcp/$a/443" 2>/dev/null; then echo "selftest FAIL: $a is reachable" >&2; ok=0; fi
   done
+  # no way around the proxy: a model provider is not reachable directly (as the agent), the proxy is
+  local ph pp pport
+  ph=$(getent ahostsv4 api.anthropic.com 2>/dev/null | awk 'NR == 1 {print $1}')
+  if [ -z "$ph" ]; then echo "selftest: api.anthropic.com does not resolve here, the direct-connect check is skipped" >&2
+  elif tcp_connect "$ph" 443; then echo "selftest FAIL: api.anthropic.com ($ph:443) is reachable directly, not through the proxy" >&2; ok=0
+  else echo "selftest: api.anthropic.com is not reachable directly (good)" >&2; fi
+  pp=$(proxy_entry) || exit 1
+  if [ -n "$pp" ]; then
+    read -r ph pport <<<"$pp"
+    tcp_connect "$ph" "$pport" || { echo "selftest FAIL: the proxy $ph:$pport is not reachable" >&2; ok=0; }
+  fi
   [ "$ok" = 1 ] && echo "selftest: ok" >&2
   [ "$ok" = 1 ]
 }

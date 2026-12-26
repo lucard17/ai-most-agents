@@ -111,7 +111,7 @@ COPY deploy/container/entrypoint.sh deploy/container/init-firewall.sh deploy/con
      deploy/container/run-as.sh deploy/container/install-secrets.sh deploy/container/install-settings.sh \
      deploy/container/install-bridge.sh deploy/container/install-provider.sh deploy/container/install-tools.sh \
      deploy/container/agent-session.sh deploy/container/workspace-sync.sh deploy/container/mp-clone.sh \
-     deploy/container/statusline.sh deploy/container/timers.sh deploy/container/timers.py /opt/aia-bot/
+     deploy/container/provider-hosts.sh deploy/container/statusline.sh deploy/container/timers.sh deploy/container/timers.py /opt/aia-bot/
 COPY deploy/container/managed-settings.json /opt/aia-bot/managed-settings.json
 COPY deploy/container/services.default.conf /opt/aia-bot/services.default.conf
 RUN chown -R root:root /opt/aia /opt/aia-bot /opt/aia-plugin \

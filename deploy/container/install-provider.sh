@@ -20,6 +20,7 @@ conf=${AIA_BOT_PROVIDER_CONF:-/etc/aia-bot/provider.conf}
 sdir=${AIA_BOT_SECRETS_DST:-/run/aia-secrets}
 cfgdir=${XDG_CONFIG_HOME:-$HOME/.config}
 die() { echo "install-provider: $*" >&2; exit 1; }
+. "$(dirname "${BASH_SOURCE[0]}")/provider-hosts.sh"
 
 # conf file values fill what the environment left unset (only the known keys, never sourced)
 if [ -r "$conf" ]; then
@@ -52,6 +53,14 @@ if [ -n "$proxy" ]; then
   case "$rest" in *:*) port=${rest##*:} ;; esac
   case "$host" in ''|*[!A-Za-z0-9._-]*) die "bad host in PROXY '$proxy'" ;; esac
   [ -z "$port" ] || case "$port" in *[!0-9]*) die "bad port in PROXY '$proxy'" ;; esac
+fi
+# no way around the proxy: NO_PROXY must not let a provider host (or everything: `*`) skip it
+if [ -n "$proxy" ]; then
+  IFS=, read -ra npx <<<"${NO_PROXY:-},${no_proxy:-}"
+  for item in "${npx[@]}"; do
+    [ -n "${item//[[:space:]]/}" ] || continue
+    ! provider_noproxy_match "$item" || die "NO_PROXY item '$item' lets a model provider skip the proxy: remove it (the session must reach the provider only through PROXY)"
+  done
 fi
 case "$win" in ''|*[!0-9]*) [ -z "$win" ] || die "WINDOW must be a number of tokens, got '$win'" ;; esac
 if [ -n "$base" ]; then

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Forced-command gate on a container host: lets a role in one container put an event into the inbox of a role in another
+# container, over the host's own ssh, and nothing else. In ~/.ssh/authorized_keys of the host user, one key per sender role:
+#   restrict,command="/usr/local/bin/aia-put-gate" ssh-ed25519 AAAA... alice@container
+# The sender runs `ssh -l USER HOST put-json <role>` with the event JSON on stdin (role-transfer.sh remote --gate / peers).
+# Accepted: exactly `put-json <role>` (role = [a-z0-9-]+, the container aia-bot-<role> must be running). Anything else: exit 2
+# with one line. The command it runs: docker exec -i aia-bot-<role> /opt/aia-bot/run-as.sh agent -- aimost inbox put-json <role>
+# (stdin passes through). The user needs the right to run docker, nothing more.
+set -euo pipefail
+deny() { echo "aia-put-gate: $*" >&2; exit 2; }
+cmd=${SSH_ORIGINAL_COMMAND:-}
+case "$cmd" in
+  'put-json '*) ;;
+  *) deny "only 'put-json <role>' is allowed" ;;
+esac
+role=${cmd#put-json }
+case "$role" in ''|*[!a-z0-9-]*) deny "bad role name (a-z, 0-9 and '-' only)" ;; esac
+docker=${AIA_PUT_GATE_DOCKER:-docker}
+state=$("$docker" inspect -f '{{.State.Running}}' "aia-bot-$role" 2>/dev/null || true)
+[ "$state" = true ] || deny "container aia-bot-$role is not running"
+exec "$docker" exec -i "aia-bot-$role" /opt/aia-bot/run-as.sh agent -- aimost inbox put-json "$role"

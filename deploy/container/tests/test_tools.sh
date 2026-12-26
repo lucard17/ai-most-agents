@@ -76,7 +76,7 @@ case "$log" in *"clone -q ssh://git@gitlab.example:2222/team/ai-tools.git /home/
 case "$log" in *"clone -q ssh://git@gitlab.example:2222/team/extra.git /home/agent/work/mp/extra"*) ok "MP_GIT_BASE from mp.conf works when the environment names another repo" ;; *) fail "nested from conf base: $log" ;; esac
 : > "$m/out/git.log"
 out=$(MP -e MP_REPOS="ai-tools extra"); rc=$?
-[ "$rc" = 0 ] && [ ! -s "$m/out/git.log" ] && ok "a second sync leaves existing checkouts alone (no git calls)" || fail "second sync: rc $rc, git log: $(cat "$m/out/git.log")"
+[ "$rc" = 0 ] && [ -z "$(grep -v ' rev-parse -q --verify HEAD$' "$m/out/git.log")" ] && ok "a second sync leaves existing checkouts alone (only the HEAD check, no clone/fetch/checkout)" || fail "second sync: rc $rc, git log: $(cat "$m/out/git.log")"
 case "$out" in *"already a git checkout"*) ok "a second sync says the checkout is left as it is" ;; *) fail "second sync message: $out" ;; esac
 case "$log" in *" clean "*) fail "mp-clone ran git clean (it would delete role files)" ;; *) ok "mp-clone never cleans: role files survive" ;; esac
 

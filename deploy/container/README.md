@@ -25,6 +25,15 @@ Protects:
 - **Secrets.** Mounted read-only, copied at start to `/run/aia-secrets` (a root-created directory nobody can list), each file
   mode 400 owned by the one user that needs it. A service that must stay apart from the agent (user `bridge` exists in the image
   for it) gets its own secret files the agent cannot read. The chat bridge (below) is not such a service: it runs as the agent.
+- **No path around the proxy.** The model is reached only through the provider's proxy (`PROXY` in `provider.conf`; its
+  address is the one allowed destination for it). Closed: a model-provider host (a built-in list: Anthropic, Claude, OpenCode,
+  DeepSeek, MiniMax, OpenAI; more in the optional `conf/provider-hosts`, one host or domain per line) in `allowlist.txt` or as
+  the workspace git host stops the container ("provider host X must go through PROXY, remove it from allowlist.txt");
+  `install-provider.sh` refuses a `NO_PROXY` / `no_proxy` that names a provider host, a parent domain of one, or `*`
+  (the launcher sets `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` together); `init-firewall.sh --selftest` proves that
+  `api.anthropic.com:443` is not reachable directly as the agent and that the proxy `host:port` is. Not closed: DNS queries to
+  the container's resolver, and the allowlisted hosts that are not providers (a git host, a package mirror): keep them to
+  hosts that give no access to a model.
 - **The host.** No Docker socket, no host home, no privileged mode; memory and process limits from compose.
 
 Does not protect:
@@ -51,7 +60,8 @@ Does not protect:
 # 2. host layout and the systemd unit (never writes secrets); --dry-run shows what it would do
 sudo deploy/container/install-host.sh --dry-run alice
 sudo deploy/container/install-host.sh alice
-# 3. the image (the Claude installer needs the internet at build time only)
+# 3. the image (the Claude installer needs the internet at build time only). Where the installer host answers
+#    "unavailable in region", build through the provider proxy: HTTPS_PROXY=http://<proxy-host>:<port> deploy/container/bin/aia-bot build
 deploy/container/bin/aia-bot build               # CLAUDE_CODE_VERSION=... and AIA_BOT_PERMISSIONS=... may be set;
                                                  # HTTPS_PROXY in the environment is passed to the build (host network)
 # 4. the role's model key, typed hidden, written mode 600 (deepseek-key by default; a Claude subscription role:
@@ -82,7 +92,7 @@ On the host, per role `<role>`:
 | Path | What |
 | ---- | ---- |
 | `/etc/aia-bot/<role>/compose.yaml` | the compose file (from `compose.example.yaml`) |
-| `/etc/aia-bot/<role>/conf/` | mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `timers.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`) |
+| `/etc/aia-bot/<role>/conf/` | (755, files 644: no secrets here, the agent reads it; `install-host.sh` fixes the modes on re-run) mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `timers.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`) |
 | `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key` (or `claude-token` / `<provider>-key`), and for the tools `ssh-key`, `plan-env`, `glab-token`, and for the chat bridge `bot-token`, `edge-secret` (mode 600, root) |
 | `/etc/aia-bot/<role>/env` | systemd `EnvironmentFile` of the unit (`AIA_BOT_*` values compose maps: workdir, home pin, provider overrides, mp sync, ...) |
 | `/var/lib/aia-bot/<role>/home` | the agent's home: Claude transcripts and config, the writable workspace clone (`work/mp`), work home, memory |
@@ -214,6 +224,12 @@ container wakes the session as for any event. `docker exec` does not go through 
 weight included: whoever may run it can write an event of any weight into the inbox, so keep the ssh key of the sender to that one command.
 No port is opened in the container; the sender reaches it over the host's own ssh.
 
+**The ssh destination must work as written.** `--host` is passed to `ssh` as is, so it must be an alias the sender's ssh config
+knows. Where there is none (a key and a config file of their own, a user other than the local one), write the config with the
+whole command: `role-transfer.sh remote <role> --ssh "ssh -F <config> -l <user> <host>" --container aia-bot-<role>`, which
+gives `{"cmd": ["ssh", "-o", "BatchMode=yes", "-F", "<config>", "-l", "<user>", "<host>", "docker", "exec", "-i", ...]}`
+(or write that JSON by hand into `conf/aimost/remote/`).
+
 The same works the other way for roles that stay on the workstation (`infra-2` and the like): put the config into
 `conf/aimost/remote/<local-role>.json` on the container host; `install-bridge.sh` copies every `*.json` of
 `conf/aimost/remote/` into `~/.config/aimost/remote/` at every start. `role-transfer.sh remote <role> --host <ssh
@@ -246,6 +262,25 @@ machine's state directory, put the token back, remove `EXCLUDE`, `aimost wake ad
 (the full list — home, memory, agent definition — is the checklist "Back (container -> workstation)" under "Moving a role
 in and out").
 Anything the container's session did is in its home volume; nothing in the image changes.
+
+## Roles on one host talk to each other
+
+Two roles in two containers on the same host reach each other's inbox over the host's own ssh, without the workstation.
+Giving a container `docker exec` would be a root-equivalent right, so the host runs a gate: `bin/aia-put-gate`
+(`install-host.sh` installs it to `/usr/local/bin`; `--dry-run` shows it). It is a forced command: it reads
+`SSH_ORIGINAL_COMMAND`, accepts only `put-json <role>` (the role is `a-z`, `0-9`, `-`; the container `aia-bot-<role>` must be
+running), and runs `docker exec -i aia-bot-<role> /opt/aia-bot/run-as.sh agent -- aimost inbox put-json <role>` with the stdin
+passed through. Anything else exits 2 with one line.
+
+1. A key per sender role (`ssh-keygen -t ed25519`, the private part is that role's secret `ssh-key`). In `~/.ssh/authorized_keys`
+   of a host user who may run docker, one line per key:
+   `restrict,command="/usr/local/bin/aia-put-gate" ssh-ed25519 AAAA... alice`.
+2. The host as the containers see it (for example the docker bridge gateway, `172.17.0.1`; a compose network has its own) must be
+   allowed from the container: add `<gateway>:22` to each sender's `allowlist.txt`, and the host to `conf/ssh/known_hosts`.
+3. The configs. For every role on the host: `role-transfer.sh peers <host> alice bob carol` writes, for each of them, the config
+   toward every other one into its `conf/aimost/remote/<other>.json` (`ssh -o BatchMode=yes <host> put-json <other>`; for one
+   file: `role-transfer.sh remote bob --gate --host <host> [--user U] --out <file>`). `install-bridge.sh` copies them into
+   `~/.config/aimost/remote/` at every start; restart the container to pick them up.
 
 ## Model provider
 
@@ -318,7 +353,10 @@ commits and `git push` over ssh, as in the workstation workspace.
   `$HOME/work/mp`).
 - `mp-clone.sh sync` (also on `PATH`; from the host: `deploy/container/bin/aia-bot mp <role>`) clones what is missing with
   the role's own key: existing checkouts are left alone (never cleaned, reset or pulled — a dirty tree and role files stay);
-  a non-empty directory without `.git` is initialised and checked out without touching untracked files. `AIA_BOT_MP_SYNC=1`
+  a non-empty directory without `.git` is initialised and checked out without touching untracked files; a repository
+  without commits (a first sync that failed at fetch, e.g. no ssh key yet) is finished on the next run: fetch and check out
+  origin's default branch (else `main`). A repository with commits is never reset or cleaned. List in `MP_REPOS` only
+  repositories the role's GitLab account can read (an unreadable one stops the sync). `AIA_BOT_MP_SYNC=1`
   in the compose environment (or the env file) runs it at container start; a failure does not stop the container.
 - `conf/ssh/` (`config`, `known_hosts`, `config.d/*.conf`) is rebuilt into `~/.ssh/` at every start (dir 700, files 600/644);
   the secret `ssh-key` becomes `~/.ssh/id_ed25519` (600; a removed secret leaves no file). Name the git host and
@@ -332,7 +370,8 @@ commits and `git push` over ssh, as in the workstation workspace.
   main at build time, `AIMOST_REF`/`AIMOST_COMMIT`).
 - **Credentials of the tools** — each is an optional secret file, installed at start (a removed secret leaves no copy):
   - `glab-token` -> `GITLAB_TOKEN` of the session (the role's own GitLab token; the host in `GITLAB_HOST`, e.g.
-    `https://gitlab.example.com`, compose env / env file);
+    `https://gitlab.example.com`, compose env / env file); with both set, `~/.config/glab-cli/config.yml` (600) is
+    rebuilt at every start (the host and the token), so `glab` is authenticated and does not default to gitlab.com;
   - `plan-env` -> `~/.config/aiplan/env` (600): `PLAN_URL`, `PLAN_TOKEN`, `PLAN_AGENT` for `ai-tools/bin/plan`;
   - `ssh-key` -> `~/.ssh/id_ed25519` (above);
   - `conf/gitconfig` -> `~/.gitconfig` (name and email of the role's commits).

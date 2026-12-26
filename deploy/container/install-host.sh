@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Prepare an Ubuntu host for a role in a container: checks Docker Engine and the compose plugin, creates
-# /etc/aia-bot/<role>/ (700) and /var/lib/aia-bot/<role>/ (data), installs the systemd unit template aia-bot@.service
+# /etc/aia-bot/<role>/ (700; conf/ inside it 755, files 644: no secrets there, the agent reads them) and /var/lib/aia-bot/<role>/ (data), installs the systemd unit template aia-bot@.service
 # and the compose file when missing. Never writes secrets.   Usage: sudo install-host.sh [--dry-run] <role>
 set -euo pipefail
 dry=0; [ "${1:-}" = --dry-run ] && { dry=1; shift; }
 role=${1:?usage: install-host.sh [--dry-run] <role>}
 case "$role" in *[!A-Za-z0-9_-]*|'') echo "bad role name" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
-etc=${AIA_BOT_ETC:-/etc/aia-bot}; var=${AIA_BOT_VAR:-/var/lib/aia-bot}; unitdir=${AIA_BOT_UNITDIR:-/etc/systemd/system}
+etc=${AIA_BOT_ETC:-/etc/aia-bot}; var=${AIA_BOT_VAR:-/var/lib/aia-bot}; unitdir=${AIA_BOT_UNITDIR:-/etc/systemd/system}; bindir=${AIA_BOT_BINDIR:-/usr/local/bin}
 
 run() { if [ "$dry" = 1 ]; then echo "[dry-run] $*"; else "$@"; fi; }
 fail=0
@@ -31,7 +31,13 @@ run install -d -m 750 -o 1000 -g 1000 "$var/$role/state"   # the chat bridge's s
 [ -e "$etc/$role/conf/connection.env.example" ] || run install -m 644 "$here/connection.env.example" "$etc/$role/conf/connection.env.example"
 [ -e "$etc/$role/conf/provider.conf.example" ] || run install -m 644 "$here/provider.conf.example" "$etc/$role/conf/provider.conf.example"
 [ -e "$etc/$role/conf/mp.conf.example" ] || run install -m 644 "$here/mp.conf.example" "$etc/$role/conf/mp.conf.example"
+# conf holds no secrets by design (they live in secrets/, 700/600): the agent (uid 1000) inside the container reads it through the
+# read-only mount, so conf and everything below it is world-readable. Also fixes a layout made by an older version (700 root).
+run chmod 755 "$etc/$role/conf"
+for sub in aimost ssh; do [ ! -d "$etc/$role/conf/$sub" ] || run find "$etc/$role/conf/$sub" -type d -exec chmod 755 {} +; done
+run find "$etc/$role/conf" -type f -exec chmod 644 {} +
 run install -m 644 "$here/aia-bot@.service" "$unitdir/aia-bot@.service"
+run install -m 755 "$here/bin/aia-put-gate" "$bindir/aia-put-gate"   # the forced command for roles on this host that write to each other
 run systemctl daemon-reload
 
 cat <<MSG
@@ -48,5 +54,9 @@ Next steps for role "$role":
       sudo deploy/container/bin/aia-bot key $role bot-token ; sudo deploy/container/bin/aia-bot key $role edge-secret
   5c. Tools (each optional): conf/provider.conf (provider, proxy, model, window), conf/mp.conf + AIA_BOT_MP_SYNC=1 (writable mp clone),
       conf/ssh/ (config, known_hosts) and key ssh-key, key glab-token (+ GITLAB_HOST), key plan-env, conf/gitconfig
+  5d. Roles on this host that talk to each other (optional): in the host user's ~/.ssh/authorized_keys, one line per sender role,
+        restrict,command="$bindir/aia-put-gate" ssh-ed25519 AAAA... <sender-role>
+      and the configs: role-transfer.sh peers <host as seen from the containers> <role> <role> ...  (README "Roles on one host talk to each other";
+      the container's allowlist.txt needs that host:22)
   6. Look at it:                                     deploy/container/bin/aia-bot status $role ; ... attach $role
 MSG
