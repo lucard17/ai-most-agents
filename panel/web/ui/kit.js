@@ -59,7 +59,7 @@ export function watchTopics(topics, fn, onState) {
 // Локальный толчок после действия: затронутые адреса перезапрашиваются сразу, не дожидаясь события с сервера.
 export const bump = topics => evFire(topics || ['tree']);
 const POST_TOPICS = url => url === '/api/session-mode' ? ['mode', 'tree'] : url === '/api/layouts' ? ['layouts']
-  : (url === '/api/action' || url === '/api/agent/new' || url === '/api/agent/set' || url === '/api/groups') ? ['tree'] : [];
+  : (url === '/api/action' || url === '/api/agent/new' || url === '/api/agent/set' || url === '/api/agent/adopt' || url === '/api/agent/create' || url === '/api/groups') ? ['tree'] : [];
 
 // Опрос JSON-адреса: сразу по событию своей темы (SSE), а таймер — запасной путь (частый, пока поток закрыт;
 // редкий, пока открыт); пока вкладка браузера скрыта — в сеть не ходит.

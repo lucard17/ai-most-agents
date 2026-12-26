@@ -3,6 +3,7 @@ import { html, watchTopics, navigate, post, useLocal, clamp, Chev } from '/ui/ki
 import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks';
 import { LimitRow } from '/ui/limits.js';
 import { SCHEMES, showSlot, layOf } from '/views/sessions/state.js';
+import { NewAgent } from '/views/sessions/newagent.js';
 
 // Глобальный режим ящика ai-most (`/api/session-mode`): одно значение на все роли, личные режимы ролей не трогаются;
 // off — глобальный режим не установлен (файл .global-mode удаляется).
@@ -94,6 +95,8 @@ export function SideTop({ route, scheme, T, allTabs, layouts, same, saveLay, go,
         ${gm && gm.ok === false ? html`<small class="dim gm-err" title=${gm.error || ''}>недоступно</small>` : null}
       </div>
       ${toast && html`<div class=${'toast' + (toast.bad ? ' bad' : '')} onClick=${() => !toast.wait && setToast(null)}>${toast.text}</div>`}`}
+      <div id="newag-row"><button class="btn inline" id="newag-open" title="завести нового агента: папка с манифестом (то же, что aia agent new)" onClick=${() => { const p = { ...route.params }; p.nw = '1'; navigate('/sessions', p); }}>+ Новый агент</button></div>
+      ${route.params.nw === '1' ? html`<${NewAgent} route=${route} />` : null}
       <input id="q" class="field" placeholder="поиск по имени" value=${q} onInput=${e => onQuery(e.target.value)} />
       ${pinMenu}
       </div>`;

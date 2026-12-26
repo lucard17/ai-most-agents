@@ -234,6 +234,69 @@ def _ask(prompt: str, default: Optional[str], parse: Callable[[str], Tuple[objec
         return v
 
 
+class Refused(Exception):
+    """A refusal of `new`/`adopt` (the message is the core's own words, without the CLI prefix); `code` is the CLI exit code."""
+
+    def __init__(self, msg: str, code: int = 1):
+        super().__init__(msg)
+        self.code = code
+
+
+def _check_name(name: str) -> None:
+    if not agent.NAME_OK.match(name or "") or name == ARCHIVE:
+        raise Refused("%r is not a usable agent name (letters, digits, . _ -; not %r)" % (name, ARCHIVE), 2)
+
+
+def _done(path: str, fdir: str, name: str, what: str, via: str, wrote: str) -> dict:
+    st, tx = commit([fdir], "chore(agent): %s %s (%s)" % (name, what, via))
+    return {"path": path, "status": st, "text": tx, "commit": tx if st == "committed" else None,
+            "note": {"committed": "", "nogit": "not in a git repo: written, no commit", "nochange": "nothing to commit"}.get(st, tx),
+            "wrote": wrote}
+
+
+def new(cfg: dict, name: str, values: dict, via: str = "cli", need_description: bool = True) -> dict:
+    """Write a new agent's manifest and commit it. `values`: description (required), role, provider, model, place, state, sleep
+    (on|off or a bool), plugins ({name: bool}); a value that is empty or None is "not given". -> {path, commit, note, status,
+    text, wrote}; raises Refused (the core's message), locks.Busy when the agent's lock is held."""
+    _check_name(name)
+    fdir = _target(cfg, name)
+    if not fdir:
+        raise Refused("no agent.dirs configured")
+    if agent.manifest_path(cfg, name) or os.path.exists(fdir):
+        raise Refused("agent %r already has a folder or manifest (%s)" % (name, agent.folder(cfg, name) or fdir))
+    data: dict = {"version": agent.VERSION, "name": name}
+    for key, _flag, _prompt, _default, required in QUESTIONS:
+        raw = values.get(key)
+        if isinstance(raw, bool):
+            raw = "on" if raw else "off"
+        if raw is None or raw == "":
+            if required and need_description:
+                raise Refused("%s is needed (one line)" % key, 2)
+            continue
+        v, err = parse_top(key, raw if isinstance(raw, str) else str(raw))
+        if err:
+            raise Refused("%s: %s" % (key, err), 2)
+        if v not in ("", None):
+            data[key] = v
+    plugins = {}
+    for pn, pv in (values.get("plugins") or {}).items():
+        item, err = parse_plugin("%s=%s" % (pn, "on" if pv is True else "off" if pv is False else pv))
+        if err:
+            raise Refused("plugins: %s" % err, 2)
+        plugins[item[0]] = item[1]
+    if plugins:
+        data["plugins"] = plugins
+    errs = _new_errors([], data)
+    if errs:
+        raise Refused("\n".join(errs))
+    path = os.path.join(fdir, "agent.json")
+    with _lock(name, "agent new " + name):
+        if os.path.exists(fdir):
+            raise Refused("agent %r already has a folder (%s)" % (name, fdir))
+        _write_manifest(path, data)
+        return _done(path, fdir, name, "new", via, "agent %s: wrote %s" % (name, path))
+
+
 def _new(argv: List[str]) -> int:
     try:
         opts, pos = cliargs.scan(argv, flags=("--yes",), values=NEW_FLAGS, repeat=("--plugin",), max_pos=1)
@@ -257,7 +320,7 @@ def _new(argv: List[str]) -> int:
         if missing:
             return cliargs.fail("aia agent new: missing %s (give the flag, or --yes to take the defaults)\n%s"
                                 % (" ".join(missing), NEW_USAGE))
-    data: dict = {"version": agent.VERSION, "name": name}
+    values: dict = {}
     for key, flag, prompt, default, required in QUESTIONS:
         raw = opts[flag]
         if raw is not None:
@@ -271,7 +334,7 @@ def _new(argv: List[str]) -> int:
         else:
             v = ""
         if v not in ("", None):
-            data[key] = v
+            values[key] = v
     plugins = {}
     items = list(opts["--plugin"])
     if not items and tty:
@@ -283,24 +346,48 @@ def _new(argv: List[str]) -> int:
         if err:
             return cliargs.fail("aia agent new: --plugin %s" % err)
         plugins[pv[0]] = pv[1]
-    if plugins:
-        data["plugins"] = plugins
-    errs = _new_errors([], data)
-    if errs:
-        for e in errs:
-            print(e, file=sys.stderr)
-        return 1
-    path = os.path.join(fdir, "agent.json")
-    with _lock(name, "agent new " + name):
-        if os.path.exists(fdir):
-            return cliargs.fail("aia agent new: agent %r already has a folder (%s)" % (name, fdir), 1)
-        _write_manifest(path, data)
-        print("agent %s: wrote %s" % (name, path))
-        st, tx = commit([fdir], "chore(agent): %s new (cli)" % name)
-    return _report_commit(st, tx, name)
+    values["plugins"] = plugins
+    try:
+        r = new(cfg, name, values, "cli", need_description=False)
+    except Refused as e:
+        print("aia agent new: %s" % e if "\n" not in str(e) else str(e), file=sys.stderr)
+        return e.code if e.code != 2 else 1
+    print(r["wrote"])
+    return _report_commit(r["status"], r["text"], name)
 
 
 # --- adopt -----------------------------------------------------------------------------------------------------------
+
+def adopt(cfg: dict, name: str, via: str = "cli") -> dict:
+    """A manifest for an existing flat role (from what `agent.view` sees), committed. Same return and errors as `new`."""
+    _check_name(name)
+    if agent.manifest_path(cfg, name):
+        raise Refused("%r already has a manifest (%s); use `aia agent set`" % (name, agent.manifest_path(cfg, name)))
+    v = agent.view(cfg, name)
+    if not v["known"]:
+        raise Refused("no agent %r (no role file, recipe or wake-list entry)" % name, 2)
+    fdir = _target(cfg, name)
+    if not fdir:
+        raise Refused("no agent.dirs configured")
+    data: dict = {"version": agent.VERSION, "name": name}
+    desc = (v["role"] or {}).get("description")
+    if desc:
+        data["description"] = desc
+    if v.get("recipe"):
+        for k in ("provider", "model"):
+            if v["launch"].get(k):
+                data[k] = v["launch"][k]
+    data["place"] = "local"
+    errs = _new_errors([], data)
+    if errs:
+        raise Refused("\n".join(errs))
+    with _lock(name, "agent adopt " + name):
+        if agent.manifest_path(cfg, name):
+            raise Refused("%r already has a manifest" % name)
+        path = os.path.join(fdir, "agent.json")
+        _write_manifest(path, data)
+        return _done(path, fdir, name, "adopt", via, "agent %s: wrote %s (no `state`: not managed until a person sets it)" % (name, path))
+
 
 def _adopt(argv: List[str]) -> int:
     try:
@@ -313,36 +400,13 @@ def _adopt(argv: List[str]) -> int:
     bad = _bad_name(name, "adopt")
     if bad is not None:
         return bad
-    cfg = config.load()
-    if agent.manifest_path(cfg, name):
-        return cliargs.fail("aia agent adopt: %r already has a manifest (%s); use `aia agent set`" % (name, agent.manifest_path(cfg, name)), 1)
-    v = agent.view(cfg, name)
-    if not v["known"]:
-        return cliargs.fail("aia agent adopt: no agent %r (no role file, recipe or wake-list entry)" % name)
-    fdir = _target(cfg, name)
-    if not fdir:
-        return cliargs.fail("aia agent adopt: no agent.dirs configured", 1)
-    data: dict = {"version": agent.VERSION, "name": name}
-    desc = (v["role"] or {}).get("description")
-    if desc:
-        data["description"] = desc
-    if v.get("recipe"):
-        for k in ("provider", "model"):
-            if v["launch"].get(k):
-                data[k] = v["launch"][k]
-    data["place"] = "local"
-    errs = _new_errors([], data)
-    if errs:
-        for e in errs:
-            print(e, file=sys.stderr)
-        return 1
-    with _lock(name, "agent adopt " + name):
-        if agent.manifest_path(cfg, name):
-            return cliargs.fail("aia agent adopt: %r already has a manifest" % name, 1)
-        _write_manifest(os.path.join(fdir, "agent.json"), data)
-        print("agent %s: wrote %s (no `state`: not managed until a person sets it)" % (name, os.path.join(fdir, "agent.json")))
-        st, tx = commit([fdir], "chore(agent): %s adopt (cli)" % name)
-    return _report_commit(st, tx, name)
+    try:
+        r = adopt(config.load(), name, "cli")
+    except Refused as e:
+        print("aia agent adopt: %s" % e if "\n" not in str(e) else str(e), file=sys.stderr)
+        return e.code
+    print(r["wrote"])
+    return _report_commit(r["status"], r["text"], name)
 
 
 # --- set -------------------------------------------------------------------------------------------------------------

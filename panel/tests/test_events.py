@@ -151,7 +151,7 @@ class RoutesT(unittest.TestCase):
         self.assertEqual(sorted(self.server.GET_ROUTES), sorted("/api/" + n for n in (
             "events tree role deepseek limits session-mode usage-providers usage-provider usage-roles models providers provider-sessions identities "
             "identity-check provider-models provider-defaults roles doc actions agents groups attention agent agent/view job session-config layouts").split()))
-        self.assertEqual(sorted(self.server.POST_ROUTES), ["/api/action", "/api/agent/new", "/api/agent/set", "/api/groups", "/api/layouts", "/api/session-mode"])
+        self.assertEqual(sorted(self.server.POST_ROUTES), ["/api/action", "/api/agent/adopt", "/api/agent/create", "/api/agent/new", "/api/agent/set", "/api/groups", "/api/layouts", "/api/session-mode"])
 
 
 if __name__ == "__main__":

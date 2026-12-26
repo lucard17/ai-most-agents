@@ -161,6 +161,49 @@ class Adopt(Repo):
         self.assertEqual(self.count(), 1)
 
 
+class Functions(Repo):
+    """`new` and `adopt` as plain functions (the panel calls them, via="panel")."""
+
+    def test_new_returns_the_commit_and_puts_via_in_the_subject(self):
+        self.write(os.path.join(self.dir1, "stray.txt"), "left alone")
+        r = agent_write.new(__import__("aia.config", fromlist=["load"]).load(), "gamma",
+                            {"description": "d", "sleep": False, "plugins": {"sp@m": False}}, via="panel")
+        self.assertEqual(r["status"], "committed")
+        self.assertEqual(r["commit"], git(self.dir1, "rev-parse", "--short", "HEAD"))
+        self.assertEqual(self.subject(), "chore(agent): gamma new (panel)")
+        self.assertEqual(self.files_of_last(), ["gamma/agent.json"])
+        m = self.mf("gamma")
+        self.assertEqual((m["description"], m["sleep"], m["plugins"]), ("d", False, {"sp@m": False}))
+
+    def test_new_refuses_with_the_cores_words(self):
+        from aia import config
+        cfg = config.load()
+        with self.assertRaisesRegex(agent_write.Refused, "description is needed"):
+            agent_write.new(cfg, "gamma", {}, via="panel")
+        with self.assertRaisesRegex(agent_write.Refused, "looks like a secret"):
+            agent_write.new(cfg, "gamma", {"description": SECRET}, via="panel")
+        with self.assertRaisesRegex(agent_write.Refused, "state is one of"):
+            agent_write.new(cfg, "gamma", {"description": "d", "state": "x"}, via="panel")
+        with self.assertRaisesRegex(agent_write.Refused, "not a usable agent name"):
+            agent_write.new(cfg, "../x", {"description": "d"}, via="panel")
+        agent_write.new(cfg, "gamma", {"description": "d"}, via="panel")
+        with self.assertRaisesRegex(agent_write.Refused, "already has a folder or manifest"):
+            agent_write.new(cfg, "gamma", {"description": "d"}, via="panel")
+        self.assertEqual(self.count(), 2)
+
+    def test_adopt_function_and_its_refusals(self):
+        from aia import config
+        self.role("beta", "---\ndescription: flat role\n---\nx\n")
+        cfg = config.load()
+        r = agent_write.adopt(cfg, "beta", via="panel")
+        self.assertEqual(self.subject(), "chore(agent): beta adopt (panel)")
+        self.assertTrue(r["commit"])
+        with self.assertRaisesRegex(agent_write.Refused, "already has a manifest"):
+            agent_write.adopt(cfg, "beta", via="panel")
+        with self.assertRaisesRegex(agent_write.Refused, "no agent 'nobody'"):
+            agent_write.adopt(cfg, "nobody", via="panel")
+
+
 class Set(Repo):
     def setUp(self):
         super().setUp()

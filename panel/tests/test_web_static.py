@@ -590,7 +590,7 @@ class Static(unittest.TestCase):
 
     def test_the_sessions_page_is_split_into_parts(self):
         parts = sorted(os.listdir(os.path.join(WEB, "views", "sessions")))
-        self.assertEqual(parts, ["card.js", "filters.js", "hooks.js", "list.js", "meta.js", "slot.js", "state.js", "term.js"])
+        self.assertEqual(parts, ["card.js", "filters.js", "hooks.js", "list.js", "meta.js", "newagent.js", "slot.js", "state.js", "term.js"])
         with open(os.path.join(WEB, "views", "sessions.js"), encoding="utf-8") as f:
             self.assertLess(len(f.read().splitlines()), 200)                           # the page itself only composes the parts
 
@@ -617,7 +617,27 @@ class Static(unittest.TestCase):
         self.assertIn("сделать умолчанием агента", cfg)
         self.assertIn("'session.' + k", cfg)
         self.assertNotIn("завести агента", cfg)
-        self.assertNotIn("завести агента", read("views/agentsec.js"))
+        self.assertIn("завести агента", read("views/agentsec.js"))                         # L6b: a flat role gets the adopt button in the agent section, not in the settings rows
+
+    def test_a_flat_role_gets_the_adopt_button_and_the_new_agent_form_is_url_state(self):
+        sec = read("views/agentsec.js")
+        self.assertIn("post('/api/agent/adopt', { name })", sec)
+        self.assertIn('id="ag-adopt"', sec)
+        self.assertLess(sec.index('id="ag-nomanifest"'), sec.index('id="ag-adopt"'))   # only in the no-manifest branch
+        self.assertGreater(sec.index('id="ag-adopt"'), sec.index("!hasManifest"))
+        self.assertLess(sec.index('id="ag-adopt"'), sec.index("id=\"ag-state\""))
+        form = read("views/sessions/newagent.js")
+        self.assertIn("post('/api/agent/create'", form)
+        for word in ("Новый агент", "Имя агента", "Что делает агент", "Провайдер", "Модель", "Желаемое состояние", "Сон ночью", "Плагины", "Создать", "Отмена"):
+            self.assertIn(word, form)
+        flt = read("views/sessions/filters.js")
+        self.assertIn("route.params.nw === '1'", flt)                                   # URL = state: &nw=1
+        self.assertIn("p.nw = '1'", flt)
+        self.assertIn("nw: p.nw || ''", read("views/sessions/state.js"))                # survives every state write
+        self.assertIn("delete p.nw", form)                                              # closing drops it from the address
+        kit = read("ui/kit.js")
+        self.assertIn("url === '/api/agent/adopt'", kit)
+        self.assertIn("url === '/api/agent/create'", kit)
 
     def test_the_panels_text_calls_the_five_minute_pass_the_agents_pass(self):
         for rel in ("views/agentsec.js", "views/config.js", "views/agent.js", "app.js"):

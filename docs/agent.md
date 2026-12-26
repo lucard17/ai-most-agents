@@ -154,7 +154,7 @@ on/off), the answer is `{commit: sha|null, note, out, view}` (the new view). The
 (nothing written), a held agent lock is a 409. One commit per save, as for the CLI (subject ends `(panel)`).
 In the session card: every settings row shows its source (`own` — «своё», `agent` — «из агента»); an own value of a key the
 manifest's session layer accepts (`tiers window model ping.*`) gets «сделать умолчанием агента» (`POST set session.<key>=<value>`;
-the session keeps its own value), only when the agent has a manifest folder (a flat role: no button until L6b). The collapsed
+the session keeps its own value), only when the agent has a manifest folder (a flat role gets «завести агента» in the section «Агент» instead, L6b). The collapsed
 section «Агент» (`&ag=1` in the address) shows the desired state (place, state, sleep — state and sleep are editable), the pass
 verdict («Проход агентов» = `aia agent reconcile`), the plugins with two switches — «в агенте» (`plugins.<name>` into the manifest) and
 «в сессии» (the existing `POST /api/action {action:"config", changes:{"plugins.<name>": on|off|null}}` = `aia session set`) — and
@@ -163,7 +163,22 @@ Test: panel/tests/test_agent_manifest.py, panel/tests/test_web_static.py::Static
 panel/tests/test_web_static.py::Static::test_the_settings_rows_say_own_or_from_the_agent_and_offer_make_default_only_with_a_manifest,
 panel/tests/test_web_static.py::Static::test_the_panels_text_calls_the_five_minute_pass_the_agents_pass.
 
+## The panel's «завести агента» and «Новый агент» (L6b)
+
+The core exposes the verbs as functions, the CLI calls them too: `agent_write.new(cfg, name, values, via, need_description=True)` and
+`agent_write.adopt(cfg, name, via)` return `{path, commit, note, status, text, wrote}` or raise `Refused(message, code)` (the core's words
+without the CLI prefix: a taken name, a secret-looking value, a bad value); a held lock raises `locks.Busy`. `via` ends the commit
+subject (`(panel)`); the commit takes only the agent's folder, stray files of the repo stay as they are.
+`POST /api/agent/adopt {name}` and `POST /api/agent/create {name, description, place?, state?, sleep?, provider?, model?, role?,
+plugins?: {name: bool}}` (the old `POST /api/agent/new` stays the session builder of «Конструктор») answer `{commit, note, path, view}`;
+a refusal is a 400 with the core's message, a held lock a 409, a failed commit a 400 (the files stay written).
+In the session card a flat role shows «завести агента» in the section «Агент» (adopt, then the section shows the manifest). The side
+panel head has «+ Новый агент»: the form with the wizard's fields, open state `&nw=1` in the address (the form values are not).
+Test: panel/tests/test_agent_manifest.py::New,
+panel/tests/test_web_static.py::Static::test_a_flat_role_gets_the_adopt_button_and_the_new_agent_form_is_url_state,
+tests/test_agent_write.py::Functions.
+
 ## Not yet
 
 Later stages: a per-agent `agents/` subset (needs a decision), applying manifest `provider`/`cwd`/`args`; `pack`, `deploy`;
-the panel wizard for a new agent and «завести агента» for a flat role (L6b).
+nothing from the panel list is left.

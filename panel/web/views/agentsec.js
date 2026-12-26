@@ -43,6 +43,16 @@ export function AgentSection({ name }) {
     } catch { say(true, 'ошибка запроса к панели'); }
     setBusy(false); setTick(t => t + 1);
   };
+  const adopt = async () => {                              // «завести агента»: плоской роли — манифест; ядро пишет и коммитит, раздел перечитывается
+    if (busy) return;
+    setBusy(true); setNote(null);
+    try {
+      const r = await post('/api/agent/adopt', { name }); const j = await r.json();
+      if (!r.ok) say(true, j.error || 'не удалось завести агента');
+      else say(false, j.commit ? 'Агент заведён, коммит ' + j.commit : 'Агент заведён: ' + (j.note || 'манифест записан'));
+    } catch { say(true, 'ошибка запроса к панели'); }
+    setBusy(false); setTick(t => t + 1);
+  };
   const saveSession = async (key, value) => {             // плагин сессии: существующий POST настроек сессии
     if (busy) return;
     setBusy(true); setNote(null);
@@ -62,7 +72,8 @@ export function AgentSection({ name }) {
   return html`<div class="card" id="ag-sec"><div class="row" id="ag-head" style="cursor:pointer" onClick=${toggle}><${Chev} open=${open} /><b>Агент</b>
       ${v && v.known ? html`<span class="dim">${hasManifest ? 'манифест есть' : 'манифеста нет (плоская роль)'}</span>` : null}</div>
     ${!open ? null : !v ? html`<div class="dim">загрузка…</div>` : !v.known ? html`<div class="dim">такого агента движок не знает</div>` : html`
-      ${!hasManifest ? html`<div class="dim" id="ag-nomanifest">У агента нет манифеста: желаемого состояния и переключателей агента нет, сессия живёт по настройкам роли и провайдера.</div>` : html`
+      ${!hasManifest ? html`<div class="dim" id="ag-nomanifest">У агента нет манифеста: желаемого состояния и переключателей агента нет, сессия живёт по настройкам роли и провайдера.</div>
+        <div><button class="btn inline" id="ag-adopt" disabled=${busy} title="записать манифест из того, что движок знает об этой роли (описание, провайдер и модель из рецепта); без «состояния» — агент не управляется, пока человек его не задаст" onClick=${adopt}>завести агента</button></div>` : html`
         <div class="fld" id="ag-state"><div class="fl"><span>Желаемое состояние</span><span class="dim">место: ${des.place ? des.place.value : 'local'}</span></div>
           <div class="fc">${sel('ag-state-sel', des.state && des.state.value || '', [['', 'не управляется'], ['running', STATE.running], ['asleep', STATE.asleep], ['off', STATE.off]],
             val => saveAgent({ state: val || null }))}

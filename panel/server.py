@@ -437,6 +437,38 @@ def post_agent_set(h):                                 # edit the manifest: the 
         return h._send(500, f"error: {type(e).__name__}", "text/plain")
 
 
+def _post_agent_write(h, call):                         # a manifest-creating POST: the core's `new`/`adopt` (commit by itself); 400 its words, 409 a held lock
+    try:
+        b = _body(h, 12000)
+        name = str(b.get("name") or "")
+        if not cmanifest.valid_name(name):
+            return h._send(400, json.dumps({"error": "неверное имя агента"}, ensure_ascii=False))
+        actions._ensure_path()
+        try:
+            r = call(name, b)
+        except cmanifest.Busy as e:
+            return h._send(409, json.dumps({"error": str(e)}, ensure_ascii=False))
+        except ValueError as e:
+            return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
+        finally:
+            _cache.pop(("agent-view", name), None)
+            _cache.pop(("cfg", name), None)
+        _cache.pop("tree", None)
+        EVENTS.publish(["tree"])
+        r["view"] = cmanifest.view(name)
+        return h._send(200, json.dumps(r, ensure_ascii=False, default=str))
+    except Exception as e:
+        return h._send(500, f"error: {type(e).__name__}", "text/plain")
+
+
+def post_agent_adopt(h):                               # «завести агента»: a manifest for a flat role
+    return _post_agent_write(h, lambda name, b: cmanifest.adopt(name))
+
+
+def post_agent_create(h):                              # the new-agent form: the wizard's core (/api/agent/new stays the session builder)
+    return _post_agent_write(h, cmanifest.create)
+
+
 def post_action(h):
     try:
         b = _body(h, 12000)
@@ -525,6 +557,8 @@ POST_ROUTES = {
     "/api/groups": post_groups,
     "/api/agent/new": post_agent_new,
     "/api/agent/set": post_agent_set,
+    "/api/agent/adopt": post_agent_adopt,
+    "/api/agent/create": post_agent_create,
     "/api/action": post_action,
     "/api/layouts": post_layouts,
 }

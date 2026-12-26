@@ -151,5 +151,77 @@ class Api(unittest.TestCase):
                 actions._config_args({k: "on"})
 
 
+SECRET = "sk-" + "abcdefghijklmnopqrstuv0123456789"
+
+
+class New(Api):
+    def role(self, name):
+        d = os.path.join(self.root, "roles")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name + ".md"), "w") as f:
+            f.write("---\ndescription: flat\n---\nx\n")
+        with open(os.path.join(self.cfg, "config.json"), "w") as f:
+            json.dump({"agent": {"dirs": [self.agents]}, "tab": {"agent_dirs": [d]}}, f)
+
+    def test_create_writes_one_commit_with_via_panel_and_leaves_stray_files(self):
+        with open(os.path.join(self.agents, "stray.txt"), "w") as f:
+            f.write("x")
+        st, r = self.call("/api/agent/create", {"name": "newone", "description": "d", "state": "asleep", "sleep": "off", "plugins": {"sp@m": False}})
+        self.assertEqual(st, 200, r)
+        self.assertRegex(r["commit"], r"^[0-9a-f]{4,}$")
+        self.assertTrue(r["view"]["manifest"]["present"])
+        m = json.load(open(os.path.join(self.agents, "newone", "agent.json")))
+        self.assertEqual((m["state"], m["sleep"], m["plugins"]), ("asleep", False, {"sp@m": False}))
+        log = subprocess.run(["git", "log", "-1", "--format=%s"], cwd=self.agents, capture_output=True, text=True).stdout
+        self.assertIn("chore(agent): newone new (panel)", log)
+        self.assertIn("stray.txt", subprocess.run(["git", "status", "--porcelain"], cwd=self.agents, capture_output=True, text=True).stdout)
+
+    def test_create_refusals_are_400_with_the_cores_words_and_write_nothing(self):
+        for body, word in (({"name": "devx", "description": "d"}, "already has a folder or manifest"),
+                           ({"name": "n1", "description": SECRET}, "looks like a secret"),
+                           ({"name": "n1"}, "description is needed"),
+                           ({"name": "n1", "description": "d", "state": "bogus"}, "state is one of"),
+                           ({"name": "n1", "description": "d", "plugins": {"a@m": "on"}}, "plugins")):
+            st, r = self.call("/api/agent/create", body)
+            self.assertEqual(st, 400, body)
+            self.assertIn(word, r["error"])
+            self.assertNotIn(SECRET, json.dumps(r))
+        self.assertFalse(os.path.exists(os.path.join(self.agents, "n1")))
+        for n in ("../x", "archive", ""):
+            self.assertEqual(self.call("/api/agent/create", {"name": n, "description": "d"})[0], 400)
+
+    def test_create_busy_lock_is_409(self):
+        with mock.patch.object(agent_write, "new", side_effect=locks.Busy("agent-n1", {"what": "x", "pid": 1, "since": 0})):
+            st, r = self.call("/api/agent/create", {"name": "n1", "description": "d"})
+        self.assertEqual(st, 409)
+
+    def test_adopt_makes_the_manifest_of_a_flat_role_and_commits_it(self):
+        self.role("flat")
+        st, r = self.call("/api/agent/adopt", {"name": "flat"})
+        self.assertEqual(st, 200, r)
+        self.assertTrue(r["commit"])
+        self.assertTrue(r["view"]["manifest"]["present"])
+        m = json.load(open(os.path.join(self.agents, "flat", "agent.json")))
+        self.assertEqual((m["name"], m["place"], m["description"]), ("flat", "local", "flat"))
+        self.assertIn("chore(agent): flat adopt (panel)", subprocess.run(["git", "log", "-1", "--format=%s"], cwd=self.agents, capture_output=True, text=True).stdout)
+
+    def test_adopt_refuses_an_existing_manifest_an_unknown_name_and_a_busy_lock(self):
+        st, r = self.call("/api/agent/adopt", {"name": "devx"})
+        self.assertEqual(st, 400)
+        self.assertIn("already has a manifest", r["error"])
+        st, r = self.call("/api/agent/adopt", {"name": "nobody"})
+        self.assertEqual(st, 400)
+        self.assertIn("no agent", r["error"])
+        self.assertEqual(self.call("/api/agent/adopt", {"name": "../x"})[0], 400)
+        self.role("flat")
+        with mock.patch.object(agent_write, "adopt", side_effect=locks.Busy("agent-flat", {"what": "x", "pid": 1, "since": 0})):
+            self.assertEqual(self.call("/api/agent/adopt", {"name": "flat"})[0], 409)
+
+    def test_the_new_routes_are_in_the_tables_and_the_session_builder_keeps_its_own(self):
+        self.assertIn("/api/agent/adopt", server.POST_ROUTES)
+        self.assertIn("/api/agent/create", server.POST_ROUTES)
+        self.assertIn("/api/agent/new", server.POST_ROUTES)
+
+
 if __name__ == "__main__":
     unittest.main()
