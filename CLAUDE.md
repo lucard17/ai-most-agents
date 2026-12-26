@@ -28,7 +28,7 @@ of git.
   files, `/self-compact` files a request (`aia compact request`) — the hooks type `/compact` and `/wake-up`; with
   `compact.action=clear` (or a session's `ping.action=clear`) the same pipeline types `/clear` (fresh conversation, new
   id: the recipe and the home pin follow it) then `/wake-up` — `/self-clear` files it (`aia clear request`); `/wake-up`
-  checks the anchor against the world; `/self-restart` restarts the same session (`aia restart self [--no-wake]`);
+  checks the anchor against the world; `/self-restart` restarts the same session (`aia restart self [--no-wake] [--provider P] [--model M]`; `aia restart ask <name> [--provider P] [--model M]` — its `answer yes` restarts the asked session by itself);
   `/session-config` from a shell is `aia session-config [args…]` (Codex roles: skill + `{data}/codex-settings/<role>.json`,
   reply-shape included); `/session-config reply-shape` also applies to Codex.
 - **Agent** (`docs/agent.md`): the layer above provider and session — `aia agent show <name> [--json]|ls|check <name>` (read-only: role, harness, recipe, settings with source, home, memory, plugins, desired state) and the optional manifest `<agent.dirs>/<name>/agent.json` (L1; no manifest = all defaults).

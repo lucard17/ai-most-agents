@@ -17,6 +17,10 @@ by itself. Background tasks, Monitors and alarms of this process stop — set th
    something to read.
 3. `aia restart self` (or `aia restart self --no-wake` without the wake-up). Then **end the turn** with one short line —
    the restart starts when the turn has ended (the Stop hook), never in the middle of it.
+   To move onto another provider or model in the same step: `aia restart self --provider <alias> [--model <m>]` (the
+   same move as `aia restart run <name> --provider …`; an unknown alias is refused at once). **Before dropping yourself
+   that way, warn your upstream session** (`ai-most` or `workbench`: what you do and how to bring you back) — the
+   user's rule.
 4. To come back somewhere else next time (another launch directory): `aia recipe set cwd <dir>` before step 3. The role
    cannot be dropped this way: Claude Code keeps it in the transcript and `--resume` brings it back.
 

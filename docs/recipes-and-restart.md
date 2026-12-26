@@ -142,10 +142,23 @@ the whole file.
 
 - `aia restart ls` — live sessions: name, kind, status, last answer, watched child processes; a superseded row shows
   `superseded → <new id>`.
-- `aia restart ask <name>` — ask an idle session whether it may be restarted now (the question is delivered to the
-  session — by the ai-most bridge or into its pane; busy or waiting sessions and a superseded name are refused).
+- `aia restart ls` also shows a pending self-restart request (`self: after this turn, → <provider>/<model>`).
+  `Test: tests/test_restart_self_provider.py::AskAnswer::test_ls_shows_the_pending_request`.
+- `aia restart ask <name> [--provider P] [--model M] [--then TEXT]` — ask an idle session whether it may be restarted
+  now (the question is delivered to the session — by the ai-most bridge or into its pane; busy or waiting sessions and
+  a superseded name are refused). The wanted options are kept with the question, with the asker (the calling session's
+  name, `-` from a plain shell); an unknown provider or bad model is exit 2 and nothing is asked.
+  `Test: tests/test_restart_self_provider.py::AskAnswer::test_ask_stores_the_options_and_the_asker`.
 - `aia restart answer yes|no "<why>"` — the asked session answers (its name from `CLAUDE_CODE_SESSION_ID`). Answers are
-  kept per name in the state dir.
+  kept per name in the state dir. A `yes` to a question asked by this version **restarts the session by itself**: it
+  files the same request as `aia restart self --provider P --model M` with the stored options (`--then` replaces the
+  default `/wake-up`), so the restart happens right after its own turn ends — the asker runs nothing more. `no` files
+  nothing. When that restart has run, the asker (if a session) gets one inbox message from `aia-restart`:
+  `restarted <name> on <provider>/<model>: ok`, or `…: FAILED (exit N) <last stderr line>`; with no way to deliver it
+  the line stays in the restart log.
+  `Test: tests/test_restart_self_provider.py::AskAnswer::test_answer_yes_files_a_self_request_with_the_options`,
+  `tests/test_restart_self_provider.py::AskAnswer::test_answer_no_files_nothing`,
+  `tests/test_restart_self_provider.py::AskAnswer::test_fire_after_answer_tells_the_asker_ok_and_failure`.
 - `aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--dry]`:
   - waits up to `--wait` seconds for idle (default: must be idle now); refuses busy sessions and `waiting` ones
     except on the exit dialog of an earlier `/exit`; the refusal names the state (`not idle (status busy)`,
@@ -183,7 +196,7 @@ working directory and a few markers; plugin bin dirs of the old session are drop
 
 Exit codes of `restart`: 0 done; 1 refused or not finished; 2 usage.
 
-## `/self-restart` — `aia restart self [--no-wake]`
+## `/self-restart` — `aia restart self [--no-wake] [--provider P] [--model M]`
 
 The session asks to be restarted after its current turn:
 
@@ -194,6 +207,13 @@ The session asks to be restarted after its current turn:
    the process it stops. One request runs once; a stale request is not executed.
 3. Without `--no-wake` the session is woken with `/wake-up` after the restart; with `--no-wake` it is not.
    `Test: tests/test_restart.py::SelfRestart`.
+4. `--provider P` / `--model M` move the session onto them: the request carries them and the Stop hook runs
+   `aia restart run <name> … --provider P --model M` — the same code as `run --provider` (provider recorded in the
+   recipe, transcript moved, wrapper checked, the move undone with `providers.apply(undo=)` when the launch is
+   refused). An unknown provider or a bad model is exit 2 at the request and no request file is written; `--provider`
+   from a non-Claude role is refused as `run` refuses it. A request without options is unchanged. The request-time
+   return-program check is skipped with `--provider` (the move sets the launcher; the deferred run checks after it).
+   `Test: tests/test_restart_self_provider.py::SelfProvider`.
 
 A restart of a background session stops it and resumes the conversation in the background; the home pin follows the
 new session id.
