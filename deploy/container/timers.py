@@ -320,7 +320,7 @@ def main():
     r = Runner(timers, state, Clock())
     stop = []
     for s in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(s, lambda *_: stop.append(1))
+        signal.signal(s, lambda n, _f: stop.append(n))
     r.start_all()
     log(f"{len(timers)} timers: " + ", ".join(t["name"] for t in timers))
     tick = float(os.environ.get("AIA_TIMERS_TICK", "1"))
@@ -330,7 +330,9 @@ def main():
         r.tick()
         time.sleep(tick)
     r.stop()
-    return 0
+    # Stopped by a signal: exit 128+N, not 0. The service line is `timers.sh && exec sleep infinity` (0 = "nothing to run,
+    # just sleep"), so a clean 0 after a kill would park the service in that sleep and the supervisor would never restart it.
+    return 128 + stop[0] if stop else 0
 
 
 if __name__ == "__main__":

@@ -66,6 +66,12 @@ printf '%s\n' "$out" | grep -q '^FAIL\|Traceback' && FAILED=1
 rc=0; o=$(AIA_TIMERS_CONF="$d/none.conf" AIA_TIMERS_STATE="$d/st0" bash "$D/timers.sh" 2>&1) || rc=$?
 [ "$rc" = 0 ] && [ -z "$o" ] && ok "no timers.conf: exit 0, nothing printed" || fail "absent conf: rc=$rc out=$o"
 
+# --- the service: a TERM exits 143, not 0 (0 would park it in `sleep infinity`, never restarted) ---
+printf 'idle  every 60m  true\n' >"$d/term.conf"
+AIA_TIMERS_CONF="$d/term.conf" AIA_TIMERS_STATE="$d/stT" AIA_TIMERS_TICK=0.1 bash "$D/timers.sh" >/dev/null 2>&1 &
+tp=$!; sleep 1; kill -TERM "$tp"; rc=0; wait "$tp" || rc=$?
+[ "$rc" = 143 ] && ok "stopped by TERM: exit 143 (the supervisor restarts it)" || fail "TERM: rc=$rc"
+
 # --- real runs on a fast fake clock: 1 real second = 1 minute ---
 NOW=$(python3 -c 'import datetime as d;print(int(d.datetime(2026,12,26,9,30,tzinfo=d.timezone.utc).timestamp()))')
 run_timers() {   # <conf-file> <state-dir> <real seconds> [extra env...]

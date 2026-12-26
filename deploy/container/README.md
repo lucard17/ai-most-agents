@@ -432,7 +432,7 @@ A role's duties at a time (check something, put an event into its inbox) were sy
 off nobody runs them. The container has no cron and no systemd, so the `timers` service of the layer (`timers.sh`, run by
 `supervise.sh` as the agent, in `services.default.conf`) runs them from `/etc/aia-bot/<role>/conf/timers.conf`
 (`timers.example.conf`; `install-host.sh` lays out the file with comments only). No file, or no valid line: the service exits 0
-and sleeps (nothing restarts in a loop).
+and sleeps (nothing restarts in a loop). Stopped by a signal (TERM, INT) it exits 128+N, so the supervisor starts it again.
 
 Line: `name  schedule  [timeout=N]  command...` (`#` comments; the command goes through `bash -c` as the agent):
 
