@@ -27,7 +27,7 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq tini tmux iptables dnsutils libc-bin python3 util-linux procps openssh-client xz-utils \
+      ca-certificates curl git jq tini tmux iptables dnsutils libc-bin python3 util-linux bsdextrautils procps openssh-client xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
 # unprivileged users: agent runs the role and, with it, the chat bridge (ai-most keeps one user's inbox, marks and tokens; a second
@@ -145,6 +145,8 @@ RUN chown -R root:root /opt/aia /opt/aia-bot /opt/aia-plugin \
  && chmod 755 /opt/aia/bin/* /opt/aia-bot/*.sh \
  && for b in aia aia-hook claude-compat claude-deepseek claude-capped; do ln -s "/opt/aia/bin/$b" "/usr/local/bin/$b"; done \
  && ln -s /opt/aia-bot/mp-clone.sh /usr/local/bin/mp-clone \
+ && printf '%s\n' '#!/bin/sh' '# no browser here: the viewer'"'"'s terminal (the panel) opens a clicked link; without this command Claude Code' \
+      '# reports "Could not open your browser" for the same click' 'exit 0' > /usr/local/bin/xdg-open && chmod 755 /usr/local/bin/xdg-open \
  && echo "${AIA_BOT_PERMISSIONS}" > /opt/aia-bot/default-permissions \
  && git config --system --add safe.directory /opt/workspace \
  && mkdir -p /etc/claude-code /etc/aia-bot /var/lib/aia /var/lib/aimost \
