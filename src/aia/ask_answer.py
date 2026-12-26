@@ -548,10 +548,11 @@ def _once_one(cfg: dict, rec: dict, rows: dict, dry: bool) -> str:
 def once(cfg: dict, dry: bool = False, now: Optional[float] = None) -> list:
     """One pass over the questions answered elsewhere: [(q, verdict)]."""
     from . import claude
-    recs = _answered_elsewhere(state.now() if now is None else now)
-    if not recs:
-        return []
-    rows = {r.get("sessionId"): r for r in claude.agents() if r.get("pid") and r.get("kind") != "background"}
+    # an idle or a busy session has no open dialog; with none left the bridge (and its server) is not asked at all, so the
+    # pass is cheap enough for every minute
+    rows = {r.get("sessionId"): r for r in claude.agents()
+            if r.get("pid") and r.get("kind") != "background" and r.get("status") not in ("idle", "busy")}
+    recs = _answered_elsewhere(state.now() if now is None else now) if rows else []
     out = []
     for rec in recs:
         try:

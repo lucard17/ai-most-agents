@@ -339,6 +339,16 @@ class Once(Isolated):
         self.assertEqual(self.term.sent, ["2"])
         self.assertIn("q=ask-9 tool=toolu_9 once: typed", state.read_log("ask-answer"))
 
+    def test_the_bridge_is_not_asked_while_no_session_can_have_a_dialog(self):
+        for status in ("idle", "busy"):
+            self.world["agents"][0]["status"] = status
+            self.save_world()
+            with mock.patch.object(ask_answer, "_aimost_json", side_effect=AssertionError("asked")):
+                self.assertEqual(self.once(), [])
+        self.world["agents"][0]["status"] = "waiting"
+        self.save_world()
+        self.assertEqual(self.once(), [("ask-9", "typed")])
+
     def test_dry_run_presses_nothing(self):
         out = io.StringIO()
         with redirect_stdout(out):

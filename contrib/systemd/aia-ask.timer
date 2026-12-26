@@ -1,0 +1,11 @@
+# Example user timer: runs aia-ask.service half a minute after the previous pass ended.
+[Unit]
+Description=aia ask once every 30 seconds
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

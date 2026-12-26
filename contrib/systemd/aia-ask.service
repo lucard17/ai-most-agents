@@ -1,0 +1,10 @@
+# Example user unit: answers given in chat are typed into the open question dialogs of live sessions (`aia ask once`).
+# With nobody waiting in a dialog the pass only lists the sessions. Install: copy both aia-ask.* files to
+# ~/.config/systemd/user/, then systemctl --user daemon-reload && systemctl --user enable --now aia-ask.timer
+[Unit]
+Description=aia ask once: answers from chat into open question dialogs
+
+[Service]
+Type=oneshot
+TimeoutStartSec=120
+ExecStart=%h/.local/bin/aia ask once

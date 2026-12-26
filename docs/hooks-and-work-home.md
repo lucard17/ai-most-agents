@@ -211,7 +211,8 @@ panel) only changes the bridge's record; this part types it into the dialog, whi
 5. The log `ask-answer.log` in the state dir has the question id, the tool id and the outcome, never the question or the
    answer. `Test: tests/test_ask_answer.py::Watch::test_an_answer_is_typed_and_the_log_holds_no_text`.
 
-6. `aia ask once [--dry-run]` is the same for sessions that run without the hook: one pass over the bridge's dialog
+6. `aia ask once [--dry-run]` (every 30 s with `contrib/systemd/aia-ask.timer`; idle and busy sessions are skipped without asking the bridge,
+   Test: `tests/test_ask_answer.py::Once::test_the_bridge_is_not_asked_while_no_session_can_have_a_dialog`) is the same for sessions that run without the hook: one pass over the bridge's dialog
    questions asked in the last 24 h and answered in chat or a panel. A key is pressed only for a live session whose pane
    shows that dialog and whose transcript has the call without its result, through the same code and the same per-dialog
    lock as the watcher, so the two never press together. It prints `<q> <verdict>`; `--dry-run` presses nothing
