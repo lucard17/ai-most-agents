@@ -299,6 +299,34 @@ class Static(unittest.TestCase):
         self.assertLess(js.index('<span class="tcol">'), js.index('<span class="mt tm"><${Meta} i=${it} show=${prefs} />'))  # all badges: second row under the name
         self.assertLess(js.index("<${Meta} i=${i} />"), js.index('class="mx node"'))  # the remote node plate goes last, under everything else
 
+    def test_drag_reorder_keeps_remote_cards_in_the_rank(self):
+        # A remote card is `name@node`; the page's name filter for the saved order must accept everything the server accepts (groups.AGENT),
+        # otherwise remote cards drop out of `rank` on each drag and jump to the end of their category.
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+        from collectors import groups as G
+        js = read("views/sessions/hooks.js")
+        m = re.search(r"const AGENT_NAME = /(.+)/;", js)
+        self.assertTrue(m, "named name filter")
+        rx = re.compile(m.group(1).replace("$", r"\Z"))
+        for n in ("a", "role-1", "vm-role@vm-node", "x" * 100 + "@node"):
+            self.assertTrue(G.AGENT.match(n) and rx.match(n), n)
+        self.assertNotIn("/^[A-Za-z0-9._-]{1,60}$/.test(n)", js)
+
+    def test_drag_reorder_keeps_hidden_names_in_the_rank(self):
+        import shutil, subprocess
+        hooks = read("views/sessions/hooks.js")
+        self.assertIn("rank: keepHidden(names, gd.rank)", hooks)
+        self.assertIn("import { keepHidden } from '/views/sessions/rank.js';", hooks)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ("import { keepHidden as k } from %r;" % ("file://" + os.path.abspath(os.path.join(WEB, "views", "sessions", "rank.js"))) +
+                  "console.log(JSON.stringify([k(['a','b','c'], ['a','r@n','b','c']), k(['a','b'], ['r@n','a','b']), k(['a','b'], ['a','b','r@n','q@n']),"
+                  "k(['b','a'], ['a','r@n','b']), k(['a'], null)]))")
+        out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.strip(), '[["a","r@n","b","c"],["r@n","a","b"],["a","b","r@n","q@n"],["b","a","r@n"],["a"]]')
+
     def test_the_info_window_exists_only_in_a_slot(self):
         js = read("views/sessions.js")
         self.assertNotIn("drawerwrap", js)                       # no side card any more
@@ -590,7 +618,7 @@ class Static(unittest.TestCase):
 
     def test_the_sessions_page_is_split_into_parts(self):
         parts = sorted(os.listdir(os.path.join(WEB, "views", "sessions")))
-        self.assertEqual(parts, ["card.js", "filters.js", "hooks.js", "list.js", "meta.js", "newagent.js", "slot.js", "state.js", "term.js"])
+        self.assertEqual(parts, ["card.js", "filters.js", "hooks.js", "list.js", "meta.js", "newagent.js", "rank.js", "slot.js", "state.js", "term.js"])
         with open(os.path.join(WEB, "views", "sessions.js"), encoding="utf-8") as f:
             self.assertLess(len(f.read().splitlines()), 200)                           # the page itself only composes the parts
 

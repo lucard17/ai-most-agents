@@ -2,7 +2,11 @@
 import { post, useLocal, startDrag, clamp } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 import { runAction } from '/ui/actions.js';
+import { keepHidden } from '/views/sessions/rank.js';
 import { gridOf, boundaries, PAD, GAP, HW } from '/views/sessions/state.js';
+
+// The same names the server takes (collectors/groups.py AGENT): a remote card is `name@node`, so «@» must pass, or its place is lost on every drag.
+const AGENT_NAME = /^[A-Za-z0-9._@-]{1,110}$/;
 
 // Categories: {order, assign, rank} — free labels of the panel, not multiplexer sessions; `tree` gives the order on screen.
 export function useGroups(tree) {
@@ -26,12 +30,12 @@ export function useGroups(tree) {
   const moveAgent = (agent, g, before = null) => {
     const assign = { ...gd.assign }; if (g) assign[agent] = g; else delete assign[agent];
     const cat = n => assign[n] && gd.order.includes(assign[n]) ? assign[n] : '';
-    const names = tree.groups.flatMap(x => x.items.map(i => i.name)).filter(n => n !== agent && /^[A-Za-z0-9._-]{1,60}$/.test(n));   // вкладки вроде «Tab #1» — не агенты, сервер их не примет; порядок, который сейчас на экране
+    const names = tree.groups.flatMap(x => x.items.map(i => i.name)).filter(n => n !== agent && AGENT_NAME.test(n));   // вкладки вроде «Tab #1» — не агенты, сервер их не примет; порядок, который сейчас на экране
     let at = before && before !== agent ? names.indexOf(before) : -1;
     if (at < 0) { at = names.length; for (let k = 0; k < names.length; k++) if (cat(names[k]) === g) at = k + 1; }   // в конец своей категории
     if (at >= names.length && !names.some(n => cat(n) === g)) at = names.length;
     names.splice(at, 0, agent);
-    saveGroups({ order: gd.order, assign, rank: names });
+    saveGroups({ order: gd.order, assign, rank: keepHidden(names, gd.rank) });   // names not on screen now (a slow/down remote node) keep their place
   };
   const moveGroup = (g, dir) => { const o = gd.order.slice(), i = o.indexOf(g), j = i + dir; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; saveGroups({ ...gd, order: o }); };
   return { gd, setGd, saveGroups, addGroup, renameGroup, deleteGroup, moveAgent, moveGroup };
