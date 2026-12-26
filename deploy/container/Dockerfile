@@ -136,7 +136,7 @@ COPY deploy/container/bin/claude-capped /opt/aia/bin/claude-capped
 COPY deploy/container/entrypoint.sh deploy/container/init-firewall.sh deploy/container/supervise.sh \
      deploy/container/run-as.sh deploy/container/install-secrets.sh deploy/container/install-settings.sh \
      deploy/container/install-bridge.sh deploy/container/install-provider.sh deploy/container/install-tools.sh \
-     deploy/container/agent-session.sh deploy/container/workspace-sync.sh deploy/container/mp-clone.sh \
+     deploy/container/agent-session.sh deploy/container/last-session.py deploy/container/workspace-sync.sh deploy/container/mp-clone.sh \
      deploy/container/provider-hosts.sh deploy/container/statusline.sh deploy/container/timers.sh deploy/container/timers.py /opt/aia-bot/
 COPY deploy/container/managed-settings.json /opt/aia-bot/managed-settings.json
 COPY deploy/container/services.default.conf /opt/aia-bot/services.default.conf

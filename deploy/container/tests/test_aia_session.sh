@@ -59,7 +59,17 @@ case "$env2" in *CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80*) ok "the autocompact thresh
 # 3. claude gone for good: the pane keeps a shell, the session counts as exited after the grace time
 T send-keys -t agents:alice '/exit' Enter
 again() { [ "$(docker logs "$c" 2>&1 | grep -c 'start agent')" -ge 2 ]; }
-wait_for 60 again && ok "after /exit the supervisor starts the agent service again (a new session)" || fail "no restart after exit: $(docker logs "$c" 2>&1 | tail -4)"
+wait_for 60 again && ok "after /exit the supervisor starts the agent service again" || fail "no restart after exit: $(docker logs "$c" 2>&1 | tail -4)"
+# 4. a restart of the container goes on with the same conversation; one that does not come up gives way to a new one
+same() { [ "$(sid)" = "$SID" ] && idle; }
+wait_for 60 same && ok "the started-again session is the same conversation" || fail "another conversation: $(sid), not $SID"
+docker restart -t 5 "$c" >/dev/null; docker exec -d -u agent "$c" python3 /opt/fake_model.py 8099
+wait_for 90 same && ok "after a container restart the role goes on with the same conversation" || fail "after the restart: $(sid), not $SID: $(docker logs "$c" 2>&1 | tail -4)"
+bad=00000000-0000-4000-8000-000000000001
+A sh -c "cd /home/agent/.claude/projects/* && printf '{\"type\":\"custom-title\",\"customTitle\":\"alice\",\"sessionId\":\"$bad\"}\\n' > $bad.jsonl"
+docker restart -t 5 "$c" >/dev/null; docker exec -d -u agent "$c" python3 /opt/fake_model.py 8099
+fresh() { docker logs "$c" 2>&1 | grep -q "conversation $bad did not come up last time" && idle; }
+wait_for 90 fresh && ok "a conversation that does not come up is left: a new session starts, no loop" || fail "no fresh session: $(docker logs "$c" 2>&1 | tail -6)"
 # copy reaches the viewer: tmux passes OSC 52 up and the mouse selects in tmux, as on the workstation
 [ "$(T show -gv set-clipboard 2>/dev/null)" = on ] && [ "$(T show -gv mouse 2>/dev/null)" = on ] && ok "tmux: set-clipboard on, mouse on (copy reaches the viewer's clipboard)" || fail "tmux clipboard/mouse: $(T show -gv set-clipboard 2>&1) $(T show -gv mouse 2>&1)"
 

@@ -67,8 +67,22 @@ if [ -d /opt/aipb-plugin ] && grep -qE '^[[:space:]]*AIPB=1[[:space:]]*$' "${AIA
 sec=(--secret DEEPSEEK_API_KEY=deepseek-key)
 if [ "$provider" != deepseek ]; then sec=(); fi
 if [ -r "$sdir/glab-token" ]; then sec+=(--secret GITLAB_TOKEN=glab-token); fi
+# the same conversation goes on after a restart of the container: the role's last one in this directory is resumed.
+# AIA_BOT_RESUME=0 - always a new one. A conversation whose resumed session ended before its first minute is named in $try
+# (no_resume below) and the next start takes a new one, not a loop. A stop of the container is not such an end.
+resume=; sid=; try=$HOME/.local/state/aia-bot/resume-try
+if [ "${AIA_BOT_RESUME:-1}" != 0 ]; then
+  cdir=; case "$provider" in claude|claude-*) cdir=$HOME/.config/providers/$provider/claude ;; esac
+  sid=$(python3 /opt/aia-bot/last-session.py "$role" "$workdir" "$cdir" 2>/dev/null) || sid=
+  if [ -n "$sid" ] && [ "$(cat "$try" 2>/dev/null)" = "$sid" ]; then
+    echo "agent-session: conversation $sid did not come up last time, starting a new one" >&2; sid=
+  fi
+  if [ -n "$sid" ]; then resume="--resume $sid"; echo "agent-session: resuming conversation $sid" >&2; fi
+fi
+proven=
+no_resume() { if [ -n "$sid" ] && [ -z "$proven" ]; then mkdir -p "$(dirname "$try")"; echo "$sid" > "$try"; fi; }
 inner="$launcher \"\$@\"; exec bash"
-cmd="/opt/aia-bot/run-as.sh ${sec[*]} --cd $workdir $(id -un) -- bash -c '$inner' aia-pane --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-}"
+cmd="/opt/aia-bot/run-as.sh ${sec[*]} --cd $workdir $(id -un) -- bash -c '$inner' aia-pane --agent $role -n $role $plugin ${AIA_BOT_CLAUDE_ARGS:-} $resume"
 T new-session -d -s "$session" -n "$role" -c "$workdir" -x 200 -y 50 "$cmd"
 T set-option -t "$session" remain-on-exit on
 # copy from the session reaches the viewer's clipboard: an OSC 52 sent by the session (Claude Code copying a selection) or by
@@ -82,7 +96,7 @@ has_claude() {
   ps -e -o pid=,ppid=,comm= | awk -v root="$1" '{ pp[$1] = $2; c[$1] = $3 }
     END { for (p in c) if (c[p] == "claude") { q = p; while (q > 1) { if (q == root) exit 0; q = pp[q] } } exit 1 }'
 }
-grace=${AIA_BOT_PANE_GRACE:-90}; seen=$SECONDS
+grace=${AIA_BOT_PANE_GRACE:-90}; seen=$SECONDS; began=$SECONDS
 
 while :; do
   dead=$(T list-panes -t "$session:$role" -F '#{pane_dead}' 2>/dev/null) || { echo "agent-session: session is gone" >&2; exit 1; }
@@ -91,15 +105,16 @@ while :; do
     echo "agent-session: $role exited with status $st; last lines:" >&2
     T capture-pane -p -t "$session:$role" | sed '/^[[:space:]]*$/d' | tail -15 >&2 || true
     T kill-server 2>/dev/null || true
-    exit "${st:-1}"
+    no_resume; exit "${st:-1}"
   fi
   ppid=$(T list-panes -t "$session:$role" -F '#{pane_pid}' 2>/dev/null | head -1)
-  if [ -n "$ppid" ] && has_claude "$ppid"; then seen=$SECONDS
+  if [ -n "$ppid" ] && has_claude "$ppid"; then
+    seen=$SECONDS; [ $((SECONDS - began)) -lt 60 ] || proven=1
   elif [ $((SECONDS - seen)) -gt "$grace" ]; then
     echo "agent-session: no claude process in the pane of $role for ${grace}s; last lines:" >&2
     T capture-pane -p -t "$session:$role" | sed '/^[[:space:]]*$/d' | tail -15 >&2 || true
     T kill-server 2>/dev/null || true
-    exit 1
+    no_resume; exit 1
   fi
   sleep 2 & wait $!
 done

@@ -11,4 +11,5 @@
 !deploy/container/*.json
 !deploy/container/*.conf
 !deploy/container/timers.py
+!deploy/container/last-session.py
 !deploy/container/bin/claude-capped
