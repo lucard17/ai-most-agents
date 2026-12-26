@@ -3,6 +3,13 @@
 The main config dir is `~/.claude`; a provider's own `claude/` folder (see providers.claude_dirs) is another Claude Code
 config dir with its own sessions and transcripts. `$AIA_CLAUDE` replaces the `claude` binary (tests);
 `$AIA_PROJECTS` replaces the projects dirs of all config dirs (one dir, as before).
+
+A session that Claude Code continued in another process (an interactive session moved to the background, `--resume`
+creating a new id) has a `continued-in` record at the tail of its transcript naming `continuedInSessionId`. While that
+new session is live, the old one is a live process with a stale conversation: it stays in the live lists, marked
+`superseded_in` (status "superseded"), and actions (restart, idle compaction, sleep, delivery, wake) leave it alone.
+When the new session is not live, the old one is shown and handled as usual. Only the tail of the transcript is read
+(`CONTINUED_TAIL` bytes, never the whole file — transcripts can be hundreds of megabytes).
 """
 
 from __future__ import annotations
@@ -17,6 +24,7 @@ import subprocess
 from typing import List, Optional, Tuple
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+CONTINUED_TAIL = 64 * 1024
 
 
 def binary() -> str:
@@ -157,7 +165,56 @@ def agents(rows: Optional[list] = None) -> list:
             out.append(r)
             seen_pid.add(r["pid"])
             seen_sid.add(r["sessionId"])
-    return out
+    return _mark_superseded(out)
+
+
+def continued_in(sid: str) -> str:
+    """The session id the conversation was continued in, or "" — the `continued-in` record at the transcript's tail."""
+    if not sid:
+        return ""
+    path = transcript(sid)
+    return _continued_in(path) if path else ""
+
+
+def _continued_in(path: str) -> str:
+    """`continuedInSessionId` of the last `continued-in` record in the tail of a transcript; only the last
+    `CONTINUED_TAIL` bytes are read (a transcript can be hundreds of megabytes)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            start = max(0, size - CONTINUED_TAIL)
+            f.seek(start)
+            raw = f.read(size - start)
+    except OSError:
+        return ""
+    for line in reversed(raw.split(b"\n")):
+        if b"continued-in" not in line:
+            continue
+        try:
+            rec = json.loads(line.decode("utf-8", "replace"))
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("type") == "continued-in":
+            return str(rec.get("continuedInSessionId") or "")
+    return ""
+
+
+def _mark_superseded(rows: list) -> list:
+    """Live rows whose conversation was continued in another live session carry `superseded_in` (the new session
+    id). Only a live target counts: when the new session is gone the old one is shown and handled as usual."""
+    live_sids = {r.get("sessionId") for r in rows
+                 if isinstance(r, dict) and r.get("status") is not None and r.get("sessionId")}
+    for r in rows:
+        if not isinstance(r, dict) or r.get("status") is None or r.get("superseded_in"):
+            continue
+        sid = r.get("sessionId")
+        if not sid:
+            continue
+        new = continued_in(sid)
+        if new and new in live_sids:
+            r["superseded_in"] = new
+    return rows
 
 
 def stop(row_or_id) -> None:
@@ -180,8 +237,10 @@ def live(rows: Optional[list] = None) -> list:
     return [r for r in (agents() if rows is None else rows) if r.get("status") is not None]
 
 
-def by_name(name: str, rows: Optional[list] = None) -> list:
-    return [r for r in live(rows) if r.get("name") == name]
+def by_name(name: str, rows: Optional[list] = None, include_superseded: bool = False) -> list:
+    """Live rows of `name`; a superseded one (continued in another live session) is left out unless asked for."""
+    out = [r for r in live(rows) if r.get("name") == name]
+    return out if include_superseded else [r for r in out if not r.get("superseded_in")]
 
 
 def by_sid(sid: str, rows: Optional[list] = None) -> Optional[dict]:

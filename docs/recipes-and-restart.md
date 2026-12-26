@@ -116,11 +116,34 @@ The rules of this section live in `src/aia/launch_plan.py` (`return_program`, `r
 A restart refuses if the return would lose a bypass flag the recipe's `args` had
 (`tests/test_restart_provider.py::ReturnProgram::test_a_restart_that_lost_the_bypass_is_refused_before_anything_is_stopped`).
 
+## Continued sessions (superseded)
+
+A session that Claude Code continued in another process (an interactive session moved to the background: the
+transcript's tail carries a `continued-in` record with `continuedInSessionId`) is a live process with a stale
+conversation. While the continued session is live, the old row stays in the live lists (`aia restart ls`, `aia tab ls`,
+`aia idle ls`, `aia sleep ls`) with the status `superseded → <new id>` — a visible process to close, not a hidden
+duplicate; when the continued session is not live, the old one is listed and handled as usual.
+Actions never touch a superseded row: `aia restart ask|run` refuses it, the idle pass skips it, delivery and background
+relaunch refuse it, sleep skips the role. Only the tail of the transcript is read (`claude.CONTINUED_TAIL` bytes), never
+the whole file.
+`Test: tests/test_continued_in.py::ContinuedIn::test_a_live_continued_in_marks_the_old_row_and_by_name_returns_the_new_one`,
+`tests/test_continued_in.py::ContinuedIn::test_new_not_live_shows_the_old_one_as_usual`,
+`tests/test_continued_in.py::ContinuedIn::test_without_the_record_nothing_is_marked`,
+`tests/test_continued_in.py::ContinuedIn::test_tail_read_does_not_scan_the_whole_big_transcript`,
+`tests/test_continued_in.py::LiveLists::test_restart_ls_marks_the_old_row`,
+`tests/test_continued_in.py::LiveLists::test_restart_run_refuses_a_superseded_session`,
+`tests/test_continued_in.py::LiveLists::test_tab_ls_marks_the_old_row`,
+`tests/test_continued_in.py::LiveLists::test_idle_ls_marks_the_old_row_and_once_skips_it`,
+`tests/test_continued_in.py::Actions::test_delivery_and_pane_typing_do_not_touch_a_superseded_row`,
+`tests/test_continued_in.py::Actions::test_sleep_skips_a_superseded_role`,
+`tests/test_continued_in.py::Actions::test_background_relaunch_refuses_a_superseded_session`.
+
 ## `aia restart` commands
 
-- `aia restart ls` — live sessions: name, kind, status, last answer, watched child processes.
+- `aia restart ls` — live sessions: name, kind, status, last answer, watched child processes; a superseded row shows
+  `superseded → <new id>`.
 - `aia restart ask <name>` — ask an idle session whether it may be restarted now (the question is delivered to the
-  session — by the ai-most bridge or into its pane; busy or waiting sessions are refused).
+  session — by the ai-most bridge or into its pane; busy or waiting sessions and a superseded name are refused).
 - `aia restart answer yes|no "<why>"` — the asked session answers (its name from `CLAUDE_CODE_SESSION_ID`). Answers are
   kept per name in the state dir.
 - `aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--dry]`:
@@ -291,6 +314,7 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
   `tests/test_sessions.py::Up::test_ephemeral_flag_is_passed_to_tab_open_before_the_extras`,
   `tests/test_recipe.py::Record::test_ephemeral_mark_comes_from_the_environment_and_stays`, `tests/test_forget.py`.
 - `aia tab attach <name>` — a background session in a new tab (`claude attach <name>`).
-- `aia tab ls` — tabs of the multiplexer sessions: live state, pid, status.
+- `aia tab ls` — tabs of the multiplexer sessions: live state, pid, status (`superseded → <new id>` for an old row whose
+  conversation continues in another live session).
 
 All of them ask `launch.build` for the launch (see [`launch-builder.md`](launch-builder.md)).

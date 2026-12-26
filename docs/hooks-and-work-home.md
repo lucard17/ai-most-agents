@@ -284,7 +284,10 @@ is nudged through the dispatcher with the skill mention `$ai-most-agents:sleep` 
 `relaunch = "on"` runs `codex exec resume <id> $ai-most-agents:sleep` detached in its cwd with `AIMOST_ROLE=<role>`
 (`sleep-codex-<role>.log`; the TUI's `-C`/`--no-daemon` are dropped, `-c`, `-m` and the bypass flag are kept). Busy and
 non-idle roles are skipped and tried again at the next tick; skip notes are logged once per role per night (`sleep.log`).
-`aia sleep ls` lists the roles with a persistent home. The timer runs with the user manager's PATH (no mise):
+`aia sleep ls` lists the roles with a persistent home; a role whose session was continued in another live one shows
+`superseded → <new id>` and is skipped by the pass
+(`Test: tests/test_continued_in.py::Actions::test_sleep_skips_a_superseded_role`). The timer runs with the user
+manager's PATH (no mise):
 `claude.run` appends the existing user tool dirs it lacks (`~/.local/bin`, mise's shims) to the child's PATH, so
 `claude` and its wrappers are found.
 `Test: tests/test_sleep.py`, `tests/test_sleep.py::CodexRole`.

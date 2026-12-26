@@ -135,6 +135,13 @@ def roles(cfg: dict) -> list:
     return [r for r in out if not agent.sleep_off(cfg, r["name"])]
 
 
+def _pick_live(live: list, name: str):
+    """(active row, superseded row) of a name: a session continued in another live one is never acted on."""
+    rows = [r for r in live if r.get("name") == name]
+    active = [r for r in rows if not r.get("superseded_in")]
+    return (active[0] if active else None), (None if active else (rows[0] if rows else None))
+
+
 def _claude_roles(cfg: dict, exclude: set) -> list:
     """Claude's roles with a persistent home: a recipe or a live pinned session, minus the names in `exclude`."""
     out, seen = [], set()
@@ -150,27 +157,32 @@ def _claude_roles(cfg: dict, exclude: set) -> list:
         rec = recipe.read(name)
         if not rec:
             continue
-        row = next((r for r in live if r.get("name") == name), None)
-        sid = str((row or {}).get("sessionId") or rec.get("session_id") or "")
+        row, old = _pick_live(live, name)
+        sid = str((row or old or {}).get("sessionId") or rec.get("session_id") or "")
         home_path = home.home_of(cfg, sid) if sid else None
         if not home_path and rec.get("session_id"):
             home_path = home.home_of(cfg, str(rec["session_id"]))
         if not home_path:
             continue
         out.append({"name": name, "kind": "claude", "sid": sid,
-                    "cwd": rec.get("cwd") or (row or {}).get("cwd") or cfg["_root"], "home": home_path,
-                    "live": row, "recipe": rec, "wake": wake.get(name) or {}})
+                    "cwd": rec.get("cwd") or (row or old or {}).get("cwd") or cfg["_root"], "home": home_path,
+                    "live": row, "superseded": old, "recipe": rec, "wake": wake.get(name) or {}})
         seen.add(name)
     for row in live:                                   # a live pinned session with no recipe file yet
         name = row.get("name") or ""
         if not name or name in seen or name in exclude:
             continue
+        live_rows = [r for r in live if r.get("name") == name]
+        if row.get("superseded_in") and any(not r.get("superseded_in") for r in live_rows):
+            continue                                   # the active row of this name takes the place
         sid = str(row.get("sessionId") or "")
         home_path = home.home_of(cfg, sid) if sid else None
         if not home_path:
             continue
         out.append({"name": name, "kind": "claude", "sid": sid, "cwd": row.get("cwd") or cfg["_root"],
-                    "home": home_path, "live": row, "recipe": recipe.read(name), "wake": wake.get(name) or {}})
+                    "home": home_path, "live": None if row.get("superseded_in") else row,
+                    "superseded": row if row.get("superseded_in") else None,
+                    "recipe": recipe.read(name), "wake": wake.get(name) or {}})
         seen.add(name)
     return out
 
@@ -250,6 +262,8 @@ def _act(cfg: dict, r: dict, dry: bool, log) -> tuple:
 
 def _act_claude(cfg: dict, r: dict, dry: bool, log) -> tuple:
     name = r["name"]
+    if r.get("superseded"):
+        return None, "superseded → %s" % r["superseded"].get("superseded_in")
     if (r.get("wake") or {}).get("adapter") == "codex":
         return None, "wake list adapter is codex, not a Claude role — skipped"
     row = r.get("live")

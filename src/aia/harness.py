@@ -238,6 +238,8 @@ class Claude(Harness):
         return sleep._act_claude(cfg, r, dry, log)
 
     def sleep_state(self, cfg, r):
+        if r.get("superseded"):
+            return "superseded → %s" % r["superseded"].get("superseded_in")
         row = r.get("live")
         return ("live, " + ("idle" if claude.is_idle(row) else claude.busy_why(row))) if row else "closed"
 

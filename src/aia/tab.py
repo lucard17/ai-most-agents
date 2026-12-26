@@ -129,10 +129,15 @@ def _live(name: str) -> Optional[dict]:
 
 
 def refuse_live(name: str) -> None:
-    row = _live(name)
+    rows = claude.by_name(name, include_superseded=True)
+    row = next((r for r in rows if not r.get("superseded_in")), None)
     if row:
         raise Fail("%s is already live (pid %s) — a second copy under one name would answer twice; stop the first one "
                    "or switch to its tab" % (name, row.get("pid") or row.get("id") or "?"))
+    old = next((r for r in rows if r.get("superseded_in")), None)
+    if old:
+        raise Fail("%s was continued in %s — its old process (pid %s) is still live; close it first"
+                   % (name, old.get("superseded_in"), old.get("pid") or "?"))
 
 
 def verify(cfg: dict, name: str) -> dict:
@@ -474,10 +479,15 @@ def cmd_ls(argv: List[str]) -> int:
             continue
         for t in adapter.tabs(sess):
             n = t.split(" ", 1)[-1]
-            hit = claude.by_name(n, rows) or claude.by_name(t, rows)
-            r = hit[0] if hit else {}
-            print("%-26s %-16s %-5s %-8s %s" % (t, "%s:%s" % (adapter.NAME, sess), "yes" if hit else "no",
-                                                r.get("pid") or "-", r.get("status") or "-"))
+            hits = claude.by_name(n, rows, include_superseded=True) or claude.by_name(
+                t, rows, include_superseded=True)
+            # a tab holds an interactive session; when old (superseded) and new (background) share the name, the
+            # row in the tab is the interactive one
+            tabbed = [r for r in hits if r.get("kind") != "background"]
+            r = (tabbed or hits)[0] if hits else {}
+            st = ("superseded → %s" % r["superseded_in"]) if r.get("superseded_in") else (r.get("status") or "-")
+            print("%-26s %-16s %-5s %-8s %s" % (t, "%s:%s" % (adapter.NAME, sess), "yes" if hits else "no",
+                                                r.get("pid") or "-", st))
     return 0
 
 

@@ -59,6 +59,10 @@ def locate(cfg: dict, row: dict) -> Optional[dict]:
 
 def type_into(cfg: dict, row: dict, lines: list, log) -> bool:
     """Type each line + Enter into the session's pane, only into an empty input. False — no pane or busy."""
+    if row.get("superseded_in"):
+        log("session %s was continued in %s — not typing into the old one" % (
+            row.get("name") or "?", row["superseded_in"]))
+        return False
     addr = locate(cfg, row)
     if not addr:
         return False
@@ -96,6 +100,10 @@ def type_at(cfg: dict, addr: dict, lines: list, log, harness: str = "") -> bool:
 
 
 def deliver(cfg: dict, row: dict, text: str, log, sender: str = "aia", use_bridge: bool = True) -> str:
+    if row.get("superseded_in"):
+        log("session %s was continued in %s — not delivering to the old one" % (
+            row.get("name") or "?", row["superseded_in"]))
+        return ""
     name = row.get("name") or ""
     bridge = aimost() if use_bridge else ""
     if bridge and name:
