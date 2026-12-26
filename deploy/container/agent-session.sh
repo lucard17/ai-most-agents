@@ -88,6 +88,7 @@ T set-option -t "$session" remain-on-exit on
 # copy from the session reaches the viewer's clipboard: an OSC 52 sent by the session (Claude Code copying a selection) or by
 # tmux copy mode passes up to the attached terminal (the panel's xterm, through ssh and docker exec), as on the workstation
 T set -g set-clipboard on; T set -g mouse on
+T set -as terminal-features ',*:RGB'   # 24-bit colour reaches the viewer (with COLORTERM of run-as.sh)
 chmod 660 "$sock" 2>/dev/null || true
 trap 'T kill-server 2>/dev/null' TERM INT
 

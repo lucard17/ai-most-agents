@@ -70,6 +70,9 @@ A sh -c "cd /home/agent/.claude/projects/* && printf '{\"type\":\"custom-title\"
 docker restart -t 5 "$c" >/dev/null; docker exec -d -u agent "$c" python3 /opt/fake_model.py 8099
 fresh() { docker logs "$c" 2>&1 | grep -q "conversation $bad did not come up last time" && idle; }
 wait_for 90 fresh && ok "a conversation that does not come up is left: a new session starts, no loop" || fail "no fresh session: $(docker logs "$c" 2>&1 | tail -6)"
+# 24-bit colour: Claude Code is told of it and tmux passes it to the viewer
+A sh -c "tr '\0' '\n' < /proc/\$(claude agents --json | jq -r '.[0].pid')/environ" | grep -qx COLORTERM=truecolor && T show -s terminal-features | grep -q RGB \
+  && ok "24-bit colour: COLORTERM in the session, RGB in tmux" || fail "colour: $(T show -s terminal-features)"
 # copy reaches the viewer: tmux passes OSC 52 up and the mouse selects in tmux, as on the workstation
 [ "$(T show -gv set-clipboard 2>/dev/null)" = on ] && [ "$(T show -gv mouse 2>/dev/null)" = on ] && ok "tmux: set-clipboard on, mouse on (copy reaches the viewer's clipboard)" || fail "tmux clipboard/mouse: $(T show -gv set-clipboard 2>&1) $(T show -gv mouse 2>&1)"
 
