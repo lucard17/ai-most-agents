@@ -229,7 +229,9 @@ def ls(cfg: dict) -> int:
         pct = "%3d" % u["pct"] if u else "  ?"  # ? — no transcript: the pass cannot see this session
         until = hhmm(u["exp"]) if u and u.get("exp") else "—"
         status = row.get("status") or ""
-        if row.get("kind") == "background":
+        if row.get("superseded_in"):
+            status = "superseded → %s" % row["superseded_in"]
+        elif row.get("kind") == "background":
             status = "background %s/%s" % (status, row.get("state") or "?")
         print("%-26s %-7s (%s)  %s %%  cache until %s  %s" % (row["name"], mode, src, pct, until, status))
     from . import restart
@@ -329,7 +331,8 @@ def once(cfg: dict, dry: bool) -> int:
 
 def _session_threshold(cfg: Optional[dict] = None) -> bool:
     """Whether a live session's recipe sets a positive token threshold of its own."""
-    return any(session_settings.ping_of(row.get("name") or "").get("tokens", 0) > 0 for row in _rows(cfg))
+    return any(session_settings.ping_of(row.get("name") or "").get("tokens", 0) > 0
+               for row in _rows(cfg) if not row.get("superseded_in"))
 
 
 def _token_threshold(pg: dict, window: int, override: Optional[int]) -> int:
@@ -379,6 +382,10 @@ def _row(cfg: dict, row: dict, dry: bool, thr: Optional[int], marks: dict, done:
          now: float) -> int:
     """One session of the pass: 1 — acted on it (with dry: would), 0 — not."""
     name, sid = row["name"], row["sessionId"]
+    if row.get("superseded_in"):
+        if not dry:
+            _log("skip %s: superseded → %s" % (name, row["superseded_in"]))
+        return 0
     hname = row.get("harness") or ""
     no_cache = not harness.get(hname or "claude").idle_cache   # no cache kind in its state: trigger by % of the window
     mode, _ = mode_of(cfg, row, marks)

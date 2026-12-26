@@ -21,6 +21,9 @@ idle, and only after it was asked.
                   the program is the live process's own (return_program: the recipe's `launcher`, else AIA_LAUNCHER,
                   else plain claude) — a process on an unnamed provider (ANTHROPIC_BASE_URL, no AIA_LAUNCHER) is refused.
 Exit codes: 0 done; 1 refused (busy, no pane, did not exit / come back, unnamed provider); 2 usage.
+
+A session whose conversation was continued in another live session (see claude.py) is listed as `superseded → <new id>`
+and is refused by ask/run — nothing restarts the old conversation.
 """
 
 from __future__ import annotations
@@ -88,12 +91,17 @@ def _answer_text(rec: Optional[dict]) -> str:
 
 
 def _row(name: str) -> Tuple[Optional[dict], str]:
-    rows = claude.by_name(name)
-    if not rows:
+    rows = claude.by_name(name, include_superseded=True)
+    active = [r for r in rows if not r.get("superseded_in")]
+    if not active:
+        old = next((r for r in rows if r.get("superseded_in")), None)
+        if old:
+            return None, "%r was continued in %s — the old session is superseded and not touched" % (
+                name, old.get("superseded_in"))
         return None, "no live session %r" % name
-    if len(rows) > 1:
+    if len(active) > 1:
         return None, "several live sessions are named %r — close the duplicate first" % name
-    return rows[0], ""
+    return active[0], ""
 
 
 def _watched(pid, patterns: list, kids: dict) -> list:
@@ -101,6 +109,12 @@ def _watched(pid, patterns: list, kids: dict) -> list:
         return []
     cmds = [" ".join(procs.cmdline(c)) for c in procs.descendants(int(pid), kids)]
     return [p for p in patterns if any(p in c for c in cmds)]
+
+
+def _status(row: dict) -> str:
+    if row.get("superseded_in"):
+        return "superseded → %s" % row["superseded_in"]
+    return str(row.get("status"))
 
 
 def ls() -> int:
@@ -115,7 +129,7 @@ def ls() -> int:
         w = _watched(r.get("pid"), patterns, kids)
         for p in w:
             hits[p] += 1
-        table.append((r.get("name") or "?", r.get("kind") or "?", str(r.get("status")),
+        table.append((r.get("name") or "?", r.get("kind") or "?", _status(r),
                       _answer_text(answers.get(r.get("name") or "")), ",".join(w) or "—"))
     widths = [max(len(t[i]) for t in table) for i in range(5)]
     for t in table:

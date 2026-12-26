@@ -77,7 +77,7 @@ def render(d: dict) -> str:
 
 def _ls(cfg: dict, as_json: bool) -> int:
     from . import claude
-    live = {r.get("name") for r in claude.live()}
+    live = {r.get("name") for r in claude.live() if not r.get("superseded_in")}
     rows = [r for r in (agent.row(cfg, n, live) for n in agent.names(cfg)) if r]
     if as_json:
         print(json.dumps(rows, ensure_ascii=False, indent=1))

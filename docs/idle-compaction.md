@@ -215,7 +215,9 @@ Stop hook or context-budget source in the engine. A role compacts by hand — `/
 
 ### Commands and exit codes
 
-- `aia idle ls` — live sessions: mode (source), context %, cache expiry, status; pending refusals.
+- `aia idle ls` — live sessions: mode (source), context %, cache expiry, status (`superseded → <new id>` for a session
+  continued in another live one; the idle pass skips such a row,
+  `Test: tests/test_continued_in.py::LiveLists::test_idle_ls_marks_the_old_row_and_once_skips_it`); pending refusals.
 - `aia idle once [--dry-run]` — the scheduled pass with the config threshold; always 0. The user timer runs it as the
   idle step of `aia dispatch once` (`contrib/systemd/aia-dispatch.timer`, every 5 minutes; `docs/dispatch.md`).
 - `aia idle check [--tokens <N>] [--dry-run]` — the same pass for an external timer with its own threshold: exit 0 —

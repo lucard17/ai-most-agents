@@ -398,6 +398,15 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
             acted += 1
             continue
         row = next((r for r in (rows or []) if r.get("sessionId") == sid), None)
+        if row is not None and row.get("superseded_in"):
+            if not dry:
+                try:
+                    os.replace(path, path[:-len(BUSY)] + ".superseded")
+                except OSError:
+                    pass
+                _log("retry %s: continued in %s — old session superseded, request dropped"
+                     % (sid, row["superseded_in"]))
+            continue
         if row is not None and not claude.is_idle(row):
             continue  # a turn is running — try on the next pass
         if dry:
@@ -576,6 +585,10 @@ def _type_run(sid: str, delay: float = 0) -> int:
             os.unlink(path)
         return 0
 
+    row = claude.by_sid(sid)
+    if row and row.get("superseded_in"):
+        _log("type %s: superseded — continued in %s; not typing into the old one" % (sid, row["superseded_in"]))
+        return done("superseded")
     name = req.get("title") or sid
     wait = float(cc["busy_tries"]) * float(cc["busy_pause"])
     try:
@@ -673,6 +686,11 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
     `fresh`: do not resume the conversation — start a new one with `prompt` (the /clear of a background session)."""
     cc = cfg["compact"]
     orig = sid
+    row0 = claude.by_sid(sid)
+    if row0 and row0.get("superseded_in"):
+        log("refused: session %s was continued in %s — the old one is superseded, not resumed"
+            % (sid, row0["superseded_in"]))
+        return ""
     from . import launch_plan, recipe, restart
     try:  # the program of the return is decided once, from the live process, before it is stopped
         pid0 = (claude.by_sid(sid) or {}).get("pid")
