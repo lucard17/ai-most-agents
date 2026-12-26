@@ -1,0 +1,71 @@
+#!/bin/sh
+# The Mem0 block (deploy/mem0): aia-mem0 up | down | status | add TEXT | search QUERY | list | rm ID | env-path
+# State (qdrant data, embedder cache, the env file with the key) lives in AIA_MEM0_DATA, default
+# ~/.local/state/ai-most-agents/mem0 -- never in git.  The DeepSeek key is read from the key file the config names
+# (config "deepseek": key_file + key_var, or MEM0_DEEPSEEK_KEY_FILE / MEM0_DEEPSEEK_KEY_VAR) and copied into the mode-600 env file.
+set -eu
+self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+root=$(cd "$(dirname "$self")/.." && pwd)
+dir="$root/deploy/mem0"
+data="${AIA_MEM0_DATA:-$HOME/.local/state/ai-most-agents/mem0}"
+envf="$data/mem0.env"
+port="${AIA_MEM0_PORT:-8780}"
+base="http://127.0.0.1:$port"
+export AIA_MEM0_DATA="$data" AIA_MEM0_ENV="$envf" AIA_MEM0_PORT="$port"
+compose() { docker compose -f "$dir/compose.yaml" "$@"; }
+token() { sed -n 's/^MEM0_API_TOKEN=//p' "$envf"; }
+user="${AIA_MEM0_USER:-shared}"
+
+prepare() {
+  umask 077
+  mkdir -p "$data/qdrant" "$data/tei-cache" "$data/history"
+  [ -f "$envf" ] && return 0
+  "${AIA_PYTHON:-python3}" - "$envf" <<'PY'
+import json, os, re, secrets, sys
+out = sys.argv[1]
+cfg = {}
+for p in (os.path.expanduser("~/.config/ai-most-agents/config.json"),):
+    try:
+        cfg = json.load(open(p))
+    except OSError:
+        pass
+ds = cfg.get("deepseek") or {}
+kf = os.path.expanduser(os.environ.get("MEM0_DEEPSEEK_KEY_FILE") or ds.get("key_file") or "")
+var = os.environ.get("MEM0_DEEPSEEK_KEY_VAR") or ds.get("key_var") or ""
+if not kf or not os.path.isfile(kf):
+    sys.exit("no DeepSeek key file: set deepseek.key_file in the config or MEM0_DEEPSEEK_KEY_FILE")
+vals = {}
+for line in open(kf):
+    m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line.rstrip("\n"))
+    if m:
+        vals[m.group(1)] = m.group(2).strip().strip("'\"")
+if not var:
+    var = next((k for k in sorted(vals) if "DEEPSEEK" in k and vals[k]), "")
+if not vals.get(var):
+    sys.exit("the key variable is not in the key file: set MEM0_DEEPSEEK_KEY_VAR")
+fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w") as f:
+    f.write("MEM0_LLM_API_KEY=%s\nMEM0_API_TOKEN=%s\n" % (vals[var], secrets.token_urlsafe(32)))
+print("env file written (key variable %s)" % var)
+PY
+}
+
+api() { # api METHOD PATH [JSON]
+  m="$1"; p="$2"; shift 2
+  curl -s -m 120 -X "$m" -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' "$@" "$base$p"
+}
+
+case "${1:-status}" in
+  up) prepare; compose up -d --build ;;
+  down) compose down ;;
+  env-path) echo "$envf" ;;
+  status)
+    compose ps --format 'table {{.Service}}\t{{.Status}}'
+    out=$(api POST /search "-d" "{\"query\":\"status probe\",\"user_id\":\"$user\",\"limit\":1}") || { echo "search: FAILED"; exit 1; }
+    case "$out" in *'"results"'*) echo "search round-trip: ok" ;; *) echo "search round-trip: FAILED"; exit 1 ;; esac ;;
+  add) shift; api POST /memories -d "$(AIA_T="$*" AIA_U="$user" python3 -c 'import json,os;print(json.dumps({"text":os.environ["AIA_T"],"user_id":os.environ["AIA_U"]}))')"; echo ;;
+  search) shift; api POST /search -d "$(AIA_T="$*" AIA_U="$user" python3 -c 'import json,os;print(json.dumps({"query":os.environ["AIA_T"],"user_id":os.environ["AIA_U"]}))')"; echo ;;
+  list) api GET "/memories?user_id=$user"; echo ;;
+  rm) api DELETE "/memories/$2"; echo ;;
+  *) echo "usage: aia-mem0 up|down|status|add TEXT|search QUERY|list|rm ID|env-path" >&2; exit 2 ;;
+esac

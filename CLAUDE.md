@@ -16,6 +16,8 @@ of git.
 - `deploy/` — panel systemd units, nginx, `install.sh`/`uninstall.sh`; `contrib/systemd/` — `aia-dispatch.timer`
   (`aia dispatch once`: limits + idle + sleep in one pass) plus the old `aia-idle.timer`, `aia-limits.timer`,
   `aia-sleep.timer` kept to roll back; `deploy/container/` — running a role in a container.
+- `deploy/mem0/` + `bin/aia-mem0` — the Mem0 block (Qdrant, bge-m3 on CPU, REST + MCP server, DeepSeek extraction; local
+  ports only; `docs/mem0.md`).
 - `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `self-clear`, `self-compact`,
   `self-restart`, `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint`.
 - `docs/` — **the behaviour canon**: each part is ruled by a document with `Test:` lines; when code and document

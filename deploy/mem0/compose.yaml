@@ -1,0 +1,59 @@
+# Mem0 block: qdrant (vectors) + tei (bge-m3 embeddings, CPU) + mem0 (REST + MCP, fact extraction by DeepSeek).
+# Start through bin/aia-mem0 (it prepares the state dir, the env file and the image); see README.md.
+name: aia-mem0
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.21.0@sha256:2cbc4543e574deb7df55e41eea0acfe577765ed5c3eebd850e9b6000466aeb23
+    restart: unless-stopped
+    mem_limit: 1g
+    networks: [mem0]
+    volumes:
+      - ${AIA_MEM0_DATA:?set AIA_MEM0_DATA}/qdrant:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /readyz HTTP/1.0\\r\\n\\r\\n\" >&3 && head -1 <&3 | grep -q 200'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  tei:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f
+    restart: unless-stopped
+    mem_limit: 8g
+    command: ["--model-id", "BAAI/bge-m3", "--port", "80", "--tokenization-workers", "2", "--max-batch-tokens", "4096", "--auto-truncate"]
+    networks: [mem0]
+    volumes:
+      - ${AIA_MEM0_DATA:?set AIA_MEM0_DATA}/tei-cache:/data
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/80 && printf \"GET /health HTTP/1.0\\r\\n\\r\\n\" >&3 && head -1 <&3 | grep -q 200'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+  mem0:
+    build: ./app
+    image: aia-mem0:2.2.1
+    restart: unless-stopped
+    mem_limit: 1g
+    env_file: ${AIA_MEM0_ENV:?set AIA_MEM0_ENV}   # MEM0_LLM_API_KEY, MEM0_API_TOKEN (made by bin/aia-mem0, mode 600)
+    environment:
+      MEM0_TELEMETRY: "false"
+      MEM0_LLM_BASE_URL: ${MEM0_LLM_BASE_URL:-https://api.deepseek.com}
+      MEM0_LLM_MODEL: ${MEM0_LLM_MODEL:-deepseek-chat}
+    networks: [mem0]
+    ports:
+      - "127.0.0.1:${AIA_MEM0_PORT:-8780}:8780"
+    volumes:
+      - ${AIA_MEM0_DATA:?set AIA_MEM0_DATA}/history:/data
+    depends_on:
+      qdrant: {condition: service_healthy}
+      tei: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8780/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+networks:
+  mem0:
+    name: aia-mem0
