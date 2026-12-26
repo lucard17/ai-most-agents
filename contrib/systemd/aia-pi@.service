@@ -1,0 +1,24 @@
+# Template user unit: the supervisor of one pi role (`aia pi serve <role>`, docs/pi.md). One instance per role:
+#   systemctl --user enable --now aia-pi@<role>.service
+# Not installed by anything. Install: copy to ~/.config/systemd/user/ and `systemctl --user daemon-reload`.
+# The supervisor owns pi's stdin/stdout pipe (RPC), feeds it the role's ai-most inbox and restarts pi when it dies;
+# systemd restarts the supervisor. MemoryMax covers the supervisor and the pi child (one cgroup); swap is off.
+[Unit]
+Description=aia pi role %i (pi coding agent over RPC, fed by the ai-most inbox)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/aia pi serve %i
+Restart=on-failure
+RestartSec=5
+MemoryMax=1G
+MemorySwapMax=0
+KillMode=control-group
+TimeoutStopSec=30
+# pi is a node program (`#!/usr/bin/env node`): a user unit's PATH has no version-manager node — add its bin dir:
+#Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin:<dir of node>
+# pi talks to its vendor only for the version check and the catalog; the supervisor sets PI_OFFLINE=1 for the child.
+
+[Install]
+WantedBy=default.target

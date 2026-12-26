@@ -1,7 +1,7 @@
 """wakelist — the ai-most wake list, parsed in ONE place.
 
 The wake list (TOML, `[[entry]]` tables with `name`, `adapter`, `args`, `relaunch`, …) registers the roles of every
-harness: no `adapter` (or `claude`) is a Claude role, `mcode|codex|opencode` pick their harness. Adapters, sleep and the
+harness: no `adapter` (or `claude`) is a Claude role, `mcode|codex|opencode|pi` pick their harness. Adapters, sleep and the
 session domain read it only through here.
 
 Path rule (the one rule; the three config keys exist so each harness can point to its own file, normally they are the
@@ -20,7 +20,7 @@ from typing import List, Optional
 from . import config
 
 DEFAULT_PATH = "~/.config/aimost/wake.list"
-HARNESSES = ("mcode", "codex", "opencode")   # the harnesses with their own wake-list key
+HARNESSES = ("mcode", "codex", "opencode", "pi")   # the harnesses with their own wake-list key
 
 
 @dataclass

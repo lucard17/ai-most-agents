@@ -146,7 +146,7 @@ class Isolated(unittest.TestCase):
                 "AIA_MCODE_WAKE_LIST", "AIA_MCODE_SESSIONS", "AIA_MCODE_ROOT",
                 "AIA_CODEX_WAKE_LIST", "AIA_CODEX_SESSIONS", "AIA_CODEX_ROOT",
                 "AIA_OPENCODE_WAKE_LIST", "AIA_OPENCODE_SESSIONS", "AIA_OPENCODE_SERVICE", "AIA_OPENCODE_DB",
-                "AIMOST_OPENCODE_BIN", "AIMOST_STATE_DIR",
+                "AIA_PI_WAKE_LIST", "AIA_PI_BIN", "AIMOST_OPENCODE_BIN", "AIMOST_STATE_DIR",
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
                 "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME",
                 "AIA_SYSTEMCTL", "AIA_HOME_PIN", "AIA_EPHEMERAL", "AIA_MAIN_CLAUDE_DIR", "AIA_MAIN_CLAUDE_JSON",
@@ -197,6 +197,7 @@ class Isolated(unittest.TestCase):
             "AIA_OPENCODE_SESSIONS": os.path.join(self.tmp, "opencode-sessions.json"),
             "AIA_OPENCODE_SERVICE": os.path.join(self.tmp, "opencode-service.json"),
             "AIA_OPENCODE_DB": os.path.join(self.tmp, "opencode.db"),
+            "AIA_PI_WAKE_LIST": os.path.join(self.tmp, "pi-wake.list"),
         })
         # never the machine's own ~/.claude/agents: a live role there (with its own `launch:`) changes what tests see
         self.config({"tab": {"agent_dirs": ["{project}/.claude/agents"]}}, user=True)

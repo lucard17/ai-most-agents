@@ -126,6 +126,13 @@ DEFAULTS = {
         "db": "",  # V2 SQLite database (empty: <data>/opencode/opencode.db)
         "command": "opencode2",  # the V2 binary (`opencode` on PATH is V1); env AIMOST_OPENCODE_BIN overrides
     },
+    "pi": {
+        "wake_list": "~/.config/aimost/wake.list",  # roles on pi: entries with adapter = "pi" (`--cwd <dir>`, `--provider <alias>`, `--model <id>`, `--home <dir>`, `--prompt-file <file>`, flags)
+        "command": "",  # the pinned binary (empty: <prefix>/node_modules/.bin/pi); env AIA_PI_BIN overrides
+        "prefix": "",  # `npm install --prefix` dir of the pinned pi (empty: ~/.local/share/ai-most-agents/pi)
+        "home": "",  # pi's own agent dir (PI_CODING_AGENT_DIR: settings, models.json, sessions); empty: ~/.local/share/ai-most-agents/pi-home
+        "poll": 3,  # seconds between the supervisor's looks at the role's inbox
+    },
     "protected_launcher_prefixes": [],  # executables on PATH with such a name prefix are identities (account wrappers); an old recipe launcher with one is read as `identity`
     "identities": [],  # more identity wrapper names (besides the PATH scan by the prefixes above)
     "close": {
@@ -264,6 +271,11 @@ SCHEMA = {
     "opencode.service_json": ("str", "V2 service discovery file ('' = state default)"),
     "opencode.db": ("str", "V2 SQLite database ('' = data default)"),
     "opencode.command": ("str", "the V2 binary"),
+    "pi.wake_list": ("str", "wake-list file of pi roles"),
+    "pi.command": ("str", "the pinned pi binary ('' = <prefix>/node_modules/.bin/pi)"),
+    "pi.prefix": ("str", "npm prefix of the pinned pi install ('' = data default)"),
+    "pi.home": ("str", "pi's own agent dir, PI_CODING_AGENT_DIR ('' = data default)"),
+    "pi.poll": ("int", "seconds between the pi supervisor's looks at the inbox"),
     "protected_launcher_prefixes": ("list", "PATH name prefixes of account wrappers (identities)"),
     "identities": ("list", "more identity wrapper names"),
     "close.exit_timeout": ("int", "seconds `aia close` waits for the exit"),

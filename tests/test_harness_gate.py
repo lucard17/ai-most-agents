@@ -6,9 +6,9 @@ import os
 import unittest
 
 SRC = os.path.join(os.path.dirname(__file__), "..", "src", "aia")
-ADAPTERS = {"mcode", "codex", "opencode"}
+ADAPTERS = {"mcode", "codex", "opencode", "pi"}
 NAMES = ADAPTERS | {"claude"}
-EXEMPT = {"harness.py", "mcode.py", "codex.py", "codex_hooks.py", "opencode.py", "wakelist.py", "tmuxscan.py"}
+EXEMPT = {"harness.py", "mcode.py", "codex.py", "codex_hooks.py", "opencode.py", "pi.py", "pi_serve.py", "cli_pi.py", "wakelist.py", "tmuxscan.py"}
 ALLOW = {
     # reason per module: what is left that is not a per-harness operation of the table
     "compact.py": "request/typing pipeline of /compact: the Codex and OpenCode waits (rollout event, V2 API) are its steps",

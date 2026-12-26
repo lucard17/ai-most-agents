@@ -34,8 +34,8 @@ class T(Isolated):
             self.write(os.environ["AIA_%s_WAKE_LIST" % k], WAKE.format(cwd=self.project))
         self.cfg = config.load()
 
-    def test_registry_has_the_four_harnesses(self):
-        self.assertEqual(sorted(harness.REGISTRY), ["claude", "codex", "mcode", "opencode"])
+    def test_registry_has_the_five_harnesses(self):
+        self.assertEqual(sorted(harness.REGISTRY), ["claude", "codex", "mcode", "opencode", "pi"])
         for n, h in harness.REGISTRY.items():
             self.assertEqual(h.name, n)
             self.assertIsInstance(h.caps, frozenset)

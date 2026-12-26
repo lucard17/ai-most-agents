@@ -6,7 +6,7 @@ of git.
 
 ## Where things live
 
-- `src/aia/` — the engine; `bin/aia` — the CLI; `bin/claude-compat` — the provider launcher `claude-<name>` (key, base
+- `src/aia/` — the engine (`pi.py`, `pi_serve.py`, `cli_pi.py` — pi roles; `pi/extensions/` — the guard extension); `bin/aia` — the CLI; `bin/claude-compat` — the provider launcher `claude-<name>` (key, base
   URL, model, window from the provider object in the config); `bin/claude-deepseek`, `bin/claude-minimax` — its old
   symlinks; `bin/aia-mcode-skills` — skills for mcode roles (`mcode/skills/`); `bin/aia-codex-skills` — skills for
   Codex roles (`codex/skills/` plus the shared ones from `mcode/skills/`).
@@ -64,6 +64,12 @@ of git.
   install|remove|status|check` — the engine's Codex hooks (Stop self-compact/ask-guard/reply-shape, PostToolUse
   budget, PreToolUse bash-lint, UserPromptSubmit reply-shape reminder) in `~/.codex/hooks.json` and whether Codex
   trusts them.
+- **pi roles** (`docs/pi.md`): wake-list entries with `adapter = "pi"` (`--cwd`, `--provider`, `--model`, `--home`, `--prompt-file`;
+  pi pinned 1.12.x under `~/.local/share/ai-most-agents/pi`, config `pi.*`); `aia pi serve <role>` (unit `aia-pi@<role>`, one
+  supervisor per role) holds pi's RPC pipe, feeds it the ai-most inbox (one prompt / follow-up, ack after acceptance), keeps
+  `{state}/adapters/pi/<role>.json`, writes provider errors into the fallback journal; `aia pi ls|show|compact|models`;
+  guard extension `pi/extensions/aia-guard.ts` (soft); `models.json` is generated from our providers and holds no key; the
+  pilot role is `pi-probe`.
 - **OpenCode V2 roles** (`docs/opencode.md`): wake-list entries with `adapter = "opencode"` (`--cwd`, `-m
   provider/model`, `--agent`, flags; binary `opencode2`, config `opencode.*`); the session map
   `{state}/adapters/opencode-sessions.json` and the V2 background service (`service.json`, Basic auth) give status
@@ -119,7 +125,7 @@ of git.
 `limits` (`providers`, `max_age`, `history_days`), `usage` (`model_providers`, `price_aliases`, `mcode_journal`,
 `codex_*`, `opencode_provider`), `restart` (`fresh_env`, `wrapper_adds`, …), `mcode`/`codex` (`wake_list`, `sessions_map`, `sessions_root`),
 `close`, `tab`, `terminal`, `compact`, `home`, `extra_steps`, `reply_shape`, `ask_guard`, `transcript`, `codex`,
-`mcode`, `opencode` (`wake_list`, `sessions_map`, `service_json`, `db`, `command`).
+`mcode`, `opencode` (`wake_list`, `sessions_map`, `service_json`, `db`, `command`), `pi` (`wake_list`, `command`, `prefix`, `home`, `poll`).
 Data: `~/.local/state/ai-most-agents/` (recipes, pins, limits, `usage.db`, `idle/`, `sleep/`, boards); Claude limit
 snapshots — `$XDG_RUNTIME_DIR/claude-usage*.json`.
 

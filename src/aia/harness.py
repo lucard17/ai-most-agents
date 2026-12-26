@@ -6,7 +6,7 @@ AttributeError), a subclass overrides what its harness can do and lists it in `c
 (`mcode`, `codex`, `opencode`, `claude`): the logic is not here yet, the table is.
 
 `of(cfg, name)` is the ONLY place that decides precedence for a named session: the live process first (a live Claude row,
-then a live tmux window of mcode, codex, opencode), then the wake-list role (mcode, codex, opencode); a name nobody
+then a live tmux window of mcode, codex, opencode, then a live pi supervisor), then the wake-list role (mcode, codex, opencode, pi); a name nobody
 knows is Claude's (recipes). Claude wins ties: a live Claude row beats a wake-list role of the same name, and a
 Claude recipe never shadows a wake-list role that is not live as Claude. `find` is the same without the Claude default.
 
@@ -631,8 +631,99 @@ class Opencode(_Adapter):
         return "api" if 200 <= st < 300 else ""
 
 
-REGISTRY = {h.name: h for h in (Claude(), Mcode(), Codex(), Opencode())}
-ADAPTERS = ("mcode", "codex", "opencode")        # the non-Claude harnesses, in the order ties between them break
+class Pi(_Adapter):
+    """pi (`pi --mode rpc`), headless: one supervisor process per role (`aia pi serve`, unit `aia-pi@<role>`) — no tmux window,
+    nobody types into it. Status, usage and compaction come from the supervisor's state file and pi's session JSONL; the
+    role's `windows()` is its supervisor. Not in `ADAPTERS`: the panel's table and the tmux-window precedence are for
+    harnesses with a window (`SUPERVISED`)."""
+    name = "pi"
+    module_name = "pi"
+    caps = frozenset({"stats", "compact"})
+    article_name = "a pi"
+
+    def launch_argv(self, cfg, name, model="", extra=()):
+        return self.mod.launch_argv(cfg, name, extra=extra)
+
+    def status(self, cfg, name):
+        return self.mod.status(cfg, name)
+
+    def session_info(self, cfg, name):
+        return self.mod.session_info(cfg, name)
+
+    def open_tab(self, cfg, name, argv, wd):
+        return unsupported(self.name, "open_tab").text, ""
+
+    def wait_live(self, cfg, name, timeout):
+        return unsupported(self.name, "wait_live").text
+
+    def up(self, cfg, name, entry=None, prov=None, model=None, dry=False, extra=None) -> int:
+        """`aia up <role>` starts the role's supervisor unit (no window to open)."""
+        import subprocess
+        import sys
+        unit = "aia-pi@%s.service" % name
+        if dry:
+            print("(dry) systemctl --user start %s" % unit)
+            return 0
+        r = subprocess.run(["systemctl", "--user", "start", unit])
+        if r.returncode:
+            print("aia: could not start %s" % unit, file=sys.stderr)
+        return r.returncode
+
+    def close(self, cfg, name, yes=True, force=False) -> int:
+        import subprocess
+        import sys
+        unit = "aia-pi@%s.service" % name
+        if not yes:
+            print("%s would be stopped (systemctl --user stop %s); repeat with --yes" % (name, unit))
+            return 0
+        r = subprocess.run(["systemctl", "--user", "stop", unit])
+        if r.returncode:
+            print("aia: could not stop %s" % unit, file=sys.stderr)
+        return r.returncode
+
+    def compact(self, cfg, role, focus, wake=True):
+        """A request the supervisor runs as RPC `compact` when pi is idle (waits for its answer)."""
+        from . import pi_serve
+        ok, text = pi_serve.request_compact(cfg, role, focus)
+        return Result(ok, text)
+
+    def stats_rows(self, cfg, since, show_all, bridge, seen):
+        import os
+        from . import stats
+        rows = []
+        for name in self.mod.roles(cfg):
+            sid = self.mod.session_id(name)
+            path = self.mod.session_file(name, cfg)
+            if not sid or sid in seen or not path:
+                continue
+            live = bool(self.mod.windows(cfg, name))
+            if not live and not (show_all and os.path.getmtime(path) >= since):
+                continue
+            seen.add(sid)
+            r = self.mod.scan_session(path, since)
+            info = self.mod.session_info(cfg, name)
+            win = info.get("window")
+            tok = info.get("tokens") if live else r["tokens"]   # live: pi's own count (None right after a compaction)
+            pct = round(100 * tok / win) if tok is not None and win else None
+            last = None
+            if r["last"]:
+                import datetime
+                last = datetime.datetime.fromtimestamp(r["last"], datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            row = {"name": name, "harness": "pi", "session_id": sid, "alive": live, "autocompact_pct": None,
+                   "tiers": None, "thresholds_from": stats.FROM_NONE, "tokens": tok, "window": win,
+                   "window_source": "state" if win else "none", "pct": pct, "threshold_tokens": None,
+                   # pi's compaction entry does not say who asked: all are counted as auto
+                   "compacts_today": {"auto": r["since"], "manual": 0}, "compacts_total": {"auto": r["compactions"], "manual": 0},
+                   "last_compact": last, "warn": False}
+            if bridge:
+                row["mode"] = stats.mode_of(bridge, name)
+            rows.append(row)
+        return rows
+
+
+REGISTRY = {h.name: h for h in (Claude(), Mcode(), Codex(), Opencode(), Pi())}
+ADAPTERS = ("mcode", "codex", "opencode")        # the non-Claude harnesses with a tmux window, in the order ties between them break
+SUPERVISED = ("pi",)                              # harnesses with no window: a supervisor process per role (after ADAPTERS in precedence)
 
 
 def get(name: str) -> Harness:
@@ -641,10 +732,10 @@ def get(name: str) -> Harness:
 
 
 def live(cfg: dict, name: str) -> str:
-    """The harness of the LIVE process named `name`: claude|mcode|codex|opencode, "" when nothing live carries it."""
+    """The harness of the LIVE process named `name`: claude|mcode|codex|opencode|pi, "" when nothing live carries it."""
     if claude.by_name(name):
         return "claude"
-    for h in ADAPTERS:
+    for h in ADAPTERS + SUPERVISED:
         try:
             if REGISTRY[h].windows(cfg, name):
                 return h
@@ -655,7 +746,7 @@ def live(cfg: dict, name: str) -> str:
 
 def role(cfg: dict, name: str) -> str:
     """The non-Claude harness whose wake-list entry is `name`, "" when none (a broken list hides no other harness)."""
-    for h in ADAPTERS:
+    for h in ADAPTERS + SUPERVISED:
         try:
             if REGISTRY[h].role(cfg, name) is not None:
                 return h

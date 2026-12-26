@@ -137,7 +137,9 @@ The engine knows a harness through `harness.py`, not through `if h == "codex"` c
       HTTP API), `compact` (the engine types or sends the self-compaction; without it the manual lines are printed).
       Callers ask `h.supports("idle")`, not the harness name.
 - [ ] Precedence is not yours to decide: `harness.of(cfg, name)` — the live process first (a live Claude row, then a
-      live window of mcode, codex, opencode), then the wake-list role, an unknown name is Claude's; Claude wins ties.
+      live window of mcode, codex, opencode, then a live supervisor of a pi role), then the wake-list role, an unknown name is Claude's; Claude wins ties.
+      A harness with no window — a supervisor process per role, like pi — goes into `harness.SUPERVISED`, not `ADAPTERS` (the panel's
+      table and the window scan are for harnesses with a tmux window).
       Add the harness to `harness.ADAPTERS` (the order ties between non-Claude harnesses break).
 
 The wake list is read only by `wakelist.py` (`entries(cfg, harness)` — the one file of that harness; `entries(cfg)` —
@@ -149,7 +151,7 @@ window, not the process environment), `prompt` (an API of its own: `"api"`, `""`
 `pane_free` / `pane_put` (the submit keys of its TUI; `deliver.type_one` is the one typing step of a line — "" typed,
 "busy", "failed" — and `deliver.type_at` its loop; `compact`, `idle` and `deliver` type through them; restart's `/exit` and return command stay direct), `self_request`
 (`aia restart self` from a role of that harness, cap `self_request`). The rule: **one subclass + one registry row**; the
-gate `tests/test_harness_gate.py` fails when a module under `src/aia` calls `mcode.` / `codex.` / `opencode.`
+gate `tests/test_harness_gate.py` fails when a module under `src/aia` calls `mcode.` / `codex.` / `opencode.` / `pi.`
 functions or compares a harness name string outside `harness.py`, the adapter modules, `wakelist.py`, `tmuxscan.py`
 and its short allowlist (each entry carries its reason; an entry with nothing left to allow also fails). A new need is a
 new Harness method, not a new entry.
@@ -386,3 +388,11 @@ hooks current and trusted 4 of 4 — so the bridge's mcode `LIFECYCLE` names are
   does not get `AIMOST_ROLE` from the environment (the role comes from a map/title/metadata). Compaction: V1
   `POST /session/{id}/summarize`, V2 `POST /api/session/{id}/compact` (`auto`, `keep.tokens`, `buffer`), events
   `session.compacted` / `session.compaction.*`; usage is in the DB/API.
+- pi (`@earendil-works/pi-coding-agent` 1.12.x, MIT, node >= 22.19) — probe of 26.12 in `docs/pi.md`: RPC (`pi --mode rpc`,
+  JSONL on stdin/stdout: `prompt`, `follow_up`, `steer`, `abort`, `compact`, `get_state`, `get_session_stats`; events
+  `agent_start`, `agent_settled` = idle, `compaction_*`, `auto_retry_*`, assistant `stopReason: error`); a pi that is
+  running in a terminal cannot be reached from outside — headless means the engine holds the pipe (supervisor process, unit
+  `aia-pi@<role>`); sessions are JSONL under `PI_CODING_AGENT_DIR` with per-message usage and `--session-id` pins the id;
+  providers are `models.json` entries (`apiKey: "$VAR"` reads the environment, never a value); no permission model (an
+  extension on `tool_call` can block — a soft guard); the only own network calls are the version check and the catalog
+  (`PI_OFFLINE=1`).
