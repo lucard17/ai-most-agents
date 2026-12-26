@@ -5,6 +5,9 @@
 #   <config>/default                  the connection name
 #   <config>/wake.list                the role, adapter claude, relaunch off (the supervisor keeps the session; set AIA_BOT_WAKE_RELAUNCH)
 #   <config>/<file>                   every plain file of /etc/aia-bot/aimost/ (props-prefix, private-patterns, confirm-patterns, ...)
+#   playbooks (aipb), only when /etc/aia-bot/aipb.conf has the line AIPB=1: PLUGINS of the connection gets ",playbooks",
+#                                     <config>/plugins/playbooks.py -> /opt/aipb/contrib/aimost/playbooks.py, <config>/api-plugins gets
+#                                     "ai-playbooks", /etc/aia-bot/ai-playbooks/config.json -> ~/.config/ai-playbooks/config.json (600)
 # Names: AIA_BOT_ROLE (the role), AIA_BOT_CONNECTION (default "main": it names the cursor file link/<name>.<role>.json).
 # The state (inbox, cursors, question registry) is in AIMOST_STATE_DIR (a volume) and is never touched here, only its directories made.
 # Without the template nothing is done (a role without the bridge). Secrets only come from files in /run/aia-secrets, mode 400.
@@ -15,6 +18,10 @@ sdir=${AIA_BOT_SECRETS_DST:-/run/aia-secrets}
 role=${AIA_BOT_ROLE:?AIA_BOT_ROLE is not set}
 conn=${AIA_BOT_CONNECTION:-main}
 cfg=${AIMOST_CONFIG_DIR:-$HOME/.config/aimost}
+aipb_conf=${AIA_BOT_AIPB_CONF:-/etc/aia-bot/aipb.conf}
+aipb_cfg_src=${AIA_BOT_AIPB_CONFIG_SRC:-/etc/aia-bot/ai-playbooks/config.json}
+aipb_home=${AIPB_CONFIG_HOME:-$HOME/.config/ai-playbooks}
+aipb_on=0; grep -qE '^[[:space:]]*AIPB=1[[:space:]]*$' "$aipb_conf" 2>/dev/null && aipb_on=1
 die() { echo "install-bridge: $*" >&2; exit 2; }
 [ -f "$tpl" ] || { echo "install-bridge: no $tpl, the chat bridge is not configured for this role" >&2; exit 0; }
 case "$role$conn" in *[!A-Za-z0-9_-]*) die "the role and the connection name are letters, digits, '_' and '-' only" ;; esac
@@ -36,6 +43,10 @@ mkdir -p "$cfg" && chmod 700 "$cfg"
 rm -rf "$cfg/connections" "$cfg/bots"; mkdir -p "$cfg/connections" "$cfg/bots/$conn"; chmod 700 "$cfg/connections" "$cfg/bots" "$cfg/bots/$conn"
 out="$cfg/connections/$conn.env"
 { tr -d '\r' < "$tpl"; echo
+  if [ "$aipb_on" = 1 ]; then   # the last PLUGINS= line wins in ai-most: repeat it with the playbooks plugin added
+    cur=$(sed -n -E 's/^[[:space:]]*PLUGINS=(.*)$/\1/p' "$tpl" | tail -1 | tr -d ' \r')
+    case ",$cur," in *,playbooks,*) ;; *) printf 'PLUGINS=%s\n' "${cur:+$cur,}playbooks" ;; esac
+  fi
   if v=$(secret edge-secret); then printf 'EDGE_SECRET=%s\n' "$v"; else echo "install-bridge: no edge-secret: buttons and command posts of the chat will not verify" >&2; fi
 } > "$out"
 chmod 600 "$out"
@@ -66,6 +77,21 @@ if [ -d "$extra/remote" ]; then
     case "$n" in *[!a-z0-9._-]*|.*) echo "install-bridge: skipped remote config '$n'" >&2; continue ;; esac
     cp "$f" "$cfg/remote/$n"; chmod 600 "$cfg/remote/$n"
   done
+fi
+
+# playbooks (aipb): the ai-most plugin file (the mandate grant), the plugin id the bridge may call, the CLI's own config.
+# A role without AIPB=1 gets none of it; what an earlier start of this role laid down is taken away.
+if [ "$aipb_on" = 1 ]; then
+  mkdir -p "$cfg/plugins"
+  ln -sfn /opt/aipb/contrib/aimost/playbooks.py "$cfg/plugins/playbooks.py"
+  grep -qxF ai-playbooks "$cfg/api-plugins" 2>/dev/null || printf 'ai-playbooks\n' >> "$cfg/api-plugins"
+  chmod 600 "$cfg/api-plugins"
+  mkdir -p "$aipb_home"; chmod 700 "$aipb_home"
+  if [ -f "$aipb_cfg_src" ]; then rm -f "$aipb_home/config.json"; install -m 600 "$aipb_cfg_src" "$aipb_home/config.json"
+  else echo "install-bridge: AIPB=1 but no $aipb_cfg_src: aipb has no owner/channel config" >&2; fi
+else
+  [ "$(readlink "$cfg/plugins/playbooks.py" 2>/dev/null)" != /opt/aipb/contrib/aimost/playbooks.py ] || rm -f "$cfg/plugins/playbooks.py"
+  [ "$(cat "$cfg/api-plugins" 2>/dev/null)" != ai-playbooks ] || rm -f "$cfg/api-plugins"
 fi
 
 # the wake registry: this role, the claude adapter; a closed session is not resumed by the bridge (the supervisor restarts it)

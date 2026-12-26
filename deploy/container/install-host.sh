@@ -34,7 +34,7 @@ run install -d -m 750 -o 1000 -g 1000 "$var/$role/state"   # the chat bridge's s
 # conf holds no secrets by design (they live in secrets/, 700/600): the agent (uid 1000) inside the container reads it through the
 # read-only mount, so conf and everything below it is world-readable. Also fixes a layout made by an older version (700 root).
 run chmod 755 "$etc/$role/conf"
-for sub in aimost ssh; do [ ! -d "$etc/$role/conf/$sub" ] || run find "$etc/$role/conf/$sub" -type d -exec chmod 755 {} +; done
+for sub in aimost ssh ai-playbooks; do [ ! -d "$etc/$role/conf/$sub" ] || run find "$etc/$role/conf/$sub" -type d -exec chmod 755 {} +; done
 run find "$etc/$role/conf" -type f -exec chmod 644 {} +
 run install -m 644 "$here/aia-bot@.service" "$unitdir/aia-bot@.service"
 run install -m 755 "$here/bin/aia-put-gate" "$bindir/aia-put-gate"   # the forced command for roles on this host that write to each other
@@ -52,6 +52,7 @@ Next steps for role "$role":
   5. Start it:                                       sudo systemctl enable --now aia-bot@$role
   5b. The chat bridge (optional): copy conf/connection.env.example to conf/connection.env and fill it in (no secrets in it), then
       sudo deploy/container/bin/aia-bot key $role bot-token ; sudo deploy/container/bin/aia-bot key $role edge-secret
+  5b+. Playbooks (optional, needs the bridge): conf/aipb.conf with the line AIPB=1 and conf/ai-playbooks/config.json (README "Playbooks (aipb)")
   5c. Tools (each optional): conf/provider.conf (provider, proxy, model, window), conf/mp.conf + AIA_BOT_MP_SYNC=1 (writable mp clone),
       conf/ssh/ (config, known_hosts) and key ssh-key, key glab-token (+ GITLAB_HOST), key plan-env, conf/gitconfig
   5d. Roles on this host that talk to each other (optional): in the host user's ~/.ssh/authorized_keys, one line per sender role,

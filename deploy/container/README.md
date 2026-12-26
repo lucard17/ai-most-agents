@@ -92,7 +92,7 @@ On the host, per role `<role>`:
 | Path | What |
 | ---- | ---- |
 | `/etc/aia-bot/<role>/compose.yaml` | the compose file (from `compose.example.yaml`) |
-| `/etc/aia-bot/<role>/conf/` | (755, files 644: no secrets here, the agent reads it; `install-host.sh` fixes the modes on re-run) mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `timers.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`) |
+| `/etc/aia-bot/<role>/conf/` | (755, files 644: no secrets here, the agent reads it; `install-host.sh` fixes the modes on re-run) mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `timers.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`), for playbooks `aipb.conf` and `ai-playbooks/config.json` |
 | `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key` (or `claude-token` / `<provider>-key`), and for the tools `ssh-key`, `plan-env`, `glab-token`, and for the chat bridge `bot-token`, `edge-secret` (mode 600, root) |
 | `/etc/aia-bot/<role>/env` | systemd `EnvironmentFile` of the unit (`AIA_BOT_*` values compose maps: workdir, home pin, provider overrides, mp sync, ...) |
 | `/var/lib/aia-bot/<role>/home` | the agent's home: Claude transcripts and config, the writable workspace clone (`work/mp`), work home, memory |
@@ -454,6 +454,35 @@ Line: `name  schedule  [timeout=N]  command...` (`#` comments; the command goes 
 (`systemctl --user disable --now <name>.timer`): the same job on two machines runs twice. To find the candidates, on the PC:
 `deploy/container/role-transfer.sh timers <role>` lists the user timers whose `ExecStart` mentions the role (schedule and
 command); it only reads, the person decides. `OnCalendar` -> `at`/`cron`, `OnUnitActiveSec` -> `every`.
+
+## Playbooks (aipb)
+
+The image carries `aipb`, the CLI of the agreed-playbook plugin on the chat server (public repository
+`lucard17/ai-playbooks`, pinned like ai-most: build arguments `AIPB_REF` / `AIPB_COMMIT`, a full sha, the build stops when the ref
+points elsewhere). The sha must match the plugin package installed on the chat server — the CLI and the server's routes are one
+version; bump both together. `/opt/aipb` is root-owned and read-only (`/opt/aipb/VERSION` says what was built); `/opt/aipb-plugin` is
+the same checkout reduced to the skill `/playbook` (no hooks: the hook is only for the person's own terminal).
+
+A role **opts in** with a file `conf/aipb.conf` that has the line `AIPB=1` (any other lines are comments for people). A role without
+it is unchanged. At every start `install-bridge.sh` then:
+
+- appends `PLUGINS=<the template's PLUGINS>,playbooks` to the written connection (the last `PLUGINS=` line wins in ai-most);
+- links `~/.config/aimost/plugins/playbooks.py` to `/opt/aipb/contrib/aimost/playbooks.py` (the grant that asks the plugin's mandate
+  route whether the run's go covers a command) and makes `~/.config/aimost/api-plugins` hold the line `ai-playbooks` (the plugin the
+  bridge may call with `aimost api`);
+- copies `conf/ai-playbooks/config.json` to `~/.config/ai-playbooks/config.json` (600, as the agent): the `playbook` keys `bot`,
+  `channel` / `channels`, `owner` / `people` that `aipb` reads. No secrets in it; the bot's token is the bridge's own (`bot-token`).
+
+`agent-session.sh` also loads `/opt/aipb-plugin` with `--plugin-dir` for such a role. Without the chat bridge (`conf/connection.env`)
+`install-bridge.sh` does nothing, so opting in needs the bridge. Taking `AIPB=1` away removes the link and the `api-plugins` file the
+start had made (an `api-plugins` the operator put in `conf/aimost/` with other lines stays).
+
+State: `~/.local/state/ai-playbooks` is in the home volume, so it survives restarts. It holds the share markers (which playbook was
+shared to which post). A role moved from another machine brings that directory along, or re-runs `aipb playbook share <name>`
+for each playbook.
+
+**No `aipb playbook watch`.** The plugin's clock (waiting, pings, reminders) runs on the chat server; a container does not run a
+watcher and must not start one in a timer or a session.
 
 ## Workspace layer
 

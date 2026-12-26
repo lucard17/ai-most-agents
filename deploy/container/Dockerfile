@@ -16,6 +16,11 @@ ARG GLAB_VERSION=1.53.0
 ARG AI_PLAN_REPO=https://github.com/lucard17/ai-plan.git
 ARG AI_PLAN_REF=9f9c9ee5f927d50d98a35a747076ed9928b9a639
 ARG AI_PLAN_COMMIT=9f9c9ee5f927d50d98a35a747076ed9928b9a639
+# ai-playbooks (`aipb`, the CLI of the playbook plugin on the chat server). The sha MUST match the plugin package installed on the
+# chat server: the CLI and the server's routes are one version. Bump both together.
+ARG AIPB_REPO=https://github.com/lucard17/ai-playbooks.git
+ARG AIPB_REF=6e80db5c4976716eb9564975b43b7c9a77b0e2c9
+ARG AIPB_COMMIT=6e80db5c4976716eb9564975b43b7c9a77b0e2c9
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
@@ -66,6 +71,27 @@ RUN set -eux; \
     chmod 755 /usr/local/bin/aimost /usr/local/bin/aimost-hook; \
     echo "${AIMOST_REF} $sha" > /opt/aimost/VERSION; \
     /usr/local/bin/aimost --help >/dev/null
+
+# ai-playbooks: a pinned checkout, root-owned and read-only, `aipb` on PATH. /opt/aipb is the CLI and the ai-most plugin file
+# (contrib/aimost/playbooks.py, linked into the bridge's config by install-bridge.sh for a role that opts in); /opt/aipb-plugin is the
+# skill only (/playbook), loaded with --plugin-dir like /opt/aimost-plugin: no hooks (the hook is for the person's own terminal)
+RUN set -eux; \
+    d=$(mktemp -d); \
+    git init -q "$d/src"; git -C "$d/src" remote add origin "${AIPB_REPO}"; \
+    git -C "$d/src" fetch -q --depth 1 origin "${AIPB_REF}"; git -C "$d/src" checkout -q FETCH_HEAD; \
+    want="${AIPB_COMMIT:-${AIPB_REF}}"; \
+    sha=$(git -C "$d/src" rev-parse HEAD); \
+    echo "$want" | grep -qE "^[0-9a-f]{40}$" || { echo "AIPB_REF must be a full commit, or AIPB_COMMIT must be" >&2; exit 1; }; \
+    [ "$sha" = "$want" ] || { echo "ai-playbooks ${AIPB_REF} is $sha, not $want" >&2; exit 1; }; \
+    mkdir -p /opt/aipb /opt/aipb-plugin; \
+    cp -r "$d/src/bin" "$d/src/src" "$d/src/contrib" "$d/src/.claude-plugin" "$d/src/LICENSE" /opt/aipb/; \
+    cp -r "$d/src/skills" "$d/src/.claude-plugin" /opt/aipb-plugin/; \
+    rm -rf "$d" /opt/aipb/bin/__pycache__; \
+    python3 -m compileall -q /opt/aipb/src; \
+    chown -R root:root /opt/aipb /opt/aipb-plugin; chmod -R go-w /opt/aipb /opt/aipb-plugin; \
+    printf '#!/bin/sh\nexec /opt/aipb/bin/aipb "$@"\n' > /usr/local/bin/aipb; chmod 755 /usr/local/bin/aipb; \
+    echo "${AIPB_REF} $sha" > /opt/aipb/VERSION; \
+    /usr/local/bin/aipb --help >/dev/null
 
 # node (ai-plan runs on it), glab (the workstation's version, pinned) and ai-plan (the engine behind ai-tools/bin/plan:
 # the wrapper picks it up from AI_PLAN_HOME; PLAN_URL/PLAN_TOKEN come from the secret file plan-env -> ~/.config/aiplan/env)

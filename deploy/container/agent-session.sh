@@ -60,6 +60,8 @@ strict=$(jq -r '.allowManagedPermissionRulesOnly // false' /etc/claude-code/mana
 T kill-server 2>/dev/null || true; rm -f "$sock"
 plugin=; [ -d /opt/aimost-plugin ] && plugin="--plugin-dir /opt/aimost-plugin"   # the bridge's commands (/inbox, /ai-most:inbox); its hooks are managed settings
 [ -d /opt/aia-plugin ] && plugin="$plugin --plugin-dir /opt/aia-plugin"   # the aia skills (/self-compact, /wake-up, ...); its hooks are managed settings too
+# the playbook skill (/playbook, no hooks): only for a role that opted in (aipb.conf has AIPB=1, see install-bridge.sh)
+if [ -d /opt/aipb-plugin ] && grep -qE '^[[:space:]]*AIPB=1[[:space:]]*$' "${AIA_BOT_AIPB_CONF:-/etc/aia-bot/aipb.conf}" 2>/dev/null; then plugin="$plugin --plugin-dir /opt/aipb-plugin"; fi
 # the DeepSeek key goes only into the deepseek launcher; another provider keeps its key/token in its own provider folder
 # (written by install-provider.sh). The role's GitLab token (glab) reaches the session when the secret file is there.
 sec=(--secret DEEPSEEK_API_KEY=deepseek-key)
