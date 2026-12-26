@@ -32,6 +32,7 @@ Schema v1 — all keys optional except `version`:
 | `session` | session-setting keys used as the agent's default (`tiers`, `window`, `model`, `ping`/`ping.*`); the session overrides it. Layer "agent" of the effective settings (L2a); an invalid value is skipped with a warning |
 | `plugins` | `name@marketplace` to bool: the agent's plugin switches over the provider's own `enabledPlugins`; the session's `plugins` override them (L2a) |
 | `secrets` | list of NAMES only |
+| `report` | relative path of the agent's report file inside its folder; default `report.md` (see "Report") |
 | `fallback` | list of provider aliases: the chain the agent's session moves along on repeated API errors or a full subscription (`docs/fallback.md`); over `fallback.chain` of the config |
 
 An unknown key is a warning, not an error. A manifest value that looks like a secret (the same rules as `aia pack`)
@@ -187,6 +188,46 @@ panel head has «+ Новый агент»: the form with the wizard's fields, o
 Test: panel/tests/test_agent_manifest.py::New,
 panel/tests/test_web_static.py::Static::test_a_flat_role_gets_the_adopt_button_and_the_new_agent_form_is_url_state,
 tests/test_agent_write.py::Functions.
+
+## Report (`report.md`, `/report`)
+
+The role says who the agent is (rarely changes), the work home's `context.md` where it is now (every sitting); **`report.md`
+says what the agent is for now and how it shows that the purpose is met** (days to weeks). It lives in the agent folder next
+to `agent.json` (versioned with the agent, travels in a pack); the manifest key `report` (a relative path inside the folder,
+absolute or `..` is an error) renames it, default `report.md`. Format:
+
+- `## Goal now` — 1-3 lines; `## For whom` — who reads the report and what they decide by it; `## Sources` — a list of
+  read-only commands and files the report gathers; `## Show` — the sections of the answer, each with its good and bad signs;
+- a line `Updated: YYYY-MM-DD`; at most 60 lines.
+
+`aia agent check <name>` adds to the manifest problems: a missing heading, a goal over 3 lines, a missing or invalid `Updated:`,
+over 60 lines — warnings; a secret-looking value (the `aia pack` rules; the key path never, the text never printed) — an error.
+`aia agent show <name> [--json]` prints `report: <path> (updated <date>, <N> days)` or `report: none`; older than
+`agent.report_stale_days` (config, default 14; the `Updated:` date, not the file time) it is marked `[stale: over N days]`; JSON key
+`report` = `{path, present, updated, days, stale, stale_days, last}` (`last` — the work home's `report-last.md`: path, mtime, head).
+`aia agent report [<name>]` (no name: this session's agent) prints the file (exit 1 and a pointer when there is none), `--path`
+its path, `--template` a draft with the headings, the role's description as the starting goal and the home path (writes nothing),
+`--write FILE|-` saves a text as `report.md` — atomic, one commit `chore(agent): <name> report (cli)` of that file only, a
+secret-looking text refused with nothing written. Only the person's word starts a write.
+
+The skill `/report` (`skills/report/SKILL.md`): reads the agent's `report.md`, gathers exactly what `## Sources` lists with
+read-only commands (a source that would change the world is skipped and listed), answers in the format of `## Show`, keeps a
+copy as `report-last.md` in the work home (overwritten; date and the report's `Updated:` on top). No `report.md`: one line and a
+draft from the template, the role and `context.md`, shown, written only on the person's word. It writes nowhere else and posts
+to no chat. `/sleep` (step 6) adds `proposal: refresh report.md (<why>)` to its summary when the report is stale or its goal
+contradicts `context.md`; it never edits the file. The panel's section «Агент» shows a read-only line «Отчёт: обновлён … / устарел /
+нет файла» with a link to the document tab (`#/sessions?doc=<path>`) and the head of `report-last.md`; no new POST.
+Test: tests/test_agent_report.py::Show::test_manifest_key_report_is_accepted_and_typed,
+tests/test_agent_report.py::Show::test_no_report_is_none,
+tests/test_agent_report.py::Show::test_fresh_report_shows_path_date_and_days,
+tests/test_agent_report.py::Show::test_stale_after_the_configured_days,
+tests/test_agent_report.py::Show::test_the_manifest_names_another_file,
+tests/test_agent_report.py::Show::test_last_report_of_the_home_is_in_the_view,
+tests/test_agent_report.py::Check,
+tests/test_agent_report.py::Print,
+tests/test_agent_report.py::Write,
+tests/test_agent_report.py::Skills,
+panel/tests/test_agent_report.py.
 
 ## Not yet
 

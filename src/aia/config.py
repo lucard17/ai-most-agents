@@ -59,6 +59,7 @@ DEFAULTS = {
         "reconcile": "report",     # report | apply: the `desired` step of the pass only lists what it would raise, or raises
         "reconcile_max": 2,        # at most this many raises per pass
         "reconcile_backoff": 1800, # seconds before a raise that failed is tried again
+        "report_stale_days": 14,   # a report.md whose `Updated:` is older than this many days is shown as stale
     },
     "fallback": {
         "mode": "apply",        # report | apply: the pass's `fallback` step only logs what it would do, or moves the session
@@ -239,6 +240,7 @@ SCHEMA = {
     "agent.reconcile": ("str", "report | apply: the pass's `desired` step lists what it would raise, or raises (docs/agent.md)"),
     "agent.reconcile_max": ("int", "most raises of agents per pass"),
     "agent.reconcile_backoff": ("int", "seconds before an agent whose raise failed is raised again"),
+    "agent.report_stale_days": ("int", "days after which an agent's report.md (`Updated:` line) is shown as stale"),
     "idle.pct": ("num", "cache-window trigger: % of the window the context must reach"),
     "idle.lead": ("int", "seconds before the 1h cache expires to compact"),
     "idle.compact_pct": ("num", "token trigger as % of the session window"),

@@ -18,7 +18,7 @@ of git.
   `aia-sleep.timer` kept to roll back; `deploy/container/` — running a role in a container.
 - `deploy/mem0/` + `bin/aia-mem0` — the Mem0 block (Qdrant, bge-m3 on CPU, REST + MCP server, DeepSeek extraction; local
   ports only; `docs/mem0.md`).
-- `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `self-clear`, `self-compact`,
+- `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `report`, `self-clear`, `self-compact`,
   `self-restart`, `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint`.
 - `docs/` — **the behaviour canon**: each part is ruled by a document with `Test:` lines; when code and document
   disagree, check the test; when behaviour changes, change the rule and its test together. Index — `docs/README.md`.
@@ -53,7 +53,8 @@ of git.
   exists today); `aia agent new|adopt|set|retire|restore` write it — atomic under a per-agent lock, one commit per save in the
   agent folder's git repo (only its own paths, no push; `agent <name>: <what> (cli)`), `new` is a wizard (questions on a
   terminal, every answer also a flag, `--yes` takes defaults), `retire` archives to `<dir>/archive/<name>/` (`restore` brings
-  it back); `aia agent reconcile` — the scheduled pass.
+  it back); `aia agent reconcile` — the scheduled pass; `aia agent report [<name>] [--path|--template|--write F]` and the skill `/report` —
+  the agent's `report.md` (what it is for now and how it shows that; `Updated:` stale after `agent.report_stale_days`), copy in the home as `report-last.md`.
 - **Providers**: `providers` (alias → launcher), `protected_launcher_prefixes`, `identities`, `agents.<name>.<provider>`,
   `aia provider <name>`; a provider folder `~/.config/providers/<provider>/` (`key`, `proxy`, `tz`, `claude/` — its own
   `CLAUDE_CONFIG_DIR`, see `docs/multi-provider.md`; `aia providers init <provider>`), limits/usage/panel per provider;

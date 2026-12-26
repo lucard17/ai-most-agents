@@ -19,7 +19,7 @@ change, change the rule and its test together.
 | [`usage-and-spend.md`](usage-and-spend.md) | The usage database (`aia usage`), what is counted (weights, wake-ups, priced models), the dashboard (`aia dashboard`), `aia stats` (Claude, Codex and OpenCode), transcript archive, subscription limits (`aia limits`), panel spend collectors |
 | [`fallback.md`](fallback.md) | Provider fallback: a session moves along its provider chain on repeated API errors or a nearly full subscription and back when healthy; the money ceiling of API providers; `aia fallback ls` |
 | [`off-peak.md`](off-peak.md) | Off-peak planning: the schedule (`usage.peak_utc`), `aia offpeak`, the rule for roles and sessions (autonomous work in off-peak, interactive as it comes), the peak / off-peak split in the reports |
-| [`agent.md`](agent.md) | The agent layer above provider and session: the optional manifest `agent.json` (schema v1, `agent.dirs`), `aia agent show|ls|check` (read-only view and its sources) |
+| [`agent.md`](agent.md) | The agent layer above provider and session: the optional manifest `agent.json` (schema v1, `agent.dirs`), `aia agent show|ls|check` (read-only view and its sources), `report.md` and `/report` |
 | [`mem0.md`](mem0.md) | The Mem0 block (`deploy/mem0/`, `bin/aia-mem0`): Qdrant + bge-m3 CPU embeddings + a mem0 REST/MCP server, DeepSeek extraction, local-only ports |
 | [`node-and-panel.md`](node-and-panel.md) | The remote-node contract (`aia node tree --json`), polling and remote cards, optional attach/actions, the local panel (sections, actions, API, serving) |
 

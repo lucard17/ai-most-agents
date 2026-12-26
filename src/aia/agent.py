@@ -20,7 +20,7 @@ from . import config, home, launch_plan, providers, recipe, session_settings, wa
 VERSION = 1
 STATES = ("running", "asleep", "off")
 KEYS = {"version": int, "name": str, "description": str, "role": str, "place": str, "state": str, "sleep": bool,
-        "harness": str, "provider": str, "model": str, "session": dict, "plugins": dict, "secrets": list, "fallback": list}
+        "harness": str, "provider": str, "model": str, "session": dict, "plugins": dict, "secrets": list, "fallback": list, "report": str}
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -113,6 +113,10 @@ def manifest_problems(data: dict) -> List[str]:
         problems.append("error: manifest `plugins` must map a name to true/false")
     if isinstance(data.get("fallback"), list) and not all(isinstance(x, str) and x for x in data["fallback"]):
         problems.append("error: manifest `fallback` must list provider names (strings)")
+    from . import agent_report
+    bad = agent_report.rel_problem(data.get("report"))
+    if bad:
+        problems.append(bad)
     problems += _secret_problems(data)
     return problems
 
@@ -240,7 +244,11 @@ def _view(cfg: dict, name: str) -> dict:
     for k, dflt in (("place", "local"), ("state", None), ("sleep", None)):
         mv = (man or {}).get(k)
         desired[k] = {"value": mv if mv is not None else dflt, "source": "manifest" if mv is not None else "default"}
+    from . import agent_report
+    rep = agent_report.view(cfg, name, man, hpath)
+    problems += [w for w in agent_report.problems(cfg, name) if w not in problems]
     out.update({
+        "report": rep,
         "manifest": {"path": mpath, "present": bool(mpath), "name": (man or {}).get("name"),
                      "description": (man or {}).get("description"), "harness": (man or {}).get("harness"),
                      "secrets": list((man or {}).get("secrets") or []) if isinstance((man or {}).get("secrets"), list) else []},

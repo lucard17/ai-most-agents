@@ -1,5 +1,6 @@
 """aia agent show <name> [--json] | ls [--json] | check <name> — one read-only view of an agent (docs/agent.md);
 aia agent reconcile [--dry-run] [--json] — the scheduled pass (= aia dispatch once);
+aia agent report [<name>] [--path | --template | --write FILE|-] — report.md of the agent (docs/agent.md "Report"; no name = this session's agent);
 aia agent new|adopt|set|retire|restore — the writing verbs (src/aia/agent_write.py, docs/agent.md): each save is one commit.
 
 `show`: role, harness, recipe, provider/model/window, session settings with their source, home, memory, plugins,
@@ -9,8 +10,9 @@ problems only (exit 1 when there is an error; warnings alone exit 0)."""
 from __future__ import annotations
 
 import json
+import sys
 
-from . import agent, cliargs, config
+from . import agent, cliargs, config, locks
 
 
 def _v(x) -> str:
@@ -69,6 +71,8 @@ def render(d: dict) -> str:
     for k, e in d["desired"].items():
         L.append("    %-12s %-12s (%s)" % (k, _v(e["value"]), e["source"]))
     L.append("  reconcile: %s" % _v(d.get("reconcile")))
+    from . import agent_report
+    L.append("  report:    %s" % agent_report.line(d["report"]))
     fb = d.get("fallback") or {}
     L.append("  fallback   %s%s" % (", ".join(fb.get("chain") or []) or "no chain",
                                    " (%s)" % fb["source"] if fb.get("chain") else ""))
@@ -78,6 +82,58 @@ def render(d: dict) -> str:
     for x in d["problems"]:
         L.append("    - " + x)
     return "\n".join(L)
+
+
+def _report(argv: list) -> int:
+    """`aia agent report`: print report.md (read-only); --path its path; --template a draft (no write); --write FILE|- saves it (one commit)."""
+    from . import agent_report, agent_write, recipe
+    usage = "usage: aia agent report [<name>] [--path | --template | --write FILE|-]"
+    try:
+        opts, pos = cliargs.scan(argv, flags=("--path", "--template"), values=("--write",), max_pos=1)
+    except cliargs.Bad:
+        return cliargs.fail(usage)
+    if sum(1 for k in ("--path", "--template", "--write") if opts[k]) > 1:
+        return cliargs.fail(usage)
+    cfg = config.load()
+    name = pos[0] if pos else ""
+    if not name:
+        from . import cli_recipe
+        name = cli_recipe._own_name()
+        if not name:
+            return cliargs.fail("aia agent report: no <name> and not called from a named Claude Code session\n" + usage)
+    if not agent.NAME_OK.match(name):
+        return cliargs.fail("aia agent report: %r is not a usable agent name" % name)
+    d = agent.view(cfg, name)
+    if not d["known"]:
+        return cliargs.fail("aia agent: no agent %r (no role file, recipe, manifest or wake-list entry)" % name, 2)
+    rep = d["report"]
+    if opts["--template"]:
+        print(agent_report.template(cfg, name, d["role"].get("description") or d["manifest"].get("description") or "", d["home"]["path"]), end="")
+        return 0
+    if opts["--write"] is not None:
+        try:
+            text = sys.stdin.read() if opts["--write"] == "-" else open(opts["--write"], encoding="utf-8").read()
+        except OSError as e:
+            return cliargs.fail("aia agent report: cannot read %s (%s)" % (opts["--write"], type(e).__name__))
+        try:
+            r = agent_report.write(cfg, name, text, "cli")
+        except agent_write.Refused as e:
+            return cliargs.fail("aia agent report: %s" % e, 1)
+        except locks.Busy as e:
+            return cliargs.fail("aia agent report: busy: %s" % e, 3)
+        print("wrote %s" % r["path"])
+        return agent_write._report_commit(r["status"], r["text"], name)
+    if opts["--path"]:
+        if not rep["path"]:
+            return cliargs.fail("aia agent report: %r has no agent folder (no report.md place)" % name, 1)
+        print(rep["path"])
+        return 0
+    if not rep["present"]:
+        print("no report.md for %s (expected %s); a draft: aia agent report %s --template" % (name, rep["path"] or "in the agent folder", name))
+        return 1
+    with open(rep["path"], encoding="utf-8") as f:
+        print(f.read(), end="")
+    return 0
 
 
 def _ls(cfg: dict, as_json: bool) -> int:
@@ -98,6 +154,8 @@ def main(argv: list) -> int:
     if argv and argv[0] == "reconcile":
         from . import dispatch
         return dispatch.main(["once"] + argv[1:])
+    if argv and argv[0] == "report":
+        return _report(argv[1:])
     if argv and argv[0] in ("new", "adopt", "set", "retire", "restore"):
         from . import agent_write
         return agent_write.main(argv[0], argv[1:])
@@ -118,6 +176,8 @@ def main(argv: list) -> int:
         _man, problems = agent.load_manifest(cfg, name)
         if not agent.manifest_path(cfg, name):
             print("aia agent: no manifest for %r (valid: all defaults)" % name)
+        from . import agent_report
+        problems = problems + agent_report.problems(cfg, name)
         for p in problems:
             print(p)
         return 1 if any(p.startswith("error:") for p in problems) else 0

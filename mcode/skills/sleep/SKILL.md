@@ -37,10 +37,13 @@ releases. Anything you are not sure about — leave it and list it under "left i
    show it.
 5. **Repository instructions** (`CLAUDE.md`, `AGENTS.md`, role definitions) — do not edit. If something should change,
    put one line `proposal: …` in the summary.
-6. **Summary of the sleep** — a short block at the end of `context.md`: `## Sleep <YYYY-MM-DD HH:MM>` with what was
+6. **Report.** `aia agent report --path` (no file — skip this step). If `aia agent show <name>` marks the report stale
+   or its `## Goal now` contradicts the new `context.md`, put one line `proposal: refresh report.md (<why>)` in the
+   summary. Do not edit `report.md` at night.
+7. **Summary of the sleep** — a short block at the end of `context.md`: `## Sleep <YYYY-MM-DD HH:MM>` with what was
    removed, what was updated, what was left in doubt, proposals. A clean short home may get "checked, clean, no changes".
    Do not post to chat unless asked.
-7. **End the turn.** The sleep is one procedure, not a reason to start another work.
+8. **End the turn.** The sleep is one procedure, not a reason to start another work.
 
 ## Project extra steps
 

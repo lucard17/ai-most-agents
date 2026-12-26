@@ -3,6 +3,7 @@
 // переключатель «в сессии» — тот же POST /api/action {action:'config'}, что у вкладки «Конфигурация». Открыт ли раздел — в адресе: &ag=1.
 import { html, usePoll, navigate, useRoute, enc, post, Chev } from '/ui/kit.js';
 import { useState } from 'preact/hooks';
+import { reportText, docHref, lastHead } from '/views/reporttext.js';
 
 export const SRC = { provider: 'провайдер', agent: 'агент', session: 'сессия' };
 const VERDICT = { 'would raise': 'будет поднят', ok: 'в порядке', 'not here': 'живёт не здесь', 'should be off': 'должен быть выключен', asleep: 'спит', 'no recipe': 'нет рецепта, поднять не из чего', backoff: 'пауза после неудачного подъёма' };
@@ -88,6 +89,8 @@ export function AgentSection({ name }) {
           ${sel('ag-sleep-sel', des.sleep && des.sleep.value != null ? (des.sleep.value ? 'on' : 'off') : '', [['', 'сон по умолчанию'], ['on', 'спать ночью'], ['off', 'не спать ночью']],
             val => saveAgent({ sleep: val || null }))}</div></div>`}
       <div id="ag-reconcile" class="dim">Проход агентов: ${verdictText(v.reconcile)}</div>
+      <div id="ag-report" class=${v.report && v.report.stale ? 'bad' : 'dim'}>${reportText(v.report)}${v.report && v.report.present ? html` · <a href=${docHref(v.report.path)}>открыть report.md</a>` : null}</div>
+      ${lastHead(v.report && v.report.last) ? html`<div id="ag-report-last" class="dim"><a href=${lastHead(v.report.last).href}>Последний отчёт (report-last.md)</a><pre>${lastHead(v.report.last).head}</pre></div>` : null}
       <div id="ag-fallback" class="dim">${fallbackText(v.fallback)}</div>
       ${rows.length ? html`<table id="ag-plugins"><thead><tr><td>Плагин</td><td title="записывается в манифест агента">в агенте</td><td title="своё значение сессии; действует после запуска">в сессии</td><td>действует</td></tr></thead><tbody>
         ${rows.map(p => html`<tr data-plugin=${p.name}><td>${p.name}</td>
