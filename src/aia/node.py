@@ -46,18 +46,23 @@ def node_name() -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "-", name)[:40] or "node"
 
 
-def _sessions_dir() -> str:
-    return os.environ.get("AIA_SESSIONS") or os.path.expanduser("~/.claude/sessions")
-
-
 def _inbox_dir() -> str:
     return os.environ.get("AIA_INBOX") or os.path.expanduser("~/.local/state/aimost/inbox")
+
+
+def _sessions_dirs() -> List[str]:
+    """`$AIA_SESSIONS` alone, else the `sessions/` of every Claude config dir (a subscription provider's launcher sets
+    its own CLAUDE_CONFIG_DIR, so its registry is not in `~/.claude`)."""
+    if os.environ.get("AIA_SESSIONS"):
+        return [os.environ["AIA_SESSIONS"]]
+    return [os.path.join(d, "sessions") for d in claude.config_dirs()]
 
 
 def session_index() -> Dict[str, dict]:
     """name -> {status, updated (ms), pid, sid} from the live session files (a file whose process is gone is skipped)."""
     out = {}
-    for f in sorted(glob.glob(os.path.join(_sessions_dir(), "*.json"))):
+    files = [f for d in _sessions_dirs() for f in sorted(glob.glob(os.path.join(d, "*.json")))]
+    for f in files:
         try:
             with open(f, encoding="utf-8") as fh:
                 j = json.load(fh)

@@ -26,13 +26,13 @@ stdout:
   else empty; the panel accepts `@[0-9]{1,6}` and blanks a longer one), `launcher` (`AIA_LAUNCHER`, truncated). At most `MAX_ITEMS` 200 items and `MAX_BYTES` 256 KB (the item list is
   halved from the end until the output fits — `MAX_BYTES` counts UTF-8 bytes; see `tests/test_node.py`).
 - Never message text, environment values or keys — only the listed fields (transcript tail is 64 KB).
-  `Test: tests/test_node.py::NodeTree::test_item_fields_from_tmux_session_and_transcript`,
+  `Test: tests/test_node.py::NodeTree::test_item_fields_from_tmux_session_and_transcript`, `tests/test_node.py::NodeTree::test_session_of_a_provider_config_dir_is_found`,
   `tests/test_node.py::NodeTree::test_output_never_carries_message_text_or_environment_values`,
   `tests/test_node.py::NodeTree::test_bad_names_and_duplicates_are_skipped`,
   `tests/test_node.py::NodeTree::test_item_count_and_size_are_capped`,
   `tests/test_node.py::NodeTree::test_cli_prints_json_and_refuses_other_arguments`.
 - `AIA_NODE_NAME` sets the node name (else the host name, sanitized to `[A-Za-z0-9._-]`, up to 40 chars);
-  `AIA_TMUX`, `AIA_SESSIONS`, `AIA_INBOX`, `AIA_PROJECTS`, `AIA_PROC` override the paths for odd layouts and tests.
+  `AIA_TMUX`, `AIA_SESSIONS` (otherwise the `sessions/` of every Claude config dir, provider dirs included), `AIA_INBOX`, `AIA_PROJECTS`, `AIA_PROC` override the paths for odd layouts and tests.
 
 ## The panel side — polling
 

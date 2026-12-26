@@ -123,6 +123,25 @@ class NodeTree(Isolated):
         st = {i["name"]: i["status"] for i in node.tree()["items"]}
         self.assertEqual(st, {"stale": "idle", "fresh": "working", "busy": "working"})
 
+    def test_session_of_a_provider_config_dir_is_found(self):
+        """A subscription provider's launcher sets its own CLAUDE_CONFIG_DIR: its registry is not in ~/.claude."""
+        del os.environ["AIA_SESSIONS"]
+        pdir = os.path.join(self.tmp, "providers", "claude", "claude")
+        self.sessions = os.path.join(pdir, "sessions")
+        os.makedirs(self.sessions)
+        old = os.environ.get("AIA_CLAUDE_CONFIG_DIRS")
+        os.environ["AIA_CLAUDE_CONFIG_DIRS"] = os.pathsep.join([os.path.join(self.tmp, "main"), pdir])
+        try:
+            self.set_windows([("agents", "@1", "worker")])
+            self.live_session("worker", 4300)
+            it = node.tree()["items"][0]
+        finally:
+            if old is None:
+                os.environ.pop("AIA_CLAUDE_CONFIG_DIRS", None)
+            else:
+                os.environ["AIA_CLAUDE_CONFIG_DIRS"] = old
+        self.assertEqual((it["status"], it["launcher"]), ("idle", "claude-x"))
+
     def test_window_without_a_live_process_has_no_session_fields(self):
         self.set_windows([("agents", "@1", "\U0001F4A4 ghost")])
         with open(os.path.join(self.sessions, "9.json"), "w") as f:
