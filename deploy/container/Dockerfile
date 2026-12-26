@@ -2,7 +2,7 @@
 # Build from the repository root:  docker build -f deploy/container/Dockerfile -t aia-bot:latest .
 FROM ubuntu:24.04
 
-ARG CLAUDE_CODE_VERSION=2.1.345
+ARG CLAUDE_CODE_VERSION=2.1.358
 # bypass | dontAsk | allowlist - the permission mode written into the managed settings (can be overridden per container at run time)
 ARG AIA_BOT_PERMISSIONS=bypass
 # the ai-most chat bridge (public repository): a full commit of main (or a release tag with AIMOST_COMMIT naming its commit);

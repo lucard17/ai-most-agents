@@ -3,6 +3,9 @@
 # role's home volume with the role's own key (~/.ssh/id_ed25519, installed by install-tools.sh from the secret ssh-key).
 #   mp-clone.sh sync     clone what is missing; existing repositories are left alone (never cleaned, reset or pulled);
 #                        a repository with no commits (a sync that failed at fetch) is finished: fetch + default branch
+#   mp-clone.sh pull     bring the checkouts up to date (a timers.conf line, e.g. `mp-pull every 30m mp-clone.sh pull`): the workspace and
+#                        every repository in it, only when it is on origin's default branch and has no changed tracked files,
+#                        and only fast-forward; anything else is left as it is and named
 # Settings: the environment wins over /etc/aia-bot/mp.conf (KEY=VALUE, '#' comments):
 #   MP_GIT_URL   the workspace repository (required; ssh URL)
 #   MP_GIT_BASE  base for nested repositories: <MP_GIT_BASE>/<name>.git (optional)
@@ -24,7 +27,7 @@ if [ -r "$conf" ]; then
 fi
 dir=${MP_DIR:-$HOME/work/mp}
 url=${MP_GIT_URL:-}
-case "${1:-sync}" in sync) ;; *) die "usage: mp-clone.sh sync" ;; esac
+mode=${1:-sync}; case "$mode" in sync|pull) ;; *) die "usage: mp-clone.sh sync|pull" ;; esac
 [ -n "$url" ] || die "MP_GIT_URL is not set (mp.conf or the environment)"
 case "$url" in ssh://*|git@*|https://*) ;; *) die "MP_GIT_URL must be an ssh URL (or https)" ;; esac
 export GIT_TERMINAL_PROMPT=0
@@ -46,6 +49,22 @@ finish_init() {
   "$git" -C "$1" checkout -q -B "${head#origin/}" "$head" || die "cannot check out $head"
   echo "mp-clone: initialised $1 from $2 ($head)" >&2
 }
+
+if [ "$mode" = pull ]; then
+  rc=0
+  for d in "$dir" "$dir"/*/; do
+    d=${d%/}; [ -d "$d/.git" ] && has_commits "$d" || continue
+    def=$("$git" -C "$d" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main); def=${def#origin/}
+    cur=$("$git" -C "$d" symbolic-ref -q --short HEAD || echo detached)
+    if [ "$cur" != "$def" ]; then echo "mp-clone: $d is on $cur, not $def: left as it is" >&2; continue; fi
+    if [ -n "$("$git" -C "$d" status --porcelain --untracked-files=no)" ]; then echo "mp-clone: $d has changes: left as it is" >&2; continue; fi
+    old=$("$git" -C "$d" rev-parse --short HEAD)
+    if "$git" -C "$d" fetch -q origin && "$git" -C "$d" merge -q --ff-only "origin/$def"; then
+      new=$("$git" -C "$d" rev-parse --short HEAD); [ "$old" = "$new" ] || echo "mp-clone: $d $old -> $new" >&2
+    else echo "mp-clone: $d was not updated" >&2; rc=1; fi
+  done
+  exit "$rc"
+fi
 
 if [ -d "$dir/.git" ] && has_commits "$dir"; then
   echo "mp-clone: $dir is already a git checkout, left as it is" >&2

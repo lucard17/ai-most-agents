@@ -140,6 +140,10 @@ O=(-v "$d/ov:/etc/aia-bot:ro" -v "$d/shared:/etc/aia-bot-shared:ro" -v "$d/secre
 out=$(drun "${O[@]}" -- sh -c "$setup; grep -E '^(CHANNEL_OWNERS|SESSIONS|EDGE_SECRET)=' /home/agent/.config/aimost/connections/main.env" 2>&1)
 case "$out" in *"CHANNEL_OWNERS=a:one,b:two"*) case "$out" in *a:old*) fail "the template's value stayed: $out" ;; *) ok "the shared CHANNEL_OWNERS replaces the role's" ;; esac ;; *) fail "shared override: $out" ;; esac
 case "$out" in *leak-999*|*mallory*) fail "SESSIONS or a secret came from the shared file: $out" ;; *"SESSIONS is not allowed"*) ok "SESSIONS and secrets in the shared file are skipped, the value is not printed" ;; *) fail "no warning for SESSIONS: $out" ;; esac
+mkdir -p "$d/shared/remote" "$d/ov/aimost/remote"
+for r in alice bob carol; do printf '{"cmd":["shared-%s"]}' "$r" > "$d/shared/remote/$r.json"; done; printf '{"cmd":["own-carol"]}' > "$d/ov/aimost/remote/carol.json"
+out=$(drun "${O[@]}" -- sh -c "$setup; cd /home/agent/.config/aimost/remote && ls | tr '\n' ' ' && cat bob.json carol.json" 2>&1)
+case "$out" in *"bob.json carol.json "*shared-bob*own-carol*) ok "the shared address book: every receiver but the role itself, the role's own file wins" ;; *) fail "shared remotes: $out" ;; esac
 c=$(newname reload); CONTAINERS+=("$c")
 docker run -d --name "$c" --cap-add NET_ADMIN --cap-add NET_RAW "${O[@]}" "$IMAGE" >/dev/null
 lp() { docker exec "$c" pgrep -f 'aimost link serve' | sort | tr '\n' ' '; }
@@ -147,9 +151,10 @@ dp() { docker exec "$c" pgrep -f 'aimost dispatch serve' | sort | tr '\n' ' '; }
 sp() { docker exec "$c" pgrep -f 'agent-session.sh' | sort | tr '\n' ' '; }
 for _ in $(seq 1 30); do [ -n "$(lp)" ] && [ -n "$(dp)" ] && break; sleep 1; done
 sleep 2; l1=$(lp); d1=$(dp); s1=$(sp)
-printf 'CHANNEL_OWNERS=a:three\n' > "$d/shared/connection.env"
+printf 'CHANNEL_OWNERS=a:three\n' > "$d/shared/connection.env"; printf '{"cmd":["late"]}' > "$d/shared/remote/dave.json"
 out=$(docker exec "$c" /opt/aia-bot/run-as.sh agent -- /opt/aia-bot/install-bridge.sh --reload 2>&1)
 check "--reload rewrites the live connection" docker exec "$c" grep -qx 'CHANNEL_OWNERS=a:three' /home/agent/.config/aimost/connections/main.env
+check "--reload brings a new address" docker exec "$c" test -s /home/agent/.config/aimost/remote/dave.json
 for _ in $(seq 1 15); do l2=$(lp); [ -n "$l2" ] && [ "$l2" != "$l1" ] && break; sleep 1; done
 [ -n "$l1" ] && [ -n "$l2" ] && [ "$l2" != "$l1" ] && ok "--reload restarts link (the supervisor starts it again)" || fail "link: before '$l1', after '$l2': $out"
 [ -n "$d1" ] && [ "$(dp)" = "$d1" ] && [ -n "$s1" ] && [ "$(sp)" = "$s1" ] && ok "--reload leaves dispatch and the session alone" || fail "dispatch '$d1' -> '$(dp)', session '$s1' -> '$(sp)'"

@@ -104,6 +104,19 @@ case "$log" in *"init -q"*) ok "the non-empty directory gets a git history (init
 case "$log" in *"fetch -q origin"*"checkout -q -B main origin/main"*) ok "the workspace branch is fetched and checked out" ;; *) fail "fetch/checkout: $log" ;; esac
 check "the untracked role home survives the init clone" test -f "$m2/home/work/mp/temp/alice/context.md"
 
+# pull: a clean default branch is fast-forwarded; changed files and another branch are left alone (real git, local remotes)
+cat > "$d/pull.sh" <<'PULL'
+set -e; export HOME=/tmp/h GIT_CONFIG_GLOBAL=/tmp/gc; mkdir -p $HOME; git config --global user.email a@example.com; git config --global user.name A; git config --global init.defaultBranch main
+mk() { git init -q /tmp/src-$1; cd /tmp/src-$1; echo 1 > f; git add f; git commit -qm 1; }
+for r in ws clean dirty branch; do mk $r; done
+git clone -q /tmp/src-ws /tmp/w; for r in clean dirty branch; do git clone -q /tmp/src-$r /tmp/w/$r; done
+echo mine > /tmp/w/dirty/f; git -C /tmp/w/branch checkout -qb work
+for r in ws clean dirty branch; do cd /tmp/src-$r; echo 2 > f; git commit -qam 2; done
+MP_DIR=/tmp/w MP_GIT_URL=ssh://git@gitlab.example/x.git AIA_BOT_MP_CONF=/none /opt/aia-bot/mp-clone.sh pull 2>/tmp/log; echo "rc=$? ws=$(cat /tmp/w/f) clean=$(cat /tmp/w/clean/f) dirty=$(cat /tmp/w/dirty/f) branch=$(cat /tmp/w/branch/f)"; cat /tmp/log
+PULL
+out=$(docker run --rm -v "$d/pull.sh:/pull.sh:ro" --entrypoint "" "$IMAGE" bash /pull.sh 2>&1)
+case "$out" in *"rc=0 ws=2 clean=2 dirty=mine branch=1"*) ok "mp-clone pull: fast-forwards clean checkouts, leaves changed files and other branches" ;; *) fail "pull: $out" ;; esac
+
 # commas work as well as spaces
 : > "$m/out/git.log"
 out=$(MP -e MP_REPOS="ai-tools,third, fourth"); rc=$?

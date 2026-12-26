@@ -93,7 +93,7 @@ On the host, per role `<role>`:
 | ---- | ---- |
 | `/etc/aia-bot/<role>/compose.yaml` | the compose file (from `compose.example.yaml`) |
 | `/etc/aia-bot/<role>/conf/` | (755, files 644: no secrets here, the agent reads it; `install-host.sh` fixes the modes on re-run) mounted at `/etc/aia-bot` read-only: `allowlist.txt`, `secrets.conf`, `services.conf`, `timers.conf`, `pass-env`, `provider.conf`, `mp.conf`, `ssh/`, `gitconfig`, and for the chat bridge `connection.env` and `aimost/` (with `aimost/remote/`), for playbooks `aipb.conf` and `ai-playbooks/config.json`; `mp-workspace/hosts.conf` (the workspace tools' ssh map) and `bin/` (the role's own scripts for timers) |
-| `/etc/aia-bot/_shared/` | mounted into every role at `/etc/aia-bot-shared` read-only: `connection.env`, the host-wide override of the roles' chat connections (no secrets) |
+| `/etc/aia-bot/_shared/` | mounted into every role at `/etc/aia-bot-shared` read-only, no secrets: `connection.env`, the host-wide override of the roles' chat connections, and `remote/<role>.json`, the address book of the roles' inboxes |
 | `/etc/aia-bot/<role>/secrets/` | mounted at `/run/secrets` read-only: `deepseek-key` (or `claude-token` / `<provider>-key`), and for the tools `ssh-key`, `plan-env`, `glab-token`, and for the chat bridge `bot-token`, `edge-secret` (mode 600, root) |
 | `/etc/aia-bot/<role>/env` | systemd `EnvironmentFile` of the unit (`AIA_BOT_*` values compose maps: workdir, home pin, provider overrides, mp sync, ...) |
 | `/var/lib/aia-bot/<role>/home` | the agent's home: Claude transcripts and config, the writable workspace clone (`work/mp`), work home, memory |
@@ -187,7 +187,12 @@ secret-like keys are skipped with a warning. It is applied at container start; f
 deploy/container/bin/aia-bot shared-sync          # all running roles, or: shared-sync <role>
 ```
 
-This rewrites the live connection and restarts only the `link` service; the session and `dispatch` keep running. A role made
+**The address book.** `/etc/aia-bot/_shared/remote/<receiver>.json` (made by `role-transfer.sh remote`) is given to every role
+except the receiver; a file in the role's own `conf/aimost/remote/` wins. Keep an address there for **every** role anybody may
+write to, on this host and elsewhere: without one ai-most puts the event into a local inbox that nobody reads and reports
+success. A new sender's public key also goes to the gates (`authorized_keys`) of this host and of the other machines.
+
+`shared-sync` rewrites the live connection and the addresses and restarts only the `link` service; the session and `dispatch` keep running. A role made
 before this needs the `_shared` volume line of `compose.example.yaml` in its `compose.yaml` and one container restart.
 
 **Hooks.** `install-settings.sh` writes the hooks of both plugins into the managed settings (root-owned, 644), each
@@ -372,6 +377,9 @@ commits and `git push` over ssh, as in the workstation workspace.
   origin's default branch (else `main`). A repository with commits is never reset or cleaned. List in `MP_REPOS` only
   repositories the role's GitLab account can read (an unreadable one stops the sync). `AIA_BOT_MP_SYNC=1`
   in the compose environment (or the env file) runs it at container start; a failure does not stop the container.
+- `mp-clone.sh pull` keeps the checkouts up to date; nothing runs it by itself, so give the role a timer:
+  `mp-pull  every 30m  timeout=10m  /opt/aia-bot/mp-clone.sh pull`. It touches only a clean checkout on the default branch and only
+  fast-forwards; a role's branch or changed files are left alone and named in the log.
 - `conf/ssh/` (`config`, `known_hosts`, `config.d/*.conf`) is rebuilt into `~/.ssh/` at every start (dir 700, files 600/644);
   the secret `ssh-key` becomes `~/.ssh/id_ed25519` (600; a removed secret leaves no file). Name the git host and
   `IdentityFile ~/.ssh/id_ed25519` there; git runs with `GIT_TERMINAL_PROMPT=0`, a missing key or an unknown host fails at
@@ -438,7 +446,11 @@ claude-token` / `deepseek-key` / `<provider>-key`), fill `PROXY` for the target 
 7. The chat bot is off at the source (`EXCLUDE`), the session there is closed.
 8. The forward of the role's inbox (`role-transfer.sh remote`) is replaced on **every** machine that writes to it; an old one
    keeps sending to the old place.
-9. Send the role a message and get an answer: it proves the model, the proxy and the inbox in both directions.
+9. Send the role a message and **see its answer arrive in your inbox**. The role saying "delivered" is not a proof: without an
+   address for you the answer stays in its container. Do the same for the roles it works with.
+10. Paths of the source machine inside moved state (`grep -rl /home/<old user>` in the home volume): playbook and other tool state
+   keeps absolute paths.
+11. Nothing the role watches still runs on the old machine (`systemctl --user list-units`, transient units too).
 
 **Home directory.** A home inside the workspace goes to `temp/<role>`; a home that was its own cwd (the session ran in
 `temp/<role>`) also goes to `temp/<role>`, the session starts in the workspace root and the home pin points at

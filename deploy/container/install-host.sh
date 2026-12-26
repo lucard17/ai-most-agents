@@ -20,7 +20,7 @@ fi
 
 # data owned by uid 1000 (the agent in the image); the host user attaching to the tmux socket should be 1000 too
 run install -d -m 700 "$etc/$role" "$etc/$role/conf" "$etc/$role/secrets"
-run install -d -m 755 "$etc/_shared"   # host-wide overrides mounted into every role (connection.env); no secrets, may stay empty
+run install -d -m 755 "$etc/_shared" "$etc/_shared/remote"   # host-wide overrides mounted into every role (connection.env); no secrets, may stay empty
 run install -d -m 755 "$var/$role"
 run install -d -m 750 -o 1000 -g 1000 "$var/$role/home" "$var/$role/run"
 run install -d -m 750 -o 1000 -g 1000 "$var/$role/state"   # the chat bridge's state (inbox, cursors, question registry)

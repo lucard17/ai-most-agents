@@ -26,6 +26,7 @@ aipb_conf=${AIA_BOT_AIPB_CONF:-/etc/aia-bot/aipb.conf}
 aipb_cfg_src=${AIA_BOT_AIPB_CONFIG_SRC:-/etc/aia-bot/ai-playbooks/config.json}
 aipb_home=${AIPB_CONFIG_HOME:-$HOME/.config/ai-playbooks}
 shared=${AIA_BOT_SHARED_CONNECTION:-/etc/aia-bot-shared/connection.env}
+shared_remote=${AIA_BOT_SHARED_REMOTE:-/etc/aia-bot-shared/remote}
 reload=0; [ "${1:-}" = --reload ] && reload=1
 aipb_on=0; grep -qE '^[[:space:]]*AIPB=1[[:space:]]*$' "$aipb_conf" 2>/dev/null && aipb_on=1
 die() { echo "install-bridge: $*" >&2; exit 2; }
@@ -81,12 +82,31 @@ write_connection() {   # atomic: the live file is replaced in one step
   chmod 600 "$tmp"; mv -f "$tmp" "$cfg/connections/$conn.env"
 }
 
+# remote inboxes (docs/forwarding.md of ai-most): an event for a role that lives elsewhere is forwarded by its command.
+# <config>/remote/<role>.json from two folders: the host-wide one (/etc/aia-bot-shared/remote/, the same address book for every
+# role; the role's own name is skipped) and conf/aimost/remote/ (the role's own files win). WITHOUT a file for a receiver ai-most
+# writes the event into a local inbox nobody reads and reports success, so every role needs an address of every other one.
+write_remotes() {
+  local dir f n
+  rm -rf "$cfg/remote"; mkdir -p "$cfg/remote"; chmod 700 "$cfg/remote"
+  for dir in "$shared_remote" "$extra/remote"; do
+    [ -d "$dir" ] || continue
+    for f in "$dir"/*.json; do
+      [ -f "$f" ] || continue
+      n=$(basename "$f")
+      case "$n" in *[!a-z0-9._-]*|.*) echo "install-bridge: skipped remote config '$n'" >&2; continue ;; esac
+      [ "$n" != "$role.json" ] || continue
+      cp "$f" "$cfg/remote/$n"; chmod 600 "$cfg/remote/$n"
+    done
+  done
+}
+
 if [ "$reload" = 1 ]; then
   # a running role: rewrite the live connection and restart only `aimost link serve` (the supervisor starts it again, same state
   # volume, the session is not touched). A role without a connection file has no bridge: nothing to do.
   [ -d "$cfg/connections" ] || { echo "install-bridge: --reload: no connections directory, nothing to do" >&2; exit 0; }
-  write_connection
-  echo "install-bridge: --reload: connection $conn rewritten" >&2
+  write_connection; write_remotes
+  echo "install-bridge: --reload: connection $conn and the remote addresses rewritten" >&2
   n=0
   for pdir in /proc/[0-9]*; do
     [ -r "$pdir/cmdline" ] && [ "$(stat -c %u "$pdir" 2>/dev/null)" = "$(id -u)" ] || continue
@@ -121,17 +141,7 @@ if [ -d "$extra" ]; then
     rm -f "$cfg/$n"; install -m 600 "$f" "$cfg/$n"
   done
 fi
-# remote inboxes (docs/forwarding.md of ai-most): an event for a role that stays on another machine is forwarded by its
-# command: conf/aimost/remote/<role>.json -> ~/.config/aimost/remote/<role>.json (rebuilt at every start)
-rm -rf "$cfg/remote"; mkdir -p "$cfg/remote"; chmod 700 "$cfg/remote"
-if [ -d "$extra/remote" ]; then
-  for f in "$extra/remote"/*.json; do
-    [ -f "$f" ] || continue
-    n=$(basename "$f")
-    case "$n" in *[!a-z0-9._-]*|.*) echo "install-bridge: skipped remote config '$n'" >&2; continue ;; esac
-    cp "$f" "$cfg/remote/$n"; chmod 600 "$cfg/remote/$n"
-  done
-fi
+write_remotes
 
 # playbooks (aipb): the ai-most plugin file (the mandate grant), the plugin id the bridge may call, the CLI's own config.
 # A role without AIPB=1 gets none of it; what an earlier start of this role laid down is taken away.
