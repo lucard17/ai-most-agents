@@ -34,7 +34,7 @@ PYTHON="$(command -v python3)"; TTYD="$(command -v ttyd)"; TMUX="$(command -v tm
 
 render() {  # render <template> <target>
   local text; text="$(<"$1")"
-  text="${text//@REPO@/$REPO}"; text="${text//@PYTHON@/$PYTHON}"; text="${text//@TTYD@/$TTYD}"; text="${text//@TMUX@/$TMUX}"
+  text="${text//@REPO@/$REPO}"; text="${text//@PYTHON@/$PYTHON}"; text="${text//@TTYD@/$TTYD}"; text="${text//@TMUX@/$TMUX}"; text="${text//@WAYLAND_DISPLAY@/${WAYLAND_DISPLAY:-wayland-0}}"; text="${text//@DISPLAY@/${DISPLAY:-:0}}"
   printf '%s\n' "$text" > "$2"
 }
 

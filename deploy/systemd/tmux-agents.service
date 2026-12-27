@@ -8,6 +8,9 @@ ExecStartPost=@TMUX@ set-option -g window-size latest
 ExecStartPost=@TMUX@ set-window-option -g aggressive-resize on
 ExecStartPost=@TMUX@ set-option -s extended-keys on
 ExecStartPost=@TMUX@ set-option -g default-size 200x50
+# the desktop session starts after this unit: without these the sessions never learn there is a screen to copy to
+ExecStartPost=@TMUX@ set-environment -g WAYLAND_DISPLAY @WAYLAND_DISPLAY@
+ExecStartPost=@TMUX@ set-environment -g DISPLAY @DISPLAY@
 ExecStop=@TMUX@ kill-server
 RemainAfterExit=no
 
