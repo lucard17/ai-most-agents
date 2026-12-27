@@ -27,7 +27,7 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq tini tmux iptables dnsutils libc-bin python3 util-linux bsdextrautils procps openssh-client xz-utils \
+      ca-certificates curl git jq tini tmux iptables dnsutils libc-bin python3 util-linux bsdextrautils procps openssh-client xz-utils postgresql-client \
  && rm -rf /var/lib/apt/lists/*
 
 # unprivileged users: agent runs the role and, with it, the chat bridge (ai-most keeps one user's inbox, marks and tokens; a second
