@@ -6,6 +6,8 @@
 #   role-transfer.sh remote <role> --gate --host <host> [--user U] [--out FILE]   roles on ONE host: the gate script does the docker exec
 #   role-transfer.sh peers <host> <role> <role>...                    write the --gate configs between all these roles into their conf/aimost/remote/
 #   role-transfer.sh timers <role> [--units-dir DIR]                 on the workstation: list its systemd user timers that run the role's scripts
+#   role-transfer.sh merge <role> --from <state-dir> [--into DIR]    on the way back: add the events and reminders the role has on the other
+#                                                                     machine (a copy of its state dir or state volume) to its state here
 #
 # export collects into one tar.gz:
 #   meta/role.json, meta/provider.json, meta/recipe.json   what was read: the work home, the cwd, the launcher, the provider settings
@@ -55,22 +57,37 @@
 #                     without --container: the role runs on HOST directly (ssh HOST aimost inbox put-json <role>)
 #   --out FILE        default ${XDG_CONFIG_HOME:-~/.config}/aimost/remote/<role>.json (a container's file goes to
 #                     <etc-root>/<role>/conf/aimost/remote/<local-role>.json on its host)
+#   --shared          with --gate on a container host: write the host's address book <etc-root>/_shared/remote/<role>.json
+#                     instead of --out; install-bridge.sh gives it to every container at its start, so restart the containers
+#                     that write to <role> (their live ~/.config/aimost/remote/ is rewritten at start, or by aia-bot shared-sync)
+#
+# merge adds to <into> (default ~/.local/state/aimost) what the role's state in <from> has and <into> lacks:
+#   inbox/<role>.jsonl   events by their id (a forwarded event), else by the line as it is; appended at the end, so the new lines
+#                        are after <into>'s cursor and come to the role as unread; their ids go to inbox/<role>.ids (last 2000)
+#   inbox/<role>.ids     ids taken on the far side, added to the ones here
+#   reminders/<role>.json  items by id and fired by key, the entry here wins on a match
+#   asks/<role>.jsonl    lines missing here
+# The cursor, mode, mute and follow of <into> stay. Run it while the role's session is stopped, and take the old machine's
+# forwarding off first (the address book), or new events will keep going there.
 set -euo pipefail
 die() { echo "role-transfer: $*" >&2; exit 1; }
-usage() { sed -n '2,57p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { awk 'NR>1 && /^set -euo pipefail/{exit} NR>1' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 py() { python3 -I "$@"; }
 
 cmd=${1:-}; [ -n "$cmd" ] || usage; shift
-case "$cmd" in export|import|remote|peers|timers) ;; -h|--help|help) usage ;; *) die "unknown command '$cmd' (export | import | remote | peers | timers)" ;; esac
+case "$cmd" in export|import|remote|peers|timers|merge) ;; -h|--help|help) usage ;; *) die "unknown command '$cmd' (export | import | remote | peers | timers | merge)" ;; esac
 role=${1:-}; [ -n "$role" ] || usage; shift
 case "$role" in *[!A-Za-z0-9._-]*) die "bad role name '$role'" ;; esac
 
-out= in= home= claude_dir= agents_dir= state_dir= ai_dir= config= connection=
+out= in= home= claude_dir= agents_dir= state_dir= ai_dir= config= connection= from= into=
 home_root=/var/lib/aia-bot etc_root=/etc/aia-bot workdir=/home/agent/work/mp home_rel=
-host= ssh_cmd= container= force=0 units_dir= keep_config=0 gate=0 ssh_user= peers=()
+host= ssh_cmd= container= force=0 units_dir= keep_config=0 gate=0 ssh_user= shared=0 peers=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out=${2:-}; shift 2 ;;
+    --from) from=${2:-}; shift 2 ;;
+    --into) into=${2:-}; shift 2 ;;
+    --shared) shared=1; shift ;;
     --in) in=${2:-}; shift 2 ;;
     --keep-config) keep_config=1; shift ;;
     --home) home=${2:-}; shift 2 ;;
@@ -414,9 +431,14 @@ remote)
   fi
   [ "$gate" = 0 ] || { [ -n "$host" ] && [ -z "$container" ] || die "--gate needs --host and no --container (the gate on the host finds the container)"; }
   [ -z "$ssh_user" ] || [ "$gate" = 1 ] || die "--user belongs to --gate (otherwise put -l <user> into --ssh)"
+  if [ "$shared" = 1 ]; then
+    [ -z "$out" ] || die "--shared and --out are alternatives"
+    out="$etc_root/_shared/remote/$role.json"
+  fi
   [ -n "$out" ] || out="${XDG_CONFIG_HOME:-$HOME/.config}/aimost/remote/$role.json"
   remote_json "$out" "$role"
   echo "role-transfer: $role remote -> $out" >&2
+  [ "$shared" = 0 ] || echo "role-transfer: restart the containers that write to $role (install-bridge.sh copies the address book at start; a running one keeps its ~/.config/aimost/remote/)" >&2
   ;;
 peers)
   # role = the host the senders reach from inside their containers; the rest = the roles of one container host
@@ -447,5 +469,123 @@ timers)
     printf '%s\n' "$ex" | sed 's/^/    ExecStart=/'
   done
   echo "role-transfer: $n timer(s) of $role in $units_dir; put each in the container's timers.conf, then: systemctl --user disable --now <name>.timer" >&2
+  ;;
+merge)
+  [ -n "$from" ] || die "merge needs --from <state-dir> (a copy of the other machine's ai-most state)"
+  [ -d "$from" ] || die "no such state dir: $from"
+  [ -n "$into" ] || into=${state_dir:-${XDG_STATE_HOME:-$HOME/.local/state}/aimost}
+  py - "$role" "$from" "$into" <<'PY'
+import json, os, sys
+
+role, src, dst = sys.argv[1:4]
+IDS_KEEP = 2000
+
+def readlines(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return f.read().splitlines()
+    except FileNotFoundError:
+        return []
+
+def write_atomic(p, text):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".merge-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, p)
+    os.chmod(p, 0o600)
+
+def append_lines(p, lines):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(p, 0o600)
+
+def jkey(obj, *names):
+    for n in names:
+        v = obj.get(n) if isinstance(obj, dict) else None
+        if v not in (None, ""):
+            return str(v)
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+# --- inbox: events by id (a forwarded event), else by the line as it is; appended, so after the cursor ---
+def ev_key(line):
+    try:
+        e = json.loads(line)
+    except ValueError:
+        return ("raw", line)
+    if isinstance(e, dict) and e.get("id"):
+        return ("id", str(e["id"]))
+    return ("raw", line)
+
+dst_in_path = os.path.join(dst, "inbox", role + ".jsonl")
+dst_in = [l for l in readlines(dst_in_path) if l.strip()]
+seen = {ev_key(l) for l in dst_in}
+add = []
+for l in readlines(os.path.join(src, "inbox", role + ".jsonl")):
+    if not l.strip():
+        continue
+    k = ev_key(l)
+    if k not in seen:
+        seen.add(k)
+        add.append(l)
+if add:
+    append_lines(dst_in_path, add)
+
+# --- .ids: the forwarded ids already taken here and there (last IDS_KEEP) ---
+ids_path = os.path.join(dst, "inbox", role + ".ids")
+dst_ids = [i.strip() for i in readlines(ids_path) if i.strip()]
+taken, merged_ids = set(), []
+new_ids = [k[1] for k in (ev_key(l) for l in add) if k[0] == "id"]
+src_ids = [i.strip() for i in readlines(os.path.join(src, "inbox", role + ".ids")) if i.strip()]
+for i in dst_ids + new_ids + src_ids:
+    if i not in taken:
+        taken.add(i)
+        merged_ids.append(i)
+merged_ids = merged_ids[-IDS_KEEP:]
+if merged_ids != dst_ids:
+    write_atomic(ids_path, "".join(i + "\n" for i in merged_ids))
+
+# --- reminders: items by id, fired by key; the entry here wins ---
+src_r = os.path.join(src, "reminders", role + ".json")
+dst_r = os.path.join(dst, "reminders", role + ".json")
+n_rem = 0
+if os.path.exists(src_r):
+    def load_rem(p):
+        try:
+            d = json.load(open(p, encoding="utf-8"))
+            if isinstance(d, dict):
+                d.setdefault("items", [])
+                d.setdefault("fired", [])
+                return d
+        except (OSError, ValueError):
+            pass
+        return {"items": [], "fired": []}
+    s, d = load_rem(src_r), load_rem(dst_r)
+    for field, *names in (("items", "id"), ("fired", "key", "id")):
+        have = {jkey(x, *names) for x in d.get(field, [])}
+        for x in s.get(field, []):
+            k = jkey(x, *names)
+            if k not in have:
+                have.add(k)
+                d[field].append(x)
+                n_rem += 1
+    if n_rem:
+        write_atomic(dst_r, json.dumps(d, ensure_ascii=False, indent=1) + "\n")
+
+# --- asks: lines missing here ---
+dst_a_path = os.path.join(dst, "asks", role + ".jsonl")
+have = {l for l in readlines(dst_a_path) if l.strip()}
+add_a = []
+for l in readlines(os.path.join(src, "asks", role + ".jsonl")):
+    if l.strip() and l not in have:
+        have.add(l)
+        add_a.append(l)
+if add_a:
+    append_lines(dst_a_path, add_a)
+
+print("role-transfer: %s: %d inbox event(s), %d reminder entry(ies), %d ask line(s) merged from %s into %s" % (
+    role, len(add), n_rem, len(add_a), src, dst), file=sys.stderr)
+PY
   ;;
 esac

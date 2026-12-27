@@ -189,10 +189,11 @@ secret-like keys are skipped with a warning. It is applied at container start; f
 deploy/container/bin/aia-bot shared-sync          # all running roles, or: shared-sync <role>
 ```
 
-**The address book.** `/etc/aia-bot/_shared/remote/<receiver>.json` (made by `role-transfer.sh remote`) is given to every role
-except the receiver; a file in the role's own `conf/aimost/remote/` wins. Keep an address there for **every** role anybody may
-write to, on this host and elsewhere: without one ai-most puts the event into a local inbox that nobody reads and reports
-success. A new sender's public key also goes to the gates (`authorized_keys`) of this host and of the other machines.
+**The address book.** `/etc/aia-bot/_shared/remote/<receiver>.json` (`role-transfer.sh remote <role> --gate --host <host> --shared`)
+is given to every role except the receiver; a file in the role's own `conf/aimost/remote/` wins. Keep an address there for
+**every** role anybody may write to, on this host and elsewhere: without one ai-most puts the event into a local inbox that
+nobody reads and reports success. A new sender's public key also goes to the gates (`authorized_keys`) of this host and of
+the other machines.
 
 `shared-sync` rewrites the live connection and the addresses and restarts only the `link` service; the session and `dispatch` keep running. A role made
 before this needs the `_shared` volume line of `compose.example.yaml` in its `compose.yaml` and one container restart.
@@ -464,15 +465,62 @@ never removes files, so the order does not matter.
 
 **Timers.** The role's PC timers move too, and are then disabled on the PC: `role-transfer.sh timers <role>` lists them (see "Timers").
 
-**Back (container -> workstation), checklist.** Stop the container. From the home volume take `work/mp/temp/<role>` ->
-`<workspace>/temp/<role>`; `.claude/agents/<role>.md`; `.claude/agent-memory/<role>`; the project memory
-(`.claude/projects/<escaped workdir>/memory`, or `.config/providers/claude/claude/projects/<escaped workdir>/memory` for the
-Claude subscription role) -> the workstation's project memory of its cwd. From the state volume take `inbox/<role>.*`,
-`reminders/<role>.json`, `asks/<role>.*`, `marks/<role>*`, `link/<conn>.*` -> `~/.local/state/aimost/`. Take the provider
-settings from `conf/provider.conf` and the tiers from the env file into the workstation's recipe (`aia session set ...` and
-the provider config). Put the token back, remove `EXCLUDE`, `aimost wake add <role> --adapter claude`, restart the old
-`link`/`dispatch`, then start the session. (The recipe the container's `aia` recorded is not copied: its launcher is the
-container's.)
+**Back (container -> workstation), checklist.** The other half of the move; what goes wrong there is the state and the
+addresses. Stop and disable the container on the host (`systemctl disable --now aia-bot@<role>`), then:
+
+1. **The addresses first.** Take the role out of the host's address book: remove `/etc/aia-bot/_shared/remote/<role>.json`
+   and any `conf/aimost/remote/<role>.json` in a role's conf that overrides it; a sender that still has the old address
+   writes to a dead container and ai-most reports success. `aia-bot shared-sync` rewrites the live copies in the running
+   containers; a container that is not restarted keeps its `~/.config/aimost/remote/` until the next start. On the
+   workstation write the reverse address for every machine that sends to the role:
+   `role-transfer.sh remote <role> --host <ssh destination> [--out FILE]` (the role runs there directly, no `--container`).
+2. **Home, definition, memory, transcript.** From `/var/lib/aia-bot/<role>/home/`: `work/mp/temp/<role>` ->
+   `<workspace>/temp/<role>`; `.claude/agents/<role>.md` -> `<agents dir>/`; `.claude/agent-memory/<role>` ->
+   `~/.claude/agent-memory/`; the project memory `.claude/projects/<escaped workdir>/memory` (or of the provider's claude
+   dir, `.config/providers/<provider>/claude/projects/<escaped workdir>/memory`) -> the workstation's project memory of its
+   cwd; the conversation transcript `.claude/projects/<escaped workdir>/<session_id>.jsonl` (or of the provider's claude
+   dir) -> `projects/<escaped workstation cwd>/<session_id>.jsonl` of the launcher's claude dir — same file name, so the
+   recipe's `session_id` goes on where it stopped.
+3. **State, merged, not overwritten.** Copy the state volume to the workstation (e.g. `.../vm-state/`) and run
+   `role-transfer.sh merge <role> --from <copy> --into ~/.local/state/aimost`: inbox events and reminder entries the
+   workstation lacks are added, duplicates by id stay out, the cursor and the inbox settings here stay (the appended
+   events come as unread). A role that never lived on the workstation gets the whole volume instead (the table under
+   "Moving a role's state in"). The open asks and the marks of the old machine are not carried.
+4. **The recipe.** `~/.local/state/ai-most-agents/recipes/<role>.json`: `session_id` is the one of the transcript above;
+   `cwd` is the workstation's workspace; `launcher` and `claude_dir` are the workstation's (`claude-<provider>`,
+   `~/.config/providers/<provider>/claude`), the provider is in the workstation's config. If the role was moved in from
+   another machine, the recipe has no `user_set` for `launcher` and `aia up` takes the role definition's `launch:` line
+   instead — set it: `aia recipe set <role> launcher claude-<provider>` (and `aia launch show <role>` shows what would run).
+5. **The bridge.** Put the token back into `~/.config/aimost/bots/<connection>/<role>`, remove `<role>` from the
+   connection's `EXCLUDE`, restart `link` and `dispatch` (and remove the remote config of the role on the workstation:
+   `~/.config/aimost/remote/<role>.json`). A bridge must never run twice with one token.
+6. **Wake list and start.** `aimost wake add <role> --adapter claude` (or the entry's adapter), `aia up <role>`, check
+   `aia restart ls`.
+7. **See it work.** Send the role a message and get its answer in your inbox; a role that says "delivered" without an
+   address for you leaves the answer in its own inbox.
+
+**After any move — what the archive does not hold.**
+- **The panel.** Remote agents appear as `name@node` from the `nodes` of the workstation config
+  (`~/.config/ai-most-agents/config.json`): remove the nodes of a host that is gone. Categories: the Sessions page, or
+  `POST /api/groups` with `{"order": [...], "assign": {role: group}, "rank": [...]}`.
+- **Boot snapshot.** Where the workstation restores its windows after a reboot from a snapshot (e.g.
+  `~/.local/state/boot-windows/latest.txt`), save it after the move, or the next boot will not raise the role.
+- **Absolute paths.** Files of moved state may name the old machine's paths (`grep -rl /home/<old user>` in the home
+  volume), playbook and other tool state kept them.
+- **Timers and watchers.** Nothing the role watched may still run on the old machine (`systemctl --user list-units`,
+  transient units too).
+
+**Changing the harness of a role (Claude Code <-> Codex).** A conversation does not move between harnesses: the Codex role
+starts a new one from its home and memory, the Claude transcript stays on disk but is not continued. Home, agent
+definition, agent memory and the ai-most state (merged, as above) move as usual. Then:
+- the wake-list entry for the new harness: `adapter = claude` for Claude Code; for Codex `adapter = codex`, args `-C <cwd>
+  --dangerously-bypass-approvals-and-sandbox`, relaunch on (`aimost wake show <role>`);
+- for a Claude role of a non-default provider — the recipe's `launcher` (step 4 above);
+- Codex roles: `aia codex-hooks check` (the hooks are trusted by the TUI); the composer's submit key is Ctrl+Enter when the
+  keymap is customised (Enter adds a newline) — send `\x1b[13;5u` to the pane, e.g. `tmux send-keys -l`;
+- a closed Codex role cannot be woken before its first turn: the dispatcher has no session id for it (the first hook writes
+  `~/.local/state/aimost/adapters/codex-sessions.json`). Open it with `aia up <role>` and send the first prompt; after that
+  the inbox wakes it;
 
 ## Timers
 

@@ -106,4 +106,28 @@ check "the remote config sends through ssh + docker exec run-as agent aimost inb
 out=$(bash "$RT" remote bob --host pc-alias --out "$d/remote/bob.json" 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "remote bob (role on the host directly): exit 0" || fail "remote bob ($rc): $out"
 check "without --container the remote config calls aimost inbox put-json on the host" sh -c 'jq -e ".cmd == [\"ssh\",\"-o\",\"BatchMode=yes\",\"pc-alias\",\"aimost\",\"inbox\",\"put-json\",\"bob\"]" "$1"' _ "$d/remote/bob.json"
+out=$(bash "$RT" remote bob --host vm-agents --gate --shared --etc-root "$d/s-etc" 2>&1); rc=$?
+[ "$rc" = 0 ] && ok "remote --shared: exit 0" || fail "remote --shared ($rc): $out"
+check "remote --shared writes the host address book _shared/remote/<role>.json" sh -c 'jq -e ".cmd == [\"ssh\",\"-o\",\"BatchMode=yes\",\"vm-agents\",\"put-json\",\"bob\"] and .timeout_s == 25 and .attempts == 2" "$1/_shared/remote/bob.json"' _ "$d/s-etc"
+out=$(bash "$RT" remote bob --host vm-agents --gate --shared --out "$d/x.json" --etc-root "$d/s-etc" 2>&1); rc=$?
+[ "$rc" != 0 ] && ok "remote --shared with --out is refused" || fail "remote --shared --out accepted: $out"
+
+# --- merge: the state of the role from the other machine joins the state here --------------------------------------
+M="$d/merge"; mkdir -p "$M/pc/inbox" "$M/pc/reminders" "$M/pc/asks" "$M/vm/inbox" "$M/vm/reminders" "$M/vm/asks"
+printf '%s\n' '{"at":"t1","from":"x","kind":"message","text":"one"}' '{"at":"t2","from":"x","kind":"message","text":"two","id":"a1"}' > "$M/pc/inbox/alice.jsonl"
+printf '2\n' > "$M/pc/inbox/alice.cursor"; printf 'a1\n' > "$M/pc/inbox/alice.ids"
+printf '{"items":[{"id":"r1","text":"here"}],"fired":[{"key":"k0","id":"r0"}]}\n' > "$M/pc/reminders/alice.json"
+printf '%s\n' '{"q":"q1","state":"open"}' > "$M/pc/asks/alice.jsonl"
+printf '%s\n' '{"at":"t1","from":"x","kind":"message","text":"one"}' '{"at":"t3","from":"y","kind":"message","text":"three"}' '{"at":"t2","from":"x","kind":"message","text":"two (other copy)","id":"a1"}' '{"at":"t4","from":"y","kind":"message","text":"four","id":"b2"}' > "$M/vm/inbox/alice.jsonl"
+printf 'b2\na1\nc3\n' > "$M/vm/inbox/alice.ids"
+printf '{"items":[{"id":"r1","text":"far"},{"id":"r2","text":"new"}],"fired":[{"key":"k0","id":"r0"},{"key":"k1","id":"r9"}]}\n' > "$M/vm/reminders/alice.json"
+printf '%s\n' '{"q":"q1","state":"open"}' '{"q":"q2","state":"open"}' > "$M/vm/asks/alice.jsonl"
+out=$(bash "$RT" merge alice --from "$M/vm" --into "$M/pc" 2>&1); rc=$?
+[ "$rc" = 0 ] && ok "merge alice: exit 0" || fail "merge alice ($rc): $out"
+check "inbox: the missing events are appended, duplicates by line and by id stay out" sh -c '[ "$(wc -l < "$1/pc/inbox/alice.jsonl")" = 4 ] && grep -q "\"three\"" "$1/pc/inbox/alice.jsonl" && grep -q "\"four\"" "$1/pc/inbox/alice.jsonl" && [ "$(grep -c "\"one\"" "$1/pc/inbox/alice.jsonl")" = 1 ] && ! grep -q "other copy" "$1/pc/inbox/alice.jsonl"' _ "$M"
+check "inbox: the cursor here stays (the appended lines are unread), the ids of both sides are taken" sh -c '[ "$(cat "$1/pc/inbox/alice.cursor")" = 2 ] && grep -qx a1 "$1/pc/inbox/alice.ids" && grep -qx b2 "$1/pc/inbox/alice.ids" && grep -qx c3 "$1/pc/inbox/alice.ids"' _ "$M"
+check "reminders: items by id and fired by key join, the entry here wins on a match" sh -c 'jq -e ".items | map(.id) == [\"r1\",\"r2\"] and (map(select(.id==\"r1\"))[0].text == \"here\")" "$1/pc/reminders/alice.json" && jq -e ".fired | map(.key) == [\"k0\",\"k1\"]" "$1/pc/reminders/alice.json"' _ "$M"
+check "asks: the missing lines join, a repeated line stays out" sh -c '[ "$(wc -l < "$1/pc/asks/alice.jsonl")" = 2 ] && grep -q "\"q2\"" "$1/pc/asks/alice.jsonl"' _ "$M"
+out=$(bash "$RT" merge alice --from "$M/vm" --into "$M/pc" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(wc -l < "$M/pc/inbox/alice.jsonl")" = 4 ] && [ "$(wc -l < "$M/pc/asks/alice.jsonl")" = 2 ] && ok "a second merge changes nothing" || fail "second merge ($rc): $out"
 exit "$FAILED"
