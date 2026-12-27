@@ -46,6 +46,9 @@ Configured in `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/confi
   between polls (clamped 5–3600, default 15); optional `timeout` — hard limit of one poll (clamped 2–30, default
   `min(10, interval)`). Bad entries are dropped: a bad node wholly, a bad `attach`/action alone (the node stays with
   less). `Test: panel/tests/test_nodes.py::Config`.
+- The config file is watched (every 5 s): a node added, changed or removed there takes effect without a restart of the
+  panel; a missing or half-written file changes nothing. The first polls start 0.3 s apart, so that many nodes on one
+  host do not open their ssh at the same moment. `Test: panel/tests/test_nodes.py::Reload`.
 - Polling runs in the background (one thread per node); `/api/tree` reads only the last answer, so a dead node never
   slows the page. A failed command, a timeout (hard), output over 512 KB or an answer that is not the expected JSON
   makes the node "unavailable": the last good answer stays on screen, marked down; once it is older than 3 intervals

@@ -140,34 +140,90 @@ def parse(data):
     return items
 
 
-class Poller:
-    """Last answer of every configured node. `poll_once` is one synchronous poll (tests); `start` runs a thread per node."""
+START_GAP = 0.3     # s between the first polls of the nodes
+WATCH_EVERY = 5     # s between looks at the config file
 
-    def __init__(self, nodes, clock=time.time):
+
+class Poller:
+    """Last answer of every configured node. `poll_once` is one synchronous poll (tests); `start` runs a thread per node.
+    With `path` the config file is watched: a node added, changed or removed there takes effect without a restart."""
+
+    def __init__(self, nodes, clock=time.time, path=None):
         self.nodes, self.clock, self.lock = nodes, clock, threading.Lock()
-        self.state = {n: {"ok": False, "error": "not polled yet", "ts": None, "items": []} for n in nodes}
+        self.state = {n: self._fresh() for n in nodes}
+        self.path, self.stamp = path, self._stamp(path)
+
+    @staticmethod
+    def _fresh():
+        return {"ok": False, "error": "not polled yet", "ts": None, "items": []}
+
+    @staticmethod
+    def _stamp(path):
+        try:
+            st = os.stat(path) if path else None
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino) if st else None
+
+    def reload(self):
+        """Take the config file again if it changed; -> names whose polling has to start. A missing or half-written file changes nothing."""
+        stamp = self._stamp(self.path)
+        if stamp is None or stamp == self.stamp:
+            return []
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                if not isinstance(json.load(f), dict):
+                    return []
+        except (OSError, ValueError):
+            return []
+        new = load_config(self.path)
+        with self.lock:
+            old, self.stamp = self.nodes, stamp
+            begin = [n for n in new if new[n] != old.get(n)]
+            # an unchanged node keeps its spec object: its thread runs on while `nodes[name]` is that object
+            self.nodes = {n: new[n] if n in begin else old[n] for n in new}
+            self.state = {n: self.state.get(n) or self._fresh() for n in new}
+        return begin
 
     def poll_once(self, name):
-        spec = self.nodes[name]
+        spec = self.nodes.get(name)
+        if spec is None:
+            return
         try:
             items = parse(_run(spec["cmd"], spec["timeout"]))
             res = {"ok": True, "error": "", "ts": self.clock(), "items": items}
         except Exception as e:                     # any failure (and a poll never takes the thread down): unavailable
             msg = str(e)[:80] if isinstance(e, (RuntimeError, ValueError)) else type(e).__name__
             with self.lock:                        # the last good answer stays (marked stale by its age); none yet — no items
-                old = self.state[name]
+                old = self.state.get(name) or self._fresh()
                 res = {"ok": False, "error": msg, "ts": old["ts"], "items": old["items"]}
         with self.lock:
-            self.state[name] = res
+            if self.nodes.get(name) is spec:       # removed or changed meanwhile: not this answer
+                self.state[name] = res
 
     def start(self):
-        for name in self.nodes:
-            threading.Thread(target=self._loop, args=(name,), daemon=True).start()
+        self._begin(self.nodes)
+        if self.path:
+            threading.Thread(target=self._watch, daemon=True).start()
 
-    def _loop(self, name):
+    def _begin(self, names):
+        # one after another: many nodes on one host would open their ssh at the same moment and sshd (MaxStartups) drops a part of them
+        for i, name in enumerate(names):
+            threading.Thread(target=self._loop, args=(name, self.nodes[name], i * START_GAP), daemon=True).start()
+
+    def _watch(self):
         while True:
+            time.sleep(WATCH_EVERY)
+            try:
+                self._begin(self.reload())
+            except Exception:                      # the watch never dies; the next pass tries again
+                pass
+
+    def _loop(self, name, spec, delay=0):
+        time.sleep(delay)
+        while self.nodes.get(name) is spec:
             self.poll_once(name)
-            time.sleep(self.nodes[name]["interval"])
+            time.sleep(spec["interval"])
 
     def snapshot(self):
         """[{name, ok, stale, error, age, items}] in name order; stale = the last SUCCESSFUL answer is older than 3 intervals (a failed poll keeps it)."""

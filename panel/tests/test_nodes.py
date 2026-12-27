@@ -54,6 +54,61 @@ class Config(unittest.TestCase):
         self.assertEqual(nodes.load_config(p), {})
 
 
+class Reload(unittest.TestCase):
+    """The config file is watched: no restart of the panel for a new node."""
+    A = {"cmd": fake("print(%r)" % tree_json(ITEM))}
+
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "config.json")
+        self.write({"nodes": {"a": self.A, "b": self.A}})
+        self.p = nodes.Poller(nodes.load_config(self.path), path=self.path)
+
+    def write(self, data):
+        with open(self.path + ".new", "w") as f:
+            f.write(data if isinstance(data, str) else json.dumps(data))
+        os.replace(self.path + ".new", self.path)      # another inode: seen even within one clock tick
+
+    def test_unchanged_file_changes_nothing(self):
+        self.assertEqual(self.p.reload(), [])
+
+    def test_added_node_is_polled_and_the_others_keep_their_answers(self):
+        self.p.poll_once("a")
+        kept = self.p.nodes["a"]
+        self.write({"nodes": {"a": self.A, "b": self.A, "c": self.A}})
+        self.assertEqual(self.p.reload(), ["c"])
+        self.assertIs(self.p.nodes["a"], kept)         # its thread goes on
+        self.p.poll_once("c")
+        self.assertEqual([(s["name"], s["ok"]) for s in self.p.snapshot()], [("a", True), ("b", False), ("c", True)])
+
+    def test_removed_node_leaves_and_its_late_poll_is_harmless(self):
+        self.write({"nodes": {"a": self.A}})
+        self.assertEqual(self.p.reload(), [])
+        self.p.poll_once("b")
+        self.assertEqual([s["name"] for s in self.p.snapshot()], ["a"])
+
+    def test_changed_node_starts_again(self):
+        old = self.p.nodes["b"]
+        self.write({"nodes": {"a": self.A, "b": dict(self.A, interval=60)}})
+        self.assertEqual(self.p.reload(), ["b"])
+        self.assertIsNot(self.p.nodes["b"], old)       # the old thread stops on this
+
+    def test_broken_or_missing_file_keeps_the_nodes(self):
+        self.write('{"nodes": {')
+        self.assertEqual(self.p.reload(), [])
+        os.unlink(self.path)
+        self.assertEqual(self.p.reload(), [])
+        self.assertEqual(sorted(self.p.nodes), ["a", "b"])
+        self.write({"nodes": {"a": self.A}})           # repaired: taken
+        self.p.reload()
+        self.assertEqual(sorted(self.p.nodes), ["a"])
+
+    def test_first_polls_are_spread(self):
+        delays = []
+        self.p._loop = lambda name, spec, delay=0: delays.append(delay)
+        self.p._begin(self.p.nodes)
+        self.assertEqual(sorted(delays), [0, nodes.START_GAP])
+
+
 class Poll(unittest.TestCase):
     def test_good_answer(self):
         p = poller(fake("print(%r)" % tree_json(ITEM)))

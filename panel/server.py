@@ -677,7 +677,7 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     DB = store.connect()
     registry.init(DB)
-    POLL = cnodes.Poller(cnodes.load_config())
+    POLL = cnodes.Poller(cnodes.load_config(), path=cnodes.config_path())
     POLL.start()
     cdeepseek.init(DB)
     WATCH = cevents.Watcher(probe, EVENTS, on_change=on_change)
