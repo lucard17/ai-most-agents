@@ -38,7 +38,9 @@ class T(unittest.TestCase):
         json.dump({"order": ["g1", "g2"], "assign": {"a": "g1"}}, open(self.d + "/groups.json", "w"))
         json.dump({"два": {"scheme": "2h", "slots": ["a", "b"]}}, open(self.d + "/layouts.json", "w"))
         R.init(self.c, self.d)
-        self.assertEqual(R.get_groups(self.c), {"order": ["g1", "g2"], "assign": {"a": "g1"}, "rank": []})
+        g = R.get_groups(self.c)
+        self.assertTrue(g.pop("rev"))
+        self.assertEqual(g, {"order": ["g1", "g2"], "assign": {"a": "g1"}, "rank": []})
         self.assertEqual(R.get_layouts(self.c)["два"]["slots"], ["a", "b"])
         self.assertTrue(os.path.exists(self.d + "/groups.json.migrated"))
         R.init(self.c, self.d)                                        # повторно ничего не ломает
@@ -65,10 +67,36 @@ class T(unittest.TestCase):
         R.init(self.c, self.d)
         R.set_groups(self.c, {"order": ["x", "y"], "assign": {"a": "x", "b": "y"}})
         R.set_groups(self.c, {"order": ["y"], "assign": {"b": "y"}})
-        self.assertEqual(R.get_groups(self.c), {"order": ["y"], "assign": {"b": "y"}, "rank": []})   # x и привязка a исчезли
+        g = R.get_groups(self.c)
+        self.assertTrue(g.pop("rev"))
+        self.assertEqual(g, {"order": ["y"], "assign": {"b": "y"}, "rank": []})   # x и привязка a исчезли
         with self.assertRaises(ValueError):
             R.set_groups(self.c, {"order": ["y"], "assign": {"b": "zzz"}})
         self.assertEqual(R.get_groups(self.c)["order"], ["y"])        # неудачная запись ничего не меняет
+
+    def test_a_save_on_a_stale_rev_is_refused_and_changes_nothing(self):
+        R.init(self.c, self.d)
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g"}, "rank": ["a"]})
+        seen = R.get_groups(self.c)["rev"]
+        R.set_groups(self.c, {"order": ["g", "h"], "assign": {"a": "h"}, "rank": ["a"]})   # другая вкладка успела раньше
+        with self.assertRaises(R.Conflict):
+            R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g"}, "rank": ["a"], "rev": seen})
+        cur = R.get_groups(self.c)
+        self.assertEqual((cur["order"], cur["assign"]), (["g", "h"], {"a": "h"}))   # отказ ничего не изменил
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g"}, "rank": ["a"], "rev": cur["rev"]})   # свежий rev проходит
+        self.assertEqual(R.get_groups(self.c)["assign"], {"a": "g"})
+        with self.assertRaises(ValueError):
+            R.set_groups(self.c, {"order": ["g"], "assign": {"a": "zzz"}})        # невалидное — всё ещё ValueError
+
+    def test_rev_follows_the_content_only(self):
+        R.init(self.c, self.d)
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g"}})
+        r1 = R.get_groups(self.c)["rev"]
+        self.assertEqual(R.get_groups(self.c)["rev"], r1)         # то же содержимое — тот же rev
+        R.set_groups(self.c, {"order": ["g"], "assign": {"a": "g"}, "rev": r1})
+        self.assertEqual(R.get_groups(self.c)["rev"], r1)         # сохранение без изменений rev не двигает
+        R.set_groups(self.c, {"order": ["g", "h"], "assign": {"a": "g"}})
+        self.assertNotEqual(R.get_groups(self.c)["rev"], r1)
 
     def test_action_log_trims_and_orders(self):
         R.init(self.c, self.d)

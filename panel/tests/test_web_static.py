@@ -1,6 +1,6 @@
 """Static rules of the page's files that a browser-less test can keep: the dialog of the configuration tab has its own class
 names (the «Внимание» window owns `.modal`), the dialog is mounted outside the card, the model fields are text inputs with a list."""
-import os, re, unittest
+import json, os, re, unittest
 
 WEB = os.path.join(os.path.dirname(__file__), "..", "web")
 
@@ -305,7 +305,7 @@ class Static(unittest.TestCase):
         import sys
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
         from collectors import groups as G
-        js = read("views/sessions/hooks.js")
+        js = read("views/sessions/groupops.js")
         m = re.search(r"const AGENT_NAME = /(.+)/;", js)
         self.assertTrue(m, "named name filter")
         rx = re.compile(m.group(1).replace("$", r"\Z"))
@@ -315,9 +315,9 @@ class Static(unittest.TestCase):
 
     def test_drag_reorder_keeps_hidden_names_in_the_rank(self):
         import shutil, subprocess
-        hooks = read("views/sessions/hooks.js")
-        self.assertIn("rank: keepHidden(names, gd.rank)", hooks)
-        self.assertIn("import { keepHidden } from '/views/sessions/rank.js';", hooks)
+        ops = read("views/sessions/groupops.js")
+        self.assertIn("rank: keepHidden(names, gd.rank)", ops)
+        self.assertIn("import { keepHidden } from './rank.js';", ops)
         node = shutil.which("node")
         if not node:
             self.skipTest("node is not installed")
@@ -326,6 +326,41 @@ class Static(unittest.TestCase):
                   "k(['b','a'], ['a','r@n','b']), k(['a'], null)]))")
         out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=True).stdout
         self.assertEqual(out.strip(), '[["a","r@n","b","c"],["r@n","a","b"],["a","b","r@n","q@n"],["b","a","r@n"],["a"]]')
+
+    def test_category_ops_apply_to_the_categories_the_server_has_now(self):
+        # A page that stayed open keeps its own copy of the categories while another tab, a script or the API changes
+        # them. Every edit is a function of what the server has now: the save re-reads /api/groups, applies the change
+        # to it and sends its rev; 409 means someone was faster — read and apply again. The ops are pure, so node runs them.
+        import shutil, subprocess
+        hooks = read("views/sessions/hooks.js")
+        self.assertIn("const cur = await fetch('/api/groups').then(r => r.json());", hooks)
+        self.assertIn("const r = await post('/api/groups', { order: next.order, assign: next.assign, rank: next.rank, rev: cur.rev });", hooks)
+        self.assertIn("if (r.status === 409) continue;", hooks)
+        self.assertNotIn("saveGroups({ ...gd", hooks)                    # no save of this page's own copy
+        self.assertIn("watchTopics(['tree'], read)", hooks)              # the page follows the server's categories
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        script = ("import * as G from %r;"
+                  "const gd = {order:['a','b'], assign:{x:'a',y:'b'}, rank:['x','y']};"
+                  "const fresh = {order:['a','b','c'], assign:{x:'a',y:'b',z:'c'}, rank:['x','y','z']};"
+                  "console.log(JSON.stringify(["
+                  "G.addGroup(gd,'c').order, G.addGroup(gd,'a'), "
+                  "G.renameGroup(gd,'a','c'), G.renameGroup(gd,'a','b'), "
+                  "G.deleteGroup(gd,'a'), "
+                  "G.moveGroup(gd,'a',1).order, G.moveGroup(gd,'b',1), "
+                  "G.moveAgent(fresh, ['x','y','z'], 'y', 'a', null), "
+                  "G.moveAgent(gd, ['x','y'], 'y', '', null) "
+                  "]));" % ("file://" + os.path.abspath(os.path.join(WEB, "views", "sessions", "groupops.js"))))
+        out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.strip(), json.dumps([
+            ["a", "b", "c"], None,
+            {"order": ["c", "b"], "assign": {"x": "c", "y": "b"}}, None,
+            {"order": ["b"], "assign": {"y": "b"}},
+            ["b", "a"], None,
+            {"order": ["a", "b", "c"], "assign": {"x": "a", "y": "a", "z": "c"}, "rank": ["x", "y", "z"]},
+            {"order": ["a", "b"], "assign": {"x": "a"}, "rank": ["x", "y"]},
+        ], separators=(",", ":")))
 
     def test_the_info_window_exists_only_in_a_slot(self):
         js = read("views/sessions.js")
@@ -618,7 +653,7 @@ class Static(unittest.TestCase):
 
     def test_the_sessions_page_is_split_into_parts(self):
         parts = sorted(os.listdir(os.path.join(WEB, "views", "sessions")))
-        self.assertEqual(parts, ["card.js", "filters.js", "hooks.js", "list.js", "meta.js", "newagent.js", "osc52.js", "rank.js", "slot.js", "state.js", "term.js"])
+        self.assertEqual(parts, ["card.js", "filters.js", "groupops.js", "hooks.js", "list.js", "meta.js", "newagent.js", "osc52.js", "rank.js", "slot.js", "state.js", "term.js"])
         with open(os.path.join(WEB, "views", "sessions.js"), encoding="utf-8") as f:
             self.assertLess(len(f.read().splitlines()), 200)                           # the page itself only composes the parts
 

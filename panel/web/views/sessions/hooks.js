@@ -1,43 +1,47 @@
 // Hooks of the Sessions page: categories (their edits and order), actions with the toast, the slot grid and its draggable borders.
-import { post, useLocal, startDrag, clamp } from '/ui/kit.js';
+import { post, useLocal, startDrag, clamp, watchTopics } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 import { runAction } from '/ui/actions.js';
-import { keepHidden } from '/views/sessions/rank.js';
+import * as G from '/views/sessions/groupops.js';
 import { gridOf, boundaries, PAD, GAP, HW } from '/views/sessions/state.js';
 
-// The same names the server takes (collectors/groups.py AGENT): a remote card is `name@node`, so «@» must pass, or its place is lost on every drag.
-const AGENT_NAME = /^[A-Za-z0-9._@-]{1,110}$/;
-
-// Categories: {order, assign, rank} — free labels of the panel, not multiplexer sessions; `tree` gives the order on screen.
+// Categories: {order, assign, rank, rev} — free labels of the panel, not multiplexer sessions; `tree` gives the order on screen.
 export function useGroups(tree) {
-  const [gd, setGd] = useState(null);                       // категории: {order, assign} — свободные метки, не сессии мультиплексора
-  useEffect(() => { fetch('/api/groups').then(r => r.json()).then(setGd); }, []);
-  const saveGroups = async d => {
-    const r = await post('/api/groups', d);
-    if (!r.ok) { alert('Категории не сохранены: ' + ((await r.json().catch(() => ({}))).error || r.status)); return; }
-    setGd(d);
+  const [gd, setGd] = useState(null);                       // категории: {order, assign, rank, rev} — что сервер отдал последним
+  useEffect(() => {
+    let dead = false;
+    const read = () => fetch('/api/groups').then(r => r.ok ? r.json() : null).then(d => { if (d && !dead) setGd(d); }).catch(() => { });
+    read();
+    const off = watchTopics(['tree'], read);                // другая вкладка или скрипт изменили категории — страница следует за сервером
+    return () => { dead = true; off(); };
+  }, []);
+  // Каждое изменение — функция от категорий, которые у сервера сейчас, а не от копии этой вкладки: их могла изменить
+  // другая вкладка, скрипт или API. Сервер сверяет rev и отвечает 409 на устаревшее сохранение — тогда изменение
+  // применяется заново к тому, что он вернул.
+  const saveGroups = async change => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const cur = await fetch('/api/groups').then(r => r.json());
+      const next = change(cur);
+      if (!next) return;
+      const r = await post('/api/groups', { order: next.order, assign: next.assign, rank: next.rank, rev: cur.rev });
+      if (r.ok) { setGd(next); return; }
+      if (r.status === 409) continue;
+      alert('Категории не сохранены: ' + ((await r.json().catch(() => ({}))).error || r.status)); return;
+    }
+    alert('Категории не сохранены: их меняют прямо сейчас — повторите');
   };
-  const addGroup = () => { const n = (prompt('Название новой категории') || '').trim(); if (!n) return; if (gd.order.includes(n)) return alert('Такая категория уже есть'); saveGroups({ ...gd, order: [...gd.order, n] }); };
+  const addGroup = () => { const n = (prompt('Название новой категории') || '').trim(); if (!n) return; saveGroups(gd => { if (gd.order.includes(n)) { alert('Такая категория уже есть'); return null; } return G.addGroup(gd, n); }); };
   const renameGroup = old => {
-    const n = (prompt('Новое название категории', old) || '').trim(); if (!n || n === old) return; if (gd.order.includes(n)) return alert('Такая категория уже есть');
-    saveGroups({ order: gd.order.map(g => g === old ? n : g), assign: Object.fromEntries(Object.entries(gd.assign).map(([a, g]) => [a, g === old ? n : g])) });
+    const n = (prompt('Новое название категории', old) || '').trim(); if (!n || n === old) return;
+    saveGroups(gd => { if (gd.order.includes(n)) { alert('Такая категория уже есть'); return null; } return G.renameGroup(gd, old, n); });
   };
   const deleteGroup = g => {
     if (!confirm(`Удалить категорию «${g}»? Агенты останутся живыми — перейдут в «Без категории».`)) return;
-    saveGroups({ order: gd.order.filter(x => x !== g), assign: Object.fromEntries(Object.entries(gd.assign).filter(([, x]) => x !== g)) });
+    saveGroups(gd => G.deleteGroup(gd, g));
   };
   // Куда поставить агента: категория g ('' — «Без категории») и место — перед агентом `before` (null — в конец категории).
-  const moveAgent = (agent, g, before = null) => {
-    const assign = { ...gd.assign }; if (g) assign[agent] = g; else delete assign[agent];
-    const cat = n => assign[n] && gd.order.includes(assign[n]) ? assign[n] : '';
-    const names = tree.groups.flatMap(x => x.items.map(i => i.name)).filter(n => n !== agent && AGENT_NAME.test(n));   // вкладки вроде «Tab #1» — не агенты, сервер их не примет; порядок, который сейчас на экране
-    let at = before && before !== agent ? names.indexOf(before) : -1;
-    if (at < 0) { at = names.length; for (let k = 0; k < names.length; k++) if (cat(names[k]) === g) at = k + 1; }   // в конец своей категории
-    if (at >= names.length && !names.some(n => cat(n) === g)) at = names.length;
-    names.splice(at, 0, agent);
-    saveGroups({ order: gd.order, assign, rank: keepHidden(names, gd.rank) });   // names not on screen now (a slow/down remote node) keep their place
-  };
-  const moveGroup = (g, dir) => { const o = gd.order.slice(), i = o.indexOf(g), j = i + dir; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; saveGroups({ ...gd, order: o }); };
+  const moveAgent = (agent, g, before = null) => saveGroups(gd => G.moveAgent(gd, tree.groups.flatMap(x => x.items.map(i => i.name)), agent, g, before));
+  const moveGroup = (g, dir) => saveGroups(gd => G.moveGroup(gd, g, dir));
   return { gd, setGd, saveGroups, addGroup, renameGroup, deleteGroup, moveAgent, moveGroup };
 }
 

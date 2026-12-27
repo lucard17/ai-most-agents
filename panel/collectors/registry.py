@@ -4,12 +4,16 @@ agents(name, seen, category) — кто когда-либо был жив и н�
 categories(name, pos) — порядок категорий; layouts(name, data) — сохранённые раскладки; actions — журнал действий (без текста сообщений и вывода команд).
 Старые файлы groups.json / layouts.json при первом запуске переезжают сюда и получают суффикс .migrated.
 """
-import json, os, threading, time
+import hashlib, json, os, threading, time
 
 from . import groups as G
 
 LOCK = threading.RLock()
 STATE = os.path.expanduser("~/.local/state/agents-web")
+
+
+class Conflict(Exception):
+    """The categories changed since the caller read them (its rev is stale)."""
 
 
 def init(c, state_dir=None):
@@ -88,18 +92,29 @@ def forget(c, name):
 
 
 # --- категории ------------------------------------------------------------------------------------------------------------
+def _rev(order, assign, rank):
+    raw = json.dumps([order, assign, rank], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def get_groups(c):
+    """The categories with their `rev`: a save that names a stale rev is refused (another tab, a script or the API
+    changed them since this caller read them) — the caller re-reads and applies its change to what is here now."""
     with LOCK:
         order = [n for (n,) in c.execute("SELECT name FROM categories ORDER BY pos")]
         assign = {n: cat for n, cat in c.execute("SELECT name, category FROM agents WHERE category IS NOT NULL")}
         rank = [n for (n,) in c.execute("SELECT name FROM agents WHERE pos IS NOT NULL ORDER BY pos")]
-    return {"order": order, "assign": assign, "rank": rank}
+    return {"order": order, "assign": assign, "rank": rank, "rev": _rev(order, assign, rank)}
 
 
 def set_groups(c, d, shown=()):
-    """Заменить категории и привязку агентов целиком (в одной транзакции); d проходит проверку groups.validate."""
+    """Заменить категории и привязку агентов целиком (в одной транзакции); d проходит проверку groups.validate.
+    С `rev` в d — только если с тех пор, как его прочли, категории не менялись (иначе Conflict)."""
+    rv = d.get("rev") if isinstance(d, dict) else None
     d = G.validate(d)
     with LOCK:
+        if rv is not None and rv != get_groups(c)["rev"]:
+            raise Conflict("категории уже изменились в другом месте — перечитайте их и повторите")
         # After the first save only agents the registry knows get a row: a page that has not heard of a forget
         # (its copy of the groups still lists the name) must not bring the forgotten agent back. `shown`: names on the
         # screen right now (a window the registry does not track, e.g. MiniMax Code) may still be placed in a category.

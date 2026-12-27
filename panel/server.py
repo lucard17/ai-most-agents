@@ -426,6 +426,8 @@ def post_groups(h):
         _cache.pop("tree", None)
         EVENTS.publish(["tree"])
         return h._send(200, "{}")
+    except registry.Conflict as e:
+        return h._send(409, json.dumps({"error": str(e), "groups": registry.get_groups(DB)}, ensure_ascii=False))
     except ValueError as e:
         return h._send(400, json.dumps({"error": str(e)}, ensure_ascii=False))
     except Exception as e:
