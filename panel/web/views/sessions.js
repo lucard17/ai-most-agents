@@ -1,10 +1,10 @@
 // Раздел «Сессии»: слева категории и агенты со статусами, справа слоты по схеме (и карточка агента, если открыта). Состояние (схема, слоты, свёрнутые, карточка,
 // поиск q, активный слот as, период карточек d) — в адресе. Части — в views/sessions/: state (адрес и геометрия), hooks, filters (шапка), list (категории),
 // card (меню строки), slot (слот и вкладки), term (терминал), meta (бейджи).
-import { html, usePoll, navigate, parseHash, dec, startDrag, clamp, useLocal } from '/ui/kit.js';
+import { html, usePoll, navigate, parseHash, dec, enc, startDrag, clamp, useLocal } from '/ui/kit.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
-import { SCHEMES, docTok, readState, parseSlot, showSlot, cur, writeState, HW, layOf, pad, loadLast, LAST, DROP_DELAY_MS,
-  readActive, readQuery, setQuery, setActiveSlot } from '/views/sessions/state.js';
+import { SCHEMES, docTok, ovTok, readState, parseSlot, showSlot, cur, writeState, HW, layOf, pad, loadLast, LAST, DROP_DELAY_MS,
+  readActive, readQuery, setQuery, setActiveSlot, replaceParams } from '/views/sessions/state.js';
 import { hold } from '/views/sessions/term.js';
 import { Panel } from '/views/sessions/slot.js';
 import { SideTop } from '/views/sessions/filters.js';
@@ -14,7 +14,7 @@ import { useGroups, useActions, useSlotGrid } from '/views/sessions/hooks.js';
 export { SCHEMES };                                          // the quick-access palette lists the schemes
 
 export function Sessions({ route, onTitle }) {
-  const { scheme, T, slots, collapsed, info, cards, limOpen, zen, sideCollapsed, topCollapsed, card } = readState(route.params);
+  const { scheme, T, slots, collapsed, info, cards, limOpen, zen, sideCollapsed, topCollapsed, card, ov } = readState(route.params);
   const toggleZen = () => { const p = { ...route.params }; if (zen) delete p.z; else p.z = '1'; navigate('/sessions', p); };
   const toggleSide = () => { const p = { ...route.params }; if (sideCollapsed) delete p.sb; else p.sb = '1'; navigate('/sessions', p); };   // состояние в адресе: ссылка/перезагрузка/F5/«назад» предсказуемы; ширина панели — в ui.sideW и не теряется
   const toggleTop = () => { const p = { ...route.params }; if (topCollapsed) delete p.st; else p.st = '1'; navigate('/sessions', p); };   // свёрнутость шапки — в адресе, как z/sb/l; пины — в ui.stPins (настройка браузера)
@@ -75,6 +75,15 @@ export function Sessions({ route, onTitle }) {
   // адрес с &doc=<путь> (ссылка от агента или из чата): документ становится вкладкой слота, doc= уходит в o= — F5 и пересылка работают
   const docLink = route.params.doc ? dec(route.params.doc) : '';
   useEffect(() => { if (docLink) place(docTok(docLink)); }, [docLink]);
+  // файл поверх терминала (ov= в адресе): клик по пути/ссылке в терминале открывает оверлей в этом слоте (запись в историю —
+  // браузерное «назад» тоже закрывает); относительные ссылки идут внутри оверлея (replace — без роста истории); Esc/«Назад» — closeOv.
+  const closeOv = () => replaceParams({ ov: '' });
+  const navOv = patch => { if (ov) replaceParams({ ov: enc(ovTok({ ...ov, ...patch })) }); };
+  const openOv = (idx, path, line = 0) => {
+    const agent = cur(T[idx] || { tabs: [] }); if (!agent) return;
+    setActive(idx);
+    navigate('/sessions', { ...parseHash().params, ov: enc(ovTok({ slot: idx, agent, path, line: line || 0, src: line ? 1 : 0 })) });
+  };
   // На слот — новая вкладка справа; на вкладку — рядом с ней (до/после); из другого слота — переезжает.
   // Перенос применяется с паузой: браузер сперва доводит drag-and-drop до конца, и только потом пересоздаются терминалы (зависание Firefox при переносе).
   const dropTab = (idx, name, near = null, after = false) => { setTimeout(() => applyDrop(idx, name, near, after), DROP_DELAY_MS); };
@@ -116,7 +125,8 @@ export function Sessions({ route, onTitle }) {
     <div class=${'gutter' + (zen ? ' zen-hide' : '') + (sideCollapsed ? ' side-hide' : '')} title="потяните, чтобы изменить ширину списка" onPointerDown=${e => { const w0 = sideW; startDrag(e, dx => setSideW(clamp(w0 + dx, 200, 560))); }}></div>
     <div id="workarea"><div id="main" ref=${mainRef} style=${`grid-template-areas:${S.t};grid-template-columns:${cf.map(f => `minmax(0,${f}fr)`).join(' ')};grid-template-rows:${rf.map(f => `minmax(0,${f}fr)`).join(' ')}`}>
       ${T.map((S, idx) => html`<${Panel} key=${idx} idx=${idx} S=${S} by=${by} act=${act} agents=${all} scheme=${scheme} active=${idx === active} onActive=${() => setActive(idx)}
-        onTab=${m => go(scheme, T.map((x, k) => k === idx ? { ...x, a: m } : x))} onCloseTab=${m => closeTab(idx, m)} onPin=${n => go(scheme, T.map((x, k) => { if (k !== idx) return x; const p = x.p || []; return { ...x, p: p.includes(n) ? p.filter(q => q !== n) : [...p, n] }; }))}
+        onTab=${m => { go(scheme, T.map((x, k) => k === idx ? { ...x, a: m } : x)); if (ov && ov.slot === idx) closeOv(); }} onCloseTab=${m => closeTab(idx, m)} onPin=${n => go(scheme, T.map((x, k) => { if (k !== idx) return x; const p = x.p || []; return { ...x, p: p.includes(n) ? p.filter(q => q !== n) : [...p, n] }; }))}
+        ov=${ov && ov.slot === idx && ov.agent === cur(T[idx]) ? ov : null} onOpenOv=${(p, l) => openOv(idx, p, l)} onCloseOv=${closeOv} onNavOv=${navOv}
         onInfoMode=${() => toggleMode(idx)} onTabInfo=${k => tabInfo(idx, k)} onCloseInfo=${() => closeInfo(idx)}
         infoOpen=${info.has(idx) || cards.has(cur(T[idx]))} infoMode=${info.has(idx)} cards=${cards}
         onDrop=${(n, near, after) => dropTab(idx, n, near, after)} onAdd=${n => addToSlot(idx, n)} />`)}

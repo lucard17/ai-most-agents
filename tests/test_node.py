@@ -5,7 +5,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import stat
+import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -184,6 +186,77 @@ class NodeTree(Isolated):
             self.assertEqual(cli.main(["node", "kill", "builder"]), 2)
         self.assertEqual(json.loads(out.getvalue().splitlines()[0])["items"][0]["name"], "builder")
         self.assertIn("usage", err.getvalue())
+
+
+class NodeRead(unittest.TestCase):
+    """aia node read <path>: one text document of this node, the same JSON and rules as the panel's collectors/doc.py."""
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.home = os.path.join(self.tmp, "home")
+        os.mkdir(self.home)
+        self.old = os.environ.get("HOME")
+        os.environ["HOME"] = self.home
+        self.f = self._mk("notes/a.md", "# Заголовок\n\nтекст *раз*\n")
+        self.outside = os.path.join(self.tmp, "outside.txt")
+        with open(self.outside, "w", encoding="utf-8") as f:
+            f.write("outside")
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.old
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _mk(self, rel, text="x", mode=0o644):
+        p = os.path.join(self.home, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(p, mode)
+        return p
+
+    def test_reads_a_text_file_under_home_with_meta_and_cyrillic(self):
+        r = node.read_doc(self.f)
+        self.assertEqual((r["name"], r["path"], r["content"]), ("a.md", os.path.realpath(self.f), "# Заголовок\n\nтекст *раз*\n"))
+        self.assertEqual((r["size"], r["mtime"]), (os.path.getsize(self.f), int(os.stat(self.f).st_mtime)))
+        self.assertEqual(node.read_doc("~/notes/a.md")["name"], "a.md")           # ~ expands to the home
+
+    def test_only_files_under_home_are_read(self):
+        link = os.path.join(self.home, "link.md"); os.symlink(self.outside, link)
+        for bad in ("", "notes/a.md", "/etc/hostname", self.outside, os.path.join(self.home, "..", "outside.txt"), link):
+            self.assertIn("error", node.read_doc(bad), bad)
+        self.assertIn("домашнем", node.read_doc(link)["error"])
+        self.assertIn("каталог", node.read_doc(os.path.join(self.home, "notes"))["error"])
+        self.assertIn("не найден", node.read_doc(os.path.join(self.home, "nope.md"))["error"])
+
+    def test_binary_and_oversize_are_refused_with_meta(self):
+        b = self._mk("bin.dat", "abc")
+        with open(b, "wb") as f:
+            f.write(b"abc\x00def")
+        r = node.read_doc(b)
+        self.assertIn("двоичный", r["error"]); self.assertNotIn("content", r)
+        big = os.path.join(self.home, "big.txt")
+        with open(big, "wb") as f:
+            f.write(b"a" * (node.READ_MAX + 1))
+        r = node.read_doc(big)
+        self.assertIn("больше", r["error"]); self.assertEqual(r["size"], node.READ_MAX + 1)
+
+    def test_secret_files_are_refused_unread(self):
+        for rel in (".config/providers/p1/key", ".config/providers/p1/claude/key", "proj/.env", "proj/prod.env", ".netrc",
+                    "proj/credentials.json", ".ssh/config", ".gnupg/pubring.kbx", ".config/aimost/bots/b.json"):
+            r = node.read_doc(self._mk(rel, "TOPSECRET"))
+            self.assertIn("secret file", r.get("error", ""), rel); self.assertNotIn("content", r, rel)
+        self.assertIn("secret file", node.read_doc(self._mk("proj/api_token.txt", "t", 0o600))["error"])
+        self.assertIn("content", node.read_doc(self._mk("proj/token-notes.md", "t")))   # not owner-only: allowed
+        self.assertIn("content", node.read_doc(self._mk("proj/plain.txt", "x", 0o600)))  # owner-only, no secret word
+
+    def test_cli_read_prints_json(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(cli.main(["node", "read", self.f]), 0)
+            self.assertEqual(cli.main(["node", "read"]), 2)
+        self.assertEqual(json.loads(out.getvalue())["content"], "# Заголовок\n\nтекст *раз*\n")
 
 
 if __name__ == "__main__":

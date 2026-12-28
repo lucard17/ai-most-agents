@@ -1,5 +1,6 @@
-// Мини-markdown для вкладки документа: сначала экранируем всё, затем заголовки, списки, цитаты, код, таблицы и ссылки.
-// Относительные ссылки при известном пути документа (base) получают data-doc="<абсолютный путь>" — их ловит вкладка.
+// Мини-markdown для вкладки/оверлея документа: сначала экранируем всё, затем заголовки, списки, цитаты, код, таблицы и ссылки.
+// Относительные ссылки при известном пути документа (base) получают data-doc="<абсолютный путь>" (и data-line из #L<n>) — их ловит просмотрщик.
+// Блок ```mermaid отдаётся как <pre class="md-mermaid"> — ui/mermaid.js рисует его схемой (лениво).
 export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unent = s => s.replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
 
@@ -23,7 +24,8 @@ function inline(src, base) {
     const h = unent(href);
     if (/^(https?:|mailto:)/i.test(h)) return `<a href="${esc(h)}" target="_blank" rel="noopener">${t}</a>`;
     if (h.startsWith('#') || !base) return t;
-    return `<a href="#" data-doc="${esc(resolve(base, href))}">${t}</a>`;
+    const ln = h.match(/#L(\d+)$/);
+    return `<a href="#" data-doc="${esc(resolve(base, h))}"${ln ? ` data-line="${ln[1]}"` : ''}>${t}</a>`;
   });
   s = s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/__([^_]+)__/g, '<b>$1</b>')
     .replace(/~~([^~]+)~~/g, '<s>$1</s>')
@@ -38,11 +40,11 @@ export function md(src, base = '') {
   const flush = () => { if (para.length) { out.push(`<p>${inline(para.join(' '), base)}</p>`); para.length = 0; } };
   while (i < lines.length) {
     const ln = lines[i];
-    if (/^\s*```/.test(ln)) {                                    // ограждённый код — как есть
-      flush(); const buf = []; i++;
+    if (/^\s*```/.test(ln)) {                                    // ограждённый код — как есть; ```mermaid — схема (ui/mermaid.js)
+      flush(); const lang = ln.replace(/^\s*```/, '').trim().split(/\s+/)[0].toLowerCase(); const buf = []; i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
       i++;
-      out.push(`<pre class="md-code"><code>${esc(buf.join('\n'))}</code></pre>`); continue;
+      out.push(lang === 'mermaid' ? `<pre class="md-mermaid">${esc(buf.join('\n'))}</pre>` : `<pre class="md-code"><code>${esc(buf.join('\n'))}</code></pre>`); continue;
     }
     const h = ln.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (h) { flush(); const n = h[1].length; out.push(`<h${n}>${inline(h[2], base)}</h${n}>`); i++; continue; }

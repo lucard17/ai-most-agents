@@ -41,6 +41,7 @@
   aia agent show|ls|check [<name>] [--json]   an agent as one view: role, harness, recipe, settings, home, memory, plugins, manifest (read-only)
   aia recipe show|set|off [...]        the return recipe of a named session
   aia node tree --json                 this machine's agents as JSON for a panel that polls it over ssh (read-only)
+  aia node read <path>                 one text document of this node as JSON for the panel's file viewer (read-only)
   aia ask once [--dry-run]             type answers given in chat into the open question dialogs (`ask watch`: the hook's watcher)
   aia hook stop|session-start|budget   Claude Code hooks (JSON on stdin); Codex roles use `stop` and `budget` too
   aia codex-hooks install|remove|status|check   the engine's hooks in Codex's hooks.json (Stop self-compact, PostToolUse budget) and their trust

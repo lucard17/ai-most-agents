@@ -9,9 +9,11 @@ dead node never blocks the page. A bad answer, a failed command or a timeout mak
 Optional, per node, only when the operator writes them (without them the node stays read-only):
     "attach": ["ssh", "-t", "<host>", "docker", "exec", "-it", "<container>", "tmux", "attach", "-t", "agents:{window}"]
     "actions": {"restart": ["ssh", "<host>", "docker", "restart", "<container>"], "close": ["ssh", "<host>", "docker", "exec", "<container>", "tmux", "kill-window", "-t", "{window}"]}
-`attach` (a live terminal) and `actions` (`restart`, `close`) are argument lists like `cmd`: no shell, and the only substitution is
-`{agent}` (the agent's name on the node) and `{window}` (its tmux window id from the node's own answer), each a whole-string
-replacement of a validated value. The panel invents no command of its own.
+    "doc": ["ssh", "-o", "BatchMode=yes", "<host>", "docker", "exec", "<container>", "aia", "node", "read", "{path}"]
+`attach` (a live terminal), `actions` (`restart`, `close`) and `doc` (a text document of that node for the file viewer) are argument
+lists like `cmd`: no shell. `attach`/`actions` substitute only `{agent}` (the agent's name on the node) and `{window}` (its tmux
+window id from the node's own answer); `doc` substitutes only `{path}` (an absolute path, validated), and the command prints the
+same JSON as `/api/doc`. The panel invents no command of its own.
 """
 import json, os, re, select, subprocess, threading, time
 
@@ -27,6 +29,7 @@ DEFAULT_TIMEOUT, MAX_TIMEOUT = 10, 30
 STALE_AFTER = 3          # intervals
 WINDOW = re.compile(r"^@[0-9]{1,9}\Z")
 PLACEHOLDERS = {"{agent}", "{window}"}
+DOC_PATH = re.compile(r"^/[^\x00-\x1f\x7f]{1,999}\Z")
 REMOTE_ACTIONS = ("restart", "close")
 
 
@@ -39,11 +42,11 @@ def _num(v, lo, hi, default):
     return min(max(v, lo), hi) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
 
 
-def _argv(v):
-    """A valid argument list (no shell) whose only `{...}` are {agent} / {window}, else None."""
+def _argv(v, placeholders=PLACEHOLDERS):
+    """A valid argument list (no shell) whose only `{...}` are the allowed placeholders, else None."""
     if not isinstance(v, list) or not 0 < len(v) <= 40 or any(not isinstance(a, str) or not a or len(a) > 500 or "\0" in a for a in v):
         return None
-    if any(set(re.findall(r"\{[^{}]*\}", a)) - PLACEHOLDERS or a.count("{") != a.count("}") for a in v):
+    if any(set(re.findall(r"\{[^{}]*\}", a)) - placeholders or a.count("{") != a.count("}") for a in v):
         return None
     return v
 
@@ -65,7 +68,8 @@ def load_config(path=None):
         interval = _num(spec.get("interval"), MIN_INTERVAL, MAX_INTERVAL, DEFAULT_INTERVAL)
         acts = spec.get("actions") if isinstance(spec.get("actions"), dict) else {}
         out[name] = {"cmd": cmd, "interval": interval, "timeout": _num(spec.get("timeout"), 2, MAX_TIMEOUT, min(DEFAULT_TIMEOUT, interval)),
-                     "attach": _argv(spec.get("attach")), "actions": {k: _argv(acts[k]) for k in REMOTE_ACTIONS if _argv(acts.get(k))}}
+                     "attach": _argv(spec.get("attach")), "actions": {k: _argv(acts[k]) for k in REMOTE_ACTIONS if _argv(acts.get(k))},
+                     "doc": _argv(spec.get("doc"), {"{path}"})}
     return out
 
 
@@ -78,6 +82,18 @@ def expand(template, agent, window=""):
     if uses_window and not (isinstance(window, str) and WINDOW.match(window)):
         raise ValueError("the node did not report a window for this agent")
     return [a.replace("{agent}", agent).replace("{window}", window if uses_window else "") for a in template]
+
+
+def expand_doc(template, path):
+    """The argv of a node's `doc` command for one absolute file path: only `{path}` is substituted (never through a shell).
+    ValueError when the path is not an absolute printable path or the template has other placeholders."""
+    if not isinstance(template, list) or not any("{path}" in a for a in template):
+        raise ValueError("the doc command has no {path}")
+    if any("{agent}" in a or "{window}" in a for a in template):
+        raise ValueError("the doc command has a foreign placeholder")
+    if not isinstance(path, str) or not DOC_PATH.match(path) or ".." in path.split("/"):
+        raise ValueError("bad path")
+    return [a.replace("{path}", path) for a in template]
 
 
 def _run(cmd, timeout, limit=MAX_BYTES):

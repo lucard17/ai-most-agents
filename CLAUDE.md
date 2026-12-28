@@ -125,7 +125,9 @@ of git.
   nginx), `ttyd-agents` (7682, terminals), `aia-dashboard` (8765, spend), tmux session `agents`; sections Sessions
   (role/category tree, cards, session settings, document tabs `#/sessions?doc=<path>` with `GET /api/doc`,
   Providers/limits, inbox mode — the global switch and each session's effective cli/chat badge), Attention, Spend; API `/api/…`,
-  collectors `panel/collectors/`; `aia node tree --json` — the remote-node contract.
+  collectors `panel/collectors/`; `aia node tree --json` — the remote-node contract, `aia node read <path>` — a document of the
+  node for the panel's file viewer; in the terminal a path link opens the file as an overlay over the same session (`ov=` in
+  the address; Esc returns to the terminal), markdown with Mermaid and a source view (`docs/node-and-panel.md`).
 
 ## Config (personal, outside git)
 

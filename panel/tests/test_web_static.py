@@ -617,10 +617,10 @@ class Static(unittest.TestCase):
         js = read("views/sessions.js")
         for s in ("const DOC_P = 'doc~';", "const docTok = p => DOC_P + b64u(", "const isDoc = t =>", "const docPathOf = t =>",
                   "const docLabel = t =>", "function DocTab({ path, onOpenDoc })", "import { md } from '/ui/md.js';",
-                  "fetch('/api/doc?path=' + enc(path))", "const docLink = route.params.doc ? dec(route.params.doc) : '';",
+                  "'/api/doc?path=' + enc(path) + '&node=' + enc(node)", "const docLink = route.params.doc ? dec(route.params.doc) : '';",
                   "if (docLink) place(docTok(docLink));", "const addIsDoc = addRaw.startsWith('/') || addRaw.startsWith('~/');",
                   "открыть документ: ${addRaw}", "dtab ? html`<${DocTab} key=${name} path=${docPathOf(name)} onOpenDoc=${p => onAdd(docTok(p))} />`",
-                  "infoOpen && !dtab && html`<div class=\"slotcard\"", "dangerouslySetInnerHTML=${{ __html: md(d.content, d.path) }}",
+                  "infoOpen && !dtab && html`<div class=\"slotcard\"", "dangerouslySetInnerHTML=${{ __html: md(content, path) }}",
                   "a.getAttribute('data-doc')"):
             self.assertIn(s, js, s)
         self.assertIn("!isDoc(menu.n) && html`<div class=\"menu-it\"", js)                 # doc tabs skip agent-only menu items
@@ -653,7 +653,7 @@ class Static(unittest.TestCase):
 
     def test_the_sessions_page_is_split_into_parts(self):
         parts = sorted(os.listdir(os.path.join(WEB, "views", "sessions")))
-        self.assertEqual(parts, ["card.js", "filters.js", "groupops.js", "hooks.js", "list.js", "meta.js", "newagent.js", "osc52.js", "rank.js", "slot.js", "state.js", "term.js"])
+        self.assertEqual(parts, ["card.js", "docview.js", "filters.js", "groupops.js", "hooks.js", "links.js", "list.js", "meta.js", "newagent.js", "osc52.js", "rank.js", "slot.js", "state.js", "term.js"])
         with open(os.path.join(WEB, "views", "sessions.js"), encoding="utf-8") as f:
             self.assertLess(len(f.read().splitlines()), 200)                           # the page itself only composes the parts
 
@@ -708,6 +708,80 @@ class Static(unittest.TestCase):
     def test_the_panels_text_calls_the_five_minute_pass_the_agents_pass(self):
         for rel in ("views/agentsec.js", "views/config.js", "views/agent.js", "app.js"):
             self.assertNotRegex(read(rel).lower(), r"диспетчер|dispatcher")
+
+    def test_a_terminal_path_link_opens_a_file_overlay_and_esc_returns_to_the_same_terminal(self):
+        js = read("views/sessions.js")                                              # sessions.js + all of views/sessions/*.js
+        for s in ("import { attachLinks } from '/views/sessions/links.js';", "attachLinks(t, () => linkCtx.current)",
+                  "onOpen=${(p, l) => onOpenOv && onOpenOv(p, l)}", "cwd=${item.cwd || ''}"):
+            self.assertIn(s, js, s)
+        for s in ("export function findLinks(text, cwd = '')", "export function attachLinks(term, get)",
+                  "registerLinkProvider", "provideLinks", "absPath(cwd, body)", "file://"):
+            self.assertIn(s, read("views/sessions/links.js"), s)
+        for s in ("export function DocOverlay({ ov, node = '', top = 34, onClose, onNav, onToTab })",
+                  "iframe терминала не размонтируется", "← Назад", "e.key !== 'Escape'", "addEventListener('keydown', h, true)",
+                  "dispatchEvent(new Event('termrefocus'))", "doc-ov-src", "Исходник", "Просмотр", "doc-ov-tab", "renderMermaid(box.current)",
+                  "scrollIntoView({ block: 'center' })", "data-ln=${i + 1}", "onOpenDoc(a.getAttribute('data-doc'), +(a.getAttribute('data-line') || 0))"):
+            self.assertIn(s, read("views/sessions/docview.js"), s)
+        # the overlay is drawn over the mounted terminal in the same slot; the terminal is not swapped out for it
+        self.assertIn("${ov && !dtab && item && !infoOpen && html`<${DocOverlay} ov=${ov}", js)
+        self.assertIn("ready ? html`<${Term} key=${name} item=${item}", js)
+        self.assertIn("const ovTok = ({ slot = 0, src = 0, line = 0, path = '', agent = '' } = {})", read("views/sessions/state.js"))
+        self.assertIn("const parseOv = s =>", read("views/sessions/state.js"))
+        self.assertIn("ov: p.ov || ''", read("views/sessions/state.js"))               # survives every state write
+        for s in ("const closeOv = () => replaceParams({ ov: '' });", "const openOv = (idx, path, line = 0) =>",
+                  "if (ov && ov.slot === idx) closeOv();", "onCloseOv=${closeOv} onNavOv=${navOv}"):
+            self.assertIn(s, read("views/sessions.js"), s)
+        css = read("style.css")
+        for sel in (".doc-ov{", ".doc-ov .doc{", ".doc-src{", ".doc-src .ls.hl{", ".md pre.md-mermaid{", ".md pre.md-mermaid.md-mermaid-done{"):
+            self.assertIn(sel, css, sel)
+
+    def test_terminal_links_recognise_paths_relative_to_the_session_cwd_with_line_numbers(self):
+        """findLinks is pure JS: run it in node over the path shapes an agent prints in a terminal line."""
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        path = os.path.join(WEB, "views", "sessions", "links.js")
+        script = ("import { findLinks, absPath } from %r;\n"
+                  "const out = [\n"
+                  "  findLinks('see /home/u/p/mp/role-files.md then', '/home/u/p/mp').map(f => [f.raw, f.path, f.line]),\n"
+                  "  findLinks('открой docs/guide.md:34 и src/a.py', '/work/repo').map(f => [f.raw, f.path, f.line]),\n"
+                  "  findLinks('role-files.md, context.md:7; ~/notes/a.md and ./b.md ../c.md', '/w').map(f => [f.raw, f.path, f.line]),\n"
+                  "  findLinks('url https://example.com/a/b.md and http://x.y/z:12', '/w').map(f => f.raw),\n"
+                  "  findLinks('file:///home/u/a/b.py:7 ok', '').map(f => [f.raw, f.path, f.line]),\n"
+                  "  findLinks('/compact /tmp 1/2 e.g. v1.2 agents.localhost', '/w').map(f => f.raw),\n"
+                  "  [absPath('/a/b/c', '../d.md'), absPath('/a/b', './x.md'), absPath('', 'rel.md'), absPath('/a/b', '~/q.md')],\n"
+                  "];\n"
+                  "console.log(JSON.stringify(out));\n") % ("file://" + path,)
+        out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=True).stdout
+        got = json.loads(out)
+        self.assertEqual(got[0], [["/home/u/p/mp/role-files.md", "/home/u/p/mp/role-files.md", 0]])
+        self.assertEqual(got[1], [["docs/guide.md", "/work/repo/docs/guide.md", 34], ["src/a.py", "/work/repo/src/a.py", 0]])
+        self.assertEqual(got[2], [["role-files.md", "/w/role-files.md", 0], ["context.md", "/w/context.md", 7],
+                                  ["~/notes/a.md", "~/notes/a.md", 0], ["./b.md", "/w/b.md", 0], ["../c.md", "/c.md", 0]])
+        self.assertEqual(got[3], [])                                               # http(s) stays with ttyd's WebLinksAddon
+        self.assertEqual(got[4], [["/home/u/a/b.py", "/home/u/a/b.py", 7]])         # file:/// -> the path itself
+        self.assertEqual(got[5], [])                                               # slash commands and prose are not files
+        self.assertEqual(got[6], ["/a/b/d.md", "/a/b/x.md", "", "~/q.md"])
+
+    def test_markdown_draws_mermaid_and_keeps_line_anchors(self):
+        import hashlib
+        mjs = read("ui/md.js")
+        for s in ("md-mermaid", "lang === 'mermaid'", "#L(\\d+)$", "data-line="):
+            self.assertIn(s, mjs, s)
+        mm = read("ui/mermaid.js")
+        for s in ("/vendor/mermaid.min.js", "securityLevel: 'strict'", "renderMermaid(root)",
+                  "m.parse(src, { suppressErrors: true })", "m.render(", "md-mermaid-err", "mmd-err"):
+            self.assertIn(s, mm, s)
+        vend = os.path.join(WEB, "vendor", "mermaid.min.js")
+        self.assertTrue(os.path.isfile(vend))
+        sums = open(os.path.join(WEB, "vendor", "SHA256SUMS"), encoding="utf-8").read()
+        self.assertIn(hashlib.sha256(open(vend, "rb").read()).hexdigest() + "  mermaid.min.js", sums)
+        self.assertIn("mermaid 11.4.1", open(os.path.join(WEB, "vendor", "README.md"), encoding="utf-8").read())
+        with open(os.path.join(WEB, "..", "collectors", "doc.py"), encoding="utf-8") as f:
+            doc = f.read()
+        self.assertIn("def read_remote(node, path)", doc)
+        self.assertIn('"/api/doc": get_doc', open(os.path.join(WEB, "..", "server.py"), encoding="utf-8").read())
 
 
 if __name__ == "__main__":

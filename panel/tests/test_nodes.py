@@ -53,6 +53,18 @@ class Config(unittest.TestCase):
             f.write("{not json")
         self.assertEqual(nodes.load_config(p), {})
 
+    def test_the_doc_command_is_read_and_takes_only_the_path_placeholder(self):
+        c = nodes.load_config(self.write({"nodes": {
+            "n1": {"cmd": ["x"], "doc": ["ssh", "h", "aia", "node", "read", "{path}"]},
+            "n2": {"cmd": ["x"], "doc": ["x", "{agent}"]},
+            "n3": {"cmd": ["x"], "attach": ["ssh", "{path}"]},
+            "n4": {"cmd": ["x"], "doc": "cat"}}}))
+        self.assertEqual(c["n1"]["doc"][-1], "{path}")
+        self.assertIsNone(c["n2"]["doc"])           # doc knows only {path}
+        self.assertIsNone(c["n3"]["attach"])        # attach/actions know only {agent}/{window}
+        self.assertIsNone(c["n4"]["doc"])
+        self.assertEqual(c["n2"]["cmd"], ["x"])     # a bad doc drops the command alone, the node stays
+
 
 class Reload(unittest.TestCase):
     """The config file is watched: no restart of the panel for a new node."""
@@ -421,6 +433,17 @@ class RemoteConfig(unittest.TestCase):
         for bad in ("", "3", "@", "@x", "@1;ls", "@1234567890"):
             with self.assertRaises(ValueError):
                 nodes.expand(["tmux", "{window}"], "builder", bad)
+
+    def test_expand_doc_substitutes_only_the_path_as_one_argument(self):
+        self.assertEqual(nodes.expand_doc(["ssh", "h", "aia", "node", "read", "{path}"], "/home/agent/файл.md"),
+                         ["ssh", "h", "aia", "node", "read", "/home/agent/файл.md"])
+        for bad in ("relative/x.md", "", "/a/../b", "/a\x00b", "/a\nb", "/" + "x" * 1000, None):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                nodes.expand_doc(["a", "{path}"], bad)
+        with self.assertRaises(ValueError):
+            nodes.expand_doc(["a", "{agent}"], "/a/b")               # no {path} in the command
+        with self.assertRaises(ValueError):
+            nodes.expand_doc(["a", "{path}", "{agent}"], "/a/b")     # a foreign placeholder
 
     def test_window_is_kept_only_when_valid(self):
         p = poller(fake("print(%r)" % tree_json(ITEM, dict(ITEM, name="b2", window="@1;rm"))))

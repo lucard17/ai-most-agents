@@ -261,7 +261,10 @@ def get_roles(h, q):                                   # roles for the «new age
     return h._send(200, json.dumps(actions.list_roles(), ensure_ascii=False))
 
 
-def get_doc(h, q):                                     # документ вкладки: текст из домашнего каталога, без кэша
+def get_doc(h, q):                                     # документ: текст из домашнего каталога или узла (node=), без кэша
+    node = unquote(q.get("node", ""))
+    if node:
+        return h._send(200, json.dumps(cdoc.read_remote(node, unquote(q.get("path", ""))), ensure_ascii=False))
     return h._send(200, json.dumps(cdoc.read(unquote(q.get("path", ""))), ensure_ascii=False))
 
 

@@ -2,6 +2,7 @@
 import { html, enc, isPaletteKey } from '/ui/kit.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { attachClipboard } from '/views/sessions/osc52.js';
+import { attachLinks } from '/views/sessions/links.js';
 
 // Провайдеры (aia limits): строка подписки — общий кирпич /ui/limits.js (тот же вид в «Расходах»).
 // Агент, переезжающий из слота в слот: пока старый терминал закрывает соединение, новый не открывается (иначе два клиента
@@ -11,9 +12,11 @@ const HOLD_MS = 700;
 const hold = name => { held.add(name); setTimeout(() => { held.delete(name); dispatchEvent(new Event('termhold')); }, HOLD_MS); };
 
 // Живой терминал окна tmux (ttyd за /term/): ввод как в настоящем терминале; фокус — при наведении мыши.
-function Term({ item, onEnter, active }) {
+// Ссылки-пути в выводе (cwd сессии — для относительных) кликаются в оверлей файла: onOpen(путь, строка).
+function Term({ item, onEnter, active, cwd = '', onOpen }) {
   const [, tick] = useState(0); useEffect(() => { const h = () => tick(n => n + 1); addEventListener('termhold', h); return () => removeEventListener('termhold', h); }, []);
   const f = useRef(null); const enter = useRef(onEnter); enter.current = onEnter;
+  const linkCtx = useRef({ cwd, onOpen }); linkCtx.current = { cwd, onOpen };
   // Клик/фокус внутри терминала (тот же origin — слушаем документ iframe) делает слот активным
   // Слот становится активным от нажатия мыши в терминале, а не от фокуса: ttyd сам хватает фокус при (пере)подключении — такой фокус
   // из неактивного слота сбрасываем, иначе ввод уходит в слот, который человек не выбирал (в том числе в тот, где tmux не открылся).
@@ -37,6 +40,7 @@ function Term({ item, onEnter, active }) {
         if (t && t.attachCustomKeyEventHandler) {
           clearInterval(t0);
           attachClipboard(w, t);   // copy in the session (OSC 52) -> the desktop clipboard
+          attachLinks(t, () => linkCtx.current);   // пути к файлам в выводе → оверлей поверх терминала
           t.attachCustomKeyEventHandler(e => {
             if (e.type !== 'keydown' || e.key !== 'Enter' || e.isComposing || e.altKey || e.metaKey || !(e.ctrlKey !== e.shiftKey)) return true;
             e.preventDefault(); t.input(e.ctrlKey ? '\x1b[13;5u' : '\x1b[13;2u', true); return false;   // 5 = Ctrl, 2 = Shift

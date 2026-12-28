@@ -48,7 +48,7 @@ def sess_index():
         pid = j.get("pid")
         if j.get("name") and j.get("nameSource") != "derived" and pid and os.path.exists(f"/proc/{pid}"):
             out[j["name"]] = {"status": j.get("status"), "updated": j.get("statusUpdatedAt") or j.get("updatedAt"), "pid": pid, "sid": j.get("sessionId"),
-                              "agent": bool(j.get("agent"))}
+                              "agent": bool(j.get("agent")), "cwd": j.get("cwd")}
     return out
 
 
@@ -158,7 +158,7 @@ def _enrich(it, si):
         # to its own model, and the flag would name the alias, not the model that really answered
         model = (log_model(si["sid"]) if si.get("sid") else "") or pi["model"]
         it.update(model=model, launcher=launcher, ctx=ctx_pct(si["sid"], lambda t, _m=model: agent_card.session_window(si["sid"], si["pid"], _m, t)["tokens"]) if si.get("sid") else None,
-                  idle=int(time.time() - si["updated"] / 1000) if si.get("updated") else None, unread=unread(it["name"]))
+                  idle=int(time.time() - si["updated"] / 1000) if si.get("updated") else None, unread=unread(it["name"]), cwd=si.get("cwd") or "")
     return it
 
 

@@ -5,10 +5,21 @@ import { dec, enc, parseHash, navigate } from '/ui/kit.js';
 // подпись — имя файла. Токен живёт в `o=` как имя агента: ✕, перетаскивание, закрепление, раскладки, F5.
 const DOC_P = 'doc~';
 const b64u = s => { let b = ''; for (const c of new TextEncoder().encode(s)) b += String.fromCharCode(c); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const unb64u = b => { try { const x = String(b || '').replace(/-/g, '+').replace(/_/g, '/'); return new TextDecoder().decode(Uint8Array.from(atob(x), c => c.charCodeAt(0))); } catch { return ''; } };
 const docTok = p => DOC_P + b64u(String(p || ''));
 const isDoc = t => typeof t === 'string' && t.startsWith(DOC_P);
-const docPathOf = t => { try { const b = t.slice(DOC_P.length).replace(/-/g, '+').replace(/_/g, '/'); return new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0))); } catch { return ''; } };
+const docPathOf = t => unb64u(String(t || '').slice(DOC_P.length));
 const docLabel = t => { const p = docPathOf(t); return p.split('/').pop() || p; };
+
+// Оверлей файла поверх терминала слота: `ov=<слот>.<исходник>.<строка>.<b64url путь>.<b64url агент>` в адресе (URL = состояние):
+// клик по ссылке из терминала открывает файл поверх сессии, Esc/«Назад» убирает ov; перезагрузка/ссылка восстанавливает.
+const ovTok = ({ slot = 0, src = 0, line = 0, path = '', agent = '' } = {}) => `${slot | 0}.${src ? 1 : 0}.${line | 0}.${b64u(String(path))}.${b64u(String(agent))}`;
+const parseOv = s => {
+  const p = String(s || '').split('.');
+  if (p.length !== 5 || !/^\d+$/.test(p[0]) || !/^\d+$/.test(p[1]) || !/^\d+$/.test(p[2])) return null;
+  const path = unb64u(p[3]), agent = unb64u(p[4]);
+  return path ? { slot: +p[0], src: p[1] === '1' ? 1 : 0, line: +p[2], path, agent } : null;
+};
 
 const UNGROUPED = 'Без категории';
 export const SCHEMES = {
@@ -26,7 +37,7 @@ function readState(params) {
   const collapsed = new Set(params.c ? params.c.split(',').filter(Boolean).map(dec) : []);
   const info = new Set((params.i || '').split('').filter(d => /[0-9]/.test(d)).map(Number));   // the slots whose info mode is on (`i=02`): every tab of such a slot shows its info
   const cards = new Set((params.f || '').split(',').filter(Boolean).map(dec));               // agents whose own tab shows its info window (`f=имя,имя`) — not the slot's mode
-  return { scheme, T, slots, collapsed, info, cards, limOpen: params.l === '1', zen: params.z === '1', sideCollapsed: params.sb === '1', topCollapsed: params.st === '1', card: params.a ? dec(params.a) : '' };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info; `l=1` — the limits block is open; `z=1` — zen mode (only the slots); `sb=1` — the side panel is collapsed to a strip; `st=1` — the sidetop module is collapsed to a compact row
+  return { scheme, T, slots, collapsed, info, cards, limOpen: params.l === '1', zen: params.z === '1', sideCollapsed: params.sb === '1', topCollapsed: params.st === '1', card: params.a ? dec(params.a) : '', ov: parseOv(dec(params.ov || '')) };   // `a=<agent>` is only a link: it puts the agent into a slot and opens its own info; `l=1` — the limits block is open; `z=1` — zen mode (only the slots); `sb=1` — the side panel is collapsed to a strip; `st=1` — the sidetop module is collapsed to a compact row; `ov` — файл поверх терминала слота
 }
 // слот = вкладки «a+b+c», активная помечена «*» (имена агентов — только [A-Za-z0-9._-])
 const parseSlot = x => {
@@ -41,7 +52,7 @@ const writeState = (scheme, T, collapsed, info = new Set(), cards = new Set()) =
   navigate('/sessions', {
   s: scheme, o: T.some(S => S.tabs.length) ? T.map(S => enc(showSlot(S))).join(',') : '', c: [...collapsed].map(enc).join(','), i: on.join(''),
   f: cd.map(enc).join(','), a: '', l: p.l || '', z: p.z || '', sb: p.sb || '', st: p.st || '', q: p.q || '', as: p.as || '', d: p.d || '', ag: p.ag || '', nw: p.nw || '',
-  ct: on.length || cd.length ? p.ct || '' : '' }); };   // the info tab (ct) lives while any info window is open; `l=1` (limits open), `z=1` (zen mode), `sb=1` (side panel collapsed), `st=1` (sidetop collapsed), `q` (search), `as` (active slot) and `d` (card period) and `ag` (the card's agent section is open) and `nw` (the new-agent form is open) survive every state write
+  ov: p.ov || '', ct: on.length || cd.length ? p.ct || '' : '' }); };   // `ov` — открытый поверх терминала файл: переживает записи состояния (пока вкладка та же — его видно, Sessions закрывает при смене вкладки)   // the info tab (ct) lives while any info window is open; `l=1` (limits open), `z=1` (zen mode), `sb=1` (side panel collapsed), `st=1` (sidetop collapsed), `q` (search), `as` (active slot) and `d` (card period) and `ag` (the card's agent section is open) and `nw` (the new-agent form is open) survive every state write
 
 // границы между слотами: по шаблону областей находим, где граница есть (соседние клетки — разные области), и тянем доли fr
 const gridOf = t => t.split('" "').map(r => r.replace(/"/g, '').trim().split(/\s+/));
@@ -75,4 +86,4 @@ export const readActive = (params, n) => Math.min(Math.max(0, parseInt(params.as
 export const readQuery = params => params.q ? dec(params.q) : '';
 export const setQuery = v => replaceParams({ q: v ? enc(v) : '' });
 export const setActiveSlot = i => replaceParams({ as: i ? String(i) : '' });
-export { DOC_P, b64u, docTok, isDoc, docPathOf, docLabel, UNGROUPED, readState, parseSlot, showSlot, cur, writeState, gridOf, boundaries, PAD, GAP, HW, layOf, pad, LAST, DROP_DELAY_MS, loadLast };
+export { DOC_P, b64u, unb64u, docTok, isDoc, docPathOf, docLabel, ovTok, parseOv, UNGROUPED, readState, parseSlot, showSlot, cur, writeState, gridOf, boundaries, PAD, GAP, HW, layOf, pad, LAST, DROP_DELAY_MS, loadLast };

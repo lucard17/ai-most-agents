@@ -33,14 +33,37 @@ stdout:
   `tests/test_node.py::NodeTree::test_cli_prints_json_and_refuses_other_arguments`.
 - `AIA_NODE_NAME` sets the node name (else the host name, sanitized to `[A-Za-z0-9._-]`, up to 40 chars);
   `AIA_TMUX`, `AIA_SESSIONS` (otherwise the `sessions/` of every Claude config dir, provider dirs included), `AIA_INBOX`, `AIA_PROJECTS`, `AIA_PROC` override the paths for odd layouts and tests.
+- `aia node read <path>` — one text document of this node for the panel's file viewer: the same JSON the panel's
+  `/api/doc` answers (`{path, name, size, mtime, content}` or `{error, …}`). Only a regular text file whose real path is
+  inside the node user's home (a symlink out is refused), absolute or `~/…`; binaries (a NUL byte) and files over 2 MB are
+  refused with their name and size; secret files are refused before reading (a `key` file under `~/.config/providers/*/`,
+  `.env`/`*.env`, `.netrc`, `credentials*`, anything under `~/.ssh/`, `~/.gnupg/`, `~/.config/aimost/bots/`, and
+  owner-only (no group/other bits) files whose name has key/token/secret). Exactly one argument; anything else — usage and
+  exit 2. `Test: tests/test_node.py::NodeRead::test_reads_a_text_file_under_home_with_meta_and_cyrillic`,
+  `tests/test_node.py::NodeRead::test_only_files_under_home_are_read`,
+  `tests/test_node.py::NodeRead::test_secret_files_are_refused_unread`,
+  `tests/test_node.py::NodeRead::test_binary_and_oversize_are_refused_with_meta`,
+  `tests/test_node.py::NodeRead::test_cli_read_prints_json`.
 
 ## The panel side — polling
 
 Configured in `~/.config/ai-most-agents/config.json` (or `$AIA_CONFIG_HOME/config.json`), key `nodes`:
 
 ```json
-{"nodes": {"host-a": {"cmd": ["ssh", "-o", "BatchMode=yes", "host-a", "aia", "node", "tree", "--json"], "interval": 15}}}
+{"nodes": {"host-a": {"cmd": ["ssh", "-o", "BatchMode=yes", "host-a", "aia", "node", "tree", "--json"], "interval": 15,
+                      "doc": ["ssh", "-o", "BatchMode=yes", "host-a", "aia", "node", "read", "{path}"]}}}
 ```
+
+`doc` is optional and off unless written: an argument list like `cmd` (no shell) whose only placeholder is `{path}`
+(an absolute path on that node; validated — no `..`, no control characters) that prints the same JSON as `/api/doc`. A
+node without `doc` keeps its files unread by the panel (the overlay shows «у узла … не задана команда doc»). The reply
+is checked field by field — `path`, `name`, `size`, `mtime`, `content` (a text ≤ 2 MB, no NUL byte) or `error`; nothing
+else of it is passed on. `Test: panel/tests/test_nodes.py::Config::test_the_doc_command_is_read_and_takes_only_the_path_placeholder`,
+`panel/tests/test_nodes.py::RemoteConfig::test_expand_doc_substitutes_only_the_path_as_one_argument`,
+`panel/tests/test_doc.py::Remote::test_the_nodes_doc_command_returns_the_text_and_fields_are_checked`,
+`panel/tests/test_doc.py::Remote::test_a_bad_reply_a_failed_command_a_missing_doc_and_a_relative_path_are_errors`,
+`panel/tests/test_doc.py::Remote::test_an_oversize_or_binary_reply_is_refused`,
+`panel/tests/test_doc.py::Api::test_get_api_doc_with_node_asks_the_nodes_doc_command`.
 
 - `cmd` is an argument list run without a shell, stdin closed; the panel adds nothing to it. `interval` — seconds
   between polls (clamped 5–3600, default 15); optional `timeout` — hard limit of one poll (clamped 2–30, default
@@ -153,22 +176,45 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   active. An empty slot shows the same `+` button (top-right corner). `style.css`: `.ph .k.add`,
   `.panel.empty .k.add`, `.menu.addmenu`, `.addmenu .addq/.list/.it-a`.
   `Test: panel/tests/test_web_static.py::Static::test_the_slot_panel_has_an_add_agent_button`.
-- **Document tabs in a slot** (`panel/web/views/sessions.js`, `panel/web/ui/md.js`, `panel/collectors/doc.py`,
-  `GET /api/doc?path=…`): a document is a slot tab like an agent — its token in `o=` is `doc~<base64url(abs path)>`
-  (alphabet without `+ ! *`, so `parseSlot`/`showSlot` keep it), the tab label is the file name (📄) and the body is
-  a viewer instead of the terminal. `DocTab` fetches `/api/doc?path=…` (polled every 10 s while visible and by ↻),
-  renders `*.md`/`*.markdown` with the small escaping renderer `ui/md.js` (headings, lists, quotes, fenced code,
-  GFM tables, inline code/bold/italic/strike/links) and other text monospace; a relative markdown link becomes an
-  in-panel link (`data-doc` → `resolve`) that opens the target as a new tab of the same slot (`addToSlot`). Doc
-  tabs close, pin, drag/reorder and move between slots and take part in saved layouts. Adding: the slot's `+` menu
-  accepts a document path (a query starting with `/` or `~/`) as the first entry; a link
-  `#/sessions?doc=<abs or ~/path>` (encoded) puts the document into a slot on load (`docLink` →
-  `place(docTok(path))`, like `a=<agent>` for the card) and `doc=` disappears into the state `o=`. The server
-  reads only a regular text file whose real path is inside the panel user's home directory (`~` expands to it,
-  symlinks out are refused), refuses binaries (NUL byte) and files over 2 MB, refuses secret files before reading them (`{error, path}`: a `key` file under `~/.config/providers/*/`, `.env`/`*.env`, `.netrc`, `credentials*`, anything under `~/.ssh/`, `~/.gnupg/`, `~/.config/aimost/bots/`, and owner-only (no group/other bits) files whose name has key/token/secret), answers 200
-  `{path, name, size, mtime, content}` or `{error, path, name, size?, mtime?}`; no cache.
+- **Document tabs in a slot and the file overlay** (`panel/web/views/sessions.js`, `views/sessions/slot.js`,
+  `views/sessions/docview.js`, `views/sessions/links.js`, `views/sessions/term.js`, `ui/md.js`, `ui/mermaid.js`,
+  `collectors/doc.py`, `GET /api/doc?path=…[&node=…]`): a document is a slot tab like an agent — its token in `o=` is
+  `doc~<base64url(abs path)>` (alphabet without `+ ! *`, so `parseSlot`/`showSlot` keep it), the tab label is the file
+  name (📄) and the body is a viewer instead of the terminal. `DocTab` fetches `/api/doc?path=…` (polled every 10 s
+  while visible and by ↻) and shows `DocBody`: `*.md`/`*.markdown` with the small escaping renderer `ui/md.js`
+  (headings, lists, quotes, fenced code, GFM tables, inline code/bold/italic/strike/links; a ```mermaid fence becomes
+  `<pre class="md-mermaid">` drawn as a diagram by `ui/mermaid.js` — the vendored `vendor/mermaid.min.js` (11.4.1) is
+  loaded lazily on the first diagram, `securityLevel: "strict"`, HTML labels off; a syntax error keeps the source and
+  marks the block `md-mermaid-err`; a `#L<n>` link anchor becomes `data-line`) and other text as the source view with
+  line numbers; a relative markdown link becomes an in-panel link (`data-doc` → `resolve`) that opens the target as a
+  new tab of the same slot (`addToSlot`). Doc tabs close, pin, drag/reorder and move between slots and take part in
+  saved layouts. Adding: the slot's `+` menu accepts a document path (a query starting with `/` or `~/`) as the first
+  entry; a link `#/sessions?doc=<abs or ~/path>` (encoded) puts the document into a slot on load (`docLink` →
+  `place(docTok(path))`, like `a=<agent>` for the card) and `doc=` disappears into the state `o=`.
+- **File from a terminal link — the overlay** (`views/sessions/links.js`, `views/sessions/docview.js`,
+  `views/sessions/slot.js`): a path printed by an agent in the terminal is clickable. `Term`, once ttyd has created
+  `window.term`, registers an xterm.js link provider (`attachLinks`; the pure part `findLinks`/`absPath` runs in node
+  for the test): absolute paths (`/a/b…`), `~/…`, `./…`, `../…`, relative paths whose last segment has a known
+  extension (a bare `context.md` too), optionally `:line[:col]`, and `file:///…`; http(s) URLs stay with ttyd's
+  WebLinksAddon (overlapping candidates are skipped). Relative ones are resolved against the session's cwd (`item.cwd`
+  in `/api/tree` — the local session file's cwd, or the node's answer for a remote agent). A click opens `DocOverlay`
+  over the terminal area below the tab strip in the same slot while the terminal iframe stays mounted: the URL carries
+  `ov=<slot>.<src>.<line>.<b64url path>.<b64url agent>` (`ovTok`/`parseOv` in `views/sessions/state.js`, kept by every
+  state write), opening is a history entry (browser Back closes the overlay), links inside it and closing replace the
+  state; Esc or «← Назад» closes and gives the focus back to the terminal (`termrefocus`) — the terminal's scroll
+  (tmux copy-mode), typed input and the iframe itself stay as they were; changing the slot's tab closes the overlay.
+  The header: «← Назад», the path, `стр. N` when a line was given, size, mtime, «Исходник»/«Просмотр» for markdown
+  (a line target opens the source on that line, highlighted and scrolled into view), ⧉ opens the file as a separate
+  DocTab of the same slot, ↻ reloads. A file of a remote agent is read by its node (`node=` → the node's `doc`
+  command, see above). Only text, read-only: HTML in markdown is escaped, mermaid is strict, http(s) links open a new
+  tab with `rel="noopener"`. The server reads only a regular text file whose real path is inside the panel user's home
+  directory (`~` expands to it, symlinks out are refused), refuses binaries (NUL byte) and files over 2 MB, refuses
+  secret files before reading them (`{error, path}`: a `key` file under `~/.config/providers/*/`, `.env`/`*.env`,
+  `.netrc`, `credentials*`, anything under `~/.ssh/`, `~/.gnupg/`, `~/.config/aimost/bots/`, and owner-only (no
+  group/other bits) files whose name has key/token/secret), answers 200 `{path, name, size, mtime, content}` or
+  `{error, path, name, size?, mtime?}`; no cache.
   `/api/role?days=` is parsed as an int, clamped to 1..365, a bad value falls back to 3.
-  `Test: panel/tests/test_doc.py` (`test_secret_files_are_refused_unread`), `panel/tests/test_registry.py::T::test_migrate_keeps_the_legacy_rank_whatever_the_state_dir_is_called`, `panel/tests/test_doc.py::Api::test_role_days_is_parsed_clamped_and_never_a_500`, `panel/tests/test_web_static.py::Static::test_document_tabs_live_in_the_slot_tab_strip_and_open_from_a_doc_link`.
+  `Test: panel/tests/test_doc.py` (`test_secret_files_are_refused_unread`), `panel/tests/test_registry.py::T::test_migrate_keeps_the_legacy_rank_whatever_the_state_dir_is_called`, `panel/tests/test_doc.py::Api::test_role_days_is_parsed_clamped_and_never_a_500`, `panel/tests/test_web_static.py::Static::test_document_tabs_live_in_the_slot_tab_strip_and_open_from_a_doc_link`, `panel/tests/test_web_static.py::Static::test_a_terminal_path_link_opens_a_file_overlay_and_esc_returns_to_the_same_terminal`, `panel/tests/test_web_static.py::Static::test_terminal_links_recognise_paths_relative_to_the_session_cwd_with_line_numbers`, `panel/tests/test_web_static.py::Static::test_markdown_draws_mermaid_and_keeps_line_anchors`. The live browser check is `panel/tests/file-viewer.check.py`.
 - **Zen mode** of **Сессии** (`z=1` in the address, kept by every state write in `writeState`): only the slots stay —
   the left navigation (`#nav`, `app.js`) and the `#side` panel with its gutter (`views/sessions.js`) get `.zen-hide`
   (`display:none`) and are not unmounted, so the sidebar/tree state is kept; everything else in the URL
@@ -494,7 +540,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
 
 ### Panel API (agents use only the read-only GETs)
 
-GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?name=<name>` (card: session, inbox, params, `inbox_mode`), `/api/session-config?name=<name>` (the configuration form's data), `/api/doc?path=<abs>` (a text document under the panel user's home for a document tab: `{path, name, size, mtime, content}` or `{error, …}`), `/api/role?name=<name>&days=N`
+GET: `/api/agents` (live agents; includes the flat `inbox_mode`), `/api/agent?name=<name>` (card: session, inbox, params, `inbox_mode`), `/api/session-config?name=<name>` (the configuration form's data), `/api/doc?path=<abs>[&node=<node>]` (a text document under the panel user's home — or of a remote node through its `doc` command — for a document tab and the file overlay: `{path, name, size, mtime, content}` or `{error, …}`), `/api/role?name=<name>&days=N`
 (proxy to `aia dashboard`), `/api/tree` (categories, slots, nodes), `/api/providers`, `/api/provider-models`
 (`{alias: [model, …]}` for the model selects), `/api/roles`, `/api/deepseek`, `/api/models`, `/api/limits`, `/api/session-mode` (the global inbox mode of ai-most: `{"ok", "value", "at", "since", "error"}`), `/api/usage-providers?days=N` (spend by provider and family from `usage.db`, days 1..30, a bad days is a 400), `/api/usage-roles?days=N` (role spend for the period: the same numbers as `aia usage report` — per role and subscription $ and `limit_pct`; days 1..30, a bad days is a 400), `/api/usage-provider?alias=…&days=N` (one provider: models, days, peak / off-peak; bad alias or days is a 400), `/api/provider-sessions` (`{alias: [name, …]}` — live sessions standing on each provider now: the tree's live items whose launcher is the provider's launcher), `/api/attention` (waiting, unread, desktop notifications, and `limits` — subscriptions failing for `limits.alert_after` consecutive polls),
 `/api/actions` (journal), `/api/job?id=<id>` (result of a long action), `/api/groups` (categories `{order, assign, rank, rev}` — `rev` is a `sha1` of the content), `/api/layouts`. POST (Host and `Origin` checked): `/api/action` (the

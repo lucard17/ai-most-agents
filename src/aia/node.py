@@ -2,10 +2,13 @@
 
   aia node tree --json     one JSON object on stdout:
       {"node": <name>, "ts": <unix time>, "items": [{name, mark, status, model, ctx, idle, unread, cwd, window, launcher}]}
+  aia node read <path>     one text document of this node for the panel's file viewer: the same JSON the panel's
+                           /api/doc answers ({path, name, size, mtime, content} or {error, …}); absolute path inside the
+                           home directory, secret files refused before reading, binary/over 2 MB refused
 
-The command takes no other arguments and writes nothing: it reads the tmux windows, the live session files and the tail
-of each transcript, and prints only these fields (never message text, environment values or keys). At most MAX_ITEMS
-items and MAX_BYTES of output.
+The tree command takes no other arguments and writes nothing: it reads the tmux windows, the live session files and the
+tail of each transcript, and prints only these fields (never message text, environment values or keys). At most
+MAX_ITEMS items and MAX_BYTES of output.
 
 Environment (tests and odd layouts): `$AIA_NODE_NAME` (else the host name), `$AIA_TMUX` (tmux binary),
 `$AIA_SESSIONS` (replaces ~/.claude/sessions), `$AIA_INBOX` (replaces ~/.local/state/aimost/inbox), `$AIA_PROC`,
@@ -17,6 +20,7 @@ these functions once the node format has settled.
 
 from __future__ import annotations
 
+import fnmatch
 import glob
 import json
 import os
@@ -32,6 +36,9 @@ from . import claude, config, effective, procs
 MAX_ITEMS = 200
 MAX_BYTES = 256 * 1024
 USAGE_TAIL = 64 * 1024   # how much of a transcript's end is read per agent
+READ_MAX = 2 * 1024 * 1024      # same limit as the panel's collectors/doc.py
+SECRET_DIRS = (".ssh", ".gnupg", os.path.join(".config", "aimost", "bots"))
+SECRET_WORDS = ("key", "token", "secret")
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,60}\Z")
 WINDOW_RE = re.compile(r"^@[0-9]{1,9}\Z")
 # the mark a hook puts in front of a tmux window name -> neutral status word
@@ -175,9 +182,72 @@ def render(data: dict) -> str:
         data["items"] = data["items"][: len(data["items"]) // 2]
 
 
+def _is_secret(p: str, home: str) -> bool:
+    """The same rule as the panel's collectors/doc.py: credentials, keys and tokens are refused before any read."""
+    rel = os.path.relpath(p, home)
+    parts = rel.split(os.sep)
+    name = parts[-1].lower()
+    for d in SECRET_DIRS:
+        dp = d.split(os.sep)
+        if parts[:len(dp)] == dp:
+            return True
+    if len(parts) >= 4 and parts[:2] == [".config", "providers"] and "key" in parts[3:]:
+        return True
+    if name == ".env" or fnmatch.fnmatch(name, "*.env") or name == ".netrc" or name.startswith("credentials"):
+        return True
+    try:
+        st = os.stat(p)
+    except OSError:
+        return False
+    return (st.st_mode & 0o077) == 0 and any(w in name for w in SECRET_WORDS)
+
+
+def read_doc(path: str, max_bytes: int = READ_MAX) -> dict:
+    """One text document for the panel's file viewer (the same JSON and rules as panel/collectors/doc.py)."""
+    raw = (path or "").strip() if isinstance(path, str) else ""
+    if not raw:
+        return {"error": "нужен путь к документу"}
+    if not (raw.startswith("/") or raw.startswith("~/")):
+        return {"error": "нужен абсолютный путь (или ~/…)", "path": raw}
+    home = os.path.realpath(os.path.expanduser("~"))
+    try:
+        p = os.path.realpath(os.path.expanduser(raw))
+    except (OSError, ValueError):
+        return {"error": "неверный путь", "path": raw}
+    if p != home and not p.startswith(home + os.sep):
+        return {"error": "только файлы в домашнем каталоге", "path": raw}
+    name = os.path.basename(p) or p
+    if _is_secret(p, home):
+        return {"error": "secret file — not shown", "path": raw}
+    try:
+        st = os.stat(p)
+    except OSError:
+        return {"error": "файл не найден", "path": p, "name": name}
+    meta = {"path": p, "name": name, "size": st.st_size, "mtime": int(st.st_mtime)}
+    if os.path.isdir(p):
+        return {"error": "это каталог", **meta}
+    if not os.path.isfile(p):
+        return {"error": "не обычный файл", **meta}
+    if st.st_size > max_bytes:
+        return {"error": "файл больше %d МБ — не показан" % (max_bytes // (1024 * 1024)), **meta}
+    try:
+        with open(p, "rb") as f:
+            data = f.read(max_bytes + 1)
+    except OSError:
+        return {"error": "не удалось прочитать файл", **meta}
+    if len(data) > max_bytes:
+        return {"error": "файл больше %d МБ — не показан" % (max_bytes // (1024 * 1024)), **meta}
+    if b"\x00" in data:
+        return {"error": "двоичный файл — не показан", **meta}
+    return {**meta, "content": data.decode("utf-8", errors="replace")}
+
+
 def main(argv: List[str]) -> int:
-    if argv != ["tree", "--json"]:
-        print("usage: aia node tree --json", file=sys.stderr)
-        return 2
-    print(render(tree()))
-    return 0
+    if argv == ["tree", "--json"]:
+        print(render(tree()))
+        return 0
+    if len(argv) == 2 and argv[0] == "read":
+        print(json.dumps(read_doc(argv[1]), ensure_ascii=False))
+        return 0
+    print("usage: aia node tree --json | aia node read <path>", file=sys.stderr)
+    return 2

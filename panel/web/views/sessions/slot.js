@@ -2,10 +2,10 @@
 import { html, enc, clamp, statusClass, statusLabel } from '/ui/kit.js';
 import { useState, useEffect, useRef, useLayoutEffect } from 'preact/hooks';
 import { Agent } from '/views/agent.js';
-import { md } from '/ui/md.js';
 import { SCHEMES, docTok, isDoc, docPathOf, docLabel, cur } from '/views/sessions/state.js';
 import { TAB_FIELDS, setTabPref, useTabPrefs, Meta, InboxMode, tip } from '/views/sessions/meta.js';
 import { Term } from '/views/sessions/term.js';
+import { DocBody, DocOverlay, useDoc } from '/views/sessions/docview.js';
 
 // Пока тащат агента, iframe с терминалом не должен перехватывать события мыши — иначе в занятый слот не бросить (class dragging → pointer-events:none, style.css)
 // страховка: во время перетаскивания мышь не двигается (события mousemove нет) — значит, если класс остался, он «залип» и слой броска закрывает терминал
@@ -21,23 +21,18 @@ function scrollActiveTabIntoView(tr) {
   if (left != null) tr.scrollTo({ left, behavior: 'smooth' });
 }
 
-// Вкладка документа: содержимое из GET /api/doc (md — рендером, иной текст/код — моноширинно), ↻ и опросы при показе;
-// ссылки на соседние md открывают документ новой вкладкой этого слота (data-doc → onOpenDoc).
+// Вкладка документа: содержимое из GET /api/doc (md — рендером с Mermaid, иной текст/код — исходником с номерами строк),
+// ↻ и опросы при показе; относительные ссылки открывают документ новой вкладкой этого слота (data-doc → onOpenDoc).
 function DocTab({ path, onOpenDoc }) {
-  const [d, setD] = useState(null); const [err, setErr] = useState('');
-  const load = async () => { try { const r = await fetch('/api/doc?path=' + enc(path)); setD(await r.json()); setErr(''); } catch { setErr('ошибка запроса к панели'); } };
-  useEffect(() => { load(); const t = setInterval(() => { if (!document.hidden) load(); }, 10000); const vis = () => { if (!document.hidden) load(); }; document.addEventListener('visibilitychange', vis); return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis); }; }, [path]);
-  const mdFile = /\.(md|markdown)$/i.test(path);
+  const [d, err, load] = useDoc(path, '');
   const at = d && d.mtime ? new Date(d.mtime * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
   return html`<div class="doc">
     <div class="doc-meta"><span class="p" title=${path}>${path}</span>${d && d.size != null ? html`<span>${d.size} Б</span>` : null}${at ? html`<span title="изменён">${at}</span>` : null}<button class="ibtn doc-re" title="перечитать файл" onClick=${e => { e.stopPropagation(); load(); }}>↻</button></div>
-    ${err ? html`<div class="bad doc-err">${err}</div>` : !d ? html`<div class="dim doc-err">загрузка…</div>` : d.error ? html`<div class="bad doc-err">${d.error}</div>`
-      : mdFile ? html`<div class="md" dangerouslySetInnerHTML=${{ __html: md(d.content, d.path) }} onClick=${e => { const a = e.target.closest && e.target.closest('a[data-doc]'); if (a) { e.preventDefault(); onOpenDoc && onOpenDoc(a.getAttribute('data-doc')); } }} />`
-        : html`<pre class="doc-pre">${d.content}</pre>`}
+    ${err ? html`<div class="bad doc-err">${err}</div>` : html`<${DocBody} d=${d} path=${(d && d.path) || path} onOpenDoc=${p => onOpenDoc && onOpenDoc(p)} />`}
   </div>`;
 }
 
-export function Panel({ idx, S, by, agents = [], scheme, active, act, onActive, onTab, onCloseTab, onPin, onDrop, onAdd, onInfoMode, onTabInfo, onCloseInfo, infoOpen, infoMode, cards }) {
+export function Panel({ idx, S, by, agents = [], scheme, active, act, onActive, onTab, onCloseTab, onPin, onDrop, onAdd, onInfoMode, onTabInfo, onCloseInfo, infoOpen, infoMode, cards, ov, onOpenOv, onCloseOv, onNavOv }) {
   const [over, setOver] = useState(false);
   const [tabOver, setTabOver] = useState(null);           // над какой вкладкой тащат: {n, after} — линия до/после
   // мягкий старт: терминалы слотов подключаются по очереди (idx × 400 мс), а не все сразу при обновлении страницы
@@ -109,7 +104,8 @@ ${addBtn}
       ${!isDoc(menu.n) && html`<hr /><div class="lbl">Показывать на вкладке</div>
       ${TAB_FIELDS.map(([k, l]) => html`<div class="menu-it" onClick=${() => setTabPref(k, prefs[k] === false)}>${prefs[k] === false ? '☐' : '☑'} ${l}</div>`)}`}</div>`}
     ${infoOpen && !dtab && html`<div class="slotcard" style=${'top:' + phH + 'px'} onClick=${e => e.stopPropagation()}><${Agent} key=${name} name=${name} onClose=${() => onCloseInfo()} /></div>`}
-    ${dtab ? html`<${DocTab} key=${name} path=${docPathOf(name)} onOpenDoc=${p => onAdd(docTok(p))} />` : item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item && item.mux === 'bg' ? html`<div class="pb">фоновая сессия (claude --bg) — вкладки tmux нет; <button class="btn inline" id="bg-to-tab" title="остановить фоновую и открыть её в tmux-вкладке (aia up <name>)" onClick=${e => { e.stopPropagation(); act('up', name, 'Во вкладку'); }}>Во вкладку</button> или <code>aia tab attach ${name}</code>; информация и настройки — в окне ⓘ вкладки</div>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active && !infoOpen} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    ${dtab ? html`<${DocTab} key=${name} path=${docPathOf(name)} onOpenDoc=${p => onAdd(docTok(p))} />` : item && item.live === false && !item.remote ? html`<pre class="pb">не запущен — ▶ в меню «⋯» агента слева; информация и настройки — в окне ⓘ вкладки</pre>` : item && item.remote && !item.term ? html`<pre class="pb">удалённый агент (узел ${item.node}): только чтение — терминал не настроен (attach в конфиге узла); данные — в информации вкладки (правая кнопка по вкладке → ⓘ Информация)</pre>` : item && item.mux === 'bg' ? html`<div class="pb">фоновая сессия (claude --bg) — вкладки tmux нет; <button class="btn inline" id="bg-to-tab" title="остановить фоновую и открыть её в tmux-вкладке (aia up <name>)" onClick=${e => { e.stopPropagation(); act('up', name, 'Во вкладку'); }}>Во вкладку</button> или <code>aia tab attach ${name}</code>; информация и настройки — в окне ⓘ вкладки</div>` : item ? (ready ? html`<${Term} key=${name} item=${item} onEnter=${onActive} active=${active && !infoOpen} cwd=${item.cwd || ''} onOpen=${(p, l) => onOpenOv && onOpenOv(p, l)} />` : html`<pre class="pb">подключение…</pre>`) : html`<pre class="pb">вкладки нет — сессия не поднята?</pre>`}
+    ${ov && !dtab && item && !infoOpen && html`<${DocOverlay} ov=${ov} node=${item.remote ? item.node : ''} top=${phH} onClose=${() => onCloseOv && onCloseOv()} onNav=${patch => onNavOv && onNavOv(patch)} onToTab=${p => { onCloseOv && onCloseOv(); onAdd(docTok(p)); }} />`}
     <div class="dropz" ...${dnd}></div>
   </div>`;
 }

@@ -313,6 +313,25 @@ body.dragging .dropz{display:flex}
 .md blockquote{margin:.6em 0;padding:0 var(--sp-5);border-left:3px solid var(--line-strong);color:var(--dim)}
 .md hr{margin:1em 0;border:0;border-top:1px solid var(--line)}
 .md table.md-tbl{margin:.6em 0;border-collapse:collapse}.md table.md-tbl th,.md table.md-tbl td{padding:3px var(--sp-4);border:1px solid var(--line);text-align:left}.md table.md-tbl th{color:var(--dim);font-weight:normal}
+/* Файл поверх терминала слота (оверлей из ссылки в терминале): iframe терминала не размонтируется под ним */
+.doc-ov{position:absolute;left:0;right:0;bottom:0;z-index:6;display:flex;flex-direction:column;background:var(--bg);border-top:1px solid var(--line-strong);outline:none}
+.doc-ov .doc{flex:1;min-height:0}
+.doc-ov-meta{gap:var(--sp-2)}
+.doc-ov-meta .p{flex:1;min-width:6em}
+.doc-ov-meta .btn.inline{margin-left:0}
+.doc-ov-line{margin-right:auto}
+/* Исходник: строки с номерами, подсветка строки перехода (path:line) */
+.doc-src{flex:1;padding:var(--sp-3) 0;font:var(--fs-md)/1.45 var(--font-mono);min-width:max-content}
+.doc-src .ls{display:flex;padding:0 var(--sp-4) 0 var(--sp-2);white-space:pre}
+.doc-src .ls.hl{background:var(--sel);box-shadow:inset 2px 0 0 var(--accent)}
+.doc-src .ln-n{flex:0 0 auto;width:5ch;padding-right:var(--sp-3);text-align:right;color:var(--dim);user-select:none}
+.doc-src .ln-t{flex:1;white-space:pre}
+/* Mermaid: блок ```mermaid рисуется схемой; ошибка разбора — рамка и подпись, исходник остаётся */
+.md pre.md-mermaid{margin:.6em 0;padding:var(--sp-4) var(--sp-5);background:var(--side);border:1px solid var(--line);border-radius:var(--r-0);overflow:auto;font:var(--fs-md)/1.35 var(--font-mono);white-space:pre}
+.md pre.md-mermaid.md-mermaid-done{background:none;border:0;padding:var(--sp-2) 0;font:inherit;white-space:normal;text-align:center}
+.md pre.md-mermaid.md-mermaid-err{border-color:var(--bad)}
+.md pre.md-mermaid svg{max-width:100%;height:auto}
+.mmd-err{color:var(--bad);font:var(--fs-sm) var(--font-ui);margin-top:var(--sp-2);text-align:left;white-space:normal}
 .dot.docd{background:var(--link)}
 .askb{background:var(--chip-cli-bg);color:var(--chip-cli-fg);cursor:pointer}
 .it.ask{flex-direction:column;align-items:stretch;cursor:default}.it.ask .asktop{cursor:pointer;display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:baseline}.it.ask .asktitle{flex:1 1 20em;word-break:break-word}
