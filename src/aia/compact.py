@@ -466,16 +466,18 @@ def _wait_compacted(sid: str, offset: int, cc: dict, log) -> bool:
 CODEX_REFUSAL = "is disabled while a task is in progress"
 
 
-def _codex_compact_refused(adapter, req: dict, tries: int = 3, pause: float = 0.4) -> bool:
+def _codex_compact_refused(adapter, req: dict, before: str = "", tries: int = 3, pause: float = 0.4) -> bool:
     """A /compact that arrives while a Codex turn runs is refused: `'/compact' is disabled while a task is in
-    progress.` (a fresh inbox event started the turn right after the Stop hook). No compaction event will come — the
-    request goes back to .busy, where the idle pass retries it when the composer is free."""
+    progress.` (a fresh inbox event started the turn right after the Stop hook). Only a NEW refusal line counts — an
+    older one left in the scrollback is not this refusal. No compaction event would come — the request goes back to
+    .busy, where the idle pass retries it when the composer is free."""
+    was = (before or "").count(CODEX_REFUSAL)
     for i in range(tries):
         try:
             scr = adapter.screen(req["session"], req["pane"]) or ""
         except Exception:
             scr = ""
-        if CODEX_REFUSAL in scr:
+        if scr.count(CODEX_REFUSAL) > was:
             return True
         if i + 1 < tries:
             time.sleep(pause)
@@ -493,6 +495,10 @@ def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
             offset = os.path.getsize(rollout)
         except OSError:
             offset = 0
+    try:
+        before = adapter.screen(req["session"], req["pane"]) or ""
+    except Exception:
+        before = ""
     why = deliver.type_one(cfg, req, "/compact", lg, "codex", command=True)
     if why == "busy":
         _log("type %s: codex input busy — /compact not typed" % sid)
@@ -501,7 +507,7 @@ def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
         _log("type %s: %s did not type (codex)" % (sid, req["adapter"]))
         return "failed"
     _log("type %s: typed /compact into %s %s (codex)" % (sid, req["session"], req["pane"]))
-    if _codex_compact_refused(adapter, req):
+    if _codex_compact_refused(adapter, req, before):
         _log("type %s: codex refused /compact (a task is in progress) — request back to .busy" % sid)
         return "busy"
     if not req.get("wake"):

@@ -613,15 +613,43 @@ class CodexCompact(Isolated):
         self.assertIn("codex input busy", self.log())
 
     def test_compact_refused_while_a_task_is_in_progress_goes_back_to_busy(self):
-        self.world["tmux"]["dev"]["panes"][0]["screen"] = CODEX_REFUSED
-        self.save_world()
         self.assertEqual(self.request("focus")[0], 0)
+
+        def refuse():
+            deadline = time.time() + 2  # wait until /compact was typed, then the TUI shows its refusal
+            while time.time() < deadline:
+                try:
+                    if self.load_world()["tmux"]["dev"]["panes"][0].get("typed"):
+                        break
+                except (OSError, ValueError, KeyError, IndexError):
+                    pass
+                time.sleep(0.01)
+            time.sleep(0.02)
+            self.load_world()
+            self.world["tmux"]["dev"]["panes"][0]["screen"] = CODEX_REFUSED
+            self.save_world()
+        t = threading.Thread(target=refuse)
+        t.start()
         codex_stop(SID)
+        t.join(1)
         self.assertEqual(self.typed(), ["/compact", "C-Enter"])
         self.assertIn("codex refused /compact", self.log())
         reqp = os.path.join(self.tmp, "state", "compact", SID + ".json")
         self.assertFalse(os.path.exists(reqp))
         self.assertTrue(os.path.exists(reqp + ".busy"))
+
+    def test_an_old_refusal_in_the_scrollback_is_not_this_refusal(self):
+        # /compact went through after an earlier refusal is still on the screen: the compaction event comes and the
+        # wake-up is typed, the request is not sent back to .busy
+        self.world["tmux"]["dev"]["panes"][0]["screen"] = CODEX_REFUSED
+        self.save_world()
+        self.assertEqual(self.request("focus")[0], 0)
+        t = self.append_compacted()
+        codex_stop(SID)
+        t.join(1)
+        self.assertEqual(self.typed(), ["/compact", "C-Enter",
+                                        "$ai-most-agents:wake-up focus", "<ENTER>"])
+        self.assertNotIn("codex refused /compact", self.log())
 
     def test_without_a_compaction_event_the_wake_up_is_not_typed(self):
         self.config({"compact": {"codex_compact_timeout": 0.08}}, user=True)
