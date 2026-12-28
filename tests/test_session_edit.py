@@ -489,6 +489,20 @@ class WriteFailures(Base):
         self.check(r, "provider", ["model"])
         self.assertEqual(self.own()["cwd"], self.project)
 
+    def test_a_failing_provider_write_names_the_reason_it_printed(self):
+        from unittest import mock
+        from aia import providers
+
+        def refuse(cfg, name, alias, dry, say):
+            say("cannot move session probe: target already has /x/e3e8.jsonl")
+            return 1
+
+        with mock.patch.object(providers, "apply", side_effect=refuse):
+            r = session_edit.apply("probe", {"provider": "go"})
+        self.assertIn("target already has", r["errors"]["provider"])
+        self.assertNotEqual(r["errors"]["provider"], "provider not changed")
+        self.assertNotIn("provider", r["written"])
+
     def test_a_failing_cwd_write(self):
         from unittest import mock
         with mock.patch.object(recipe, "set_field", side_effect=OSError("ro")):

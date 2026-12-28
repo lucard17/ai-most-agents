@@ -458,7 +458,11 @@ def apply(name: str, changes: dict, dry: bool = False) -> dict:
             return ""
 
         def provider():
-            return "provider not changed" if providers.apply(cfg, name, plan["provider"][1], False, lambda t: None) else ""
+            said = []
+            rc = providers.apply(cfg, name, plan["provider"][1], False, said.append)
+            if not rc:
+                return ""
+            return "; ".join(said) or "provider not changed"
 
         def pin_home():
             if plan["home"][1] is None:
