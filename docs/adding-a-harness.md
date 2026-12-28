@@ -224,7 +224,8 @@ unsupported result), `tests/test_wakelist.py` (one parse, path rule, registry-wi
       (`bin/aia-<harness>-skills install|remove|status`) that symlinks skills into the harness's user skill dir and
       never touches names that are not our links.
 - [ ] Minimum set: `home`, `pre-compact`, `wake-up`, `self-compact`, `sleep`; add `self-restart`, `session-config`
-      only where the harness can support them (otherwise say what replaces them).
+      only where the harness can support them (otherwise say what replaces them); `ask` where the harness has no
+      owner's question dialog — a card in chat through the bridge (`aimost post --ask`), not a text question.
 - [ ] Write the skill texts for that harness's real invocation: Claude uses `/slash` skills; Codex invokes skills by
       `$mention` (its catalog names ours `ai-most-agents:<skill>`) or `/skills`, and has no `/wake-up` command — say
       so in the skill instead of copying Claude's `/wake-up`.

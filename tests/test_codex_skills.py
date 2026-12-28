@@ -39,6 +39,14 @@ class Texts(unittest.TestCase):
                        "codex-settings", "Relay the command's answer"):
             self.assertIn(needed, text)
 
+    def test_ask_skill_sends_the_question_as_a_chat_card(self):
+        with open(os.path.join(ROOT, "codex", "skills", "ask", "SKILL.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertTrue(text.startswith("---\nname: ask\ndescription: "))
+        for needed in ("aimost post --ask", "the owner's direct message", "--sink plan", "plan ask", "question id", "answer",
+                       "End the turn", "request_user_input", "relay"):
+            self.assertIn(needed, text)
+
 
 class Installer(unittest.TestCase):
     def setUp(self):
@@ -56,7 +64,7 @@ class Installer(unittest.TestCase):
         for name, src in (("home", "mcode/skills/home"), ("pre-compact", "mcode/skills/pre-compact"),
                           ("sleep", "mcode/skills/sleep"), ("wake-up", "mcode/skills/wake-up"),
                           ("self-compact", "codex/skills/self-compact"), ("self-restart", "codex/skills/self-restart"),
-                          ("session-config", "codex/skills/session-config")):
+                          ("session-config", "codex/skills/session-config"), ("ask", "codex/skills/ask")):
             p = os.path.join(self.dst, name)
             self.assertTrue(os.path.islink(p), name)
             self.assertEqual(os.path.realpath(p), os.path.realpath(os.path.join(ROOT, src)), name)

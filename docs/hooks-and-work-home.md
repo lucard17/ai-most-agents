@@ -276,9 +276,17 @@ session map. `Test: tests/test_codex.py`, `panel/tests/test_codex.py`.
 
 Codex reads user skills from `~/.codex/skills/<name>/SKILL.md`; `bin/aia-codex-skills [install [--force] | remove |
 status]` symlinks the shared `home`, `pre-compact`, `sleep` and `wake-up` skills from `mcode/skills/` and the Codex-only
-`self-compact` from `codex/skills/` (env `AIA_CODEX_SKILLS_DIR`, default `~/.codex/skills`), never touching a name
-that is not our link. Codex invokes a skill by a `$` mention (`$ai-most-agents:wake-up`) or `/skills`, not as a slash
-command; it has its own built-in `/compact` (with an optional focus in 0.174+) and auto-compaction.
+`self-compact`, `self-restart`, `session-config` and `ask` from `codex/skills/` (env `AIA_CODEX_SKILLS_DIR`, default
+`~/.codex/skills`), never touching a name that is not our link. `ask` is the Codex replacement of the Claude `/ask`
+command: a question to the owner goes to chat as a card with buttons (`aimost post --ask <spec>.json`; a role
+without a bot posts through the relay into the owner's direct message; a question on a plan stage is recorded first
+with `plan ask` and posted with `--sink plan --ref <plan>/Q-<n>`), then the turn ends and the answer comes as an
+`answer` event into the inbox. The Codex built-in `request_user_input` / `request_user_input_async` tool is not that
+card — the TUI shows no question the owner sees, it only answers `{"accepted":true}`
+(`Test: tests/test_codex_skills.py::Texts::test_ask_skill_sends_the_question_as_a_chat_card`). Codex invokes a skill by
+a `$` mention (`$ai-most-agents:wake-up`) or `/skills`, not as a slash command; it has its own built-in `/compact` (with
+an optional focus in 0.174+) and auto-compaction. A running Codex process reads its skill catalog at start — a newly
+installed skill shows up after the role is restarted (`aia restart run <role>`).
 
 `aia codex-hooks install|remove|status|check` manages the engine's groups in `$CODEX_HOME/hooks.json` (default
 `~/.codex/hooks.json`): `Stop` — `<aia> hook stop` (timeout 30, statusMessage `aia: self-compact`): the quality checks
