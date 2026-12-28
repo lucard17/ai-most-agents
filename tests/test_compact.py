@@ -658,6 +658,67 @@ class CodexCompact(Isolated):
         self.assertEqual(self.typed(), ["/compact", "C-Enter"])
         self.assertIn("compacted event not seen", self.log())
 
+    def append_lines(self, lines, after=0.02):
+        """Append rollout records once /compact was typed (the real Codex writes its turn events as it runs)."""
+        def add():
+            deadline = time.time() + 2
+            while time.time() < deadline:
+                try:
+                    if self.load_world()["tmux"]["dev"]["panes"][0].get("typed"):
+                        break
+                except (OSError, ValueError, KeyError, IndexError):
+                    pass
+                time.sleep(0.01)
+            time.sleep(after)
+            with open(self.roll, "ab") as f:
+                for o in lines:
+                    f.write((json.dumps(o) + "\n").encode())
+        t = threading.Thread(target=add)
+        t.start()
+        return t
+
+    def test_an_interrupted_compaction_turn_goes_back_to_busy_at_once(self):
+        """A person stops the compaction turn (`turn_aborted`): the lock is released and the request is retried,
+        not held for the whole codex_compact_timeout."""
+        self.config({"compact": {"codex_compact_timeout": 30}}, user=True)
+        self.assertEqual(self.request("f")[0], 0)
+        t = self.append_lines([{"type": "event_msg", "payload": {"type": "task_started"}},
+                               {"type": "event_msg", "payload": {"type": "turn_aborted", "reason": "interrupted"}}])
+        t0 = time.time()
+        codex_stop(SID)
+        self.assertLess(time.time() - t0, 5)
+        t.join(1)
+        self.assertEqual(self.typed(), ["/compact", "C-Enter"])
+        self.assertIn("compaction turn was interrupted", self.log())
+        reqp = os.path.join(self.tmp, "state", "compact", SID + ".json")
+        self.assertTrue(os.path.exists(reqp + ".busy"))
+        self.assertFalse(os.path.exists(reqp + ".fired"))
+
+    def test_a_compaction_turn_ended_without_the_event_goes_back_to_busy(self):
+        self.config({"compact": {"codex_compact_timeout": 30}}, user=True)
+        self.assertEqual(self.request("f")[0], 0)
+        t = self.append_lines([{"type": "event_msg", "payload": {"type": "task_started"}},
+                               {"type": "event_msg", "payload": {"type": "task_complete"}}])
+        t0 = time.time()
+        codex_stop(SID)
+        self.assertLess(time.time() - t0, 5)
+        t.join(1)
+        self.assertEqual(self.typed(), ["/compact", "C-Enter"])
+        self.assertIn("ended without a compaction event", self.log())
+        reqp = os.path.join(self.tmp, "state", "compact", SID + ".json")
+        self.assertTrue(os.path.exists(reqp + ".busy"))
+
+    def test_an_old_task_complete_before_the_compaction_turn_does_not_end_the_wait(self):
+        """A `task_complete` of the previous turn landing after the offset (a flush race) is not the compaction's end."""
+        self.config({"compact": {"codex_compact_timeout": 30}}, user=True)
+        self.assertEqual(self.request("f")[0], 0)
+        t = self.append_lines([{"type": "event_msg", "payload": {"type": "task_complete"}},
+                               {"type": "event_msg", "payload": {"type": "task_started"}},
+                               {"type": "compacted", "payload": {"message": ""}}])
+        codex_stop(SID)
+        t.join(1)
+        self.assertEqual(self.typed(), ["/compact", "C-Enter", "$ai-most-agents:wake-up f", "<ENTER>"])
+
     def test_mentions_of_the_event_name_in_tool_output_do_not_count(self):
         """A tool output that merely says `context_compacted` is not Codex's compaction event."""
         self.config({"compact": {"codex_compact_timeout": 0.15}}, user=True)

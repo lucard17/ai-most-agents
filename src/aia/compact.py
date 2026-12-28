@@ -429,21 +429,40 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
     return acted
 
 
-def _is_compacted_line(line: bytes) -> bool:
-    """One rollout line: Codex 0.174 writes a top-level `{"type":"compacted",…}` record; an event_msg payload named
-    `context_compacted` (older harnesses/fakes) is accepted too."""
+def _compacted_mark(line: bytes) -> str:
+    """What one rollout line after the typed /compact says: "compacted" — Codex's compaction event (a top-level
+    `{"type":"compacted",…}` record, or an event_msg payload named `context_compacted` for older harnesses/fakes);
+    "started" — the compaction turn began; "interrupted" — that turn was aborted (`turn_aborted`: a person stopped it —
+    nothing will come); "ended" — it completed (`task_complete`) without a compaction event; anything else — "".
+    A tool output that merely mentions the event's name is none of these."""
     try:
         o = json.loads(line)
     except ValueError:
-        return False
+        return ""
     t = o.get("type")
     if t == "compacted":
-        return True
-    return t == "event_msg" and (o.get("payload") or {}).get("type") in ("compacted", "context_compacted")
+        return "compacted"
+    if t == "event_msg":
+        pt = (o.get("payload") or {}).get("type")
+        if pt in ("compacted", "context_compacted"):
+            return "compacted"
+        if pt == "task_started":
+            return "started"
+        if pt == "turn_aborted":
+            return "interrupted"
+        if pt == "task_complete":
+            return "ended"
+    return ""
 
 
-def _wait_compacted(sid: str, offset: int, cc: dict, log) -> bool:
-    """Wait for Codex's compaction event after `offset` (the size before /compact) or timeout."""
+def _is_compacted_line(line: bytes) -> bool:
+    return _compacted_mark(line) == "compacted"
+
+
+def _wait_compacted(sid: str, offset: int, cc: dict, log) -> str:
+    """Wait for Codex's compaction event after `offset` (the size before /compact). -> "compacted"; "interrupted" —
+    the compaction turn was aborted after it started (a person stopped it; no event will come — do not hold the
+    session's lock for the whole timeout); "ended" — that turn completed with no compaction event; "timeout"."""
     end = time.time() + float(cc.get("codex_compact_timeout", 600))
     poll = max(0.01, float(cc.get("poll") or 1))
     while True:
@@ -452,14 +471,21 @@ def _wait_compacted(sid: str, offset: int, cc: dict, log) -> bool:
             try:
                 with open(p, "rb") as f:
                     f.seek(offset)
-                    if any(_is_compacted_line(ln) for ln in f.read().splitlines()):
-                        return True
+                    started = False   # every scan reads from `offset`: an ending before the turn's own start is an old turn's
+                    for ln in f.read().splitlines():
+                        mark = _compacted_mark(ln)
+                        if mark == "compacted":
+                            return "compacted"
+                        if mark == "started":
+                            started = True
+                        elif mark in ("interrupted", "ended") and started:
+                            return mark
             except OSError:
                 pass
         left = end - time.time()
         if left <= 0:
             log("compacted event not seen in %s s" % cc.get("codex_compact_timeout", 600))
-            return False
+            return "timeout"
         time.sleep(min(poll, left))
 
 
@@ -512,7 +538,14 @@ def _type_codex(cfg: dict, req: dict, adapter, sid: str, cc: dict) -> str:
         return "busy"
     if not req.get("wake"):
         return ""
-    if not _wait_compacted(sid, offset, cc, _log):
+    res = _wait_compacted(sid, offset, cc, _log)
+    if res != "compacted":
+        if res == "interrupted":
+            _log("type %s: the compaction turn was interrupted — request back to .busy" % sid)
+            return "busy"
+        if res == "ended":
+            _log("type %s: the compaction turn ended without a compaction event — request back to .busy" % sid)
+            return "busy"
         _log("type %s: wake-up not typed (codex, no compaction event)" % sid)
         return "failed"
     time.sleep(float(cc.get("wake_delay") or 0))

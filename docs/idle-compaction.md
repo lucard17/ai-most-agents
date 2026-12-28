@@ -77,8 +77,14 @@ slash-command popup with a Ctrl+Enter key event sent through the multiplexer (`s
 newline, raw CSI-u does nothing on the popup) — Codex 0.174's `/compact` takes no inline focus (text after `/compact`
 is sent as an ordinary user message) — then waits for Codex's compaction event (`"type":"compacted"` record in the
 rollout; `compact.codex_compact_timeout`, 600 s) and types the wake-up skill mention `$ai-most-agents:wake-up <focus>`
-with the keymap's submit key. Without the Codex Stop hook, outside tmux or an ambiguous pane the command prints the
-manual lines (exit 3): bare `/compact`, then the wake-up mention. `Test: tests/test_compact.py::CodexCompact`.
+with the keymap's submit key. A new `turn_aborted` of the compaction turn — or its `task_complete` without a
+compaction event — ends the wait at once and puts the request back to `.busy` for the idle pass to retry (the session
+lock is released; an old `task_complete` before the turn's `task_started` is ignored). Without the Codex Stop hook,
+outside tmux or an ambiguous pane the command prints the manual lines (exit 3): bare `/compact`, then the wake-up
+mention. `Test: tests/test_compact.py::CodexCompact`,
+`tests/test_compact.py::CodexCompact::test_an_interrupted_compaction_turn_goes_back_to_busy_at_once`,
+`tests/test_compact.py::CodexCompact::test_a_compaction_turn_ended_without_the_event_goes_back_to_busy`,
+`tests/test_compact.py::CodexCompact::test_an_old_task_complete_before_the_compaction_turn_does_not_end_the_wait`.
 
 ### Clear instead of compact (`action = clear`)
 

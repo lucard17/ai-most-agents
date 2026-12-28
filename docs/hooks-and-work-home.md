@@ -315,7 +315,10 @@ types bare `/compact` and picks it from the slash-command popup with a Ctrl+Ente
 multiplexer (`send-keys … C-Enter`; raw `\n` inserts a newline, raw CSI-u does nothing on the popup; Codex 0.174 takes
 no inline focus: text after `/compact` is sent as an ordinary user message), waits for the compaction event
 (`"type":"compacted"` record) in the session rollout
-(`compact.codex_compact_timeout`, default 600 s), then types the wake-up skill mention `$ai-most-agents:wake-up <focus>`
+(`compact.codex_compact_timeout`, default 600 s), then types the wake-up skill mention `$ai-most-agents:wake-up <focus>`.
+A new `turn_aborted` of the compaction turn (a person stopped it) or its `task_complete` without a compaction event
+ends the wait at once and puts the request back to `.busy` — the session lock is released for the idle pass to retry
+(an old `task_complete` before the turn's own `task_started` is ignored).
 with the keymap's submit key. Without the hook trust, outside tmux or an ambiguous pane `aia compact request` prints the
 manual lines (bare `/compact`, then the mention) and exits 3; a `--no-wake` request types only `/compact`. A Codex
 `PostToolUse`
