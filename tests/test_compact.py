@@ -501,6 +501,9 @@ CODEX_EMPTY = ("› Ask Codex to do anything                                    
                "  ← for agents · ? for shortcuts                                          │\n")
 CODEX_TYPED = ("› something typed                                                          │\n\n"
                "  GPT-6.3-Astra high · ~/work                                              │\n")
+CODEX_REFUSED = ("› Ask Codex to do anything                                                  │\n\n"
+                 "  ■ '/compact' is disabled while a task is in progress.                       │\n"
+                 "  GPT-6.3-Astra high · ~/work                                              │\n")
 
 
 def codex_stop(sid, turn_id="t1"):
@@ -608,6 +611,17 @@ class CodexCompact(Isolated):
         codex_stop(SID)
         self.assertEqual(self.typed(), [])
         self.assertIn("codex input busy", self.log())
+
+    def test_compact_refused_while_a_task_is_in_progress_goes_back_to_busy(self):
+        self.world["tmux"]["dev"]["panes"][0]["screen"] = CODEX_REFUSED
+        self.save_world()
+        self.assertEqual(self.request("focus")[0], 0)
+        codex_stop(SID)
+        self.assertEqual(self.typed(), ["/compact", "C-Enter"])
+        self.assertIn("codex refused /compact", self.log())
+        reqp = os.path.join(self.tmp, "state", "compact", SID + ".json")
+        self.assertFalse(os.path.exists(reqp))
+        self.assertTrue(os.path.exists(reqp + ".busy"))
 
     def test_without_a_compaction_event_the_wake_up_is_not_typed(self):
         self.config({"compact": {"codex_compact_timeout": 0.08}}, user=True)
