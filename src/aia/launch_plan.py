@@ -98,21 +98,59 @@ def role_workdir(cfg: dict, role: str) -> str:
     return config.expand(wd, cfg["_root"]) if wd else cfg["_root"]
 
 
+def role_provider(cfg: dict, role: str) -> str:
+    """`provider:` of the role's frontmatter — the provider alias the role is bound to by name; the program is resolved
+    from the config `providers` table at every start (its `launch:` line's first word is then replaced by it)."""
+    return role_field(cfg, role, "provider") if role else ""
+
+
 def role_launch(cfg: dict, role: str, name: str) -> List[str]:
     """`launch:` of the role's frontmatter — the role's own launch line instead of `tab.launch`, e.g. a wrapper that
-    runs claude against another model: `launch: claude-local --wait --agent {role} -n {name}`. [] — none."""
+    runs claude against another model: `launch: claude-local --wait --agent {role} -n {name}`. [] — none.
+    A frontmatter `provider: <alias>` makes the config the source of the program: the alias is resolved here, the
+    first word of the launch line (the old program) is replaced (a line starting with flags gets the program before
+    them; no launch line — the default `tab.launch` with the provider's program). An alias not in the config raises
+    Refused with the role's name."""
     line = role_field(cfg, role, "launch") if role else ""
     try:
         argv = shlex.split(line)
     except ValueError:
         return []
-    return [a.replace("{role}", role).replace("{name}", name) for a in argv]
+    argv = [a.replace("{role}", role).replace("{name}", name) for a in argv]
+    prov = role_provider(cfg, role)
+    if not prov:
+        return argv
+    prog = providers.resolve(cfg, prov)
+    if prog is None:
+        raise Refused("role %s names provider %s, which is not in config providers — the role cannot start. Fix: "
+                      "`aia session move <name> <provider>` for the session, `provider:` in the role file, or "
+                      "`aia provider disable %s --move-to <provider>` for every session of it"
+                      % (role, prov, prov))
+    if not argv:
+        tmpl = [str(a).replace("{role}", role).replace("{name}", name) for a in (cfg.get("tab") or {}).get("launch") or []]
+        argv = tmpl or ["claude", "--agent", role, "-n", name]
+    return [prog] + argv[1:] if not argv[0].startswith("-") else [prog] + argv
 
 
 # program choice ------------------------------------------------------------------------------------------------------
 
 class Refused(Exception):
     """A return that must not be guessed: the text says what is unknown and how the person fixes it."""
+
+
+def provider_gone(cfg: dict, rec: Optional[dict]) -> str:
+    """The provider alias a recipe names that is no longer in the config `providers` table, or ""."""
+    prov = (rec or {}).get("provider")
+    if isinstance(prov, str) and prov and providers.resolve(cfg, prov) is None:
+        return prov
+    return ""
+
+
+def provider_gone_text(rec: Optional[dict], prov: str) -> str:
+    who = (rec or {}).get("name") or "<name>"
+    return ("the recipe of %s names provider %s, which is not in config providers — the session cannot start. Fix: "
+            "`aia session move %s <provider>` (or `aia provider disable %s --move-to <provider>`)"
+            % (who, prov, who, prov))
 
 
 def _provider_names(env: dict) -> list:
@@ -143,6 +181,9 @@ def return_program(cfg: dict, pid: Optional[int], rec: Optional[dict], name: str
     here, before anything is stopped."""
     rec = rec or {}
     who = name or rec.get("name") or "<name>"
+    gone = provider_gone(cfg, rec)
+    if gone:
+        raise Refused(provider_gone_text(rec, gone))
     fix = "`aia recipe set %s launcher <program>` (or `claude` for plain claude)" % who
     if "launcher" in (rec.get("user_set") or []):
         program = rec.get("launcher") or "claude"
@@ -232,7 +273,10 @@ def _provider_programs(cfg: dict, declared: bool = False) -> list:
 def person_args(cfg: dict, program: str, agent: str, name: str, args: list) -> list:
     """The person's own extras of `args` without what the role file and the recipe already say: `--agent`/`-n`/`--name`
     pairs and, when the role's `launch:` line starts with the same program, the flags that line carries itself."""
-    launch = role_launch(cfg, agent, name or "") if agent else []
+    try:
+        launch = role_launch(cfg, agent, name or "") if agent else []
+    except Refused:
+        launch = []  # the launch decision reports an unknown role provider; the recorder itself stays quiet
     own = set(launch) if launch and os.path.basename(launch[0]) == os.path.basename(program) else set()
     rest, i = [], 0
     while i < len(args):
@@ -312,9 +356,13 @@ def return_line(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optiona
     return out + fresh + (["--model", model] if model else []) + ["--resume", sid]
 
 
-def declared_program(rec: Optional[dict]) -> str:
-    """The program of a FIRST start from the recipe (no process to read an environment from): the recipe's `launcher`,
-    else plain claude. A return from a live process asks `return_program` instead."""
+def declared_program(cfg: dict, rec: Optional[dict]) -> str:
+    """The program of a FIRST start from the recipe (no process to read an environment from): the recipe's `launcher`
+    (resolved from its `provider` alias by `recipe.read`), else plain claude. A recipe naming a provider that is not in
+    the config is refused by name. A return from a live process asks `return_program` instead."""
+    gone = provider_gone(cfg, rec)
+    if gone:
+        raise Refused(provider_gone_text(rec, gone))
     return (rec or {}).get("launcher") or "claude"
 
 
@@ -371,7 +419,7 @@ def plan(cfg: dict, name: str, rec: Optional[dict] = None, *, bg: bool = False, 
     `sid` is resumed; `pid` is read for the program's environment only). `program` — already decided by the caller
     (`return_program` / `declared_program`), a return decides it itself when it is empty. Raises Refused."""
     if bg:
-        return bg_plan(cfg, name, rec, program=program or declared_program(rec), identity=identity, cwd=cwd,
+        return bg_plan(cfg, name, rec, program=program or declared_program(cfg, rec), identity=identity, cwd=cwd,
                        prompt=prompt, agent=agent, resume=sid, model=model)
     line = return_line(cfg, pid, sid, name, rec, program=program, model=model)
     return Plan(line[0], line, {}, identity)

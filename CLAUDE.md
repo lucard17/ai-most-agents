@@ -58,7 +58,11 @@ of git.
   it back); `aia agent reconcile` — the scheduled pass; `aia agent report [<name>] [--path|--template|--write F]` and the skill `/report` —
   the agent's `report.md` (what it is for now and how it shows that; `Updated:` stale after `agent.report_stale_days`), copy in the home as `report-last.md`.
 - **Providers**: `providers` (alias → launcher), `protected_launcher_prefixes`, `identities`, `agents.<name>.<provider>`,
-  `aia provider <name>`; a provider folder `~/.config/providers/<provider>/` (`key`, `proxy`, `tz`, `claude/` — its own
+  the provider by name — a recipe stores `provider: <alias>` and `recipe.read` resolves `launcher` from the config
+  (re-point an alias and its sessions follow; an alias gone refuses by name), a role's frontmatter `provider: <alias>`
+  computes the program of its `launch:` line, `aia provider <name>`, `aia provider disable <alias> --move-to <target>
+  [--dry] [--keep-config]` (moves every session of the alias, lists role files naming it, drops the alias from the user
+  config with a backup); a provider folder `~/.config/providers/<provider>/` (`key`, `proxy`, `tz`, `claude/` — its own
   `CLAUDE_CONFIG_DIR`, see `docs/multi-provider.md`; `aia providers init <provider>`), limits/usage/panel per provider;
   an OAuth subscription provider (`{"preset": "claude", "oauth": true}`) needs no key/base_url — its `claude-<name>`
   launcher only keeps that `claude/` dir, and `auth login`/`setup-token` pass plain with `CLAUDE_CONFIG_DIR`/proxy/TZ;

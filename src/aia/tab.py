@@ -276,7 +276,10 @@ def cmd_open(argv: List[str]) -> int:
         arch = transcript.trim(sid, known_dead=True)
         if arch:
             print("aia tab: archived the prefix of %s before the last compaction: %s" % (sid, arch), file=sys.stderr)
-    args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
+    try:
+        args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
+    except launch_plan.Refused as e:
+        raise Fail(str(e), 2)
     rec = recipe.read(name)
     ephem = ephem or bool((rec or {}).get("ephemeral"))
     identity = None
@@ -431,7 +434,11 @@ def cmd_bg(argv: List[str]) -> int:
     brec = recipe.read(name) or {}
     ephem = ephem or bool(brec.get("ephemeral"))
     # the provider of this session (not plain claude); the role file names the `--agent`, the recipe's extras go along
-    plan = launch_plan.bg_plan(cfg, name, brec, program=launch_plan.declared_program(brec), identity=brec.get("identity") or None,
+    try:
+        first = launch_plan.declared_program(cfg, brec)
+    except launch_plan.Refused as e:
+        raise Fail(str(e), 2)
+    plan = launch_plan.bg_plan(cfg, name, brec, program=first, identity=brec.get("identity") or None,
                                cwd=wd, prompt=prompt, agent=role, resume=resume, model=model)
     _launch_check(plan.built)
     args, run_program, run_env = plan.argv, plan.program, plan.env_add

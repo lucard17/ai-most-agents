@@ -28,11 +28,8 @@ CLAUDE_ALIASES = ("opus", "sonnet", "haiku", "fable")
 
 def _provider_of(cfg: dict, launcher: str):
     """The provider alias whose program is `launcher` (config `providers` value), or ""."""
-    base = os.path.basename(launcher or "")
-    for alias, prog in (cfg.get("providers") or {}).items():
-        if prog == launcher or prog == base:
-            return alias
-    return ""
+    alias = providers.alias_of(cfg, launcher)
+    return "" if alias == "claude" else alias
 
 
 def _model_ok(model: str, alias: str, cfg: dict, default_model: str) -> bool:
@@ -51,12 +48,16 @@ def problems(cfg: dict, name: str, env: Optional[dict] = None) -> List[str]:
         return []
     out: List[str] = []
     launcher = str(rec.get("launcher") or "").strip()
+    prov = str(rec.get("provider") or "").strip()
     if not launcher or launcher == "claude":
+        if prov and providers.resolve(cfg, prov) is None:
+            out.append("error: provider %s is not in config providers — the role cannot start (move it: aia session move %s <provider>)"
+                       % (prov, name))
         return out
     runnable = os.path.exists(launcher) if os.sep in launcher else bool(shutil.which(launcher))
-    alias = _provider_of(cfg, launcher)
+    alias = prov if prov and providers.resolve(cfg, prov) is not None else _provider_of(cfg, launcher)
     if not alias:
-        pn = providers.provider_name_of(launcher)      # claude-<name> whose name is not a provider in the config any more
+        pn = prov or providers.provider_name_of(launcher)      # claude-<name> whose name is not a provider in the config any more
         if pn:
             out.append("error: provider %s is not in config providers — launcher %s has no provider, the role cannot start"
                        % (pn, launcher))

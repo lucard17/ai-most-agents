@@ -505,8 +505,12 @@ def _close(argv: List[str]) -> int:
 # provider / check ----------------------------------------------------------------------------------------------------
 
 def provider(argv: List[str]) -> int:
+    if argv and argv[0] == "disable":
+        from . import provider_ops
+        return provider_ops.disable(argv[1:])
     if len(argv) != 1:
-        print("usage: aia provider <name>", file=sys.stderr)
+        print("usage: aia provider <name> | aia provider disable <alias> --move-to <target> [--dry] [--keep-config]",
+              file=sys.stderr)
         return 2
     rec = recipe.read(argv[0])
     if not rec:
@@ -514,8 +518,9 @@ def provider(argv: List[str]) -> int:
         return 1
     who = "set by a person" if "launcher" in (rec.get("user_set") or []) else "from the role / process"
     ident = rec.get("identity")
-    print("%s: launcher=%s (%s)%s" % (argv[0], rec.get("launcher") or "claude", who,
-                                       ", identity=%s" % ident if ident else ""))
+    prov = rec.get("provider") or ""
+    print("%s: provider=%s launcher=%s (%s)%s" % (argv[0], prov or "-", rec.get("launcher") or "claude", who,
+                                                   ", identity=%s" % ident if ident else ""))
     return 0
 
 

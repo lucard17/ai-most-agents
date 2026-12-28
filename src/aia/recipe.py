@@ -103,13 +103,58 @@ def _clean(rec: dict) -> dict:
     return rec
 
 
+def _provider_resolve(cfg: dict, rec: dict) -> dict:
+    """The recipe with its `launcher` resolved from the `provider` alias: the config `providers` table is the one source
+    of the program. An alias no longer in the config leaves the recipe as recorded — every launch and the readiness
+    check refuse by the provider's name. A recipe written before the alias was stored derives it from its launcher."""
+    from . import providers
+    prov = rec.get("provider")
+    if isinstance(prov, str) and prov:
+        prog = providers.resolve(cfg, prov)
+        if prog is None:
+            return rec
+        if prog == "claude":
+            return rec if rec.get("launcher") in (None, "claude") else dict({k: v for k, v in rec.items() if k != "launcher"})
+        if rec.get("launcher") == prog:
+            return rec
+        return dict(rec, launcher=prog)
+    launcher = rec.get("launcher")
+    if launcher and launcher != "claude" and not rec.get("launcher_unknown"):
+        alias = providers.alias_of(cfg, launcher)
+        if alias and providers.resolve(cfg, alias) != "claude":
+            return dict(rec, provider=alias, launcher=providers.resolve(cfg, alias))
+    return rec
+
+
+def _provider_named(cfg: dict, rec: dict) -> dict:
+    """Before writing: `provider` is the alias of the configured provider whose launcher the recipe names (the file
+    keeps the provider by name next to the program that name means now). An alias already gone from the config stays
+    as the recipe carries it (so the launch can refuse by name); a plain claude has no provider."""
+    from . import providers
+    if rec.get("launcher_unknown"):
+        return {k: v for k, v in rec.items() if k != "provider"} if "provider" in rec else rec
+    prov = rec.get("provider")
+    if isinstance(prov, str) and prov and providers.resolve(cfg, prov) is None:
+        return rec
+    prog = rec.get("launcher") or "claude"
+    alias = "" if prog == "claude" else providers.alias_of(cfg, prog)
+    if alias and providers.resolve(cfg, alias) != "claude":
+        return rec if rec.get("provider") == alias else dict(rec, provider=alias)
+    if "provider" in rec:
+        return {k: v for k, v in rec.items() if k != "provider"}
+    return rec
+
+
 def read(name: str) -> Optional[dict]:
     if not NAME_OK.match(name or ""):
         return None
     try:
         with open(path(name), encoding="utf-8") as f:
             data = json.load(f)
-        return _migrate(_clean(data)) if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        rec = _migrate(_clean(data))
+        return _provider_resolve(_cfg_of(rec), rec)
     except (OSError, ValueError):
         return None
 
@@ -119,9 +164,18 @@ def command(rec: dict, cfg: Optional[dict] = None) -> str:
         # a shell comment: pasted, it does nothing and says why; never a plain `claude` on a provider it cannot repeat
         return "# launcher unknown (the session runs on a provider nothing names): " \
                "aia recipe set %s launcher <program>|claude" % rec.get("name")
-    from . import launch, launch_plan
+    from . import launch, launch_plan, providers
+    cfg = cfg if cfg is not None else _cfg_of(rec)
+    prov = rec.get("provider")
+    if isinstance(prov, str) and prov and providers.resolve(cfg, prov) is None:
+        return "# provider %s is not in config providers — this session cannot start; choose another: " \
+               "aia session move %s <provider> (or aia provider disable %s --move-to <provider>)" \
+               % (prov, rec.get("name"), prov)
     args = list(rec.get("args") or [])
-    role = launch_plan.role_launch(cfg or _cfg_of(rec), rec["agent"], rec["name"]) if rec.get("agent") else []
+    try:
+        role = launch_plan.role_launch(cfg, rec["agent"], rec["name"]) if rec.get("agent") else []
+    except launch_plan.Refused as e:
+        return "# %s" % e
     if role and os.path.basename(role[0]) == os.path.basename(rec.get("launcher") or "claude"):
         argv = launch.compose(rec.get("identity"), rec.get("launcher"), role[1:] + args)  # the role's own launch flags, as a return builds them
     else:
@@ -137,6 +191,8 @@ def command(rec: dict, cfg: Optional[dict] = None) -> str:
 def _write(rec: dict, exclusive: bool = False, cfg: Optional[dict] = None) -> str:
     """Write the recipe file. `exclusive`: only when no recipe of that name exists — the file is linked into place, so of two
     writers racing for one name exactly one succeeds (FileExistsError for the other)."""
+    cfg = cfg if cfg is not None else _cfg_of(rec)
+    rec = _provider_named(cfg, rec)
     rec = dict(rec, version=VERSION, updated=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
     rec["command"] = command(rec, cfg)
     p = path(rec["name"])
@@ -454,7 +510,7 @@ def refresh(cfg: dict, sid: str, cwd: Optional[str] = None, force: bool = False)
     if not rec:  # no recipe and no process to read launch flags from: the minimal one (name, id, launcher decision)
         record(cfg, sid, cwd or os.getcwd(), None, "background" if procs.in_background() else "interactive", env)
         return True
-    new = {k: v for k, v in rec.items() if k not in ("launcher", "launcher_unknown", "provider_vars", "env_read")}
+    new = {k: v for k, v in rec.items() if k not in ("launcher", "launcher_unknown", "provider_vars", "env_read", "provider")}
     try:
         program = launch_plan.return_program(cfg, None, rec, title, env)
         if program != "claude":
@@ -533,6 +589,7 @@ def _set_field(name: str, field: str, value: Optional[str]) -> str:
         elif not program_ok(value):
             raise NotOnPath(value)
         rec.pop("launcher_unknown", None)
+        rec.pop("provider", None)  # derived from the new launcher by `_write`
     if field == "identity":
         value = (value or "").strip()
         if value in ("", "-"):

@@ -12,6 +12,7 @@ names the tests that keep them.
 ```json
 {"version": 1, "name": "...", "session_id": "<uuid>", "cwd": "/abs/dir", "agent": "role or null",
  "kind": "interactive | background", "args": ["other launch flags"], "launcher": "provider program (only when not plain claude)",
+ "provider": "provider alias of the config providers table (written with launcher)",
  "identity": "account wrapper (only when set)",
  "env_read": true, "command": "cd ... && ...", "user_set": ["fields the person set"],
  "updated": "ISO time", "settings": {"per-session overrides — see session-settings.md"}}
@@ -38,6 +39,11 @@ names the tests that keep them.
   `env_read` mark or its launcher decision disagrees with the session's environment).
 - `launcher` — the PROVIDER program the live process came through (`AIA_LAUNCHER`, or the person's choice); never the
   role's `launch:` line. Recorded only when it is not plain `claude`.
+- `provider` — the alias of the config `providers` table whose launcher the recipe names; the config is the one
+  source of the program (`recipe.read` resolves `launcher` from it; an alias re-pointed in the config moves the
+  session, an alias gone from it refuses the launch by name). Written with `launcher`; a recipe without it derives it
+  from `launcher` on read. See [`multi-provider.md`](multi-provider.md), "The provider by name".
+  `Test: tests/test_provider_name.py::RecipeProvider`.
 - `identity` — the account wrapper the session runs through (the person's choice, or the live `AIA_IDENTITY` /
   `AIA_LAUNCHER` when it names an identity — an executable on `PATH` whose name starts with a
   `protected_launcher_prefixes` entry, or listed in `identities`). A cleared one is stored as `null` and stays a mark of

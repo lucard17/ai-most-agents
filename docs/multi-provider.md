@@ -134,6 +134,41 @@ and no `claude_dir` `CLAUDE_CONFIG_DIR` is unset (the main `~/.claude`).
   `compact.relaunch_bg` add `CLAUDE_CONFIG_DIR` to the launcher's env for a provider with its own dir.
 - `recipe.record` keeps the observed `claude_dir` (normalized `CLAUDE_CONFIG_DIR`, absent for the main one); it is not
   an editable recipe field.
+## The provider by name — the config is the source of the program
+
+A session keeps its provider by the alias of the config `providers` table, not by the launcher program:
+
+- the recipe stores `provider: <alias>`: on every write the alias of the configured launcher is recorded next to
+  `launcher` (`providers.alias_of`); a recipe written before that derives the alias on read. `recipe.read` resolves
+  `launcher` from `provider` through the config, so re-pointing an alias in the config moves every session of it at the
+  next read and return. An alias gone from the config leaves the recorded launcher and every launch refuses by the
+  alias (`return_program`, `declared_program`, the recipe's `command` line, the readiness check) with the fix
+  `aia session move <name> <provider>` / `aia provider disable <alias> --move-to <provider>`;
+- a role's frontmatter may name `provider: <alias>` instead of the program: the program of its `launch:` line is
+  resolved from the config at every start (the first word of the line is replaced; a line starting with flags or no
+  line at all — the default `tab.launch` — gets the program first). An alias not in the config refuses the start
+  naming the role (`launch_plan.Refused`);
+- `aia provider disable <alias> --move-to <target> [--dry] [--keep-config]` retires a provider by name: every
+  session whose recipe names the alias is moved to the target (`providers.apply`: transcript, sidecar, model reset,
+  recipe = target), a live session is listed and left alone while it runs, role files still naming the alias
+  (`provider:` or the old launcher in `launch:`) are listed for their `provider:` line, and the alias is removed from
+  the user config `providers` table — a backup `config.json.bak-<time>-disable-<alias>` is written first
+  (`--keep-config` leaves the config). `--dry` writes nothing. Exit 1 when anything was left (live, failed, role
+  file, config note), 2 usage or an unknown provider.
+`Test: tests/test_provider_name.py::RecipeProvider::test_a_new_recipe_stores_the_provider_name_and_read_resolves_its_launcher`,
+`tests/test_provider_name.py::RecipeProvider::test_repointing_the_alias_in_the_config_moves_the_session`,
+`tests/test_provider_name.py::RecipeProvider::test_a_provider_gone_from_the_config_is_refused_by_name`,
+`tests/test_provider_name.py::RecipeProvider::test_moving_to_another_provider_records_its_name`,
+`tests/test_provider_name.py::RoleProvider::test_the_role_names_the_provider_and_the_program_is_computed`,
+`tests/test_provider_name.py::RoleProvider::test_flags_only_launch_line_gets_the_program_before_it`,
+`tests/test_provider_name.py::RoleProvider::test_no_launch_line_takes_the_default_line_with_the_providers_program`,
+`tests/test_provider_name.py::RoleProvider::test_a_role_naming_a_provider_gone_from_the_config_is_refused`,
+`tests/test_provider_name.py::RoleProvider::test_the_recipe_command_names_a_role_provider_gone_instead_of_a_dead_program`,
+`tests/test_provider_name.py::Disable::test_disable_moves_sessions_lists_roles_and_drops_the_alias`,
+`tests/test_provider_name.py::Disable::test_dry_changes_nothing`,
+`tests/test_provider_name.py::Disable::test_a_live_session_is_left_on_the_old_provider`,
+`tests/test_provider_name.py::Disable::test_unknown_provider_is_a_usage_error`.
+
 ## Moving a session to another provider
 
 `providers.apply` (called by `aia restart run --provider P`, `aia up --provider P` and the panel's provider setting)

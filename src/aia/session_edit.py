@@ -67,10 +67,7 @@ def _context(name: str):
 
 def _alias_of(cfg: dict, launcher: str) -> str:
     launcher = launcher or "claude"
-    for alias, program in providers.table(cfg).items():
-        if program == launcher or os.path.basename(program) == os.path.basename(launcher):
-            return alias
-    return launcher
+    return providers.alias_of(cfg, launcher) or launcher
 
 
 def _live_pid(row: Optional[dict]) -> Optional[int]:
@@ -124,8 +121,8 @@ def show(name: str) -> dict:
     warnings = list(built.warnings) + list(built.errors)
     keys: Dict[str, dict] = {}
 
-    # provider and cwd: the recipe's word
-    alias = _alias_of(cfg, program)
+    # provider and cwd: the recipe's word (the alias names the provider; the config resolves its program)
+    alias = rec.get("provider") or _alias_of(cfg, program)
     pending = False
     live_launcher = None
     live_identity = None

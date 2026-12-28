@@ -76,8 +76,8 @@ class Program(Base):
             launch_plan.return_program(self.cfg, None, rec, NAME, env={})
 
     def test_the_first_start_takes_the_recipes_launcher_else_plain_claude(self):
-        self.assertEqual(launch_plan.declared_program(None), "claude")
-        self.assertEqual(launch_plan.declared_program({"launcher": "claude-go"}), "claude-go")
+        self.assertEqual(launch_plan.declared_program(self.cfg, None), "claude")
+        self.assertEqual(launch_plan.declared_program(self.cfg, {"launcher": "claude-go"}), "claude-go")
 
     def test_restart_and_recipe_use_the_same_rule(self):
         """restart keeps the names, they are launch_plan's: one class of refusal, one function."""

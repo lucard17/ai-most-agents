@@ -30,7 +30,9 @@
                                        as their own tmux windows (codex: with AIMOST_ROLE and the mapped session resumed)
   aia forget <name>… | --match GLOB [--stopped] [--dry]   remove names from the panel's known-agents registry (the tree no
                                        longer shows them as «не запущен»; recipe, transcript, usage stay)
-  aia provider <name>                  launcher of the session's recipe and whether a person set it
+  aia provider <name>                  provider alias and launcher of the session's recipe, and whether a person set it
+  aia provider disable <alias> --move-to <target> [--dry] [--keep-config]   retire a provider: move its sessions to the
+                                       target, list role files still naming it, drop its alias from the user config
   aia identity ls|check|fix|undo …     bring an identity wrapper to the AIA_INNER contract (fix shows a diff; --yes writes, with a backup)
   aia check                            live sessions started around their wrapper (exit 1 if any)
   aia session show|set <name> …        a session's whole configuration: read it, change it (model, provider, identity, window, ping…)

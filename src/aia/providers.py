@@ -33,6 +33,17 @@ def resolve(cfg: dict, alias: str) -> Optional[str]:
     return table(cfg).get(alias)
 
 
+def alias_of(cfg: dict, program: str) -> str:
+    """The provider alias whose launcher is `program` (the same program or the same basename), "" when none does."""
+    base = os.path.basename(program or "")
+    if not base:
+        return ""
+    for alias, prog in table(cfg).items():
+        if isinstance(prog, str) and prog and (prog == program or os.path.basename(prog) == base):
+            return str(alias)
+    return ""
+
+
 def unknown(cfg: dict, alias: str) -> str:
     return "provider %r is unknown; known: %s" % (alias, " ".join(table(cfg)))
 
