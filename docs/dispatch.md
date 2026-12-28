@@ -4,8 +4,8 @@ The pass is **`aia agent reconcile [--dry-run] [--json]`** (`docs/agent.md`, "Re
 synonym — the same code path and the same log line — and the timer keeps calling it until the unit is switched.
 `aia dispatch once [--dry-run] [--json]` is the one scheduled pass of the session dispatcher (the session domain is
 `src/aia/session.py`, `docs/session-lifecycle.md`; the pass sits above it and runs its scheduled jobs). It runs the
-three jobs that used to be three separate user timers, in this order, with the same rules and thresholds, plus four
-more steps, `ask`, `fallback`, `desired` and `ready`:
+three jobs that used to be three separate user timers, in this order, with the same rules and thresholds, plus five
+more steps, `ask`, `fallback`, `desired`, `ready` and `tasks`:
 
 1. **limits** — `aia limits --refresh` (`limits.collect(cfg, refresh=True, now=…)`): poll the subscriptions, append the
    history, send threshold/reset events (`docs/usage-and-spend.md`);
@@ -27,6 +27,11 @@ more steps, `ask`, `fallback`, `desired` and `ready`:
    provider in the config any more (or is not on PATH), the provider has no key, the session's model or window does not
    fit the provider — written to `{data}/readiness.json` for the panel's Attention (`docs/agent.md`, "Readiness"); the
    count is the roles with problems; `--dry-run` writes no file. `Test: tests/test_readiness.py`.
+8. **tasks** — `tasks.pass_once` (`docs/tasks.md`): for each session switched on in `tasks.sessions`, the open
+   obligations — the ai-plan stages of its agent, the hanging rows, the home control dates — as a digest with a
+   signature, delivered (the idle remind's channel) when the signature changed and the session is free; independent of
+   the idle thresholds; a server error is a digest of its own, once. The count is the sessions delivered (dry: would).
+   `Test: tests/test_tasks.py::Pass::test_the_dispatcher_pass_runs_the_tasks_step`.
 
 One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `aia dispatch once`
 (`contrib/systemd/aia-dispatch.service`). The old three units `aia-idle.*`, `aia-limits.*`, `aia-sleep.*` stay in
@@ -34,9 +39,9 @@ One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `ai
 
 - **One failure never hides the next step**: a step's exception becomes its `error` in the result and in `dispatch.log`,
   the other steps still run; the command exits 1 when any step failed, 0 otherwise, 2 on bad arguments.
-- **One pass line**: every pass appends `pass: limits N, idle N, sleep N, ask N, fallback N, desired N, ready N (0.4s)` (or `pass dry: …`, `… error (…)`,
+- **One pass line**: every pass appends `pass: limits N, idle N, sleep N, ask N, fallback N, desired N, ready N, tasks N (0.4s)` (or `pass dry: …`, `… error (…)`,
   `… skipped (dry-run)`) to `{state}/dispatch.log`; the steps keep their own detailed logs (`limits.log`, `idle.log`,
-  `sleep.log`).
+  `sleep.log`, `tasks.log`).
 - `--dry-run` passes dry to idle and sleep (prints what would be done, writes nothing) and skips the limits poll (no
   network, no history, no notifications).
 - `--json` prints `{"at", "dry", "steps": {"limits": {"count"…}, "idle": …, "sleep": …}, "duration_ms"}`; stdout is exactly

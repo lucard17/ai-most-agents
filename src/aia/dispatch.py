@@ -10,6 +10,7 @@ The pass runs the same jobs the separate timers did, with the same rules and thr
   fallback a session whose provider fails or fills up moves along its chain, and back (`fallback.once`, docs/fallback.md);
   desired the agents' manifests     — `agent.reconcile_pass`: raise an agent whose manifest says `running` (docs/agent.md);
   ready   `readiness.pass_once`     — every Claude role of the wake list: launcher/provider/key/model/window (docs/agent.md);
+  tasks   `tasks.pass_once`         — a switched-on session's open obligations digest when its facts changed (docs/tasks.md);
 One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `aia dispatch once`. A failing step is
 logged and never hides the others. Every pass writes one summary line to `dispatch.log`; the steps keep their own
 detailed logs (`limits.log`, `idle.log`, `sleep.log`). `--dry-run` passes dry to idle and sleep and skips the limits
@@ -27,7 +28,7 @@ from typing import Optional
 from . import config, idle, limits, locks, sleep, state
 
 C = "dispatch"
-STEPS = ("limits", "idle", "sleep", "ask", "fallback", "desired", "ready")
+STEPS = ("limits", "idle", "sleep", "ask", "fallback", "desired", "ready", "tasks")
 
 
 def _log(msg: str) -> None:
@@ -93,11 +94,16 @@ def once(cfg: Optional[dict] = None, dry: bool = False, now: Optional[float] = N
         from . import readiness
         return readiness.pass_once(cfg, dry)
 
+    def _tasks():
+        from . import tasks
+        return tasks.pass_once(cfg, dry, now)
+
     step("sleep", _sleep)
     step("ask", _ask)
     step("fallback", _fallback)
     step("desired", _desired)
     step("ready", _ready)
+    step("tasks", _tasks)
     out["duration_ms"] = int((time.time() - t0) * 1000)
     _log("pass%s: %s (%.1fs)" % (" dry" if dry else "", ", ".join(summary_line(out["steps"], name) for name in STEPS),
                                  (time.time() - t0)))

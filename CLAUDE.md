@@ -89,7 +89,9 @@ of git.
 - **Session dispatcher pass** (`aia agent reconcile [--dry-run] [--json]`, synonym `aia dispatch once`, `aia-dispatch.timer` every 5 min): one pass
   runs limits sample + idle compaction + nightly sleep + the manifests' desired state (`agent.reconcile` report|apply) + the
   launch readiness of every Claude wake-list role (`readiness.pass_once` → `{data}/readiness.json`, shown in the panel's
-  Attention), same rules and thresholds as the three commands;
+  Attention) + `tasks.pass_once` (`docs/tasks.md`: a session switched on in `tasks.sessions` gets a digest of its open
+  obligations — ai-plan stages of its agent, hanging rows, home control dates — when the signature changed and it is
+  free; `aia tasks show [<name>] [--json]`, step 7 of `/wake-up`), same rules and thresholds as the three commands;
   a failing step is logged and never hides the others; one summary line per pass in `dispatch.log` (`docs/dispatch.md`).
 - **Idle compaction** (`aia idle set|unset|ls|once|check`, run by `aia dispatch once`): triggers — the cache window
   (context ≥ `ping.pct` % of the window, 1h cache expires within `ping.lead` s) or the token threshold `ping.tokens`

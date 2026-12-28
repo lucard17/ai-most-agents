@@ -74,6 +74,18 @@ def focus_text(home: str) -> str:
         return ""
 
 
+def calling_session(cfg: Optional[dict] = None) -> Tuple[str, str]:
+    """(session name, session id) of the session a command runs in: `CLAUDE_CODE_SESSION_ID` (the name is the
+    transcript's custom title), or the role mapped for the cwd in an mcode / Codex / OpenCode shell; ("", "") outside."""
+    from . import claude, codex, mcode, opencode
+    sid = mcode.calling_session_id(cfg) or codex.calling_session_id(cfg) or opencode.calling_session_id(cfg)
+    if not sid:
+        return "", ""
+    name = (claude.session_title(sid) or mcode.role_of_session(sid) or codex.role_of_session(sid)
+            or opencode.role_of_session(sid) or "")
+    return name, sid
+
+
 def describe(home: str) -> str:
     age = context_age(home)
     return "%s (context.md: %s)" % (home, "missing" if age is None else "updated %d min ago" % (age // 60))

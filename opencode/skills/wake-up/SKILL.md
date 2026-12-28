@@ -8,7 +8,7 @@ description: Bring the session back after compaction, a pause or a hand-over —
 Every line of the anchor is checked, not believed. `aia` is on `PATH` (`~/.local/bin/aia`).
 
 **The text this command was called with (if any) is your own brief** — a focus line written before compaction (also
-kept in the home's `focus.md`). Treat it as the task of the first moves; steps 1–7 check it against the files and
+kept in the home's `focus.md`). Treat it as the task of the first moves; steps 1–8 check it against the files and
 the world, and where it disagrees with them, the files win. A bare `/wake-up` runs the same steps without a brief.
 
 1. **Home: `focus.md`, then `context.md`, then `log.md`.** The home named in the summary/brief, or the pinned one
@@ -27,6 +27,12 @@ the world, and where it disagrees with them, the files win. A bare `/wake-up` ru
    shell (no role known for the directory), skip this step silently.
 5. **Git.** For each repo and worktree of the anchor: `status --short`, `log @{u}..`, how far behind `origin`.
 6. **Clock.** `date`; whatever the anchor scheduled for by now — did it happen (by the world, not by memory).
-7. **Project extra steps.** Run `aia steps wake-up`; if it prints steps, follow them.
-8. **Answer and continue.** To the person, 3–5 lines: where I stand, what changed (only what steps 2–7 found), the next
+7. **Tasks.** Run `aia tasks show` — the session's open obligations when it is switched on in `tasks.sessions` (silent
+   otherwise): the open stages of its plan assigned to the role, the hanging rows, the control dates and the home anchor.
+   Check each against the facts and bring the state up to date: `aiplan now <plan>/<stage> "<what remains>" --by D` (or
+   `wait` / `mr` / `done --effect`), then `context.md` (next step, waiting for, control date) and `focus.md`. A control
+   date is a line `Проверить: YYYY-MM-DD HH:MM — what` (also `Check:`): when its time comes, the dispatcher's `tasks`
+   step changes the digest's signature itself and sends one «пора проверить» signal.
+8. **Project extra steps.** Run `aia steps wake-up`; if it prints steps, follow them.
+9. **Answer and continue.** To the person, 3–5 lines: where I stand, what changed (only what steps 2–8 found), the next
    step; then continue from the anchor's next step without asking "shall I continue?".

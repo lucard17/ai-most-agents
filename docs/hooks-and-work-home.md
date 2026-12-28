@@ -228,7 +228,8 @@ no key. End to end: `deploy/container/tests/test_ask_answer.sh`.
 ## Skills and project extra steps
 
 The plugin's skills: `home` (pin/show the work home), `pre-compact` (move state into files before compaction),
-`wake-up` (read the home and check it against the world), `self-compact`, `self-restart`, `session-config`, `sleep`
+`wake-up` (read the home and check it against the world; step 7 runs `aia tasks show` and actualises the state —
+`docs/tasks.md`), `self-compact`, `self-restart`, `session-config`, `sleep`
 (nightly self-care of the role's own home and memory without a person: obvious junk cleaned, `context.md` rewritten in
 place, memory checked against the world, a `## Sleep <date>` block as the summary; never edits repository instructions —
 only proposals — or anything outside the role's own home and memory; no chat posts, no commits;

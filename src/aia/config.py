@@ -87,6 +87,13 @@ DEFAULTS = {
     "sleep": {
         "window": "03:00-05:00",  # local time; may cross midnight; a timer runs `aia sleep once` every few minutes
     },
+    "tasks": {
+        # sessions whose open obligations (ai-plan stages of the agent, hanging rows, control dates of the home) are
+        # watched by the dispatcher's `tasks` step: name -> {"plan": "<aiplan plan>", "agent": "<agent name>",
+        # "env_file": "<aiplan env file>"} (agent defaults to the name, env_file to ~/.config/aiplan/env; docs/tasks.md)
+        "sessions": {},
+        "timeout": 15,  # seconds one aiplan request may take
+    },
     "restart": {
         "exit_timeout": 30,
         "up_timeout": 90,
@@ -254,6 +261,8 @@ SCHEMA = {
     "idle.compact_tokens": ("int?", "explicit absolute token threshold (0 = off; null = use compact_pct)"),
     "idle.min_growth": ("int", "tokens the context must grow before another idle compaction"),
     "sleep.window": ("str", "nightly sleep window, local HH:MM-HH:MM"),
+    "tasks.sessions": ("dict", "switched-on sessions of the `tasks` step: name -> {plan, agent, env_file}"),
+    "tasks.timeout": ("int", "seconds one aiplan request may take"),
     "restart.exit_timeout": ("int", "seconds to wait for a session to exit"),
     "restart.up_timeout": ("int", "seconds to wait for a session to come back"),
     "restart.watch": ("list", "extra paths watched for a restart"),

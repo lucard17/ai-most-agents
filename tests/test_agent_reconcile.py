@@ -170,8 +170,8 @@ class Entry(Base):
                 _rc, out = run(fn)
             outs.append(list(json.loads(out)["steps"]))
         self.assertEqual(outs[0], outs[1])
-        self.assertEqual(outs[0], ["limits", "idle", "sleep", "ask", "fallback", "desired", "ready"])
-        self.assertEqual(dispatch.STEPS[-1], "ready")
+        self.assertEqual(outs[0], ["limits", "idle", "sleep", "ask", "fallback", "desired", "ready", "tasks"])
+        self.assertEqual(dispatch.STEPS[-1], "tasks")
 
     def test_ls_and_show_carry_the_desired_state(self):
         cfg = self.conf()
