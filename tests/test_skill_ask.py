@@ -26,6 +26,15 @@ class Texts(unittest.TestCase):
                        "200 characters", "40 characters"):
             self.assertIn(needed, text)
 
+    def test_the_ask_skill_asks_a_holding_decision_at_once(self):
+        """A decision of the owner that holds a step is asked with a card as soon as the need is known, not written
+        in a thread as 'waits for the owner's word' (owner's decision, 28.12.2026)."""
+        with open(SKILL, encoding="utf-8") as f:
+            text = f.read()
+        for needed in ("Ask as soon as the need is known", "lift", "waits for the owner's word",
+                       "name when exactly it will be asked"):
+            self.assertIn(needed, text)
+
 
 if __name__ == "__main__":
     unittest.main()

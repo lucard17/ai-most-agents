@@ -44,7 +44,8 @@ class Texts(unittest.TestCase):
             text = f.read()
         self.assertTrue(text.startswith("---\nname: ask\ndescription: "))
         for needed in ("aimost post --ask", "the owner's direct message", "--sink plan", "plan ask", "question id", "answer",
-                       "End the turn", "request_user_input", "relay"):
+                       "End the turn", "request_user_input", "relay", "Ask as soon as the need is known",
+                       "waits for the owner's word", "name when exactly"):
             self.assertIn(needed, text)
 
 

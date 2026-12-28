@@ -18,11 +18,17 @@ session).
 2. **One decision per question**; several decisions — parts of one spec (`parts`), not a list in the text.
 3. **Check understanding** when the question rests on a guess about what the owner meant: say in one line what
    changes if the answer is X and what does not.
-4. **Format** (as the owner reads it): the question is one sentence, full names, no internal codes; `context` — 2–4
+4. **Ask as soon as the need is known.** A decision of the owner that holds a step or a piece of work — lifting flags,
+   putting something back in service, a production action, a window, confirming a precondition — is asked with a card
+   (`aimost post --ask`) at once, as soon as it is known the step will need it: do not wait for other preconditions
+   (catch-up, acceptance, the window) and do not write in the thread "waits for the owner's word" — that is not a
+   question: without a card the owner does not see it. If the question can only be asked later — name when exactly
+   it will be asked.
+5. **Format** (as the owner reads it): the question is one sentence, full names, no internal codes; `context` — 2–4
    lines, the first line ≤200 characters, a paragraph ≤350; each option — label ≤40 characters and meaning in 2–3
    sentences (what happens, what it costs, how to roll back); the recommended option first, its label ending
    `(Recommended)` and `"rec": 1` in the spec. No absolute personal paths (`~`, `/home/...`) in the card.
-5. **A plan stage is blocked by the question** — record it in ai-plan first:
+6. **A plan stage is blocked by the question** — record it in ai-plan first:
    `plan ask <plan>[/<stage>,<stage>…] "<question>" --option "…"… --rec "…" --cost "…"` → prints `<plan>/Q-<n>`.
    Then post the card with the sink so the press writes the answer into aiplan itself:
    `aimost post --ask <spec>.json --sink plan --ref <plan>/Q-<n>`. No stage — a plain card without `--sink`.
@@ -55,7 +61,7 @@ session).
      `--new-thread` starts a new thread there.
    - `--ttl <hours>` — unanswered by then, the bridge cancels the card by itself; `--blocking` — the work stands
      without the answer (the card says so; use it when nothing can move on).
-   - `--sink plan --ref <plan>/Q-<n>` — for a question recorded with `plan ask` (step 5 above).
+   - `--sink plan --ref <plan>/Q-<n>` — for a question recorded with `plan ask` (step 6 above).
    - The command prints the question id and the card as the owner sees it. Keep the id in your work home (`context.md`).
 
 3. **End the turn at once**, with one line: "Question asked (<id>); the answer will come into the inbox — starting

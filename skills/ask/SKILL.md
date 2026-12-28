@@ -17,6 +17,12 @@ set, else this session's name (its `/rename` title).
    owner asked for "all at once" — several `parts` of one card.
 3. **Check understanding.** When the question rests on a guess about what the owner meant, say in one line what
    follows: what changes and what does not. Do not ask by buttons what reading can check.
+4. **Ask as soon as the need is known.** A decision of the owner that holds a step or a piece of work — lifting flags,
+   putting something back in service, a production action, a window, confirming a precondition — is asked with a card
+   (`AskUserQuestion` in `cli`/`auto`, `aimost post --ask` in `chat`) at once, as soon as it is known the step will
+   need it: do not wait for other preconditions (catch-up, acceptance, the window) and do not write in the thread
+   "waits for the owner's word" — that is not a question: without a card the owner does not see it. If the question
+   can only be asked later — name when exactly it will be asked.
 
 ## How to put a question — the place decides
 
