@@ -270,6 +270,7 @@ def codex_input_of_screen(screen: str) -> Optional[str]:
         s = raw.replace(" ", " ").strip()
         if s.startswith("›"):
             text = s[1:].strip()
+            text = text.rstrip("│").strip()   # the composer row ends with the TUI's box-drawing border (`│`)
             return "" if not text or text == CODEX_PLACEHOLDER else text
     return None
 

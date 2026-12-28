@@ -495,11 +495,12 @@ class TmuxGroupedSessions(unittest.TestCase):
         self.assertEqual(sorted(got), ["agents", "solo", "x"])
 
 
-CODEX_EMPTY = ("› Ask Codex to do anything\n\n"
-               "  GPT-6.3-Astra high · ~/work\n"
-               "  ← for agents · ? for shortcuts\n")
-CODEX_TYPED = ("› something typed\n\n"
-               "  GPT-6.3-Astra high · ~/work\n")
+# The real Codex 0.174 TUI: the composer row (and the rows around it) end with a box-drawing border `│`.
+CODEX_EMPTY = ("› Ask Codex to do anything                                                  │\n\n"
+               "  GPT-6.3-Astra high · ~/work                                              │\n"
+               "  ← for agents · ? for shortcuts                                          │\n")
+CODEX_TYPED = ("› something typed                                                          │\n\n"
+               "  GPT-6.3-Astra high · ~/work                                              │\n")
 
 
 def codex_stop(sid, turn_id="t1"):
