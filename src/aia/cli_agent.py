@@ -176,8 +176,8 @@ def main(argv: list) -> int:
         _man, problems = agent.load_manifest(cfg, name)
         if not agent.manifest_path(cfg, name):
             print("aia agent: no manifest for %r (valid: all defaults)" % name)
-        from . import agent_report
-        problems = problems + agent_report.problems(cfg, name)
+        from . import agent_report, readiness
+        problems = problems + agent_report.problems(cfg, name) + readiness.problems(cfg, name)
         for p in problems:
             print(p)
         return 1 if any(p.startswith("error:") for p in problems) else 0

@@ -48,7 +48,9 @@ is an error line in `check` naming the key and the rule, never the text.
   (no role file, recipe, manifest or wake-list entry) exits 2.
 - `aia agent ls [--json]` — the union of role files in `tab.agent_dirs`, recipes, agent folders and wake lists: name,
   harness (wake-list harness, else claude), provider, live/stopped, manifest yes/no, role yes/no.
-- `aia agent check <name>` — the manifest's problems only; exit 1 when there is an error, 0 when clean or only warnings.
+- `aia agent check <name>` — the manifest's problems, the report's problems and the launch readiness (`readiness.problems`: the
+  launcher's provider is in the config, the provider has a key, the model and window fit it); exit 1 when there is an
+  error, 0 when clean or only warnings. `Test: tests/test_readiness.py`.
 
 Code: `src/aia/agent.py` (`dirs`, `manifest_path`, `load_manifest`, `view`, `names`, `row`), `src/aia/cli_agent.py`.
 
@@ -78,7 +80,7 @@ tests/test_agent.py::Show::test_the_manifest_session_dict_is_shown_and_is_the_ef
 ## Reconcile (L5a)
 
 `aia agent reconcile [--dry-run] [--json]` is the scheduled pass (`docs/dispatch.md`; `aia dispatch once` is a synonym):
-limits, idle, sleep, then the step **desired**. For each agent with a manifest and a `state` it compares the manifest with the world:
+limits, idle, sleep, **desired**, then **ready**. For each agent with a manifest and a `state` it compares the manifest with the world:
 
 | manifest | world | verdict |
 | --- | --- | --- |

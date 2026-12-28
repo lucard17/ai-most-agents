@@ -35,7 +35,26 @@ def notifications(limit=15, path=None):
     return out[-limit:][::-1]
 
 
-def build(tree, path=None, limits=None, alert_after=3, asks=None):
+def readiness(path=None):
+    """Роли, чей запуск сейчас не готов (launcher/провайдер/ключ/модель/окно): `{data}/readiness.json`, который пишет
+    проход диспетчера `aia dispatch once` (шаг `ready`) или `aia agent check <role>`."""
+    p = path or os.path.join(
+        os.environ.get("AIA_DATA_DIR") or os.path.join(
+            os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "ai-most-agents"),
+        "readiness.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return []
+    roles = d.get("roles") if isinstance(d, dict) else None
+    if not isinstance(roles, dict):
+        return []
+    return [{"name": n, "lines": [str(x) for x in (v if isinstance(v, list) else [])]}
+            for n, v in sorted(roles.items())]
+
+
+def build(tree, path=None, limits=None, alert_after=3, asks=None, problems=None):
     items = [dict(i, group=g["name"]) for g in tree["groups"] for i in g["items"]]
     wait = [i for i in items if i.get("status") == sts.WAITING_YOU]
     unread = sorted((i for i in items if i.get("unread")), key=lambda i: -i["unread"])
@@ -55,5 +74,6 @@ def build(tree, path=None, limits=None, alert_after=3, asks=None):
             lim.append({"alias": r.get("alias") or "?", "family": r.get("family") or "", "error": r.get("error") or "?",
                         "error_count": n, "last_ok": r.get("last_ok"), "error_since": r.get("error_since")})
     a = asks or {}
+    probs = readiness() if problems is None else problems
     return {"waiting": wait, "unread": unread, "notifications": notifications(path=path), "limits": lim, "total": len(items),
-            "asks": a.get("asks") or [], "asks_available": bool(a.get("available"))}
+            "asks": a.get("asks") or [], "asks_available": bool(a.get("available")), "problems": probs}

@@ -25,6 +25,8 @@ export function Attention({ onClose }) {
   const body = !d ? html`<div class="dim">загрузка…</div>` : html`<div>
     ${asks.length ? html`<h3>❓ Вопросы агентов <small class="dim">${asks.length}</small></h3>
       <div class="list">${asks.map(a => html`<${AskRow} a=${a} open=${open === a.q} onToggle=${() => toggle(a.q)} onDone=${() => setTick(tick + 1)} />`)}</div>` : null}
+    ${d.problems && d.problems.length ? html`<h3>⚠ Готовность ролей <small class="dim">${d.problems.length}</small></h3>
+      <div class="feed">${d.problems.map(p => html`<div class="ev"><b>${p.name}</b>${p.lines.map(l => html`<div class="bad">${l}</div>`)}</div>`)}</div>` : null}
     <h3>✋ Ждут вас <small class="dim">${d.waiting.length}</small></h3>
     <div class="list">${d.waiting.map(i => html`<${Row} i=${i} />`)}${!d.waiting.length && html`<div class="dim">никто не ждёт</div>`}</div>
     <h3>✉ Непрочитанное в ящиках <small class="dim">${d.unread.length}</small></h3>

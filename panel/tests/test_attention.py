@@ -34,3 +34,17 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Readiness(unittest.TestCase):
+    def test_readiness_problems_come_from_the_state_file(self):
+        p = os.path.join(tempfile.mkdtemp(), "readiness.json")
+        json.dump({"at": 1, "roles": {"ai-playbooks": ["error: provider claude-ams2 is not in config providers"]}},
+                  open(p, "w"))
+        got = attention.readiness(p)
+        self.assertEqual(got, [{"name": "ai-playbooks",
+                                "lines": ["error: provider claude-ams2 is not in config providers"]}])
+        tree = {"groups": [{"name": "g", "items": []}]}
+        r = attention.build(tree, problems=got)
+        self.assertEqual(r["problems"][0]["name"], "ai-playbooks")
+        self.assertEqual(attention.readiness("/nonexistent/x.json"), [])
