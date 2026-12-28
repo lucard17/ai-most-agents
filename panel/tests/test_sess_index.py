@@ -69,3 +69,29 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnrichModel(unittest.TestCase):
+    """The model label: the model the session last answered with beats a --model flag, because a provider wrapper
+    maps an alias (opus on go-c) to its own model and the flag would name the alias."""
+
+    def run_enrich(self, flag_model, log, launcher="claude-go-c"):
+        from collectors import tree
+        saved = {k: getattr(tree, k) for k in ("proc_info", "log_model", "ctx_pct", "unread")}
+        tree.proc_info = lambda pid: {"model": flag_model, "launcher": launcher}
+        tree.log_model = lambda sid: log
+        tree.ctx_pct = lambda sid, window=1_000_000: 5
+        tree.unread = lambda name: 0
+        try:
+            return tree._enrich({"name": "x"}, {"pid": 1, "sid": "s-1", "updated": None})
+        finally:
+            for k, v in saved.items():
+                setattr(tree, k, v)
+
+    def test_the_answered_model_beats_the_alias_flag(self):
+        it = self.run_enrich("opus", "deepseek-v4.1-flash")
+        self.assertEqual((it["model"], it["launcher"]), ("deepseek-v4.1-flash", "claude-go-c"))
+
+    def test_without_an_answer_the_flag_still_names_the_model(self):
+        it = self.run_enrich("opus", "")
+        self.assertEqual(it["model"], "opus")

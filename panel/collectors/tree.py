@@ -154,7 +154,10 @@ def _enrich(it, si):
         launcher = pi["launcher"]
         if not launcher and it.get("mux") == "bg":      # a background session's spare has the daemon's environment: no AIA_LAUNCHER
             launcher = actions.recipe_launcher(it["name"])
-        it.update(model=pi["model"] or (log_model(si["sid"]) if si.get("sid") else ""), launcher=launcher, ctx=ctx_pct(si["sid"], lambda t, _m=pi["model"] or (log_model(si["sid"]) if si.get("sid") else ""): agent_card.session_window(si["sid"], si["pid"], _m, t)["tokens"]) if si.get("sid") else None,
+        # what the session last answered with beats the launcher flag: a provider wrapper maps a --model alias (opus on go-c)
+        # to its own model, and the flag would name the alias, not the model that really answered
+        model = (log_model(si["sid"]) if si.get("sid") else "") or pi["model"]
+        it.update(model=model, launcher=launcher, ctx=ctx_pct(si["sid"], lambda t, _m=model: agent_card.session_window(si["sid"], si["pid"], _m, t)["tokens"]) if si.get("sid") else None,
                   idle=int(time.time() - si["updated"] / 1000) if si.get("updated") else None, unread=unread(it["name"]))
     return it
 
