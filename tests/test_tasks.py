@@ -191,6 +191,26 @@ class Collect(Base):
         self.assertTrue(tasks.control_dates(self.home, NOW)[0]["due_now"])
         self.assertFalse(tasks.control_dates(self.home, at(2026, 12, 27, 23, 59))[0]["due_now"])
 
+    def test_control_dates_are_read_in_the_sessions_timezone(self):
+        from zoneinfo import ZoneInfo
+        self.focus("Проверить: 2026-12-28 19:00 — вечер\n")
+        now = datetime.datetime(2026, 12, 28, 17, 0, tzinfo=datetime.timezone.utc).timestamp()
+        berlin = tasks.control_dates(self.home, now, "Europe/Berlin")[0]
+        moscow = tasks.control_dates(self.home, now, "Europe/Moscow")[0]
+        self.assertEqual(berlin["ts"], int(datetime.datetime(2026, 12, 28, 19, 0,
+                                                             tzinfo=ZoneInfo("Europe/Berlin")).timestamp()))
+        self.assertEqual(berlin["due"], "2026-12-28 19:00")
+        self.assertEqual(moscow["due"], "2026-12-28 19:00")
+        self.assertNotEqual(berlin["ts"], moscow["ts"])
+        self.assertFalse(berlin["due_now"])       # 18:00 in Berlin
+        self.assertTrue(moscow["due_now"])        # 20:00 in Moscow
+
+    def test_the_sessions_timezone_comes_from_its_process(self):
+        self.proc(150, 1, ["claude"], {"TZ": "Europe/Berlin"})
+        self.assertEqual(tasks._row_tz({"pid": 150}), "Europe/Berlin")
+        self.assertEqual(tasks._row_tz({"pid": 151}), "")
+        self.assertEqual(tasks._row_tz({}), "")
+
     def test_show_prints_the_facts_and_the_anchor_and_json_the_same(self):
         self.focus("СЕЙЧАС: делаю этап s1\n")
         o = os.environ.get("CLAUDE_CODE_SESSION_ID")

@@ -49,11 +49,15 @@ For a session, `tasks.digest(cfg, session, entry, now, sid)`:
 
   Markers (case-insensitive, optional list bullet `-`/`*`/`+`, separator `:`, `-`, `—`, `–`): `срок контроля`,
   `контроль`, `проверить`, `проверка`, `next check`, `check`. Dates: `YYYY-MM-DD[ HH:MM]` or `DD.MM[.YYYY][ HH:MM]`
-  (no year — this year, or the next one when it is more than 180 days past; no time — the start of that day, local
-  time). A line without a date is ignored. `due` is the canonical local text (`YYYY-MM-DD HH:MM` with a time,
+  (no year — this year, or the next one when it is more than 180 days past; no time — the start of that day). A date
+  is read in the **session's timezone** — the `TZ` of the live session's process (the provider launcher sets it),
+  else the machine's local time (the dispatcher runs in the machine's zone while an agent often sees another one).
+  A line without a date is ignored. `due` is the canonical text in that zone (`YYYY-MM-DD HH:MM` with a time,
   `YYYY-MM-DD` without); `due_now` is `now >= due`.
   `Test: tests/test_tasks.py::Collect::test_control_dates_come_from_focus_and_the_head_of_context`,
-  `tests/test_tasks.py::Collect::test_a_date_only_control_is_due_from_the_start_of_its_day`.
+  `tests/test_tasks.py::Collect::test_a_date_only_control_is_due_from_the_start_of_its_day`,
+  `tests/test_tasks.py::Collect::test_control_dates_are_read_in_the_sessions_timezone`,
+  `tests/test_tasks.py::Collect::test_the_sessions_timezone_comes_from_its_process`.
 
 The digest (`--json` is the same dict):
 

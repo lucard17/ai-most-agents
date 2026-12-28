@@ -38,8 +38,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Optional
+from zoneinfo import ZoneInfo
 
-from . import claude, config, deliver, home, locks, state
+from . import claude, config, deliver, home, locks, procs, state
 
 C = "tasks"
 SENDER = "aia-tasks"
@@ -140,44 +141,74 @@ def _get(conn: dict, path: str):
 
 # --- the home anchor -------------------------------------------------------------------------------------------------
 
-def _mk(y: int, mo: int, d: int, hh: Optional[str], mm: Optional[str]) -> Optional[float]:
+def _tz_of(name: str):
+    """A zone by its IANA name (the session's `TZ`), or None — the machine's local time."""
+    if not name:
+        return None
     try:
-        dt = datetime.datetime(y, mo, d, int(hh) if hh else 0, int(mm) if mm else 0)
+        return ZoneInfo(name)
+    except Exception:
+        return None
+
+
+def _row_tz(row) -> str:
+    """The timezone a live session works in: `TZ` of its process (the provider launcher sets it); "" — unknown."""
+    pid = (row or {}).get("pid")
+    if not pid:
+        return ""
+    try:
+        return str(procs.environ(int(pid)).get("TZ") or "")
+    except Exception:
+        return ""
+
+
+def _mk(y: int, mo: int, d: int, hh: Optional[str], mm: Optional[str], tz=None) -> Optional[float]:
+    try:
+        dt = datetime.datetime(y, mo, d, int(hh) if hh else 0, int(mm) if mm else 0, tzinfo=tz)
     except (ValueError, OverflowError):
         return None
     return dt.timestamp()
 
 
-def _date_of(text: str, now: float) -> Optional[tuple]:
-    """(timestamp, has_time) of the first date in `text`, or None."""
+def _date_of(text: str, now: float, tz=None) -> Optional[tuple]:
+    """(timestamp, has_time) of the first date in `text` (in zone `tz`, None — the machine's local time), or None."""
     m = ISO_RE.search(text)
     if m:
         y, mo, d, hh, mm = m.groups()
-        ts = _mk(int(y), int(mo), int(d), hh, mm)
+        ts = _mk(int(y), int(mo), int(d), hh, mm, tz)
         return (ts, bool(hh)) if ts is not None else None
     m = DMY_RE.search(text)
     if not m:
         return None
     d, mo, y, hh, mm = m.groups()
     if y:
-        ts = _mk(int(y), int(mo), int(d), hh, mm)
+        ts = _mk(int(y), int(mo), int(d), hh, mm, tz)
         return (ts, bool(hh)) if ts is not None else None
-    year = time.localtime(now).tm_year
-    ts = _mk(year, int(mo), int(d), hh, mm)
+    year = datetime.datetime.fromtimestamp(now, tz).year if tz is not None else time.localtime(now).tm_year
+    ts = _mk(year, int(mo), int(d), hh, mm, tz)
     if ts is None:
         return None
     if ts < now - 180 * 86400:       # "01.01" said in December is next year's
-        ts = _mk(year + 1, int(mo), int(d), hh, mm)
+        ts = _mk(year + 1, int(mo), int(d), hh, mm, tz)
         if ts is None:
             return None
     return ts, bool(hh)
 
 
-def control_dates(home_dir: str, now: float) -> list:
+def _due_text(ts: float, has_time: bool, tz=None) -> str:
+    fmt = "%Y-%m-%d %H:%M" if has_time else "%Y-%m-%d"
+    if tz is not None:
+        return datetime.datetime.fromtimestamp(ts, tz).strftime(fmt)
+    return time.strftime(fmt, time.localtime(ts))
+
+
+def control_dates(home_dir: str, now: float, tz: str = "") -> list:
     """Control dates of the home anchor: `Проверить: YYYY-MM-DD HH:MM — what` in focus.md and the head of context.md.
-    -> [{"ts", "due" (canonical local text), "what", "due_now"}] ordered by ts."""
+    Dates are read in the session's timezone `tz` (its process's `TZ`; "" — the machine's local time).
+    -> [{"ts", "due" (canonical text in that zone), "what", "due_now"}] ordered by ts."""
     if not home_dir:
         return []
+    zone = _tz_of(tz)
     texts = []
     try:
         with open(os.path.join(home_dir, "focus.md"), encoding="utf-8", errors="replace") as f:
@@ -196,13 +227,13 @@ def control_dates(home_dir: str, now: float) -> list:
             if not m:
                 continue
             rest = m.group(1).strip()
-            got = _date_of(rest, now)
+            got = _date_of(rest, now, zone)
             if not got:
                 continue
             ts, has_time = got
             dm = ISO_RE.search(rest) or DMY_RE.search(rest)
             what = (rest[:dm.start()] + rest[dm.end():]).strip(" \t—–-:,;").strip() if dm else ""
-            due = time.strftime("%Y-%m-%d %H:%M" if has_time else "%Y-%m-%d", time.localtime(ts))
+            due = _due_text(ts, has_time, zone)
             key = (int(ts), what)
             if key in seen:
                 continue
@@ -225,7 +256,7 @@ def _now_text(v) -> str:
     return str(v) if isinstance(v, str) else ""
 
 
-def digest(cfg: dict, session: str, entry: dict, now: float, sid: str = "") -> dict:
+def digest(cfg: dict, session: str, entry: dict, now: float, sid: str = "", tz: str = "") -> dict:
     """The session's obligations now. Raises TasksError when the server or its connection is not usable."""
     conn = connection(cfg, entry)
     plan, agent = entry["plan"], entry["agent"]
@@ -268,7 +299,7 @@ def digest(cfg: dict, session: str, entry: dict, now: float, sid: str = "") -> d
         })
     hanging.sort(key=lambda h: (h["kind"], h["plan"], h["key"], h["why"]))
     home_dir = home.home_of(cfg, sid) if sid else ""
-    checks = control_dates(home_dir, now)
+    checks = control_dates(home_dir, now, tz)
     public = conn["public"]
     return {
         "session": session, "plan": plan, "agent": agent, "agent_key": key,
@@ -393,7 +424,7 @@ def pass_once(cfg: dict, dry: bool = False, now: Optional[float] = None) -> dict
             continue
         entry = ents[name]
         try:
-            d = digest(cfg, name, entry, now, row.get("sessionId") or "")
+            d = digest(cfg, name, entry, now, row.get("sessionId") or "", _row_tz(row))
         except TasksError as e:
             d = {"session": name, "plan": entry["plan"], "agent": entry["agent"], "error": str(e)}
         except Exception as e:      # one session's surprise never stops the next
@@ -534,12 +565,12 @@ def show(cfg: dict, args: list) -> int:
             return 1
         return 0
     sid = csid if name == cname else ""
+    row = _live(cfg).get(name) or {}
     if not sid:
-        row = _live(cfg).get(name) or {}
         sid = row.get("sessionId") or ""
     now = state.now()
     try:
-        d = digest(cfg, name, entry, now, sid)
+        d = digest(cfg, name, entry, now, sid, _row_tz(row))
     except TasksError as e:
         if as_json:
             print(json.dumps({"session": name, "plan": entry["plan"], "agent": entry["agent"], "error": str(e)},
