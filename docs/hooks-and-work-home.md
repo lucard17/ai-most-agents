@@ -232,7 +232,11 @@ The plugin's skills: `home` (pin/show the work home), `pre-compact` (move state 
 (nightly self-care of the role's own home and memory without a person: obvious junk cleaned, `context.md` rewritten in
 place, memory checked against the world, a `## Sleep <date>` block as the summary; never edits repository instructions —
 only proposals — or anything outside the role's own home and memory; no chat posts, no commits;
-`Test: tests/test_sleep_skill.py`).
+`Test: tests/test_sleep_skill.py`), `ask` (a question to the owner in the place the bridge chooses — the
+`AskUserQuestion` dialog in `cli` mode (its mirror card is posted by the bridge), a chat card with buttons
+`aimost post --ask <spec>.json` in `chat` mode; one decision per question, the recommended option first, the answer
+as an `answer` event; `Test: tests/test_skill_ask.py`). The same text is installed into the container image
+(`/opt/aia-plugin/skills`).
 `aia steps pre-compact|wake-up|sleep` prints the project's extra steps for a skill — config `extra_steps.<skill>`
 (default `.claude/sessions/<skill>.md`, relative to the project root) — the skill follows them when present.
 
