@@ -504,6 +504,13 @@ CODEX_TYPED = ("› something typed                                             
 CODEX_REFUSED = ("› Ask Codex to do anything                                                  │\n\n"
                  "  ■ '/compact' is disabled while a task is in progress.                       │\n"
                  "  GPT-6.3-Astra high · ~/work                                              │\n")
+# With the TUI's right sidebar open the composer row carries the sidebar's text after the column divider `│`.
+CODEX_SIDEBAR_EMPTY = ("› Ask Codex to do anything                                                  │ • Отдельно согласовать сбор метрик\n"
+                       "                                                                            │   и старые цели\n"
+                       "  GPT-6.3-Astra high · Context 63% used · 258K window                      │\n"
+                       "  ← for agents · ? for shortcuts                                          │ ^x s focus sidebar\n")
+CODEX_SIDEBAR_TYPED = ("› something typed                                                          │ • Отдельно согласовать сбор метрик\n"
+                       "  GPT-6.3-Astra high · Context 63% used · 258K window                      │\n")
 
 
 def codex_stop(sid, turn_id="t1"):
@@ -754,6 +761,10 @@ class CodexScreen(unittest.TestCase):
         self.assertEqual(terminal.codex_input_of_screen(CODEX_EMPTY), "")
         self.assertEqual(terminal.codex_input_of_screen(CODEX_TYPED), "something typed")
         self.assertIsNone(terminal.codex_input_of_screen("Session status\n  Model: gpt\n"))
+
+    def test_a_sidebar_to_the_right_of_the_composer_does_not_make_a_free_input_busy(self):
+        self.assertEqual(terminal.codex_input_of_screen(CODEX_SIDEBAR_EMPTY), "")
+        self.assertEqual(terminal.codex_input_of_screen(CODEX_SIDEBAR_TYPED), "something typed")
 
 
 class ClearTmux(Isolated):

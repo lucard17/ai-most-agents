@@ -311,7 +311,8 @@ pick `Trust all and continue` (or review in `/hooks`), then `aia codex-hooks che
 `self-compact` on a Codex role works like on Claude Code: `aia compact request "<focus>"` in the role's shell resolves
 the session by `AIMOST_ROLE` and the session map, checks the home, and writes the request; a Codex `Stop` hook running
 `aia hook stop` (installed by `aia codex-hooks install`, trusted in `/hooks`; its payload carries `turn_id`) fires the
-request after the turn and `type` waits for Codex's composer (`›`, empty while it shows `Ask Codex to do anything`),
+request after the turn and `type` waits for Codex's composer (`›`, empty while it shows `Ask Codex to do anything`;
+only the left column before the panel border `│` is read, the right sidebar's text on the same row is not input),
 types bare `/compact` and picks it from the slash-command popup with a Ctrl+Enter key event sent through the
 multiplexer (`send-keys … C-Enter`; raw `\n` inserts a newline, raw CSI-u does nothing on the popup; Codex 0.174 takes
 no inline focus: text after `/compact` is sent as an ordinary user message), waits for the compaction event

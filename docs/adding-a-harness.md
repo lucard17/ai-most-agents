@@ -194,7 +194,8 @@ unsupported result), `tests/test_wakelist.py` (one parse, path rule, registry-wi
       freshness, finds the pane unambiguously by role name and writes `{sid, focus, wake, harness, adapter, session,
       pane, ...}` (`exit 3` manual lines when no pane/trust; manual wake line uses the harness's real skill
       invocation, e.g. `$ai-most-agents:wake-up <focus>` on Codex, not `/wake-up`).
-- [ ] Typing into the harness's composer: an input parser for its screen (e.g. Codex: the last `›` line, placeholder
+- [ ] Typing into the harness's composer: an input parser for its screen (e.g. Codex: the last `›` line, only the left
+      column before the panel border `│` — the right sidebar's text follows on the same row; placeholder
       `Ask Codex to do anything` = empty; no Claude `────` rules), the submit key from the harness's config keymap
       (`enter`; `ctrl-enter` as `ESC[13;5u`), and a wait for the harness's compaction completion event before the
       wake-up skill mention. A bare slash command can be its own quirk: in Codex 0.174 `/compact` with focus is

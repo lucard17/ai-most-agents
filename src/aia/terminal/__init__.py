@@ -263,14 +263,15 @@ CODEX_PLACEHOLDER = "Ask Codex to do anything"
 
 def codex_input_of_screen(screen: str) -> Optional[str]:
     """Text of Codex's composer: the last line starting with `›`; "" — empty (its placeholder is shown); None — no
-    composer on screen (another screen or a dialog). A history line also starts with `›`, but the composer is below it."""
+    composer on screen (another screen or a dialog). A history line also starts with `›`, but the composer is below it.
+    The composer is the left column only: the row ends at the panel's box-drawing border `│`, and with the right
+    sidebar open the sidebar's own text follows it on the same row."""
     if not screen:
         return None
     for raw in reversed(screen.splitlines()):
         s = raw.replace(" ", " ").strip()
         if s.startswith("›"):
-            text = s[1:].strip()
-            text = text.rstrip("│").strip()   # the composer row ends with the TUI's box-drawing border (`│`)
+            text = s[1:].split("│", 1)[0].strip()   # the row ends at the left panel's border; sidebar text follows
             return "" if not text or text == CODEX_PLACEHOLDER else text
     return None
 
