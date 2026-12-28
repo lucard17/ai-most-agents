@@ -9,4 +9,7 @@ Description=aia dispatch: one pass — limits sample, idle compaction, nightly s
 
 [Service]
 Type=oneshot
+# A retry of a busy /compact leaves a detached typing child (`aia compact type`): under the default
+# KillMode=control-group systemd would kill it when the pass ends and the retry would never finish.
+KillMode=process
 ExecStart=%h/.local/bin/aia dispatch once

@@ -134,5 +134,6 @@ class T(Isolated):
         tmr = self.read(os.path.join(ROOT, "contrib", "systemd", "aia-dispatch.timer"))
         self.assertIn("ExecStart=%h/.local/bin/aia dispatch once", svc)
         self.assertIn("Type=oneshot", svc)
+        self.assertIn("KillMode=process", svc)          # a detached `aia compact type` child outlives the pass
         self.assertIn("OnUnitActiveSec=5min", tmr)
         self.assertIn("WantedBy=timers.target", tmr)
