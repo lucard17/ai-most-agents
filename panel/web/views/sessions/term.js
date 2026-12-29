@@ -2,7 +2,7 @@
 import { html, enc, isPaletteKey } from '/ui/kit.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { attachClipboard } from '/views/sessions/osc52.js';
-import { attachLinks } from '/views/sessions/links.js';
+import { attachLinks, routeWindowOpen } from '/views/sessions/links.js';
 
 // Провайдеры (aia limits): строка подписки — общий кирпич /ui/limits.js (тот же вид в «Расходах»).
 // Агент, переезжающий из слота в слот: пока старый терминал закрывает соединение, новый не открывается (иначе два клиента
@@ -24,6 +24,7 @@ function Term({ item, onEnter, active, cwd = '', onOpen }) {
   const hover = useRef(false);
   const watch = () => { try {
     const d = f.current.contentDocument; let down = 0;
+    routeWindowOpen(f.current.contentWindow);   // ссылки терминала (ttyd window.open) → POST /api/open, а не браузер страницы
     d.addEventListener('mousedown', () => { down = Date.now(); enter.current && enter.current(); }, true);
     d.addEventListener('focusin', () => { if (!activeRef.current && Date.now() - down > 800) { try { d.activeElement && d.activeElement.blur(); } catch { } try { f.current.blur(); } catch { } for (const ms of [0, 120, 500]) setTimeout(() => parent.dispatchEvent(new Event('termrefocus')), ms); } }, true);
     // Ctrl+Alt+P (в Electron ещё Ctrl+Shift+P) из фокуса терминала открывает панель быстрого доступа (сам терминал клавишу не получает)

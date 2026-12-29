@@ -9,6 +9,22 @@ import { AgentSection } from '/views/agentsec.js';
 import { ModelInput, ProviderSelect, modelProblem } from '/ui/modelfield.js';
 import { Modal } from '/ui/modal.js';
 import { AskRow } from '/ui/asks.js';
+import { openLink } from '/views/sessions/links.js';
+
+// URL в тексте ленты ящика → кликабельные ссылки: клик открывает через панель (POST /api/open), как в терминале и доке.
+const URL_RE = /https?:\/\/[^\s"'<>`()[\]{}]+/g;
+const linkText = s => {
+  const t = String(s == null ? '' : s); const out = []; let i = 0; let m;
+  URL_RE.lastIndex = 0;
+  while ((m = URL_RE.exec(t))) {
+    const url = m[0].replace(/[.,;:!?]+$/, '');
+    if (m.index > i) out.push(t.slice(i, m.index));
+    out.push(html`<a href=${url} onClick=${e => { e.preventDefault(); openLink(url); }}>${url}</a>`);
+    i = m.index + url.length; URL_RE.lastIndex = i;
+  }
+  if (i < t.length) out.push(t.slice(i));
+  return out;
+};
 
 const when = iso => { try { const d = new Date(iso); return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return iso || ''; } };
 // провайдер live-сессии: её AIA_LAUNCHER (`claude-go` → go, `claude-minimax` → minimax); пусто — обычный claude
@@ -209,7 +225,7 @@ export function Agent({ name, onClose }) {
     ${rows.length ? html`<h3>Пробуждения <small class="dim">последние ${Math.min(rows.length, 25)} из ${r.feed.total}</small></h3>
       <table class="tbl"><thead><tr><th>когда</th><th>причина</th><th>простой</th><th>вывод</th><th>кэш</th><th>контекст</th></tr></thead><tbody>${rows.slice(0, 25).map(w => html`<tr><td>${w.at}</td><td style="text-align:left">${CAUSE[w.cause] || w.cause}</td><td>${idleFmt(w.idle)}</td><td>${fmtTok(w.tokens.output)}</td><td>${w.cold ? 'холодный' : '—'}</td><td>${fmtTok(w.ctx)}</td></tr>`)}</tbody></table>` : null}
     <h3>Лента ящика <small class="dim">последние ${a.inbox.events.length}</small></h3>
-    <div class="feed">${a.inbox.events.map(e => html`<div class=${'ev' + (e.read ? '' : ' unread')}><span class="dim">${when(e.at)}</span> <b>${e.from}</b> <small class="dim">${e.kind}</small><div>${e.text}</div></div>`)}
+    <div class="feed">${a.inbox.events.map(e => html`<div class=${'ev' + (e.read ? '' : ' unread')}><span class="dim">${when(e.at)}</span> <b>${e.from}</b> <small class="dim">${e.kind}</small><div>${linkText(e.text)}</div></div>`)}
       ${!a.inbox.events.length && html`<div class="dim">ящик пуст</div>`}</div>`}</div>
     ${copying ? html`<${CopyDialog} name=${name} onClose=${() => setCopying(false)} />` : null}
   </div>`;

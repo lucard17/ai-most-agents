@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, asks as casks, inbox_mode as cinboxmode, events as cevents, doc as cdoc, adapters, status as sts
-from collectors import tree as ctree, jobs as cjobs, manifest as cmanifest
+from collectors import tree as ctree, jobs as cjobs, manifest as cmanifest, openlink
 from collectors.cache import _cache, _lock, cached
 from collectors.tree import sess_index, tmux_items, ctx_pct, log_model, unread, _mark_name   # the readers live in collectors/tree.py
 import store
@@ -596,7 +596,17 @@ def post_layouts(h):
         return h._send(500, f"error: {type(e).__name__}", "text/plain")
 
 
+def post_open(h):                                      # открыть http(s)-ссылку из панели: команда открытия (config link.open; по умолчанию xdg-open)
+    try:
+        b = _body(h, 8000)
+    except ValueError:
+        return h._send(400, json.dumps({"ok": False, "error": "не JSON"}, ensure_ascii=False))
+    r = openlink.open_url(b.get("url") if isinstance(b, dict) else None)
+    return h._send(200 if r.get("ok") else 400, json.dumps(r, ensure_ascii=False))
+
+
 POST_ROUTES = {
+    "/api/open": post_open,
     "/api/session-mode": post_session_mode,
     "/api/ask/answer": post_ask_answer,
     "/api/groups": post_groups,

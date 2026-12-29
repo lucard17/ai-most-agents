@@ -137,7 +137,7 @@ of git.
 `identities`, `protected_launcher_prefixes`, `agents`, `context` (`tiers`, `default_tiers`, `windows`), `idle`, `sleep`,
 `limits` (`providers`, `max_age`, `history_days`), `usage` (`model_providers`, `price_aliases`, `mcode_journal`,
 `codex_*`, `opencode_provider`), `restart` (`fresh_env`, `wrapper_adds`, …), `mcode`/`codex` (`wake_list`, `sessions_map`, `sessions_root`),
-`close`, `tab`, `terminal`, `compact`, `home`, `extra_steps`, `reply_shape`, `ask_guard`, `transcript`, `codex`,
+`close`, `tab`, `terminal`, `link` (`open` — command that opens a link clicked in the panel), `compact`, `home`, `extra_steps`, `reply_shape`, `ask_guard`, `transcript`, `codex`,
 `mcode`, `opencode` (`wake_list`, `sessions_map`, `service_json`, `db`, `command`), `pi` (`wake_list`, `command`, `prefix`, `home`, `poll`).
 Data: `~/.local/state/ai-most-agents/` (recipes, pins, limits, `usage.db`, `idle/`, `sleep/`, boards); Claude limit
 snapshots — `$XDG_RUNTIME_DIR/claude-usage*.json`.

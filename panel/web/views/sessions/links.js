@@ -143,3 +143,29 @@ export function attachLinks(term, get) {
     },
   });
 }
+
+// ── http(s)-ссылки в панели: открывает не браузер страницы, а панель — POST /api/open (collectors/openlink.py):
+// команда открытия из конфига (по умолчанию xdg-open → системный обработчик https, у l17 это browser-router с правилами).
+export async function openLink(url) {
+  if (!/^https?:/i.test(String(url || ''))) return false;
+  try {
+    const r = await fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: String(url) }) });
+    return r.ok;
+  } catch { return false; }
+}
+
+// ttyd открывает ссылку из терминала через window.open() (WebLinksAddon и OSC8 xterm): вызов без аргументов, затем
+// location.href = URL. Подменяем window.open окна терминала: пустой вызов отдаёт приёмник с location.href, а вызов
+// с URL уходит туда же — в /api/open. Повторный вызов — no-op (true, если подмена стоит).
+export function routeWindowOpen(w) {
+  try {
+    if (!w) return false;
+    if (w.__aiaOpenRouted) return true;
+    w.open = function (url) {
+      if (url) { openLink(String(url)); return null; }
+      return { opener: null, location: { set href(u) { openLink(String(u)); }, get href() { return ''; } } };
+    };
+    w.__aiaOpenRouted = true;
+    return true;
+  } catch { return false; }
+}

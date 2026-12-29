@@ -45,6 +45,9 @@ DEFAULTS = {
         "chunk_pause": 0.03,
         "launcher_patterns": [],
     },
+    "link": {
+        "open": ["xdg-open"],   # a click on an http(s) link in the panel runs this with the URL appended (xdg-open goes to the system https handler, e.g. browser-router)
+    },
     "tab": {
         "launch": ["claude", "--agent", "{role}", "-n", "{name}"],
         "agent_dirs": ["~/.claude/agents", "{project}/.claude/agents"],
@@ -244,6 +247,7 @@ SCHEMA = {
     "terminal.chunk": ("int", "characters typed per chunk"),
     "terminal.chunk_pause": ("num", "seconds between chunks"),
     "terminal.launcher_patterns": ("list", "command-line patterns that mark a pane as a Claude launcher"),
+    "link.open": ("list", "command that opens an http(s) link clicked in the panel (the URL is appended); xdg-open hands it to the system https handler"),
     "tab.launch": ("list", "argv template of a new session tab"),
     "tab.agent_dirs": ("list", "folders searched for role definitions"),
     "tab.sessions": ("list", "tmux sessions the tabs live in"),

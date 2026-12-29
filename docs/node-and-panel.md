@@ -206,15 +206,28 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   The header: «← Назад», the path, `стр. N` when a line was given, size, mtime, «Исходник»/«Просмотр» for markdown
   (a line target opens the source on that line, highlighted and scrolled into view), ⧉ opens the file as a separate
   DocTab of the same slot, ↻ reloads. A file of a remote agent is read by its node (`node=` → the node's `doc`
-  command, see above). Only text, read-only: HTML in markdown is escaped, mermaid is strict, http(s) links open a new
-  tab with `rel="noopener"`. The server reads only a regular text file whose real path is inside the panel user's home
+  command, see above). Only text, read-only: HTML in markdown is escaped, mermaid is strict.
+- **Links clicked in the panel — routing through `/api/open`** (`collectors/openlink.py`, `views/sessions/links.js`,
+  `views/sessions/term.js`, `views/sessions/docview.js`, `views/agent.js`, `POST /api/open`): an http(s) link clicked
+  in the panel is not opened by the browser that shows the page; the page posts `{"url": …}` to `/api/open` and the
+  server runs the opener command from config `link.open` (a non-empty list of strings, the URL appended as the last
+  argv element, no shell; default `["xdg-open"]` — the system https handler, e.g. `browser-router` with its per-domain
+  rules) detached (`start_new_session`, output to `/dev/null`). Only `http`/`https` with a host, no whitespace or
+  control characters, at most 4096 characters; anything else, a bad body or a failed spawn answers `{"ok": false,
+  "error": …}` with 400 (403 for a foreign Origin, as for every POST). Where it is wired: in the terminal `Term` wraps
+  `window.open` of the ttyd iframe (`routeWindowOpen` in `views/sessions/links.js`): ttyd's WebLinksAddon and xterm's
+  OSC8 both click through a bare `window.open()` and then set `location.href` — the wrapper sends that URL to
+  `openLink` (`fetch('/api/open')`); external links in rendered markdown (`DocBody`, `ui/md.js`) are intercepted on
+  click instead of following `target="_blank"`; the agent card's inbox feed turns bare URLs into links (`linkText` in
+  `views/agent.js`) opened the same way. The rest of the terminal link provider (paths, `file://`) is unchanged.
+  The server reads only a regular text file whose real path is inside the panel user's home
   directory (`~` expands to it, symlinks out are refused), refuses binaries (NUL byte) and files over 2 MB, refuses
   secret files before reading them (`{error, path}`: a `key` file under `~/.config/providers/*/`, `.env`/`*.env`,
   `.netrc`, `credentials*`, anything under `~/.ssh/`, `~/.gnupg/`, `~/.config/aimost/bots/`, and owner-only (no
   group/other bits) files whose name has key/token/secret), answers 200 `{path, name, size, mtime, content}` or
   `{error, path, name, size?, mtime?}`; no cache.
   `/api/role?days=` is parsed as an int, clamped to 1..365, a bad value falls back to 3.
-  `Test: panel/tests/test_doc.py` (`test_secret_files_are_refused_unread`), `panel/tests/test_registry.py::T::test_migrate_keeps_the_legacy_rank_whatever_the_state_dir_is_called`, `panel/tests/test_doc.py::Api::test_role_days_is_parsed_clamped_and_never_a_500`, `panel/tests/test_web_static.py::Static::test_document_tabs_live_in_the_slot_tab_strip_and_open_from_a_doc_link`, `panel/tests/test_web_static.py::Static::test_a_terminal_path_link_opens_a_file_overlay_and_esc_returns_to_the_same_terminal`, `panel/tests/test_web_static.py::Static::test_terminal_links_recognise_paths_relative_to_the_session_cwd_with_line_numbers`, `panel/tests/test_web_static.py::Static::test_markdown_draws_mermaid_and_keeps_line_anchors`. The live browser check is `panel/tests/file-viewer.check.py`.
+  `Test: panel/tests/test_doc.py` (`test_secret_files_are_refused_unread`), `panel/tests/test_registry.py::T::test_migrate_keeps_the_legacy_rank_whatever_the_state_dir_is_called`, `panel/tests/test_doc.py::Api::test_role_days_is_parsed_clamped_and_never_a_500`, `panel/tests/test_openlink.py`, `panel/tests/test_web_static.py::Static::test_document_tabs_live_in_the_slot_tab_strip_and_open_from_a_doc_link`, `panel/tests/test_web_static.py::Static::test_a_terminal_path_link_opens_a_file_overlay_and_esc_returns_to_the_same_terminal`, `panel/tests/test_web_static.py::Static::test_terminal_links_recognise_paths_relative_to_the_session_cwd_with_line_numbers`, `panel/tests/test_web_static.py::Static::test_markdown_draws_mermaid_and_keeps_line_anchors`, `panel/tests/test_web_static.py::Static::test_links_clicked_in_the_panel_open_through_api_open`. The live browser check is `panel/tests/file-viewer.check.py`.
 - **Zen mode** of **Сессии** (`z=1` in the address, kept by every state write in `writeState`): only the slots stay —
   the left navigation (`#nav`, `app.js`) and the `#side` panel with its gutter (`views/sessions.js`) get `.zen-hide`
   (`display:none`) and are not unmounted, so the sidebar/tree state is kept; everything else in the URL

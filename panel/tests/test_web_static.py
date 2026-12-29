@@ -715,7 +715,7 @@ class Static(unittest.TestCase):
 
     def test_a_terminal_path_link_opens_a_file_overlay_and_esc_returns_to_the_same_terminal(self):
         js = read("views/sessions.js")                                              # sessions.js + all of views/sessions/*.js
-        for s in ("import { attachLinks } from '/views/sessions/links.js';", "attachLinks(t, () => linkCtx.current)",
+        for s in ("import { attachLinks, routeWindowOpen } from '/views/sessions/links.js';", "attachLinks(t, () => linkCtx.current)",
                   "onOpen=${(p, l) => onOpenOv && onOpenOv(p, l)}", "cwd=${item.cwd || ''}"):
             self.assertIn(s, js, s)
         for s in ("export function findLinks(text, cwd = '')", "export function attachLinks(term, get)",
@@ -767,6 +767,24 @@ class Static(unittest.TestCase):
         self.assertEqual(got[4], [["/home/u/a/b.py", "/home/u/a/b.py", 7]])         # file:/// -> the path itself
         self.assertEqual(got[5], [])                                               # slash commands and prose are not files
         self.assertEqual(got[6], ["/a/b/d.md", "/a/b/x.md", "", "~/q.md"])
+
+    def test_links_clicked_in_the_panel_open_through_api_open(self):
+        lk = read("views/sessions/links.js")
+        for s in ("export async function openLink(url)", "'/api/open'", "export function routeWindowOpen(w)",
+                  "location: { set href(u) { openLink(String(u)); }", "w.__aiaOpenRouted"):
+            self.assertIn(s, lk, s)
+        tm = read("views/sessions/term.js")
+        for s in ("import { attachLinks, routeWindowOpen } from '/views/sessions/links.js';", "routeWindowOpen(f.current.contentWindow)"):
+            self.assertIn(s, tm, s)
+        dv = read("views/sessions/docview.js")
+        for s in ("import { openLink } from '/views/sessions/links.js';", "/^https?:/i.test(h || '')", "openLink(h)"):
+            self.assertIn(s, dv, s)
+        ag = read("views/agent.js")
+        for s in ("import { openLink } from '/views/sessions/links.js';", "const linkText = s =>", "linkText(e.text)", "openLink(url)"):
+            self.assertIn(s, ag, s)
+        sv = open(os.path.join(WEB, "..", "server.py"), encoding="utf-8").read()
+        self.assertIn('"/api/open": post_open', sv)
+        self.assertIn("openlink.open_url(", sv)
 
     def test_markdown_draws_mermaid_and_keeps_line_anchors(self):
         import hashlib

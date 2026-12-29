@@ -5,6 +5,7 @@ import { html, enc } from '/ui/kit.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { md } from '/ui/md.js';
 import { renderMermaid } from '/ui/mermaid.js';
+import { openLink } from '/views/sessions/links.js';
 
 export const isMd = p => /\.(md|markdown)$/i.test(String(p || ''));
 
@@ -46,6 +47,9 @@ export function DocBody({ d, path, line = 0, src = false, onOpenDoc }) {
   if (!d) return html`<div class="dim doc-err">загрузка…</div>`;
   if (d.error) return html`<div class="bad doc-err">${d.error}</div>`;
   if (rendered) return html`<div class="md" ref=${box} dangerouslySetInnerHTML=${{ __html: md(content, path) }} onClick=${e => {
+    const ext = e.target.closest && e.target.closest('a[href]');
+    const h = ext && ext.getAttribute('href');
+    if (ext && /^https?:/i.test(h || '')) { e.preventDefault(); openLink(h); return; }   // http(s) — через панель (POST /api/open)
     const a = e.target.closest && e.target.closest('a[data-doc]');
     if (a) { e.preventDefault(); onOpenDoc && onOpenDoc(a.getAttribute('data-doc'), +(a.getAttribute('data-line') || 0)); }
   }} />`;
