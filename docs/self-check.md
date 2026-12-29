@@ -19,7 +19,10 @@ A sentence with a waiting word (`жду`, `ждём`, `ждёт`, `ждут`, `�
 `waiting for` …) and a window, a clock time, a day or a count of hours (`окно`, `сброс`, `лимит`, `таймер`,
 `расписание`, `08:00`, `до утра`, `через 2 часа` …); fenced code, block quotes, quotations (`«…»`, `“…”`, `"…"`) and
 inline code are cut — a quotation of someone else's words is not a report. A wait without a window or time
-(«жду ответа от сервера») is not judged.
+(«жду ответа от сервера») is not judged. Waiting for the owner's answer, word or decision without an open question
+card is judged not here but by the ai-most bridge's `wait-guard` Stop hook
+([ai-most!328](https://github.com/lucard17/ai-most/pull/328/changes), once the bridge release with it is installed):
+no question card — no answer.
 Test: `tests/test_self_check.py::Text::test_a_wait_on_a_window_or_a_clock_fires`,
 `tests/test_self_check.py::Text::test_a_plain_answer_and_a_wait_without_a_window_do_not_fire`.
 
