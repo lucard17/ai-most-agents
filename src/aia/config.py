@@ -20,6 +20,7 @@ DEFAULTS = {
     "extra_steps": {
         "pre-compact": ".claude/sessions/pre-compact.md",
         "wake-up": ".claude/sessions/wake-up.md",
+        "sleep": ".claude/sessions/sleep.md",
     },
     "compact": {
         "context_max_age": 900,
@@ -223,6 +224,7 @@ SCHEMA = {
     "home.pin": ("str", "where a session's home pin lives; {data} and {session_id} are expanded"),
     "extra_steps.pre-compact": ("str", "project file of extra /pre-compact steps"),
     "extra_steps.wake-up": ("str", "project file of extra /wake-up steps"),
+    "extra_steps.sleep": ("str", "project file of extra /sleep steps"),
     "compact.context_max_age": ("int", "seconds a context.md may be old before the wake-up warns"),
     "compact.ttl": ("int", "seconds a compact request lives"),
     "compact.busy_ttl": ("int", "seconds a `.busy` request is retried by the idle pass"),

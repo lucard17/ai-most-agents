@@ -71,6 +71,13 @@ class ExtraSteps(Isolated):
         self.assertEqual(rc, 0)
         self.assertIn("check the tasks folder first", out)
 
+    def test_sleep_extra_steps_are_read_by_default_without_any_config(self):
+        """The default `extra_steps.sleep` is `.claude/sessions/sleep.md`, as for pre-compact and wake-up."""
+        self.write(os.path.join(self.project, ".claude", "sessions", "sleep.md"), "clean the tasks folder\n")
+        rc, out = self.run_steps("sleep")
+        self.assertEqual(rc, 0)
+        self.assertIn("clean the tasks folder", out)
+
     def test_a_project_without_sleep_steps_prints_nothing(self):
         rc, out = self.run_steps("sleep")
         self.assertEqual((rc, out), (0, ""))

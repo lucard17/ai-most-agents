@@ -239,7 +239,8 @@ only proposals — or anything outside the role's own home and memory; no chat p
 as an `answer` event; `Test: tests/test_skill_ask.py`). The same text is installed into the container image
 (`/opt/aia-plugin/skills`).
 `aia steps pre-compact|wake-up|sleep` prints the project's extra steps for a skill — config `extra_steps.<skill>`
-(default `.claude/sessions/<skill>.md`, relative to the project root) — the skill follows them when present.
+(default `.claude/sessions/<skill>.md` for all three, relative to the project root) — the skill follows them when
+present.
 
 ### MiniMax Code (`mcode`) roles — `mcode/skills/` and `bin/aia-mcode-skills`
 
