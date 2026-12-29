@@ -1,0 +1,12 @@
+# Example user timer: runs aia-rebalance.service every 30 minutes (subscription rebalance, docs/rebalance.md).
+# Off the dispatcher's 5-minute marks (OnBootSec=4min + 30min), so the two passes never fight over the limits poll.
+[Unit]
+Description=aia rebalance every 30 minutes
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=30min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

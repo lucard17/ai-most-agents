@@ -1,0 +1,11 @@
+# Example user unit: one pass of the subscription rebalance (`aia rebalance once`, docs/rebalance.md) — with
+# rebalance.mode = report it only logs what it would move; apply moves idle sessions between interchangeable
+# subscriptions. Not installed by anything.
+# Install: copy both aia-rebalance.* files to ~/.config/systemd/user/, then
+#   systemctl --user daemon-reload && systemctl --user enable --now aia-rebalance.timer
+[Unit]
+Description=aia rebalance: move idle sessions between interchangeable subscriptions
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/aia rebalance once

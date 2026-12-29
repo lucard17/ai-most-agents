@@ -47,7 +47,8 @@ One user timer, `contrib/systemd/aia-dispatch.timer` (every 5 minutes), runs `ai
 - `--json` prints `{"at", "dry", "steps": {"limits": {"count"…}, "idle": …, "sleep": …}, "duration_ms"}`; stdout is exactly
   one JSON document: what a step prints meanwhile is not shown but kept as that step's `output` (list of lines, only when
   non-empty). Without `--json` the steps print as before.
-- The domain does not include rebalance/spend rules (limits-based moves, `go-rebalance`): those are not part of the pass.
+- The domain does not include rebalance/spend rules (limits-based moves): those are not part of the pass — the
+  subscription rebalance is its own process and timer (`aia rebalance`, `docs/rebalance.md`).
 - Test: `tests/test_dispatch.py::T::test_once_runs_limits_idle_sleep_in_order_and_writes_one_pass_line`,
   `test_a_failing_step_is_logged_and_never_hides_the_others`, `test_bad_sleep_window_is_a_step_error`,
   `test_dry_run_skips_the_limits_poll_and_passes_dry_to_idle_and_sleep`,

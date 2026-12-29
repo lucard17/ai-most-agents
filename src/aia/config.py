@@ -83,6 +83,21 @@ DEFAULTS = {
         "max_moves": 2,         # at most this many moves per pass
         "backoff": 1800,        # seconds a session whose move failed is left alone
     },
+    "rebalance": {
+        "mode": "report",       # off | report | apply: report only says what it would move, apply moves the sessions
+        "pools": {},            # interchangeable providers by pool name, e.g. {"go": ["go-a", "go-b", "go-c", "go-tess"]}; {} = nothing moves
+        "spill": {},            # providers outside a pool taken as last targets, e.g. {"go": ["minimax"]}
+        "used_max": 85,         # a subscription whose window is this full is hot
+        "pace_max": 1.0,        # ... or whose projection to its reset (used x period / elapsed) is this many full windows
+        "target_used": 70,      # a cold target: every window below this percent ...
+        "target_pace": 0.8,     # ... and the projection below this many full windows
+        "fit_pct": 85,          # the session's context must fit in this share of the target's context window
+        "max_moves": 1,         # at most this many moves per pass
+        "cooldown_h": 12,       # a session is not moved again for this many hours after a rebalance move
+        "window_days": 7,       # days of the usage database for the burn of a session on its provider
+        "skip": [],             # session names never moved
+        "notify_role": "",      # role whose inbox gets the moves; empty = limits.notify_role
+    },
     "idle": {
         "pct": 70,
         "lead": 600,
@@ -331,6 +346,19 @@ SCHEMA = {
     "fallback.daily_usd": ("num", "most USD a money-based provider may spend per 24 hours before sessions stop moving there"),
     "fallback.max_moves": ("int", "most moves per pass"),
     "fallback.backoff": ("int", "seconds a session whose move failed is left alone"),
+    "rebalance.mode": ("str", "off | report | apply: the rebalance process says what it would move, or moves the sessions (docs/rebalance.md)"),
+    "rebalance.pools": ("dict", "interchangeable providers by pool name: {\"go\": [\"go-a\", \"go-b\", ...]}"),
+    "rebalance.spill": ("dict", "providers outside a pool taken as last targets, e.g. {\"go\": [\"minimax\"]}"),
+    "rebalance.used_max": ("num", "a subscription whose window is this full is hot"),
+    "rebalance.pace_max": ("num", "a subscription whose projection to the reset is this many full windows is hot"),
+    "rebalance.target_used": ("num", "a cold target: every window below this percent"),
+    "rebalance.target_pace": ("num", "a cold target: the projection below this many full windows"),
+    "rebalance.fit_pct": ("num", "the session's context must fit in this share of the target's context window"),
+    "rebalance.max_moves": ("int", "at most this many moves per pass"),
+    "rebalance.cooldown_h": ("int", "hours after a move in which the session is not moved again"),
+    "rebalance.window_days": ("int", "days of the usage database used for the burn of a session on its provider"),
+    "rebalance.skip": ("list", "session names never moved by rebalance"),
+    "rebalance.notify_role": ("str", "role whose inbox gets the moves; empty = limits.notify_role"),
     "transcript.archive_over_mb": ("num", "archive a transcript prefix at this size (0 = off)"),
     "reply_shape.mode": ("str", "off | remind | block"),
     "reply_shape.short": ("int", "characters of a short reply"),
