@@ -68,8 +68,10 @@ the result will be. After compaction "I started it" turns into nothing.
 
 `aia home show` names the home pinned to this session's mapped id (none — pin one: `aia home set <dir>`; a default is
 `<main copy of the repo>/.work/<role name>/`). The home's files in order of reading: **`focus.md`** (the brief for the
-first moves — read first: goal now in one line, the next step (1–3 concrete actions), what waits for the person,
-timers/deadlines, pointers; ≤ 15 lines, **cleared and written anew before every compaction**, no retelling),
+first moves — read first: the owner's goal for now as the first line `Цель: …` (the self-check hook quotes it,
+`docs/self-check.md`), the next step (1–3 concrete actions), what waits for the person, timers/deadlines, pointers; a
+wait is written as the control date `Проверить: YYYY-MM-DD HH:MM — what`; ≤ 15 lines, **cleared and written anew
+before every compaction**, no retelling),
 **`context.md`** (the current state, rewritten in place (not append): where the work stands, decisions of the person
 with quotes and dates, the next step, what we do NOT do and why, everything from item 2 that is still hanging, alarms
 and background tasks) and **`log.md`** (the history: what was done and checked — append, never rewrite). `/wake-up`

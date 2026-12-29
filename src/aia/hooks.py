@@ -1,12 +1,14 @@
 """Claude Code hooks: `aia hook stop|stop-failure|session-start|budget|rm-home` with the hook JSON on stdin.
 
 stop          — compact spec: execute this session's self-compaction request, if any. A payload with `turn_id` is a
-                Codex Stop hook: the ask-guard and reply-shape checks first (block), then the session's pending
-                self-compaction and self-restart (`session.fire_pending`).
+                Codex Stop hook: the ask-guard, reply-shape and self-check checks first (block), then the session's
+                pending self-compaction and self-restart (`session.fire_pending`).
 stop-failure  — a turn failed with an API error (Claude Code StopFailure): a limit-class failure is reported to
                 `limits.notify_role`'s ai-most inbox (role, error class, subscription; per-role cooldown).
 session-start — home spec: tell the session its pinned home.
-budget        — context spec: real context size; advice / require /self-compact at the session's thresholds.
+budget        — context spec: real context size; advice / require /self-compact at the session's thresholds; also the
+                self-check spec nudge (self_check.post_tool): after N tool calls or M minutes of one turn one
+                reminder line quoting the `Цель:` line of focus.md.
 bash-lint     — refuse a Bash command with `${` inside double quotes (it would stop for a permission prompt).
 ask-watch     — PreToolUse of AskUserQuestion: start the watcher that types an answer given in chat into
                 the dialog (ask_answer).
@@ -32,25 +34,16 @@ def _emit(event: str, text: str) -> None:
 
 
 def stop(data: dict) -> None:
-    if "turn_id" in data:  # Codex Stop hook: the checks, then the self-compaction and self-restart requests
-        from . import ask_guard, reply_shape
-        cfg = config.load(data.get("cwd") or None)
-        reason = ask_guard.check(cfg, data)
-        if not reason:
-            reason = reply_shape.check(cfg, data, ask_guard.turn_text(data)[1])
-        if reason:
-            print(json.dumps({"decision": "block", "reason": reason}))
-            return
-        sid = data.get("session_id") or ""
-        session.fire_pending(sid)
-        return
-    # the question guard first: if the turn does not end, nothing that waits for its end may start
-    from . import ask_guard
-    reason = ask_guard.check(config.load(data.get("cwd") or None), data)
+    # the checks in order: the question guard first, then the answer shape and the self-check; if the turn does not
+    # end, nothing that waits for its end may start. A Codex Stop payload (`turn_id`) goes through the same checks.
+    from . import ask_guard, reply_shape, self_check
+    cfg = config.load(data.get("cwd") or None)
+    cur, text = ask_guard.turn_text(data)
+    reason = ask_guard.check(cfg, data)
     if not reason:
-        from . import reply_shape
-        cfg = config.load(data.get("cwd") or None)
-        reason = reply_shape.check(cfg, data, ask_guard.turn_text(data)[1])
+        reason = reply_shape.check(cfg, data, text)
+    if not reason:
+        reason = self_check.check(cfg, data, text, cur)
     if reason:
         print(json.dumps({"decision": "block", "reason": reason}))
         return
@@ -116,9 +109,11 @@ def prompt(data: dict) -> None:
     (`turn_id`) only carries the reply-shape reminder (its config is a skill and a CLI, not a slash command).
     The time of a person's prompt is kept in `{state}/prompt/<sid>` (`compact.retry_busy` reads it)."""
     _note_prompt(data)
+    from . import self_check
+    self_check.reset(str(data.get("session_id") or ""))
     if "turn_id" in data:
         from . import reply_shape
-        text = reply_shape.reminder(data)
+        text = reply_shape.reminder(data) or self_check.reminder(data)
         if text:
             _emit("UserPromptSubmit", text)
         return
@@ -137,7 +132,7 @@ def prompt(data: dict) -> None:
         state.log("home-guard", "prompt: %r" % e)
     if not text:
         from . import reply_shape
-        text = reply_shape.reminder(data)
+        text = reply_shape.reminder(data) or self_check.reminder(data)
     if text:
         _emit("UserPromptSubmit", text)
 
@@ -180,14 +175,19 @@ def _budget_codex(cfg: dict, data: dict) -> None:
 
 
 def budget(data: dict) -> None:
+    cfg = config.load(data.get("cwd") or None)
+    try:  # the periodic self-check nudge rides the same PostToolUse entry (docs/self-check.md)
+        from . import self_check
+        self_check.post_tool(cfg, data)
+    except Exception as e:  # a hook never breaks the session
+        state.log("self-check", "post: %r" % e)
     if "turn_id" in data:  # Codex PostToolUse payload: its context share is in the rollout
-        _budget_codex(config.load(data.get("cwd") or None), data)
+        _budget_codex(cfg, data)
         return
     sid = data.get("session_id") or ""
     path = data.get("transcript_path") or (claude.transcript(sid) if isinstance(sid, str) and sid else None)
     if not isinstance(sid, str) or not isinstance(path, str) or not sid or not path:  # an int path would be an fd
         return
-    cfg = config.load(data.get("cwd") or None)
     # the hook runs inside the session: its claude process is the nearest `claude` up the parent chain; what its
     # environment says about the window is kept for idle and stats whatever the thresholds are
     pid = procs.claude_ancestor()

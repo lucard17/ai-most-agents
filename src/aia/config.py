@@ -191,6 +191,11 @@ DEFAULTS = {
         "paragraph_lines": 6,
         "code_share": 0.5,
     },
+    "self_check": {
+        "mode": "block",       # off | remind | block: the Stop check on a turn that reports a wait (docs/self-check.md)
+        "every_tools": 12,     # PostToolUse: one self-check nudge after this many tool calls of one turn (0 — off)
+        "every_minutes": 10,   # PostToolUse: ... or after this many minutes of one turn (0 — off)
+    },
     "session_config": {
         "pin_handled_by": "",
     },
@@ -365,6 +370,9 @@ SCHEMA = {
     "reply_shape.paragraph_chars": ("int", "longest paragraph, characters"),
     "reply_shape.paragraph_lines": ("int", "longest paragraph, lines"),
     "reply_shape.code_share": ("num", "largest share of code in a reply"),
+    "self_check.mode": ("str", "off | remind | block: a turn that reports a wait is marked or sent back (docs/self-check.md)"),
+    "self_check.every_tools": ("int", "PostToolUse self-check nudge after this many tool calls of one turn (0 - off)"),
+    "self_check.every_minutes": ("num", "PostToolUse self-check nudge after this many minutes of one turn (0 - off)"),
     "session_config.pin_handled_by": ("str", "who handles the /session-config pin"),
     "usage.days": ("int", "days of transcripts read"),
     "usage.tz": ("str", "zone of the hour/weekday map ('' = this machine's)"),

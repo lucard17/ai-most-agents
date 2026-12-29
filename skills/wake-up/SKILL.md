@@ -13,9 +13,11 @@ moves; steps 1–8 check it against the files and the world, and where it disagr
 `/wake-up` runs the same steps without a brief.
 
 1. **Home: `focus.md`, then `context.md`, then `log.md`.** The home named in the summary, or the pinned one
-   (`aia home show`). Read its `focus.md` first — the brief for the first moves (goal now, next step, what waits for the
-   person, timers, pointers); then `context.md` in full — the state written before the compaction; for history and what
-   was already done — `log.md`. File and summary disagree — trust the files.
+   (`aia home show`). Read its `focus.md` first — the brief for the first moves (the owner's goal for now as the first
+   line `Цель: …`, next step, what waits for the person, timers, pointers); then `context.md` in full — the state
+   written before the compaction; for history and what was already done — `log.md`. File and summary disagree — trust
+   the files. A wait on a rule, a window or a limit is a decision, not a status: check it against the goal
+   (`docs/self-check.md`).
    No home — say so and look for the anchor the summary points to.
 2. **Outside git.** Check each "hanging" line of the anchor: services (`systemctl --user status …` / `launchctl list`),
    containers (`docker ps -a`), occupied resources, files in `/tmp` (after a reboot they are gone: `uptime`). Name what changed.

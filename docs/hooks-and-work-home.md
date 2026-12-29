@@ -8,7 +8,8 @@ requests, and guards the unattended flow. This file is the source of rules; `Tes
 
 A work home is one folder per task, pinned to the session id. Its files are read in order — **`focus.md` → `context.md`
 → `log.md`** → everything else the task keeps:
-- `focus.md` — the brief for the first moves: goal now in one line, the next step (1–3 concrete actions), what waits for
+- `focus.md` — the brief for the first moves: the owner's goal for now as a line `Цель: …` (also `Goal:`; the
+  self-check nudge quotes it, [`self-check.md`](self-check.md)), the next step (1–3 concrete actions), what waits for
   the person, timers/deadlines, pointers; ≤ 15 lines, cleared and written anew before every compaction/restart;
 - `context.md` — the current state, rewritten in place before every compaction;
 - `log.md` — the history (what was done and checked), appended over time;
@@ -129,8 +130,11 @@ place the classes are decided) is appended to `{state}/fallback/<session>.jsonl`
 
 1. Refreshes the recipe when it is of an older version or disagrees with the session's environment.
 2. Applies `/session-config …` by the session id (`session_config.handle`) and emits its one-line answer.
-3. Else, if the reply-shape mode is `remind` and the previous answer was a wall of text, emits the one-line reminder.
-   `Test: tests/test_reply_shape.py::Guard::test_remind_does_not_block_and_the_next_prompt_carries_one_line`.
+3. Else, if the reply-shape mode is `remind` and the previous answer was a wall of text, emits the one-line reminder;
+   else the self-check `remind` mark of the previous answer (`docs/self-check.md`).
+   `Test: tests/test_reply_shape.py::Guard::test_remind_does_not_block_and_the_next_prompt_carries_one_line`,
+   `tests/test_self_check.py::Guard::test_remind_marks_and_the_next_prompt_carries_the_line`.
+   The self-check turn counter of the session id is reset here (a new prompt starts a new turn).
    A Codex payload (`turn_id`) skips steps 1–2 (a Codex role has no slash-command hook and its config is the
    `aia session-config` skill/CLI) and only emits the reply-shape reminder.
    `Test: tests/test_reply_shape.py::CodexGuard::test_remind_mode_and_the_next_codex_prompt_carries_the_line`.
@@ -168,6 +172,13 @@ The guard runs first; a blocked stop does not start anything that waits for the 
    `tests/test_reply_shape.py::CodexGuard::test_a_codex_exec_session_is_not_judged`,
    `tests/test_reply_shape.py::CodexGuard::test_question_check_comes_first_for_codex`,
    `tests/test_reply_shape.py::CodexGuard::test_codex_session_config_sets_the_reply_shape_mode`.
+2a. `self_check`: a turn whose last answer reports waiting on a rule, a window or a limit is judged by
+   `self_check.mode` — `off`, `remind` or `block` (the default; blocked once per turn); the reason asks for the goal,
+   the contradiction and a bypass or a card, the result event as the watch target and the premise of a done action
+   ([`self-check.md`](self-check.md)). A question asked with buttons in the turn passes; the same runs for Codex.
+   `Test: tests/test_self_check.py::Guard::test_block_mode_blocks_a_wait_once`,
+   `tests/test_self_check.py::CodexGuard::test_a_codex_wait_blocks_and_names_the_card`,
+   `tests/test_self_check.py::Guard::test_the_question_check_comes_first`.
 3. `compact.fire <sid>` — executes a pending self-compaction request, if any
    ([`idle-compaction.md`](idle-compaction.md)); `restart.fire_self <sid>` — a pending `/self-restart` request
    ([`recipes-and-restart.md`](recipes-and-restart.md)).
@@ -192,6 +203,10 @@ Tells the session its real context size at its thresholds.
   `tests/test_tiers_budget.py::Budget::test_advice_once_then_require`,
   `tests/test_tiers_budget.py::Budget::test_below_advice_is_silent_and_resets`,
   `tests/test_tiers_budget.py::Budget::test_falling_from_require_to_advice_does_not_advise`.
+- The same entry runs the self-check nudge ([`self-check.md`](self-check.md)): after `self_check.every_tools` tool
+  calls (or `self_check.every_minutes` minutes) of one turn the context gets one reminder line quoting the `Цель:` line
+  of the pinned home's `focus.md`. `Test: tests/test_self_check.py::Nudge::test_the_nudge_fires_on_the_tool_threshold_and_quotes_the_goal`,
+  `tests/test_self_check.py::Nudge::test_the_prompt_resets_the_turn_counter`.
 
 ### `PreToolUse` (`Bash`) — `rm-home` and `bash-lint`
 

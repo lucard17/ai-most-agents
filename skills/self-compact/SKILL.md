@@ -19,7 +19,8 @@ conversation itself is gone) — that path is `/self-clear` (or the scheduled re
    `context.md` older than 15 minutes is refused with code 4. Then run **`/pre-compact` in full**. Alarms and background
    tasks survive `/compact`, but list them in the home anyway (they survive compaction, not a restart).
 2. **Focus** — clear `focus.md` in the home and write it anew on every `/self-compact` (never append to the old text;
-   start from an empty file: goal now, the next step (1–3 concrete actions), what waits for the person, timers, open
+   start from an empty file: the owner's goal for now as the first line `Цель: …` (the self-check hook quotes it), the
+   next step (1–3 concrete actions), what waits for the person, timers, open
    branches / PRs with their ids, alarms, promises to sessions, decisions of the person with dates, pointers — ≤ ~1500
    characters, no retelling). This is the first file of the home: focus → context → log. End with the sentence
    "Do not retell command outputs, diffs and logs — they are in files." No secrets, no values from `.env`.

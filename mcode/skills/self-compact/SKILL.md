@@ -21,7 +21,8 @@ pointers only.
    ids, alarms, promises to sessions, decisions of the person with dates, what waits for the person. End with the
    sentence "Do not retell command outputs, diffs and logs — they are in files." No secrets, no values from `.env`.
    Clear the home's `focus.md` and write it anew (never append to the old text; it is the first file of the home and
-   outlives the conversation) and show it in your answer.
+   outlives the conversation; its first line is the owner's goal for now, `Цель: …` — the self-check hook quotes it)
+   and show it in your answer.
 3. **End the turn** with one short line: "State saved (<home>); type /compact, then /wake-up — starting nothing else."
    No tool calls after it, no new work: the person presses `/compact` (mcode compacts the conversation) and then
    `/wake-up`, which loads this skill with the focus.

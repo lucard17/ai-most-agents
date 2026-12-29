@@ -68,8 +68,8 @@ of git.
   launcher only keeps that `claude/` dir, and `auth login`/`setup-token` pass plain with `CLAUDE_CONFIG_DIR`/proxy/TZ;
   mcode and codex roles — wake.list entries with `adapter = mcode|codex` (their `aia up|close`
   raise and close them in their own windows; `codex.launch_argv` adds `--no-daemon`); `aia codex-hooks
-  install|remove|status|check` — the engine's Codex hooks (Stop self-compact/ask-guard/reply-shape, PostToolUse
-  budget, PreToolUse bash-lint, UserPromptSubmit reply-shape reminder) in `~/.codex/hooks.json` and whether Codex
+  install|remove|status|check` — the engine's Codex hooks (Stop self-compact/ask-guard/reply-shape/self-check, PostToolUse
+  budget + self-check nudge, PreToolUse bash-lint, UserPromptSubmit reply-shape reminder) in `~/.codex/hooks.json` and whether Codex
   trusts them.
 - **pi roles** (`docs/pi.md`): wake-list entries with `adapter = "pi"` (`--cwd`, `--provider`, `--model`, `--home`, `--prompt-file`;
   pi pinned 1.12.x under `~/.local/share/ai-most-agents/pi`, config `pi.*`); `aia pi serve <role>` (unit `aia-pi@<role>`, one
@@ -137,7 +137,7 @@ of git.
 `identities`, `protected_launcher_prefixes`, `agents`, `context` (`tiers`, `default_tiers`, `windows`), `idle`, `sleep`,
 `limits` (`providers`, `max_age`, `history_days`), `usage` (`model_providers`, `price_aliases`, `mcode_journal`,
 `codex_*`, `opencode_provider`), `restart` (`fresh_env`, `wrapper_adds`, …), `mcode`/`codex` (`wake_list`, `sessions_map`, `sessions_root`),
-`close`, `tab`, `terminal`, `link` (`open` — command that opens a link clicked in the panel), `compact`, `home`, `extra_steps`, `reply_shape`, `ask_guard`, `transcript`, `codex`,
+`close`, `tab`, `terminal`, `link` (`open` — command that opens a link clicked in the panel), `compact`, `home`, `extra_steps`, `reply_shape`, `self_check`, `ask_guard`, `transcript`, `codex`,
 `mcode`, `opencode` (`wake_list`, `sessions_map`, `service_json`, `db`, `command`), `pi` (`wake_list`, `command`, `prefix`, `home`, `poll`).
 Data: `~/.local/state/ai-most-agents/` (recipes, pins, limits, `usage.db`, `idle/`, `sleep/`, boards); Claude limit
 snapshots — `$XDG_RUNTIME_DIR/claude-usage*.json`.

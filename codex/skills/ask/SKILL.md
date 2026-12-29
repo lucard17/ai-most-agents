@@ -24,6 +24,13 @@ session).
    (catch-up, acceptance, the window) and do not write in the thread "waits for the owner's word" — that is not a
    question: without a card the owner does not see it. If the question can only be asked later — name when exactly
    it will be asked.
+5. **A wait is a decision, not a status.** Before reporting «waiting for a window / until morning / for a reset»:
+   name the rule you are waiting on and the goal (`Цель:` in `focus.md`); if the rule, the window or the limit
+   contradicts the owner's goal now — say so plainly, propose a bypass or ask the owner with a card at once. After
+   an action with a premise (stopped X to get effect Y) — measure the effect: did not confirm — put it back and say
+   so. A watcher goes on the result event (job finished), not on an intermediate object (unit stopped, process gone).
+   If the wait is justified, write it in `focus.md` as a control date `Проверить: YYYY-MM-DD HH:MM — what` — the
+   dispatcher brings it back when due (`docs/self-check.md`).
 5. **Format** (as the owner reads it): the question is one sentence, full names, no internal codes; `context` — 2–4
    lines, the first line ≤200 characters, a paragraph ≤350; each option — label ≤40 characters and meaning in 2–3
    sentences (what happens, what it costs, how to roll back); the recommended option first, its label ending
