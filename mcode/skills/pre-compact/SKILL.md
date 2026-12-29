@@ -75,6 +75,12 @@ with quotes and dates, the next step, what we do NOT do and why, everything from
 and background tasks) and **`log.md`** (the history: what was done and checked — append, never rewrite). `/wake-up`
 reads `focus.md` and `context.md` first and trusts them over the summary.
 
+What goes into the home is sorted by class — no size limits, by importance:
+- **A — the turn's entry** (`focus.md`): without it the next turn cannot start — goal now, next step, what waits for the person, deadlines;
+- **B — the state** (`context.md`): what the next step needs now — rewritten in place, not accumulated; a fact that no longer bears on the next decision leaves A and B;
+- **C — on demand** (`log.md`, catalogues, old reports, big inputs): kept by pointer — one line saying where it is, read by grep; never loaded whole;
+- **D — not in the home**: reproducible by a command or already in the primary source — a link, or to the bin in the same session.
+
 ### 8. Project extra steps
 
 Run `aia steps pre-compact`. If it prints steps, follow them now — they are this project's additions to the checklist.

@@ -28,7 +28,7 @@ releases. Anything you are not sure about — leave it and list it under "left i
    repository.
 2. **Clean the home** — only obvious junk: temporary files and scratch, drafts and exports that `context.md` does not
    refer to, duplicates, empty folders, cancelled tasks; closed tasks by the home's own rules (for example `tasks/` →
-   `done/` where the home keeps one). Leave the doubtful alone and write it down.
+   `done/` where the home keeps one).  Leave the doubtful alone and write it down. Sort by class — no size limits, by importance: a fact that no longer bears on the next decision leaves `focus.md` (A) and `context.md` (B); what is only occasionally needed stays by pointer (C — `log.md`, catalogues, old reports: one line where it is); what a command reproduces or the primary source already holds is not kept in the home at all (D — a link or the bin).
 3. **`context.md` — rewrite it in place** (not append): the current state, the person's decisions with dates, what comes
    next; remove what is done and duplicates; keep everything alive — open questions, promises, anything hanging outside
    git.

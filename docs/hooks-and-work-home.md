@@ -12,7 +12,14 @@ A work home is one folder per task, pinned to the session id. Its files are read
   the person, timers/deadlines, pointers; ≤ 15 lines, cleared and written anew before every compaction/restart;
 - `context.md` — the current state, rewritten in place before every compaction;
 - `log.md` — the history (what was done and checked), appended over time;
-plus whatever else the task keeps. The pin file is config `home.pin` (default
+plus whatever else the task keeps. What goes into the home is sorted by class — no size limits, by importance
+(proposal of the infra-2 role, accepted by l17 29.12): **A — the turn's entry** (`focus.md`), **B — the state**
+(`context.md`, rewritten in place; a fact that no longer bears on the next decision leaves A and B), **C — on demand**
+(`log.md`, catalogues, old reports: kept by pointer, read by grep, never loaded whole), **D — not in the home**
+(reproducible by a command or in the primary source: a link or the bin). `/pre-compact` writes the home by these
+classes and `/sleep` cleans it by them.
+`Test: tests/test_precompact_skill.py`, `tests/test_sleep_skill.py::Texts::test_the_rules_of_the_sleep_are_in_the_skill`.
+The pin file is config `home.pin` (default
 `{data}/pins/{session_id}`); its first line is the home path — absolute, or relative to the project root when the pin
 keeps the project's own pin format (`home.pin` in the project's `.claude/ai-most-agents.json`).
 `Test: tests/test_home.py::Home::test_pin_means_the_same_from_any_project_dir`,
