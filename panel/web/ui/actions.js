@@ -1,5 +1,6 @@
 // Действие над агентом: показ (dry) → подтверждение → выполнение. ask=false — без показа и вопроса (безопасное «поднять»).
 import { html, post, bump } from '/ui/kit.js';
+import { dialogConfirm } from '/ui/dialog.js';
 import { useState, useEffect } from 'preact/hooks';
 
 // Ответ POST /api/action: долгое действие (поднять, перезапустить, закрыть) отвечает {job} — ждём результат у /api/job (прокси не держит запрос дольше минуты)
@@ -56,18 +57,18 @@ export async function runAction(action, name, { label = action, provider = '', m
       let show = await dry(act);
       if (show.error) return { rc: 1, out: show.error };
       if (show.ask === 'restart') {                       // already live: an agreed «Запустить» becomes a restart
-        if (!confirm(`Сессия «${name}» уже запущена.\n\nПерезапустить её?`)) return null;
+        if (!await dialogConfirm(`Сессия «${name}» уже запущена.\n\nПерезапустить её?`, { title: 'Уже запущена', ok: 'Перезапустить' })) return null;
         act = 'restart'; what = 'Перезапуск'; asked = true;
         show = await dry(act);
         if (show.error) return { rc: 1, out: show.error };
       }
       if (show.ask === 'force') {                         // not idle: the person's yes is what --force means
-        if (!confirm(`Сессия «${name}» не простаивает — может идти ход или ждать ответа.\n\nВсё равно ${act === 'close' ? 'закрыть' : 'перезапустить'}?`)) return null;
+        if (!await dialogConfirm(`Сессия «${name}» не простаивает — может идти ход или ждать ответа.\n\nВсё равно ${act === 'close' ? 'закрыть' : 'перезапустить'}?`, { title: 'Занята', ok: act === 'close' ? 'Закрыть' : 'Перезапустить', danger: true })) return null;
         extra = { force: true }; asked = true;
       } else if (show.rc !== 0) {
         return show;
       }
-      if (!asked && !confirm(`${what} «${name}»?\n\n${show.out || show.cmd}`)) return null;
+      if (!asked && !await dialogConfirm(`${what} «${name}»?\n\n${show.out || show.cmd}`, { title: what, ok: what })) return null;
     }
     onStart();
     return await track(`${what} «${name}»`, finish(await post('/api/action', { action: act, name, provider, model, dry: false, ...extra })));

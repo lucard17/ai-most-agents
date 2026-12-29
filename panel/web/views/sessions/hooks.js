@@ -2,6 +2,7 @@
 import { post, useLocal, startDrag, clamp, watchTopics } from '/ui/kit.js';
 import { useState, useEffect } from 'preact/hooks';
 import { runAction } from '/ui/actions.js';
+import { dialogAlert, dialogConfirm, dialogPrompt } from '/ui/dialog.js';
 import * as G from '/views/sessions/groupops.js';
 import { gridOf, boundaries, PAD, GAP, HW } from '/views/sessions/state.js';
 
@@ -26,17 +27,17 @@ export function useGroups(tree) {
       const r = await post('/api/groups', { order: next.order, assign: next.assign, rank: next.rank, rev: cur.rev });
       if (r.ok) { setGd(next); return; }
       if (r.status === 409) continue;
-      alert('Категории не сохранены: ' + ((await r.json().catch(() => ({}))).error || r.status)); return;
+      await dialogAlert('Категории не сохранены: ' + ((await r.json().catch(() => ({}))).error || r.status)); return;
     }
-    alert('Категории не сохранены: их меняют прямо сейчас — повторите');
+    await dialogAlert('Категории не сохранены: их меняют прямо сейчас — повторите');
   };
-  const addGroup = () => { const n = (prompt('Название новой категории') || '').trim(); if (!n) return; saveGroups(gd => { if (gd.order.includes(n)) { alert('Такая категория уже есть'); return null; } return G.addGroup(gd, n); }); };
-  const renameGroup = old => {
-    const n = (prompt('Новое название категории', old) || '').trim(); if (!n || n === old) return;
-    saveGroups(gd => { if (gd.order.includes(n)) { alert('Такая категория уже есть'); return null; } return G.renameGroup(gd, old, n); });
+  const addGroup = async () => { const n = ((await dialogPrompt('Название новой категории')) || '').trim(); if (!n) return; saveGroups(gd => { if (gd.order.includes(n)) { dialogAlert('Такая категория уже есть'); return null; } return G.addGroup(gd, n); }); };
+  const renameGroup = async old => {
+    const n = ((await dialogPrompt('Новое название категории', old)) || '').trim(); if (!n || n === old) return;
+    saveGroups(gd => { if (gd.order.includes(n)) { dialogAlert('Такая категория уже есть'); return null; } return G.renameGroup(gd, old, n); });
   };
-  const deleteGroup = g => {
-    if (!confirm(`Удалить категорию «${g}»? Агенты останутся живыми — перейдут в «Без категории».`)) return;
+  const deleteGroup = async g => {
+    if (!await dialogConfirm(`Удалить категорию «${g}»? Агенты останутся живыми — перейдут в «Без категории».`, { title: 'Удалить категорию', ok: 'Удалить', danger: true })) return;
     saveGroups(gd => G.deleteGroup(gd, g));
   };
   // Куда поставить агента: категория g ('' — «Без категории») и место — перед агентом `before` (null — в конец категории).

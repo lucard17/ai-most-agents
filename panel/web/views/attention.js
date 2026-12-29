@@ -1,8 +1,8 @@
 // Раздел «Внимание» (главная): что ждёт вас прямо сейчас.
-import { useEffect } from 'preact/hooks';
 import { useState } from 'preact/hooks';
 import { html, usePoll, navigate, enc, fmtIdle, statusClass, parseHash, useRoute } from '/ui/kit.js';
 import { AskRow } from '/ui/asks.js';
+import { Modal } from '/ui/modal.js';
 
 const at = t => t ? new Date(t * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
 
@@ -21,7 +21,6 @@ export function Attention({ onClose }) {
   const asks = aq && aq.available ? aq.asks : [];            // no `ask` in aimost: the section is not drawn
   const open = route.params.q || '';                         // the opened question is in the address (`q=<id>`)
   const toggle = q => navigate(route.path, { ...route.params, q: open === q ? '' : q });
-  useEffect(() => { const f = e => e.key === 'Escape' && onClose(); addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, []);
   const body = !d ? html`<div class="dim">загрузка…</div>` : html`<div>
     ${asks.length ? html`<h3>❓ Вопросы агентов <small class="dim">${asks.length}</small></h3>
       <div class="list">${asks.map(a => html`<${AskRow} a=${a} open=${open === a.q} onToggle=${() => toggle(a.q)} onDone=${() => setTick(tick + 1)} />`)}</div>` : null}
@@ -36,7 +35,7 @@ export function Attention({ onClose }) {
     <h3>Уведомления рабочего стола</h3>
     <div class="feed">${d.notifications.map(n => html`<div class="ev"><span class="dim">${at(n.t)}</span> <b>${n.title}</b> <small class="dim">${n.app}${n.count > 1 ? ' ×' + n.count : ''}</small><div>${n.body}</div></div>`)}
       ${!d.notifications.length && html`<div class="dim">уведомлений нет</div>`}</div></div>`;
-  return html`<div class="modal-bg" onMouseDown=${e => e.target === e.currentTarget && onClose()}><div class="modal" role="dialog" aria-label="Внимание">
-    <div class="modal-h"><b>✋ Внимание</b>${d ? html`<small class="dim">всего агентов: ${d.total}</small>` : null}<span class="x" title="закрыть (Esc)" onClick=${onClose}>✕</span></div>
-    <div class="modal-b">${body}</div></div></div>`;
+  return html`<${Modal} title="✋ Внимание" className="wide" onClose=${onClose}
+    actions=${html`<button class="btn" id="attn-close" title="закрыть (Esc)" onClick=${onClose}>Закрыть</button>`}>
+    ${d ? html`<small class="dim">всего агентов: ${d.total}</small>` : null}${body}<//>`;
 }

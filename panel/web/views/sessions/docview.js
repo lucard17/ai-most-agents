@@ -69,7 +69,7 @@ export function DocOverlay({ ov, node = '', top = 34, onClose, onNav, onToTab })
   useEffect(() => {
     const h = e => {
       if (e.key !== 'Escape' || e.repeat || e.defaultPrevented) return;
-      if (document.querySelector('.menu, .cmodal-bg, .modal-bg')) return;
+      if (document.querySelector('.menu, .cmodal-bg')) return;
       e.preventDefault(); e.stopPropagation(); if (closeRef.current) closeRef.current();
     };
     addEventListener('keydown', h, true);

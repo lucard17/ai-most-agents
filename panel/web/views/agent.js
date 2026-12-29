@@ -8,6 +8,7 @@ import { Config } from '/views/config.js';
 import { AgentSection } from '/views/agentsec.js';
 import { ModelInput, ProviderSelect, modelProblem } from '/ui/modelfield.js';
 import { Modal } from '/ui/modal.js';
+import { dialogConfirm } from '/ui/dialog.js';
 import { AskRow } from '/ui/asks.js';
 import { openLink } from '/views/sessions/links.js';
 
@@ -43,7 +44,7 @@ function RemoteControls({ name, ops }) {
     try {
       const show = await (await post('/api/action', { action, name, dry: true })).json();
       if (show.error) { setRes({ out: show.error, rc: 1 }); return; }
-      if (!confirm(`${label} «${name}»?\n\n${show.out || show.cmd}`)) return;
+      if (!await dialogConfirm(`${label} «${name}»?\n\n${show.out || show.cmd}`)) return;
       setRes({ out: 'выполняется…', rc: null });
       setRes(await finish(await post('/api/action', { action, name, dry: false })));
     } catch (e) { setRes({ out: 'ошибка запроса', rc: 1 }); } finally { setBusy(false); }

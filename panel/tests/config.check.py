@@ -227,8 +227,11 @@ try:
     ev("document.querySelector('#cp-cancel').click()")
     check("the dialog closes and leaves no node", wait("!document.querySelector('#modal') && document.querySelectorAll('.cmodal-host').length===0"), True)
     c("Page.navigate", url="http://localhost:%d/#/sessions?s=1&m=attention" % PORT)
-    check("attention window renders with its old rules", wait("!!document.querySelector('.modal-bg > .modal')"), True)
-    check("attention dialog colours and width unchanged", ev("(()=>{const m=document.querySelector('.modal-bg > .modal'),s=getComputedStyle(m);return [s.backgroundColor,s.paddingTop,Math.round(m.getBoundingClientRect().width)>=Math.min(760,innerWidth-32)-2].join('|')})()"), "rgb(31, 31, 31)|0px|true")
+    check("the attention window is the shared modal", wait("!!document.querySelector('.cmodal-bg > .cmodal.wide')"), True)
+    check("attention dialog keeps its width", ev("Math.round(document.querySelector('.cmodal.wide').getBoundingClientRect().width)>=Math.min(760,innerWidth*.92)-2"), True)
+    check("attention has its close button", ev("!!document.querySelector('#attn-close')"), True)
+    ev("document.querySelector('#attn-close').click()")
+    check("the close button closes it and leaves no node", wait("!document.querySelector('#modal') && document.querySelectorAll('.cmodal-host').length===0"), True)
     slot_url = "http://localhost:%d/#/sessions?s=1&o=%s&a=%s" % (PORT, NAME, NAME)        # the agent in a slot: the info window belongs to its tab
     c("Page.navigate", url=slot_url)
     ev("location.reload()")

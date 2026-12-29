@@ -427,14 +427,18 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_builder_api.py::Api::test_action_foreign_origin_is_refused`,
   `panel/tests/test_web_static.py::Static::test_the_actions_ask_instead_of_refusing_and_force_means_yes`.
 - «Перезапустить с этими настройками» («Поднять…» for a stopped session) is always available for a loaded session (also when
-  no launch-time key is pending); it opens an in-page modal (`web/ui/modal.js`: its own classes `.cmodal*` — `.modal` belongs to the «Внимание» window; mounted in the session's own tab (the slot's `.panel` or the side card's `.drawerwrap`, node `.cmodal-host.scoped`; the rest of the window stays usable; without such a container — a node of `document.body` over the whole window; focus moves into it and returns to the opener on close; Esc, a click on
+  no launch-time key is pending); it opens an in-page modal (`web/ui/modal.js`: every modal dialog of the panel uses it and its classes `.cmodal*` — the
+  native `confirm`/`prompt`/`alert` and hand-made overlays are gone, and `web/ui/dialog.js` (`dialogConfirm`/`dialogPrompt`/`dialogAlert`)
+  is a promise on top of the same modal); mounted in the session's own tab (the slot's `.panel` or the side card's `.drawerwrap`, node `.cmodal-host.scoped`; the rest of the window stays usable; without such a container — a node of `document.body` over the whole window; focus moves into it and returns to the opener on close; Esc, a click on
   the overlay and «Отмена» close it at any moment — also while a restart runs: the job goes on, the page stays usable and reports in the jobs bar (`JobsBar`, bottom right: running / ✓ / ✗ with the output, closable); a second restart of the same session waits for the first) that
   names the session, lists the launch-time fields that change (now → new), warns that a restart of a busy session cuts
   its turn (this confirmation is the consent) and shows the dry command from the server (`restart … --force --dry` or
   `up … --dry`). Its «Перезапустить» calls `restart` with
   `force: true` (or `up`) and shows the result inside the modal and in the jobs bar; the form reloads afterwards. The live check
   `panel/tests/config.check.py` (not in the suite) never presses it.
-  `Test: panel/tests/test_web_static.py::Static::test_new_dialog_does_not_restyle_the_attention_window`,
+  `Test: panel/tests/test_web_static.py::Static::test_no_native_dialog_and_no_hand_made_overlay_left_in_the_page`,
+  `panel/tests/test_web_static.py::Static::test_the_attention_window_is_the_shared_modal`,
+  `panel/tests/test_web_static.py::Static::test_the_promises_of_the_page_use_the_shared_dialog_helpers`,
   `panel/tests/test_web_static.py::Static::test_dialog_uses_its_own_classes_and_mounts_in_the_body`.
 - MiniMax Code (`mcode`) roles: the ai-most wake list entries with `adapter = "mcode"` (`aia.mcode`; config
   `mcode.wake_list`, default `~/.config/aimost/wake.list`). A live role is a tmux window named after it running

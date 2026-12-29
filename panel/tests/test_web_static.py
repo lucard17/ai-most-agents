@@ -1,5 +1,6 @@
-"""Static rules of the page's files that a browser-less test can keep: the dialog of the configuration tab has its own class
-names (the «Внимание» window owns `.modal`), the dialog is mounted outside the card, the model fields are text inputs with a list."""
+"""Static rules of the page's files that a browser-less test can keep: every modal dialog of the panel goes through the shared
+`web/ui/modal.js` (no native confirm/prompt/alert, no hand-made overlays), the dialog is mounted outside the card, the model
+fields are text inputs with a list."""
 import json, os, re, unittest
 
 WEB = os.path.join(os.path.dirname(__file__), "..", "web")
@@ -42,18 +43,52 @@ class Static(unittest.TestCase):
         self.assertIn('self.send_header("X-Accel-Buffering", "no")', srv)
         self.assertIn("EVENTS.publish([", srv)
 
-    def test_new_dialog_does_not_restyle_the_attention_window(self):
+    def native_hits(self):
+        hit = []
+        for root, _, files in os.walk(os.path.join(WEB, "views")):
+            for n in sorted(files):
+                if n.endswith(".js"):
+                    hit += self.native_in(os.path.relpath(os.path.join(root, n), WEB), os.path.join(root, n))
+        for n in sorted(os.listdir(os.path.join(WEB, "ui"))):
+            if n.endswith(".js"):
+                hit += self.native_in("ui/" + n, os.path.join(WEB, "ui", n))
+        return hit
+
+    @staticmethod
+    def native_in(rel, path):
+        with open(path, encoding="utf-8") as f:
+            return ["%s:%d" % (rel, i) for i, line in enumerate(f, 1) if re.search(r"(?<![\w.])(confirm|prompt|alert)\s*\(", line)]
+
+    def test_no_native_dialog_and_no_hand_made_overlay_left_in_the_page(self):
+        self.assertEqual(self.native_hits(), [], "native confirm/prompt/alert: " + ", ".join(self.native_hits()))
         css = read("style.css")
-        selectors = re.findall(r"(?:^|\})\s*([^{}@]+)\{", css)
-        for sel in selectors:
-            for part in sel.split(","):
-                part = part.strip()
-                if part.startswith(".modal") and not part.startswith((".modal-bg", ".modal-h", ".modal-b")):
-                    self.assertTrue(part == ".modal", part)       # the one old `.modal` rule only
-        self.assertEqual(len(re.findall(r"(?:^|\})\s*\.modal\s*\{", css)), 1)
-        self.assertNotIn(".modal button", css)
-        self.assertIn(".cmodal-bg", css)
-        self.assertIn('class="modal-bg"', read("views/attention.js"))
+        for sel in re.findall(r"(?:^|\})\s*([^{}@]+)\{", css):          # the hand-made overlay classes are gone
+            for part in (x.strip() for x in sel.split(",")):
+                self.assertFalse(part.startswith(".modal"), part)
+                self.assertFalse(part.startswith("#modal-bg"), part)
+        self.assertIn(".cmodal-bg", css)                                   # the shared one stays
+
+    def test_the_attention_window_is_the_shared_modal(self):
+        js = read("views/attention.js")
+        self.assertIn("import { Modal } from '/ui/modal.js';", js)
+        self.assertIn('html`<${Modal} title="✋ Внимание"', js)
+        self.assertIn('id="attn-close"', js)                                # the close button, as before
+        self.assertNotIn("modal-bg", js)
+        self.assertIn(".cmodal.wide{", read("style.css"))                   # and its own width
+
+    def test_the_promises_of_the_page_use_the_shared_dialog_helpers(self):
+        for rel in ("views/agent.js", "ui/actions.js", "views/sessions.js"):
+            js = read(rel)
+            for name in ("dialogConfirm", "dialogAlert", "dialogPrompt"):
+                if name in js:
+                    self.assertIn("from '/ui/dialog.js'", js, rel)
+        kit = read("ui/dialog.js")
+        for name in ("export function dialogConfirm", "export function dialogAlert", "export function dialogPrompt"):
+            self.assertIn(name, kit)
+        self.assertIn("import { Modal } from '/ui/modal.js';", kit)         # one Modal, one look and behaviour
+        self.assertIn("onClose=${() => finish(null)}", kit)                 # Esc and the scrim = cancel
+        self.assertIn("e.key === 'Enter'", kit)                             # Enter submits
+        self.assertIn("data-default", kit)
 
     def test_dialog_uses_its_own_classes_and_mounts_in_the_body(self):
         js = read("ui/modal.js")
@@ -130,7 +165,7 @@ class Static(unittest.TestCase):
         self.assertIn('id="zen-exit"', js)
         self.assertIn("class=${zen ? 'zen-hide'", js)                      # the sidebar is hidden, not unmounted (zen wins over the collapsed class)
         self.assertIn("'gutter' + (zen ? ' zen-hide' : '')", js)
-        self.assertIn("if (document.querySelector('.menu, .cmodal-bg, .modal-bg, .slotcard')) return;", js)
+        self.assertIn("if (document.querySelector('.menu, .cmodal-bg, .slotcard')) return;", js)
         self.assertIn("t.closest('input, textarea, select')", js)          # an open overlay/input takes Esc first
         app = read("app.js")
         self.assertIn("const zen = route.path === '/sessions' && route.params.z === '1';", app)

@@ -23,7 +23,7 @@ export function Sessions({ route, onTitle }) {
     const h = e => {
       if (e.key !== 'Escape' || e.repeat || e.defaultPrevented) return;
       const t = e.target; if (t && t.closest && t.closest('input, textarea, select')) return;
-      if (document.querySelector('.menu, .cmodal-bg, .modal-bg, .slotcard')) return;
+      if (document.querySelector('.menu, .cmodal-bg, .slotcard')) return;
       toggleZen();
     };
     addEventListener('keydown', h);

@@ -5,7 +5,7 @@ import { html } from '/ui/kit.js';
 import { render } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 
-export function Modal({ title, onClose, children, actions }) {
+export function Modal({ title, onClose, children, actions, className = '' }) {
   const host = useRef(null); const anchor = useRef(null); const close = useRef(onClose); close.current = onClose;
   useEffect(() => {
     const opener = document.activeElement, node = document.createElement('div'); node.className = 'cmodal-host';
@@ -24,9 +24,12 @@ export function Modal({ title, onClose, children, actions }) {
     const node = host.current; if (!node) return;
     const first = !node.firstChild;
     render(html`<div class="cmodal-bg" id="modal" onClick=${e => { if (e.target === e.currentTarget) close.current(); }}>
-      <div class="cmodal" id="modal-dialog" role="dialog" aria-modal="true" aria-label=${title} tabindex="-1">
+      <div class=${'cmodal' + (className ? ' ' + className : '')} id="modal-dialog" role="dialog" aria-modal="true" aria-label=${title} tabindex="-1">
         <h3>${title}</h3><div class="cmodal-body">${children}</div><div class="row cmodal-actions">${actions}</div></div></div>`, node);
-    if (first) { const d = node.querySelector('#modal-dialog'); if (d) d.focus(); }
+    if (first) {                                                   // the focus goes into the window: to its first field (a question with an input), else to the window itself
+      const f = node.querySelector('.cmodal-body input, .cmodal-body textarea, .cmodal-body select') || node.querySelector('#modal-dialog');
+      if (f) f.focus();
+    }
   });
   return html`<i class="cmodal-anchor" ref=${anchor} hidden></i>`;
 }
