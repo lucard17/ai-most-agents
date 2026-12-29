@@ -277,6 +277,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   app's key. It is caught in the capture phase on `window` (works over inputs without breaking typing) and, when focus is inside a ttyd terminal iframe, by
   `Term` in `views/sessions.js`, which intercepts the same keys, prevents them reaching the terminal and dispatches
   `quick-open` to the parent. `style.css`: `#qa-bg`, `#qa`, `#qa .qa-it`, `.qa-tag`, `.qa-sub`, `.qa-hint`.
+  The palette is not a dialog: it keeps its own overlay and does not go through `Modal`.
   `Test: panel/tests/test_web_static.py::Static::test_quick_access_palette_opens_on_ctrl_alt_p_and_runs_items`.
 - Sections: **Сессии** (categories tree, slots with ttyd terminals per tmux window, agent card with context chart,
   compactions, spend — per subscription the $ where priced and the role's percent of that subscription's limit
