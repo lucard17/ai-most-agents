@@ -11,6 +11,8 @@ bash-lint     — refuse a Bash command with `${` inside double quotes (it would
 ask-watch     — PreToolUse of AskUserQuestion: start the watcher that types an answer given in chat into
                 the dialog (ask_answer).
 rm-home       — home spec (hygiene): allow a plain `rm` inside the session's own folders, silent elsewhere.
+home-guard    — PreToolUse of a write: refuse a write into the project's named-home folder (config home.guard_dir)
+                outside the session's pinned home; session-start lists the living homes and prompt pins/unpins one.
 Every hook exits 0; output only as hook JSON on stdout.
 """
 
@@ -22,7 +24,7 @@ import re
 import sys
 import time
 
-from . import ask_answer, bash_lint, claude, config, effective, home, procs, recipe, rm_home, session, state
+from . import ask_answer, bash_lint, claude, config, effective, home, home_guard, procs, recipe, rm_home, session, state
 
 
 def _emit(event: str, text: str) -> None:
@@ -75,11 +77,17 @@ def session_start(data: dict) -> None:
     note = restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ), title)
     note = " " + note if note else ""
     if h:
-        _emit("SessionStart", "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary."
-              + note)
+        msg = "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary." + note
     else:
-        _emit("SessionStart", "No work home pinned for this session. For a task longer than one sitting pin one: "
-                              "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current." + note)
+        msg = ("No work home pinned for this session. For a task longer than one sitting pin one: "
+               "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current." + note)
+    try:  # the project's named homes (config home.guard_dir): living list and the session's pin
+        extra = home_guard.start_text(cfg, sid, data)
+        if extra:
+            msg = msg + "\n\n" + extra
+    except Exception as e:  # a hook never breaks the session
+        state.log("home-guard", "start: %r" % e)
+    _emit("SessionStart", msg)
     try:
         pid = procs.claude_ancestor()
         session.record(cfg, sid, data.get("cwd") or os.getcwd(), pid,
@@ -121,6 +129,12 @@ def prompt(data: dict) -> None:
     except Exception as e:  # a hook never breaks the prompt
         state.log("recipe", "refresh: %r" % e)
     text = session_config.handle(data)
+    try:  # the owner's pin/unpin phrase (home guard, config home.guard_dir)
+        g = home_guard.prompt_text(config.load(data.get("cwd") or None), data)
+        if g:
+            text = (text + "\n\n" + g) if text else g
+    except Exception as e:  # a hook never breaks the prompt
+        state.log("home-guard", "prompt: %r" % e)
     if not text:
         from . import reply_shape
         text = reply_shape.reminder(data)
@@ -322,7 +336,8 @@ def main(argv: list) -> int:
     except ValueError:
         data = {}
     fn = {"stop": stop, "stop-failure": stop_failure, "session-start": session_start, "budget": budget,
-          "prompt": prompt, "rm-home": rm_home.handle, "bash-lint": bash_lint.handle, "ask-watch": ask_answer.hook}.get(argv[0] if argv else "")
+          "prompt": prompt, "rm-home": rm_home.handle, "bash-lint": bash_lint.handle, "ask-watch": ask_answer.hook,
+          "home-guard": home_guard.handle_pre}.get(argv[0] if argv else "")
     if fn:
         try:
             fn(data if isinstance(data, dict) else {})

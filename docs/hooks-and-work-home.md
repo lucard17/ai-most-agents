@@ -60,6 +60,27 @@ keeps the project's own pin format (`home.pin` in the project's `.claude/ai-most
   `tests/test_rm_home.py::RmHome::test_scratch_path_carrying_the_session_id_allows`,
   `tests/test_rm_home.py::RmHome::test_path_outside_is_silent`,
   `tests/test_rm_home.py::RmHome::test_chaining_is_silent`.
+- **Named work homes — the home guard** (`src/aia/home_guard.py`, config `home.guard_dir`): off by default (empty).
+  A project whose cross-session homes are named folders under one directory (the mp workspace: `temp/<name>/`) sets
+  `home.guard_dir` (e.g. `temp`); the passport file is `home.guard_passport` (default `CLAUDE.md`), a home is
+  *living* when its passport or folder was touched within `home.guard_fresh_days` (45), and at most
+  `home.guard_max_listed` (12) are listed. Then `SessionStart` lists the living homes (`<guard_dir>/<name> — <desc>`
+  from the passport's `**Что …**` line or its `# heading`, newest first; `sessions` and `agent-state` skipped) and the
+  session's pin; an owner prompt pins a home on phrases like «пин папки temp/<имя>» / «работаем в temp/…» / `/pin`
+  (an existing folder, an owned role/session home not yet created — with the reminder to create the folder and
+  passport — else a bare word naming an existing folder; nothing matched — a refusal naming the phrase) and unpins on
+  «сними пин» / `unpin` (a `не … пин` phrase is not an unpin); pinning injects the head of the home's passport (4000
+  characters), a folder without a passport gets a warning; a prompt that starts as another session's message
+  (`<cross-session-message`, `Another Claude session sent a message:`, `<task-notification>`,
+  `[SYSTEM NOTIFICATION`) never pins or unpins. `PreToolUse` of `Edit`/`Write`/`NotebookEdit`/`MultiEdit` and writing
+  `Bash` commands refuses a target in the guard folder outside the pinned home when it is `<guard_dir>/sessions/**`,
+  a new top-level folder that is not an owned role/session home, or a path with `..`; a new owned home is allowed
+  with the passport reminder; an existing folder (even another home) and every read are allowed — the pin declares a
+  home, it does not lock the session in; a heredoc body and non-target arguments are data, not targets. The pin lives
+  in `{data}/home-guard/<session_id>` (relative path from the project root).
+  `Test: tests/test_home_guard.py`, `tests/test_home_guard.py::Texts::test_session_start_lists_living_homes_newest_first_and_skips_state_and_old`,
+  `tests/test_home_guard.py::Pin::test_a_message_of_another_session_or_a_notice_never_pins`,
+  `tests/test_home_guard.py::Writes::test_a_write_into_sessions_is_refused`.
 
 ## Hooks
 

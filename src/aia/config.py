@@ -16,6 +16,10 @@ import sys
 DEFAULTS = {
     "home": {
         "pin": "{data}/pins/{session_id}",
+        "guard_dir": "",             # project-relative folder of named work homes (e.g. "temp"); empty — the home guard is off
+        "guard_passport": "CLAUDE.md",  # passport file of a home (what · why · status · where secrets · pointers)
+        "guard_fresh_days": 45,      # a home touched within this many days is listed as living at session start
+        "guard_max_listed": 12,      # at most this many living homes are listed
     },
     "extra_steps": {
         "pre-compact": ".claude/sessions/pre-compact.md",
@@ -225,6 +229,10 @@ DEFAULTS = {
 # is not listed itself. tests/test_config.py checks that SCHEMA and DEFAULTS describe the same paths.
 SCHEMA = {
     "home.pin": ("str", "where a session's home pin lives; {data} and {session_id} are expanded"),
+    "home.guard_dir": ("str", "project-relative folder of named work homes for the home guard hook (e.g. temp); empty = off"),
+    "home.guard_passport": ("str", "passport file of a work home (what, why, status, pointers to canon)"),
+    "home.guard_fresh_days": ("int", "days without a write after which a home is no longer listed as living"),
+    "home.guard_max_listed": ("int", "at most this many living homes listed at session start"),
     "extra_steps.pre-compact": ("str", "project file of extra /pre-compact steps"),
     "extra_steps.wake-up": ("str", "project file of extra /wake-up steps"),
     "extra_steps.sleep": ("str", "project file of extra /sleep steps"),
