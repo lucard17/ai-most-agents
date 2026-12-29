@@ -28,6 +28,7 @@ DEFAULTS = {"mode": "block", "every_tools": 12, "every_minutes": 10}
 GAP_SECONDS = 600          # a gap between two tool calls longer than this starts a new turn count
 
 FENCE = re.compile(r"^\s*(```|~~~)")
+QUOTED = re.compile(r"«[^»]*»|“[^”]*”|\"[^\"]*\"|`[^`]*`")     # a quotation or a code span: not the agent's own report
 GOAL = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*)?(?:Цель|ЦЕЛЬ|Goal|GOAL)(?:\*\*)?\s*[:\-—–]\s*(.+?)\s*$", re.M)
 WAIT = re.compile(
     r"(?<![\wа-яё])(?:жду|ждём|ждем|ждёт|ждет|ждут|ждать|ожидаю|ожидаем|ожидает|ожидают|"
@@ -98,8 +99,8 @@ def _prose(text: str) -> str:
 
 
 def waits(text: str) -> Optional[str]:
-    """The sentence that reports waiting on a window/time/limit, or None."""
-    prose = _prose(text)
+    """The sentence that reports waiting on a window/time/limit, or None. A quotation or a code span is not a report."""
+    prose = QUOTED.sub(" ", _prose(text))
     for m in WAIT.finditer(prose):
         start = max(prose.rfind(".", 0, m.start()), prose.rfind("\n", 0, m.start())) + 1
         end = prose.find("\n", m.end())

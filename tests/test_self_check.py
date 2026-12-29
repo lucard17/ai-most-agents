@@ -30,6 +30,9 @@ class Text(unittest.TestCase):
                   "Прогноз: 22:50–22:55.",
                   "```\nждём до утра\n```",
                   "> жду окна в 08:00",
+                  "«27 small ждут 08:00» — так она написала в треде.",
+                  "platform-support написала: «жду вашего слова в моей сессии».",
+                  "В логе: `waiting for window 08:00`.",
                   ""]:
             self.assertIsNone(self_check.waits(t), t)
 

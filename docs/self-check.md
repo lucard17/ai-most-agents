@@ -17,8 +17,9 @@ Test: `tests/test_self_check.py::Nudge::test_the_nudge_fires_on_the_tool_thresho
 
 A sentence with a waiting word (`жду`, `ждём`, `ждёт`, `ждут`, `ожидаю`, `подожду`, `простой`, `ожидание`,
 `waiting for` …) and a window, a clock time, a day or a count of hours (`окно`, `сброс`, `лимит`, `таймер`,
-`расписание`, `08:00`, `до утра`, `через 2 часа` …); fenced code and block quotes are cut. A wait without a window or
-time («жду ответа от сервера») is not judged.
+`расписание`, `08:00`, `до утра`, `через 2 часа` …); fenced code, block quotes, quotations (`«…»`, `“…”`, `"…"`) and
+inline code are cut — a quotation of someone else's words is not a report. A wait without a window or time
+(«жду ответа от сервера») is not judged.
 Test: `tests/test_self_check.py::Text::test_a_wait_on_a_window_or_a_clock_fires`,
 `tests/test_self_check.py::Text::test_a_plain_answer_and_a_wait_without_a_window_do_not_fire`.
 
