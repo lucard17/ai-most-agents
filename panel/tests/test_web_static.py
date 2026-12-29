@@ -243,6 +243,10 @@ class Static(unittest.TestCase):
         for sel in ("#sidetop.top-collapsed{", ".menu.pinmenu{"):
             self.assertIn(sel, css, sel)
 
+    def test_the_context_chart_sorts_the_points_of_all_sessions_by_time(self):
+        js = read("views/agent.js")
+        self.assertIn(".flatMap(c => c.points).sort((a, b) => a[0] - b[0])", js)   # sessions come newest first; uPlot needs x ascending
+
     def test_the_session_parameters_are_a_folded_block(self):
         js = read("views/agent.js")
         self.assertIn('<details class="card params"><summary>', js)         # no `open` attribute: folded until the person opens it

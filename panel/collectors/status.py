@@ -60,4 +60,6 @@ def put_facts(it, launcher, d):
         it["idle"] = d["idle"]
     if d.get("tokens") is not None:
         it["tokens"] = d["tokens"]
+    if d.get("ctx_window") is not None:
+        it["ctx_window"] = d["ctx_window"]      # the window size of the harness's rollout (the tmux `window` key is the pane)
     return it

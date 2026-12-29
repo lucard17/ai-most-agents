@@ -116,7 +116,7 @@ export function Agent({ name, onClose }) {
   const cost = has && r.summary.cost_usd != null ? r.summary.cost_usd + (r.summary.cost_usd_subagents || 0) : null;   // есть только если отвечала модель с прайсом (DeepSeek)
   const prs = has ? (r.providers || []) : [];                                                                    // по подпискам: $ и % от лимита её окон
   const win = a && a.window && a.window.tokens || null;       // предел окна контекста процесса — отдельной линией и верхней границей графика
-  const ctx = has && (r.context || []).flatMap(c => c.points);
+  const ctx = has && (r.context || []).flatMap(c => c.points).sort((a, b) => a[0] - b[0]);   // сессии идут от новых к старым: точки склеиваем по времени, иначе uPlot рисует пилу поперёк
   const rows = has ? r.feed.rows : [];
   const daily = has ? r.daily : [];
   const series = has && r.series || [];

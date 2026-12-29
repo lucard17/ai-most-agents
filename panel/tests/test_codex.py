@@ -46,9 +46,11 @@ class Collector(unittest.TestCase):
                     {"type": "event_msg", "payload": {"type": "task_started"}}])
         d = ccodex.info("cx")
         self.assertEqual((d["status"], d["model"], d["ctx"], d["tokens"]), ("working", "gpt-6", 82, 210839))
+        self.assertEqual(d["ctx_window"], 258400)
         it = {}
         ccodex.apply(it, d)
         self.assertEqual((it["ctx"], it["tokens"]), (82, 210839))
+        self.assertEqual(it["ctx_window"], 258400)
         self.write([{"type": "event_msg", "payload": {"type": "task_complete"}}])
         self.assertEqual(ccodex.info("cx")["status"], "idle")
 

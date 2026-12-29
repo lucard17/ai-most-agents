@@ -122,6 +122,8 @@ def card(name, item=None, mcode=None):
                    status_ago=int(now - j["statusUpdatedAt"] / 1000) if j.get("statusUpdatedAt") else None,
                    window=session_window(j.get("sessionId"), j.get("pid"), (item or {}).get("model") or ""))
         sess = {k: out[k] for k in ("pid", "sid", "cwd", "version", "started_ago", "status_ago")}
+    elif item and item.get("ctx_window"):
+        out["window"] = {"tokens": int(item["ctx_window"]), "source": "rollout"}   # a harness role: the window from its rollout
     out["params"] = _params(name, item, sess, mcode, out.get("window"))
     out["identity"] = _identity(name)
     out["focus"] = _focus(name, out.get("sid"))

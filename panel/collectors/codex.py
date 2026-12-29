@@ -37,7 +37,7 @@ def session_id(name, path=None):
 
 
 def info(name, map_path_arg=None, root=None, now=None):
-    out = {"status": None, "idle": None, "model": None, "ctx": None, "tokens": None}
+    out = {"status": None, "idle": None, "model": None, "ctx": None, "tokens": None, "ctx_window": None}
     try:
         sid = session_id(name, path=map_path_arg)
         if not sid:
@@ -52,8 +52,10 @@ def info(name, map_path_arg=None, root=None, now=None):
         out["model"] = st.get("model")
         out["tokens"] = st.get("tokens")
         tok, win = st.get("tokens"), st.get("window")
-        if isinstance(tok, (int, float)) and isinstance(win, (int, float)) and win > 0:
-            out["ctx"] = round(100 * tok / win)
+        if isinstance(win, (int, float)) and win > 0:
+            out["ctx_window"] = int(win)
+            if isinstance(tok, (int, float)):
+                out["ctx"] = round(100 * tok / win)
         if st.get("status") == "busy":
             out["status"] = sts.WORKING
         elif st.get("status") == "idle":
