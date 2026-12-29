@@ -36,7 +36,9 @@ class Texts(unittest.TestCase):
             for needed in ("aia home show", "context.md", "rewrite it in place", "left in doubt",
                            "CLAUDE.md", "AGENTS.md", "aia steps sleep", "## Sleep <YYYY-MM-DD HH:MM>",
                            "End the turn", "Secrets", "Sort by class", "no size limits, by importance",
-                           "leaves `focus.md` (A) and `context.md` (B)", "(C —", "(D —"):
+                           "leaves `focus.md` (A) and `context.md` (B)", "(C —", "(D —",
+                           "Never keep secrets in the home", "confirms the copy by comparing hashes",
+                           "`mv`, not `rm`", "pointer line"):
                 self.assertIn(needed, text, "%s lacks %r" % (p, needed))
 
     def test_the_mcode_text_points_at_the_plain_aia_on_path(self):

@@ -17,7 +17,10 @@ plus whatever else the task keeps. What goes into the home is sorted by class �
 (`context.md`, rewritten in place; a fact that no longer bears on the next decision leaves A and B), **C — on demand**
 (`log.md`, catalogues, old reports: kept by pointer, read by grep, never loaded whole), **D — not in the home**
 (reproducible by a command or in the primary source: a link or the bin). `/pre-compact` writes the home by these
-classes and `/sleep` cleans it by them.
+classes and `/sleep` cleans it by them. Secrets (keys, tokens, passwords) are never kept in the home — only a pointer
+line saying where one lives, without the value; a secret found in a home is not moved or deleted while no copy is
+confirmed — the owner of its store confirms the copy by comparing hashes without printing the values, writes the
+verdict with a date into the home's `context.md`, and only then the file goes to the bin (`mv`, not `rm`).
 `Test: tests/test_precompact_skill.py`, `tests/test_sleep_skill.py::Texts::test_the_rules_of_the_sleep_are_in_the_skill`.
 The pin file is config `home.pin` (default
 `{data}/pins/{session_id}`); its first line is the home path — absolute, or relative to the project root when the pin
