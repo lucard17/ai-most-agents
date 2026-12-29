@@ -15,7 +15,7 @@ Test: `tests/test_self_check.py::Nudge::test_the_nudge_fires_on_the_tool_thresho
 
 ## What counts as a wait
 
-A sentence with a waiting word (`жду`, `ждём`, `ждёт`, `ждут`, `ожидаю`, `подожду`, `простой`, `ожидание`,
+A sentence with a waiting word (`жду`, `ждём`, `ждёт`, `ждут`, `ожидаю`, `подожду`, `простой`,
 `waiting for` …) and a window, a clock time, a day or a count of hours (`окно`, `сброс`, `лимит`, `таймер`,
 `расписание`, `08:00`, `до утра`, `через 2 часа` …); fenced code, block quotes, quotations (`«…»`, `“…”`, `"…"`) and
 inline code are cut — a quotation of someone else's words is not a report. A wait without a window or time

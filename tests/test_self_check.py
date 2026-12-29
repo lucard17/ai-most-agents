@@ -33,6 +33,7 @@ class Text(unittest.TestCase):
                   "«27 small ждут 08:00» — так она написала в треде.",
                   "platform-support написала: «жду вашего слова в моей сессии».",
                   "В логе: `waiting for window 08:00`.",
+                  "В итоге остаются: ожидание окна/лимита — блок с целью.",
                   ""]:
             self.assertIsNone(self_check.waits(t), t)
 
