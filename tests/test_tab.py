@@ -283,6 +283,33 @@ class Open(Base):
         self.assertEqual(rc, 2)
         self.assertIn("unknown", err)
 
+    def test_open_reconciles_the_files_with_the_desired_provider(self):
+        from unittest import mock
+        from aia import recipe, session_move
+        recipe._write({"name": "reviewer", "session_id": SID_A, "cwd": self.project, "args": []})
+        self.session_file(self.project, SID_A, "reviewer")
+        seen = []
+        real = session_move.reconcile
+
+        def spy(cfg, name, launcher, dry, say, **kw):
+            seen.append((name, launcher, kw.get("sid"), kw.get("files", True)))
+            return real(cfg, name, launcher, dry, say, **kw)
+
+        with mock.patch.object(session_move, "reconcile", side_effect=spy):
+            rc, out, err = run(["open", "reviewer", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [("reviewer", "claude", SID_A, True)])
+
+    def test_open_refuses_when_the_files_cannot_be_reconciled(self):
+        from unittest import mock
+        from aia import session_move
+        with mock.patch.object(session_move, "reconcile",
+                               side_effect=session_move.MoveError("target already has /x/old.jsonl (newer)")):
+            rc, out, err = run(["open", "reviewer", "--new", "--no-verify"])
+        self.assertEqual(rc, 1)
+        self.assertIn("target already has", err)
+        self.assertEqual(self.new_tab_calls(), [])
+
     def test_extra_args_after_dashes(self):
         rc, _, _ = run(["open", "reviewer", "--new", "--no-verify", "--", "--model", "opus", "a b"])
         self.assertEqual(rc, 0)
@@ -541,6 +568,23 @@ class Background(Base):
         vals = self.env_values("claude")
         idx = next(i for i, c in enumerate(calls) if "--bg" in c)
         self.assertEqual(vals[idx].get("AIA_EPHEMERAL"), "1")
+
+    def test_bg_reconciles_the_files_before_the_launch(self):
+        from unittest import mock
+        from aia import recipe, session_move
+        recipe._write({"name": "reviewer-7", "session_id": SID_A, "cwd": self.project, "agent": "reviewer",
+                       "kind": "background", "args": []})
+        seen = []
+        real = session_move.reconcile
+
+        def spy(cfg, name, launcher, dry, say, **kw):
+            seen.append((name, launcher, kw.get("sid")))
+            return real(cfg, name, launcher, dry, say, **kw)
+
+        with mock.patch.object(session_move, "reconcile", side_effect=spy):
+            rc, _, err = run(["bg", "reviewer", "--name", "reviewer-7", "--resume", SID_A, "/inbox"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [("reviewer-7", "claude", SID_A)])
 
     def test_bg_never_carries_the_agent_view_block(self):
         """The block is for the interactive tab only: `claude --bg` and its relaunch must work."""

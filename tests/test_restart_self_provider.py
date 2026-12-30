@@ -44,7 +44,7 @@ class Base(trp.Provider):
 
 
 class SelfProvider(Base):
-    def test_the_request_carries_the_options_and_the_fire_moves_the_session(self):
+    def test_the_request_carries_the_options_and_the_fire_records_the_provider(self):
         with mock.patch("aia.sessions.check_wrapper", return_value=0):
             rc, out, err = run("self", "--provider", "pb", "--model", "m-x")
             self.assertEqual(rc, 0, err)
@@ -55,7 +55,8 @@ class SelfProvider(Base):
             self.assertEqual(self.typed(), [])          # nothing during the turn
             self.stop()
         self.assertEqual(recipe.read("probe")["launcher"], "claude-pb")      # recorded, as `run --provider` does
-        self.assertFalse(os.path.exists(self.src))                           # the transcript moved
+        # the files follow at the start; here AIA_PROJECTS pins one projects root, so the transcript stays where it is
+        self.assertTrue(os.path.isfile(self.src))
         self.assertEqual(self.lines()[0], "/exit")
 
     def test_a_refused_launch_rolls_the_provider_change_back(self):

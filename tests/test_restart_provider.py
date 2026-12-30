@@ -857,8 +857,10 @@ class ProviderChangeRefused(Provider):
                 mock.patch("aia.sessions.check_wrapper", return_value=0):
             rc, out, err = run("run", "probe", "--provider", "pb")
         self.assertEqual(rc, 0, out + err)
-        self.assertFalse(os.path.exists(self.src))
         self.assertEqual(recipe.read("probe")["launcher"], "claude-pb")
+        # choosing the provider only records the desired state; the real start (run, here mocked) moves the files
+        self.assertTrue(os.path.isfile(self.src))
+        self.assertFalse(os.path.exists(os.path.join(self.pb, "projects", "-work-dir", OLD + ".jsonl")))
 
     def test_a_restart_that_failed_after_the_stop_keeps_the_new_provider(self):
         # the old process is gone (stopped by the restart), the return failed: the next start runs on the new provider
@@ -866,5 +868,39 @@ class ProviderChangeRefused(Provider):
                 mock.patch.object(restart.procs, "alive", return_value=False):
             rc, out, err = run("run", "probe", "--provider", "pb")
         self.assertEqual(rc, 1, out + err)
-        self.assertFalse(os.path.exists(self.src))
         self.assertEqual(recipe.read("probe")["launcher"], "claude-pb")
+        self.assertTrue(os.path.isfile(self.src))                  # files follow at the next real start
+
+
+class ReconcileAtStart(Provider):
+    """Every start reconciles the files with the desired provider: once before the old process is stopped (the model of
+    another family reset, a conflict refused), once after it is gone (the transcript and its sidecar move)."""
+
+    def test_a_restart_reconciles_before_the_launch(self):
+        from aia import session_move
+        on_path(self, "claude-go")
+        self.provider("go")
+        self.live({"AIA_LAUNCHER": "claude-go"})
+        self.hook_recipe({"AIA_LAUNCHER": "claude-go"})
+        calls = []
+        real = session_move.reconcile
+
+        def spy(cfg, name, launcher, dry, say, **kw):
+            calls.append((launcher, kw.get("files"), kw.get("warn")))
+            return real(cfg, name, launcher, dry, say, **kw)
+
+        with mock.patch.object(session_move, "reconcile", side_effect=spy):
+            rc, _, err = run("run", "probe")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(calls, [("claude-go", False, True), ("claude-go", True, False)])
+
+    def test_a_refused_reconcile_stops_the_restart_before_the_exit(self):
+        from aia import session_move
+        self.live({"AIA_LAUNCHER": "wrapper-go"})
+        before = self.typed()
+        err = session_move.MoveError("target already has /x/%s.jsonl (newer or the same age as /y/%s.jsonl)" % (OLD, OLD))
+        with mock.patch.object(session_move, "reconcile", side_effect=err):
+            rc, _, stderr = run("run", "probe")
+        self.assertEqual(rc, 1)
+        self.assertIn("target already has", stderr)
+        self.assertEqual(self.typed(), before)                     # /exit was not typed: the session is untouched

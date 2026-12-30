@@ -374,6 +374,20 @@ class Background(Isolated):
         idx = max(i for i, c in enumerate(calls) if "--resume" in c)
         self.assertEqual(vals[idx]["CLAUDE_CONFIG_DIR"], cdir)
 
+    def test_relaunch_bg_reconciles_the_files_before_the_resume(self):
+        from unittest import mock
+        from aia import config as aia_config, session_move
+        seen = []
+        real = session_move.reconcile
+
+        def spy(cfg, name, launcher, dry, say, **kw):
+            seen.append((launcher, kw.get("files"), kw.get("sid")))
+            return real(cfg, name, launcher, dry, say, **kw)
+
+        with mock.patch.object(session_move, "reconcile", side_effect=spy):
+            compact.relaunch_bg(aia_config.load(), SID, self.project, "worker-2", "/wake-up", lambda m: None)
+        self.assertEqual(seen, [("claude", False, SID), ("claude", True, SID)])
+
     def test_relaunch_bg_with_a_model_puts_it_before_resume(self):
         from aia import config
         new = compact.relaunch_bg(config.load(), SID, self.project, "worker-2", "/wake-up", lambda m: None, model="m-new")

@@ -264,8 +264,9 @@ class Session:
         return session_edit.apply(self.name, changes, dry)
 
     def move(self, provider: str, model: Optional[str] = None, dry: bool = False) -> dict:
-        """Move the session to another provider (alias or launcher): its transcript and sidecar follow now, the next
-        start runs on the new launcher; `model` is set too (default: the provider's own default)."""
+        """Move the session to another provider (alias or launcher): the desired state is recorded in the recipe (the
+        files follow at the next start — `session_move.reconcile`), `model` is set too (default: the provider's own
+        default)."""
         return self.set({"provider": provider, "model": model or "default"}, dry)
 
     def copy(self, dst: str, dry: bool = False) -> dict:

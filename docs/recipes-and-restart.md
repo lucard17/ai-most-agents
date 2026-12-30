@@ -177,8 +177,10 @@ the whole file.
     `tests/test_restart.py::Restart::test_force_stops_a_busy_background_session`,
     `tests/test_restart.py::Restart::test_dry_refuses_a_busy_session_without_force`;
   - `--provider P` — alias from config `providers` → launcher program: recorded in the recipe first (`launcher` in
-    `user_set`); the session's identity is kept and composed with it; an alias whose program is itself an identity wrapper
-    is refused;
+    `user_set`) — the desired state; the files follow at the start (`session_move.reconcile`: transcript + sidecar,
+    trust, usage.db paths, a model of another family reset; a newer/equal copy in the target refuses the start before
+    `/exit` is typed); the session's identity is kept and composed with it; an alias whose program is itself an identity
+    wrapper is refused;
   - `--model M` — relaunch on this model instead of the role's `model:` / recipe's `--model`; the
     model name passes the rule of `aia tab bg --model` (latin letters of any case, digits and `. _ / ~ : @ + [ ] -`,
     an `mcode` role takes it as its `--model` override;
@@ -214,12 +216,12 @@ The session asks to be restarted after its current turn:
 3. Without `--no-wake` the session is woken with `/wake-up` after the restart; with `--no-wake` it is not.
    `Test: tests/test_restart.py::SelfRestart`.
 4. `--provider P` / `--model M` move the session onto them: the request carries them and the Stop hook runs
-   `aia restart run <name> … --provider P --model M` — the same code as `run --provider` (provider recorded in the
-   recipe, transcript moved, wrapper checked, the move undone with `providers.apply(undo=)` when the launch is
-   refused). An unknown provider or a bad model is exit 2 at the request and no request file is written; `--provider`
-   from a non-Claude role is refused as `run` refuses it. A request without options is unchanged. The request-time
-   return-program check is skipped with `--provider` (the move sets the launcher; the deferred run checks after it).
-   `Test: tests/test_restart_self_provider.py::SelfProvider`.
+   `aia restart run <name> … --provider P --model M` — the same code as `run --provider` (the recipe records the
+   provider; the files are reconciled at the start, the recipe put back when the launch is refused while the old process
+   still runs; wrapper checked). An unknown provider or a bad model is exit 2 at the request and no request file is
+   written; `--provider` from a non-Claude role is refused as `run` refuses it. A request without options is unchanged.
+   The request-time return-program check is skipped with `--provider` (the recipe sets the launcher; the deferred run
+   checks after it). `Test: tests/test_restart_self_provider.py::SelfProvider`.
 
 A restart of a background session stops it and resumes the conversation in the background; the home pin follows the
 new session id.

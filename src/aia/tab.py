@@ -299,6 +299,12 @@ def cmd_open(argv: List[str]) -> int:
         if launcher is None:
             raise Fail(providers.unknown(cfg, provider), 2)
         args[0] = launcher
+    from . import session_move
+    try:  # desired provider vs where the session's files actually are — reconciled here, at the start
+        session_move.reconcile(cfg, name, args[0] if args else "claude", False,
+                               lambda m: print("aia tab: " + m, file=sys.stderr), sid=sid, cwd=wd)
+    except session_move.MoveError as e:
+        raise Fail("%s: %s" % (name, e))
     plan = launch_plan.open_plan(cfg, name, args, identity, wd=wd, sid=sid, extra=extra)
     _launch_check(plan.built)
     args = plan.argv
@@ -438,6 +444,12 @@ def cmd_bg(argv: List[str]) -> int:
         first = launch_plan.declared_program(cfg, brec)
     except launch_plan.Refused as e:
         raise Fail(str(e), 2)
+    from . import session_move
+    try:  # desired provider vs where the session's files actually are — reconciled here, at the start
+        session_move.reconcile(cfg, name, first, False, lambda m: print("aia tab: " + m, file=sys.stderr),
+                               sid=resume or (brec.get("session_id") or ""), cwd=wd)
+    except session_move.MoveError as e:
+        raise Fail("%s: %s" % (name, e))
     plan = launch_plan.bg_plan(cfg, name, brec, program=first, identity=brec.get("identity") or None,
                                cwd=wd, prompt=prompt, agent=role, resume=resume, model=model)
     _launch_check(plan.built)

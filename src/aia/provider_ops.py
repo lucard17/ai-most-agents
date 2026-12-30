@@ -1,14 +1,14 @@
 """`aia provider disable <alias> --move-to <target> [--dry] [--keep-config]` — retire one provider by its NAME.
 
 Every session whose recipe names the provider (its `provider` alias, or a launcher the config maps to it) is moved
-to the target with `providers.apply` — the transcript and its sidecar follow, the model of another family is reset
-to the target's default, the recipe now names the target. A live session is not touched while it runs: it is listed
-and keeps running on the old provider until it stops. Role files (`tab.agent_dirs`) that still name the old provider
-(`provider:` frontmatter, or the launcher in `launch:`) are listed — their `provider:` line is the person's to change.
-Then the alias is removed from the user config's `providers` table (a backup file is written first); the provider
-object itself stays as plain data. `--keep-config` leaves the config alone, `--dry` only reports.
+to the target with `providers.apply` — the recipe now names the target; the transcript, its sidecar and a model of
+another family follow at the session's next start (`session_move.reconcile`). A live session is not touched while it
+runs: it is listed and keeps running on the old provider until it stops. Role files (`tab.agent_dirs`) that still name
+the old provider (`provider:` frontmatter, or the launcher in `launch:`) are listed — their `provider:` line is the
+person's to change. Then the alias is removed from the user config's `providers` table (a backup file is written
+first); the provider object itself stays as plain data. `--keep-config` leaves the config alone, `--dry` only reports.
 
-Exit: 0 everything moved (or nothing matched), 1 something was left (a live session, a failed move, a role file
+Exit: 0 everything moved (or nothing matched), 1 something was left (a live session, a failed write, a role file
 naming the alias), 2 usage or an unknown provider.
 """
 from __future__ import annotations

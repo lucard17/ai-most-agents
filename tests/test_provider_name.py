@@ -183,7 +183,9 @@ class Disable(Base):
         for name, sid in (("s1", SID), ("s2", "44444444-4444-4444-8444-444444444444")):
             rec = recipe.read(name)
             self.assertEqual((rec["provider"], rec["launcher"]), ("pb", "claude-pb"))
-            self.assertTrue(os.path.isfile(os.path.join(self.pb, "projects", "-home-u-project", sid + ".jsonl")))
+            # the desired state is the recipe; the transcript follows at the session's next start
+            self.assertTrue(os.path.isfile(os.path.join(self.pa, "projects", "-home-u-project", sid + ".jsonl")))
+            self.assertFalse(os.path.exists(os.path.join(self.pb, "projects", "-home-u-project", sid + ".jsonl")))
         self.assertEqual(recipe.read("s3")["provider"], "pb")
         with open(os.path.join(config.config_home(), "config.json")) as f:
             raw = json.load(f)

@@ -72,8 +72,11 @@ looks only at the wake-list role when no Claude row is live. Test: `tests/test_m
   `/clear` the home pin follows the new id; a launcher's `AIA_HOME_PIN` pins a home), `session.record` / `session.refresh`
   (recipe of the running process), `session.fire_pending(sid)` (Stop: pending self-compaction and self-restart).
 - `aia session move <name> <provider> [--model M] [--dry] [--json]` is the same all-or-nothing change as
-  `aia session set <name> provider=<provider> model=<M|default>`: the transcript and sidecar follow the provider now,
-  the next start runs on its launcher; `model` defaults to the provider's own default.
+  `aia session set <name> provider=<provider> model=<M|default>`: it records the desired provider (launcher in
+  `user_set`) and model in the recipe — the files follow at the session's next start
+  (`session_move.reconcile`: transcript + sidecar, trust, usage.db paths, a model of another family reset;
+  [`multi-provider.md`](multi-provider.md) «Moving a session to another provider»); `model` defaults to the provider's
+  own default.
 - The domain does not include rebalance/spend rules (limits, `go-rebalance`): those are a layer above the session, not
   part of it.
 - Test: `tests/test_session_domain.py::T::test_role_harness_names_the_adapter_of_each_wake_list_entry`,
@@ -125,10 +128,14 @@ looks only at the wake-list role when no Claude row is live. Test: `tests/test_m
 ### 4. Start / restart
 
 1. Read the declared state (recipe, role, call) → resolve provider, identity, model.
-2. Build the line from the declared state: the recipe's `args` (the person's extras), the builder's one `--settings` and one `--model`.
-3. Type it into the pane (`cd <cwd> && …`) from a fresh environment (no variables of the old shell), `--resume <session id>`.
-4. Wait for idle; move the home pin; the new process's `SessionStart` rewrites the recipe's *observed* fields.
-5. The long steps run as panel jobs: the page gets a job id at once and reports the result in the jobs bar.
+2. Reconcile the files with the desired provider — `session_move.reconcile` (actual transcript dir vs the target): the
+   conflict check (a newer or the same age copy in the target refuses the start), the model of another family reset to
+   the target's default, trust, then (after a restart's old process is gone) the transcript and its sidecar move, the
+   older target copy renamed `.stale-<UTC>`, usage.db paths following.
+3. Build the line from the declared state: the recipe's `args` (the person's extras), the builder's one `--settings` and one `--model`.
+4. Type it into the pane (`cd <cwd> && …`) from a fresh environment (no variables of the old shell), `--resume <session id>`.
+5. Wait for idle; move the home pin; the new process's `SessionStart` rewrites the recipe's *observed* fields.
+6. The long steps run as panel jobs: the page gets a job id at once and reports the result in the jobs bar.
 
 ## Invariants (each is a test)
 
@@ -140,12 +147,18 @@ looks only at the wake-list role when no Claude row is live. Test: `tests/test_m
   `Test: tests/test_restart.py::ReturnCommand::test_model_override_drops_the_old_model_and_the_builder_sees_the_new_one`.
 - A provider return carries the profile exactly once and keeps the bypass flag.
   `Test: tests/test_restart.py::ReturnCommand::test_a_provider_return_carries_the_profile_once_and_keeps_the_bypass`.
-- `aia restart run <name> --provider P` moves the transcript and records `launcher` first, so the return line is built for
-  P; when the restart then refuses and the old process still runs (busy, declined, no pane, a refused line…), the move is
-  undone — the transcript, sidecar, usage paths, model and the recipe file go back as they were, and the session stays
-  wholly on its old provider. Once the old process is gone (stopped, the return failed), the change stays: the next start
-  runs on P. `Test: tests/test_restart_provider.py::ProviderChangeRefused::test_a_busy_session_keeps_its_provider_transcript_and_recipe`,
-  `test_a_restart_that_went_through_keeps_the_new_provider`, `test_a_restart_that_failed_after_the_stop_keeps_the_new_provider`.
+- Choosing a provider only records the desired state (the recipe): `aia session set provider=…`, `aia session move`,
+  `aia restart run --provider P`, `aia up --provider P`. Every start reconciles the files (`session_move.reconcile`):
+  the transcript and sidecar move to the target provider's config dir (an older target copy renamed `.stale-<UTC>`; a
+  newer or the same age one refuses the start), trust, usage.db paths, a model of another family resets. In a restart
+  the conflict check and the model reset happen before anything is stopped; the files move only after the old process
+  is gone. When `aia restart run --provider P` refuses while the old process still runs (busy, declined, no pane, a
+  refused line…), the recipe file is put back and nothing has moved; once the old process is gone the change stays: the
+  next start runs on P. `Test: tests/test_restart_provider.py::ProviderChangeRefused::test_a_busy_session_keeps_its_provider_transcript_and_recipe`,
+  `test_a_restart_that_went_through_keeps_the_new_provider`, `test_a_restart_that_failed_after_the_stop_keeps_the_new_provider`;
+  `tests/test_restart_provider.py::ReconcileAtStart::test_a_restart_reconciles_before_the_launch`,
+  `test_a_refused_reconcile_stops_the_restart_before_the_exit`;
+  `tests/test_provider_move.py::Move` (the reconcile rules).
 - Provider and identity are independent: changing the provider keeps the account wrapper and the wrapper runs the new
   provider through `AIA_INNER`. `Test: tests/test_identity.py` (composition and the full circle through the hook).
 - A launch-time change is pending, not applied, until a start. `Test: tests/test_session_edit.py` (pending).

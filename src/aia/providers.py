@@ -48,11 +48,11 @@ def unknown(cfg: dict, alias: str) -> str:
     return "provider %r is unknown; known: %s" % (alias, " ".join(table(cfg)))
 
 
-def apply(cfg: dict, name: str, alias: str, dry: bool, say: Callable[[str], None], undo: Optional[list] = None) -> int:
-    """Record the provider in the recipe of `name` as the person's word; dry — only say it. -> 0 (go on) or an error code.
-    Before the recipe changes, the session's files follow the provider (`session_move`: transcript + sidecar to the
-    provider's own config dir, trust, usage.db paths, a model of another family reset to the target's default).
-    `undo` (a list) receives the move's rollback record on success, so a caller whose next step refuses can put it back."""
+def apply(cfg: dict, name: str, alias: str, dry: bool, say: Callable[[str], None]) -> int:
+    """Record the provider in the recipe of `name` as the person's word — the desired state; dry — only say it.
+    -> 0 (go on) or an error code. The files do not move here: every start of the session reconciles them with the
+    recipe (`session_move.reconcile`: transcript + sidecar to the provider's own config dir, trust, usage.db paths, a
+    model of another family reset to the target's default). `dry` previews that work and its window warnings."""
     from . import session_move
     launcher = resolve(cfg, alias)
     if launcher is None:
@@ -63,26 +63,14 @@ def apply(cfg: dict, name: str, alias: str, dry: bool, say: Callable[[str], None
             % (alias, os.path.basename(launcher)))
         return 1
     if dry:
-        try:
-            session_move.move(cfg, name, launcher, True, say)
-        except session_move.MoveError as e:
-            say("cannot move session %s: %s" % (name, e))
-            return 1
+        session_move.reconcile(cfg, name, launcher, True, say)
         say("(dry) would record launcher %s in the recipe of %s" % (launcher, name))
         return 0
-    try:
-        rollback = session_move.move(cfg, name, launcher, False, say)
-    except session_move.MoveError as e:
-        say("cannot move session %s: %s" % (name, e))
-        return 1
     with redirect_stdout(io.StringIO()):
         rc = cli_recipe.main(["set", name, "launcher", launcher])
     if rc:
-        session_move.rollback_now(rollback)
         return rc
-    say("recipe %s: launcher = %s" % (name, launcher))
-    if undo is not None:
-        undo.append(rollback)
+    say("recipe %s: launcher = %s (the files follow at the next start)" % (name, launcher))
     return rc
 
 

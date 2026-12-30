@@ -752,12 +752,19 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         log("refused: session %s was continued in %s — the old one is superseded, not resumed"
             % (sid, row0["superseded_in"]))
         return ""
-    from . import launch_plan, recipe, restart
+    from . import launch_plan, recipe, restart, session_move
     try:  # the program of the return is decided once, from the live process, before it is stopped
         pid0 = (claude.by_sid(sid) or {}).get("pid")
         program = launch_plan.return_program(cfg, pid0, recipe.read(name), name)
         identity = launch_plan.return_identity(cfg, pid0, recipe.read(name), name)
     except launch_plan.Refused as e:
+        log("refused: %s" % e)
+        restart.tell_person(cfg, name, sid, str(e))
+        return ""
+    try:  # desired vs actual before the old session is stopped: a newer/equal target copy refuses here
+        session_move.reconcile(cfg, name, program, False, log, sid=sid, cwd=cwd, files=False,
+                               reset_model=not model)
+    except session_move.MoveError as e:
         log("refused: %s" % e)
         restart.tell_person(cfg, name, sid, str(e))
         return ""
@@ -779,6 +786,12 @@ def relaunch_bg(cfg: dict, sid: str, cwd: str, name: str, prompt: str, log, mode
         arch = transcript.trim(sid, known_dead=True)
         if arch:
             log("archived the prefix of the transcript before its last compaction: %s" % arch)
+        try:  # the old process is gone: the files follow the target provider now
+            session_move.reconcile(cfg, name, program, False, log, sid=sid, cwd=cwd, files=True, warn=False,
+                                   reset_model=not model)
+        except session_move.MoveError as e:
+            log("refused: %s" % e)
+            return ""
         # what to run is decided in launch_plan, as `aia tab bg` and the return of a restart decide it: the role of the
         # recipe (`--agent`; a fresh start has no transcript to carry it), `-n`, the person's extras, the one `--settings`
         built_plan = launch_plan.bg_plan(cfg, name, recipe.read(name), program=program, identity=identity, cwd=cwd,

@@ -1,4 +1,5 @@
-"""Moving a session to another provider: transcript + sidecar, trust, usage.db paths, model of another family."""
+"""Moving a session to another provider: choosing the provider records the desired state (the recipe); the files follow
+at the session's start (`session_move.reconcile`): transcript + sidecar, trust, usage.db paths, model of another family."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import unittest
 
 from helpers import Isolated
 
-from aia import providers, recipe, session_settings, usage
+from aia import providers, recipe, session_move, session_settings, usage
 
 SID = "33333333-3333-4333-8333-333333333333"
 CWD = "/home/u/project"
@@ -44,9 +45,10 @@ class Move(Isolated):
             "usage": {"model_providers": {"m-a": "pa", "m-b": "pb"}},
         }
         self.config(self.cfg, user=True)
-        # the recipe of the session that is about to move
+        # the recipe of the session: the provider was chosen (claude-pb), the files have not moved yet
         self.write(os.path.join(os.environ["AIA_DATA_DIR"], "recipes", "s1.json"), json.dumps({
-            "name": "s1", "session_id": SID, "cwd": CWD, "launcher": "claude-pa", "settings": {"model": "m-a"}}))
+            "name": "s1", "session_id": SID, "cwd": CWD, "launcher": "claude-pa", "settings": {"model": "m-a"},
+            "env_read": True}))                                    # the hook saw the session in the main dir
         # its transcript + sidecar in the main config dir
         self.src = os.path.join(self.main, "projects", "-home-u-project", SID + ".jsonl")
         self.write(self.src, '{"type":"user","message":{"content":"hi"}}\n')
@@ -65,32 +67,57 @@ class Move(Isolated):
                     ("t1", self.src, SID, 0, 100, "Bash"))
         con.commit(); con.close()
 
-    def apply(self, dry=False):
-        said = []
-        rc = providers.apply(self.cfg, "s1", "pb", dry, said.append)
-        return rc, " ".join(said)
-
-    def apply_to(self, alias, dry=False):
+    def apply(self, alias="pb", dry=False):
         said = []
         rc = providers.apply(self.cfg, "s1", alias, dry, said.append)
         return rc, " ".join(said)
 
-    def oauth_target(self):
-        self.cfg["providers"]["ps"] = "claude-ps"
-        self.cfg["ps"] = {"preset": "claude", "oauth": True}
-        self.config(self.cfg, user=True)
+    def reconcile(self, dry=False, launcher="claude-pb"):
+        said = []
+        rb = session_move.reconcile(self.cfg, "s1", launcher, dry, said.append)
+        return rb, " ".join(said)
 
-    def test_transcript_sidecar_trust_usage_and_model_follow_the_provider(self):
+    def dst(self):
+        return os.path.join(self.pb, "projects", "-home-u-project", SID + ".jsonl")
+
+    def test_choosing_a_provider_only_records_the_recipe_and_moves_nothing(self):
         rc, said = self.apply()
         self.assertEqual(rc, 0, said)
-        dst = os.path.join(self.pb, "projects", "-home-u-project", SID + ".jsonl")
+        self.assertEqual(recipe.read("s1")["launcher"], "claude-pb")
+        self.assertTrue(os.path.isfile(self.src))                 # the transcript stays until the start
+        self.assertFalse(os.path.exists(os.path.join(self.pb, "projects")))
+        self.assertEqual(session_settings.model_of("s1"), "m-a")
+        self.assertIn("the files follow at the next start", said)
+
+    def test_choosing_a_provider_never_refuses_a_copy_in_the_target(self):
+        # an older copy in the target (the live incident) or a newer one — choosing the provider still succeeds
+        self.write(self.dst(), '{"old":1}\n')
+        rc, said = self.apply()
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(recipe.read("s1")["launcher"], "claude-pb")
+        self.write(self.dst(), '{"newer":1}\n')
+        os.utime(self.dst(), (2e9, 2e9))
+        rc, said = self.apply()
+        self.assertEqual(rc, 0, said)
+
+    def test_apply_dry_previews_the_start_work_and_writes_nothing(self):
+        rc, said = self.apply(dry=True)
+        self.assertEqual(rc, 0, said)
+        self.assertIn("would move the transcript", said)
+        self.assertIn("would reset session model", said)
+        self.assertEqual(recipe.read("s1")["launcher"], "claude-pa")
+        self.assertTrue(os.path.isfile(self.src))
+        self.assertFalse(os.path.exists(os.path.join(self.pb, "projects")))
+
+    def test_reconcile_moves_transcript_sidecar_trust_usage_and_resets_the_model(self):
+        rb, said = self.reconcile()
+        dst = self.dst()
         self.assertTrue(os.path.isfile(dst))
         self.assertFalse(os.path.exists(self.src))                       # moved, not copied: no stale duplicate
         self.assertTrue(os.path.isfile(os.path.join(dst[:-6], "subagents", "a1.jsonl")))
         self.assertFalse(os.path.exists(self.side))
         with open(os.path.join(self.pb, ".claude.json")) as f:
             self.assertEqual(json.load(f)["projects"][CWD], {"hasTrustDialogAccepted": True})
-        self.assertEqual(recipe.read("s1")["launcher"], "claude-pb")
         self.assertEqual(session_settings.model_of("s1"), "m-b")         # m-a belongs to fam-a, pb is fam-b
         con = sqlite3.connect(usage.db_path())
         try:
@@ -102,22 +129,104 @@ class Move(Isolated):
         finally:
             con.close()
 
-    def test_dry_reports_the_move_and_changes_nothing(self):
-        rc, said = self.apply(dry=True)
-        self.assertEqual(rc, 0)
+    def test_reconcile_dry_reports_the_move_and_changes_nothing(self):
+        rb, said = self.reconcile(dry=True)
+        self.assertEqual(rb, {})
         self.assertIn("would move the transcript", said)
         self.assertIn("would reset session model", said)
         self.assertTrue(os.path.isfile(self.src))
         self.assertFalse(os.path.exists(os.path.join(self.pb, "projects")))
-        self.assertEqual(recipe.read("s1")["launcher"], "claude-pa")
         self.assertEqual(session_settings.model_of("s1"), "m-a")
+
+    def test_reconciling_twice_moves_once(self):
+        self.reconcile()
+        dst = self.dst()
+        before = self.read(dst)
+        rb, said = self.reconcile()
+        self.assertEqual(rb["moves"], [])
+        self.assertNotIn("transcript moved", said)
+        self.assertEqual(self.read(dst), before)
 
     def test_a_same_family_model_stays(self):
         self.cfg["pb"]["family"] = "fam-a"
         self.config(self.cfg, user=True)
-        rc, said = self.apply()
-        self.assertEqual(rc, 0, said)
+        self.reconcile()
         self.assertEqual(session_settings.model_of("s1"), "m-a")
+
+    def test_an_older_copy_in_the_target_is_renamed_stale_and_the_move_goes_on(self):
+        dst = self.dst()
+        self.write(dst, '{"old":1}\n')
+        self.write(os.path.join(dst[:-6], "subagents", "old.jsonl"), '{"old":1}\n')
+        old = os.path.getmtime(self.src) - 100
+        os.utime(dst, (old, old))
+        rb, said = self.reconcile()
+        self.assertIn('{"type":"user"', self.read(dst))          # the source content arrived
+        self.assertFalse(os.path.exists(self.src))
+        files = os.listdir(os.path.dirname(dst))
+        stale_files = [f for f in files if f.startswith(SID + ".jsonl.stale-")]
+        self.assertEqual(len(stale_files), 1, files)
+        self.assertRegex(stale_files[0], r"^%s\.jsonl\.stale-\d{8}-\d{6}$" % SID)
+        self.assertEqual(self.read(os.path.join(os.path.dirname(dst), stale_files[0])), '{"old":1}\n')
+        stale_dirs = [f for f in files if f.startswith(SID + ".stale-")]
+        self.assertEqual(len(stale_dirs), 1, files)                # the older sidecar too
+        self.assertTrue(os.path.isfile(os.path.join(dst[:-6], "subagents", "a1.jsonl")))
+        self.assertFalse(os.path.exists(os.path.join(dst[:-6], "subagents", "old.jsonl")))
+
+    def test_a_newer_or_same_age_copy_in_the_target_refuses_the_start(self):
+        dst = self.dst()
+        self.write(dst, '{"newer":1}\n')
+        t = os.path.getmtime(self.src)
+        os.utime(dst, (t + 10, t + 10))
+        with self.assertRaises(session_move.MoveError) as cm:
+            self.reconcile()
+        self.assertIn("target already has", str(cm.exception))
+        self.assertTrue(os.path.isfile(self.src))
+        self.assertEqual(self.read(dst), '{"newer":1}\n')
+        self.assertEqual(os.listdir(os.path.dirname(dst)), [SID + ".jsonl"])
+        os.utime(dst, (t, t))                                      # the same age: refused too
+        with self.assertRaises(session_move.MoveError):
+            self.reconcile()
+        self.assertTrue(os.path.isfile(self.src))
+
+    def test_dry_reports_the_refusal_and_raises_nothing(self):
+        dst = self.dst()
+        self.write(dst, '{"newer":1}\n')
+        t = os.path.getmtime(self.src)
+        os.utime(dst, (t + 10, t + 10))
+        rb, said = self.reconcile(dry=True)
+        self.assertEqual(rb, {})
+        self.assertIn("will refuse", said)
+        self.assertTrue(os.path.isfile(self.src))
+
+    def test_a_transcript_already_in_the_target_is_left_alone(self):
+        dst = self.dst()
+        self.write(dst, '{"live":1}\n')
+        old = os.path.getmtime(dst) - 100
+        os.utime(self.src, (old, old))                             # an older leftover copy elsewhere
+        rec = recipe.read("s1")
+        rec["claude_dir"] = self.pb                                # the session actually ran in the target dir
+        recipe._write(rec)
+        rb, said = self.reconcile()
+        self.assertEqual(self.read(dst), '{"live":1}\n')
+        self.assertTrue(os.path.isfile(self.src))                  # the leftover is not touched
+        self.assertNotIn("transcript moved", said)
+
+    def test_the_recorded_claude_dir_is_the_source(self):
+        # the session actually ran in pa (recipe claude_dir); a copy in the target newer than pa's copy is a conflict —
+        # refused, never guessed, even when a third copy in the main dir is newer still
+        pa_copy = os.path.join(self.pa, "projects", "-home-u-project", SID + ".jsonl")
+        self.write(pa_copy, '{"live":1}\n')
+        t = os.path.getmtime(self.src)
+        os.utime(pa_copy, (t - 10, t - 10))
+        os.utime(self.src, (t + 100, t + 100))
+        rec = recipe.read("s1")
+        rec["claude_dir"] = self.pa
+        recipe._write(rec)
+        dst = self.dst()
+        self.write(dst, '{"target-newer":1}\n')
+        os.utime(dst, (t - 5, t - 5))
+        with self.assertRaises(session_move.MoveError):
+            self.reconcile()
 
     def profile(self, name, data, aia=None):
         d = os.environ["AI_DELEGATE_PROVIDERS_DIR"]
@@ -166,7 +275,7 @@ class Move(Isolated):
     def test_an_oauth_target_takes_the_rule_ceiling_and_is_quiet_for_opus(self):
         self.oauth_target()
         self.session_window(1000000, model="opus[1m]")
-        rc, said = self.apply_to("ps", dry=True)
+        rc, said = self.apply(alias="ps", dry=True)
         self.assertEqual(rc, 0, said)
         self.assertNotIn("no known ceiling", said)
         self.assertNotIn("window:", said)
@@ -174,7 +283,7 @@ class Move(Isolated):
     def test_an_oauth_target_clamps_a_big_window_for_a_small_model(self):
         self.oauth_target()
         self.session_window(1000000, model="haiku")
-        rc, said = self.apply_to("ps", dry=True)
+        rc, said = self.apply(alias="ps", dry=True)
         self.assertEqual(rc, 0, said)
         self.assertIn("exceeds the ceiling 200000 of haiku", said)
         self.assertIn("clamp it to 200000", said)
@@ -187,6 +296,11 @@ class Move(Isolated):
         self.session_window(500000, model="m-b")
         rc, said = self.apply(dry=True)
         self.assertIn("has no known ceiling (aia.max_context) for model m-b", said)
+
+    def oauth_target(self):
+        self.cfg["providers"]["ps"] = "claude-ps"
+        self.cfg["ps"] = {"preset": "claude", "oauth": True}
+        self.config(self.cfg, user=True)
 
 
 if __name__ == "__main__":

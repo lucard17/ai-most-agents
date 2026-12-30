@@ -149,8 +149,8 @@ A session keeps its provider by the alias of the config `providers` table, not b
   line at all — the default `tab.launch` — gets the program first). An alias not in the config refuses the start
   naming the role (`launch_plan.Refused`);
 - `aia provider disable <alias> --move-to <target> [--dry] [--keep-config]` retires a provider by name: every
-  session whose recipe names the alias is moved to the target (`providers.apply`: transcript, sidecar, model reset,
-  recipe = target), a live session is listed and left alone while it runs, role files still naming the alias
+  session whose recipe names the alias is moved to the target (`providers.apply`: recipe = target; the files follow at
+  each session's next start), a live session is listed and left alone while it runs, role files still naming the alias
   (`provider:` or the old launcher in `launch:`) are listed for their `provider:` line, and the alias is removed from
   the user config `providers` table — a backup `config.json.bak-<time>-disable-<alias>` is written first
   (`--keep-config` leaves the config). `--dry` writes nothing. Exit 1 when anything was left (live, failed, role
@@ -171,34 +171,68 @@ A session keeps its provider by the alias of the config `providers` table, not b
 
 ## Moving a session to another provider
 
-`providers.apply` (called by `aia restart run --provider P`, `aia up --provider P` and the panel's provider setting)
-prepares the session's files before it records the new launcher in the recipe (`src/aia/session_move.py`):
-- the transcript `<sid>.jsonl` and its sidecar dir `<sid>/` (subagents, tool-results) are moved from the config dir
-  they live in (the main `~/.claude` or another provider's `claude/`) into the target provider's own config dir, keeping
-  the project dir name; on one filesystem it is an `os.rename`, otherwise a copy with a size check and removal of the
-  source; an existing target is refused, never overwritten, and a failed move rolls back what was done;
+Choosing a provider — the panel, `aia session set provider=…`, `aia session move`, `aia restart run --provider P`,
+`aia up --provider P` — writes only the DESIRED state: `providers.apply` records the new launcher (and its alias) in
+the recipe; the files do not move then and a copy left in the target cannot refuse the choice. The files are
+reconciled with the recipe at every start (`src/aia/session_move.py` `reconcile`; called by `restart._run`,
+`tab.cmd_open`, `tab.cmd_bg` and `compact.relaunch_bg` — the return of a restart, `aia up`, `aia tab open`,
+`aia tab bg`, the background relaunch, sleep and deliver): actual (where the transcript is) against the desired
+provider.
+- the transcript `<sid>.jsonl` and its sidecar dir `<sid>/` (subagents, tool-results) move from the config dir they
+  actually live in (the provider dir the recipe recorded in `claude_dir`, else the newest copy, of `claude.config_dirs`)
+  into the target provider's own config dir, keeping the project dir name; on one filesystem it is an `os.rename`,
+  otherwise a copy with a size check and removal of the source; a failed move rolls back what was done;
+- a copy of the session already in the target: older than the source → renamed to `<file>.stale-<UTC>` (its sidecar
+  dir too) and the move goes on; newer or the same age → the start is refused (`MoveError`: `target already has <path>
+  (newer or the same age as <source>)`) and nothing is moved or overwritten; a transcript already in the target (the
+  actual dir is the target) is left alone; `$AIA_PROJECTS` pins one projects root for every provider — nothing to move;
 - the session's `cwd` is marked trusted in the target `.claude.json` (the target provider dir is prepared first);
 - `usage.db` follows the file in one transaction: the `files`/`events`/`toolcalls`/`compacts` rows of the old path (and
   of the sidecar subagent files under it) get the new path, so the next `aia usage update` continues from the same byte
   offset — no re-read, no lost or doubled numbers; events already counted keep their provider, new messages get the
   target provider from the recipe;
 - a session `model` setting that belongs to another family (`usage.model_providers`) is reset to the target provider's
-  default model (a MiniMax model left in a Go session is a 400); a model of the same family stays;
-- before the recipe changes, the target provider's window is checked against the session's (`window:` warnings, nothing
-  is rewritten): the profile env `CLAUDE_CODE_MAX_CONTEXT_TOKENS` against the ceiling of the model (`<provider>.aia.json`
-  `max_context`) and the config object's `window`; a session `window` setting above the ceiling (the launch clamps it) or
-  differing from the provider's window; a missing provider profile, or a model without a ceiling when a window is set,
-  is said so too; an OAuth subscription takes its ceiling from the same rules as `claude.session_window` (`launch.rule_ceiling`);
-- `--dry` reports the planned move, model reset and window warnings and writes nothing.
-`Test: tests/test_provider_move.py::Move::test_transcript_sidecar_trust_usage_and_model_follow_the_provider`,
-`tests/test_provider_move.py::Move::test_dry_reports_the_move_and_changes_nothing`,
+  default model (a MiniMax model left in a Go session is a 400); a model of the same family stays; a start with an
+  explicit `--model` leaves the session's model setting alone;
+- the target provider's window is checked against the session's when a move or a model reset is planned (`window:`
+  warnings, nothing is rewritten): the profile env `CLAUDE_CODE_MAX_CONTEXT_TOKENS` against the ceiling of the model
+  (`<provider>.aia.json` `max_context`) and the config object's `window`; a session `window` setting above the ceiling
+  (the launch clamps it) or differing from the provider's window; a missing provider profile, or a model without a
+  ceiling when a window is set, is said so too; an OAuth subscription takes its ceiling from the same rules as
+  `claude.session_window` (`launch.rule_ceiling`);
+- `--dry` of `providers.apply` (the provider choice) previews the planned move, the older-target rename, the model reset
+  and the window warnings, and writes nothing; a newer/equal copy is reported there as `(dry) the next start will
+  refuse: …`;
+- `aia restart run --provider P` records P first and builds the return line for P; the start then reconciles before
+  anything is stopped (a newer/equal target copy refuses there, the model of another family is reset before the return
+  line is built) and moves the files once the old process is gone. A restart that refuses while the old process still
+  runs puts the recipe file back and nothing has moved; once the old process is gone the change stays;
+- `aia provider disable <alias> --move-to <target>` rewrites recipes only; the files follow at each session's next
+  start; a live session is left on the old provider until it restarts.
+`Test: tests/test_provider_move.py::Move::test_choosing_a_provider_only_records_the_recipe_and_moves_nothing`,
+`tests/test_provider_move.py::Move::test_choosing_a_provider_never_refuses_a_copy_in_the_target`,
+`tests/test_provider_move.py::Move::test_apply_dry_previews_the_start_work_and_writes_nothing`,
+`tests/test_provider_move.py::Move::test_reconcile_moves_transcript_sidecar_trust_usage_and_resets_the_model`,
+`tests/test_provider_move.py::Move::test_reconcile_dry_reports_the_move_and_changes_nothing`,
+`tests/test_provider_move.py::Move::test_reconciling_twice_moves_once`,
 `tests/test_provider_move.py::Move::test_a_same_family_model_stays`,
+`tests/test_provider_move.py::Move::test_an_older_copy_in_the_target_is_renamed_stale_and_the_move_goes_on`,
+`tests/test_provider_move.py::Move::test_a_newer_or_same_age_copy_in_the_target_refuses_the_start`,
+`tests/test_provider_move.py::Move::test_dry_reports_the_refusal_and_raises_nothing`,
+`tests/test_provider_move.py::Move::test_a_transcript_already_in_the_target_is_left_alone`,
+`tests/test_provider_move.py::Move::test_the_recorded_claude_dir_is_the_source`,
 `tests/test_provider_move.py::Move::test_a_stale_profile_window_is_reported_before_the_switch`,
 `tests/test_provider_move.py::Move::test_a_session_window_differs_or_exceeds_the_target_ceiling`,
 `tests/test_provider_move.py::Move::test_a_matching_window_is_quiet`,
 `tests/test_provider_move.py::Move::test_an_oauth_target_takes_the_rule_ceiling_and_is_quiet_for_opus`,
 `tests/test_provider_move.py::Move::test_an_oauth_target_clamps_a_big_window_for_a_small_model`,
 `tests/test_provider_move.py::Move::test_a_key_provider_with_an_unknown_model_warns_only_when_a_window_is_set`,
+`tests/test_restart_provider.py::ReconcileAtStart::test_a_restart_reconciles_before_the_launch`,
+`tests/test_restart_provider.py::ReconcileAtStart::test_a_refused_reconcile_stops_the_restart_before_the_exit`,
+`tests/test_tab.py::Open::test_open_reconciles_the_files_with_the_desired_provider`,
+`tests/test_tab.py::Open::test_open_refuses_when_the_files_cannot_be_reconciled`,
+`tests/test_tab.py::Background::test_bg_reconciles_the_files_before_the_launch`,
+`tests/test_compact.py::Background::test_relaunch_bg_reconciles_the_files_before_the_resume`,
 `tests/test_claude_dirs.py::Dirs::test_transcript_picks_the_most_recent_copy_across_config_dirs`.
 
 `Test: tests/test_providers_dirs.py::ClaudeDirs`, `tests/test_claude_dirs.py::Dirs`,

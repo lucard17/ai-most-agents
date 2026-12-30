@@ -1,10 +1,14 @@
-"""Moving a session's conversation to another provider config dir (called by `providers.apply` on every provider switch).
+"""Bringing a session's files in line with its provider at start (desired vs actual).
 
-One place owns what a provider switch means for the files:
-- the transcript `<sid>.jsonl` and its sidecar dir `<sid>/` (subagents, tool-results) are moved from the config dir
-  they live in (the main `~/.claude` or another provider's `claude/`) to the target provider's own config dir, keeping
-  the project dir name; same filesystem — `os.rename`, otherwise copy + size check + remove; an existing target is left
-  alone and reported (never overwritten);
+Choosing a provider — the panel, `aia session set provider=…`, `aia session move` — only records the desired state in
+the recipe (`providers.apply`). The files follow when the session starts: every start point (`restart._run`,
+`tab.cmd_open`, `tab.cmd_bg`, `compact.relaunch_bg`) asks `reconcile` first. One place owns what a provider switch means
+for the files:
+- the transcript `<sid>.jsonl` and its sidecar dir `<sid>/` (subagents, tool-results) move from the config dir they
+  actually live in (the provider dir the recipe recorded, else the newest copy) to the target provider's own config dir,
+  keeping the project dir name; same filesystem — `os.rename`, otherwise copy + size check + remove; a copy of the
+  session already in the target that is older than the source is renamed to `<file>.stale-<UTC>` and the move goes on;
+  one that is newer or the same age refuses the start (MoveError) — never guessed, never overwritten;
 - the session's cwd is marked trusted in the target `.claude.json`;
 - the token accounting follows the file: `usage.db` rows of the old path (files, events, toolcalls, compacts; sidecar
   subagent files too) get the new path in one transaction, so the next `aia usage update` continues from the same offset
@@ -20,6 +24,7 @@ import json
 import os
 import shutil
 import sqlite3
+import time
 from typing import Callable, List, Optional
 
 from . import claude, config, limits, provider_dir, providers, recipe, session_settings, usage
@@ -42,22 +47,55 @@ def _config_dirs(cfg: dict) -> List[str]:
     return claude.config_dirs(cfg)
 
 
-def _find_source(cfg: dict, sid: str, target_dir: str) -> Optional[tuple]:
-    """(path, config_dir) of the live transcript of `sid`: the newest copy in any config dir except the target."""
-    tgt = os.path.realpath(target_dir)
+def _copies(cfg: dict, sid: str) -> list:
+    """[(mtime, path, config_dir)] of every copy of the session transcript in every config dir."""
     hits = []
     for cd in _config_dirs(cfg):
-        if os.path.realpath(cd) == tgt:
-            continue
         for p in glob.glob(os.path.join(cd, "projects", "*", sid + ".jsonl")):
             try:
                 hits.append((os.path.getmtime(p), p, cd))
             except OSError:
                 pass
+    return hits
+
+
+def _newest(hits: list):
+    return sorted(hits, key=lambda h: (h[0], h[1]), reverse=True)[0] if hits else None
+
+
+def _actual_dir(rec: dict) -> str:
+    """The config dir the session actually ran in: the recipe's observed `claude_dir`; the main dir for an
+    environment-read recipe without one; "" — unknown (the newest copy decides)."""
+    if "claude_dir" in rec:
+        v = rec.get("claude_dir") or ""
+        return os.path.expanduser(v) if v else provider_dir.main_claude_dir()
+    if rec.get("env_read"):
+        return provider_dir.main_claude_dir()
+    return ""
+
+
+def _source(cfg: dict, sid: str, rec: dict):
+    """(the copy the session actually lives in — (mtime, path, config_dir) or None, all copies)."""
+    hits = _copies(cfg, sid)
     if not hits:
-        return None
-    hits.sort(reverse=True)
-    return hits[0][1], hits[0][2]
+        return None, hits
+    ad = _actual_dir(rec)
+    if ad:
+        inside = [h for h in hits if os.path.realpath(h[2]) == os.path.realpath(ad)]
+        if inside:
+            return _newest(inside), hits
+    return _newest(hits), hits
+
+
+def _stale_name(path: str) -> str:
+    """`<path>.stale-<UTC>` (a suffix -2, -3… when taken)."""
+    ts = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    cand = "%s.stale-%s" % (path, ts)
+    n = 2
+    while os.path.exists(cand):
+        cand = "%s.stale-%s-%d" % (path, ts, n)
+        n += 1
+    return cand
 
 
 def _move_file(src: str, dst: str) -> None:
@@ -223,40 +261,73 @@ def _window_warnings(cfg: dict, name: str, launcher: str, model: str) -> List[st
     return out
 
 
-def move(cfg: dict, name: str, launcher: str, dry: bool, say: Callable[[str], None]) -> dict:
-    """Prepare the files of `name` for `launcher`. Actual run returns a rollback record; raises MoveError on failure.
-    dry — only report what would be done (nothing written)."""
+def reconcile(cfg: dict, name: str, launcher: str, dry: bool, say: Callable[[str], None],
+              sid: Optional[str] = None, cwd: Optional[str] = None, files: bool = True,
+              warn: bool = True, reset_model: bool = True) -> dict:
+    """Bring the files of `name` in line with `launcher` — the desired state (from the recipe; every start point
+    calls this). Actual run returns a rollback record; raises MoveError on failure or when the target already holds a
+    copy that is newer or the same age as the source. dry — only say what would be done (nothing written; a conflict
+    is reported, not raised). files=False — model reset, trust, the conflict check and the window warnings only (the
+    caller moves the files once the old process has stopped); warn=False — no window warnings; reset_model=False — the
+    caller chose a model for this launch, the session's own model setting is left alone."""
     rec = recipe.read(name) or {}
-    sid = rec.get("session_id") or ""
-    cwd = rec.get("cwd") or ""
+    sid = (rec.get("session_id") or "") if sid is None else sid
+    cwd = (rec.get("cwd") or "") if cwd is None else cwd
     target = providers.claude_dir_for(cfg, launcher) or provider_dir.main_claude_dir()
-    src = _find_source(cfg, sid, target) if sid else None
-    mplan = _model_plan(cfg, name, launcher)
-    wmodel = (mplan[1] if mplan else session_settings.model_of(name)) or ""
-    wwarn = _window_warnings(cfg, name, launcher, wmodel)
-    for w in wwarn:
-        say(("(dry) " + w) if dry else w)
+    mplan = _model_plan(cfg, name, launcher) if reset_model else None
+    src = dst = None
+    stale = []  # [(path in the target, its .stale-<UTC> name)] — older copies the move replaces
+    if sid and not os.environ.get("AIA_PROJECTS"):  # `AIA_PROJECTS`: one projects root for every provider — nothing to move
+        source, hits = _source(cfg, sid, rec)
+        if source and os.path.realpath(source[2]) != os.path.realpath(target):
+            rel = os.path.relpath(source[1], os.path.join(source[2], "projects"))
+            src, dst = source[1], os.path.join(target, "projects", rel)
+            tcopies = sorted([h for h in hits if os.path.realpath(h[2]) == os.path.realpath(target)],
+                             key=lambda h: (h[0], h[1]), reverse=True)
+            if tcopies:
+                tc = tcopies[0]
+                if tc[0] >= source[0]:
+                    msg = "target already has %s (newer or the same age as %s)" % (tc[1], src)
+                    if dry:
+                        say("(dry) the next start will refuse: " + msg)
+                        src = dst = None
+                    else:
+                        raise MoveError(msg)
+                else:
+                    stale.append((tc[1], _stale_name(tc[1])))
+                    tside = tc[1][:-6]
+                    if os.path.isdir(tside):
+                        stale.append((tside, _stale_name(tside)))
+    if warn and (dry or src or mplan):
+        wmodel = (mplan[1] if mplan else session_settings.model_of(name)) or ""
+        for w in _window_warnings(cfg, name, launcher, wmodel):
+            say(("(dry) " + w) if dry else w)
     if dry:
         if src:
-            rel = os.path.relpath(src[0], os.path.join(src[1], "projects"))
-            say("(dry) would move the transcript %s → %s" % (src[0], os.path.join(target, "projects", rel)))
+            for old, new in stale:
+                say("(dry) would rename the older target %s → %s" % (old, new))
+            say("(dry) would move the transcript %s → %s" % (src, dst))
         if mplan:
             say("(dry) would reset session model %r (another provider family) → %r" % mplan)
         return {}
-    rollback = {"moves": [], "usage": [], "model": None, "name": name}
+    rollback = {"moves": [], "stale": [], "usage": [], "model": None, "name": name}
     try:
-        if src:
-            s = src[0]
-            rel = os.path.relpath(s, os.path.join(src[1], "projects"))
-            d = os.path.join(target, "projects", rel)
-            _move_file(s, d)
-            rollback["moves"].append((s, d))
-            old_side, new_side = s[:-6], d[:-6]
+        if files and src:
+            for old, new in stale:
+                os.rename(old, new)
+                rollback["stale"].append((new, old))
+            _move_file(src, dst)
+            rollback["moves"].append((src, dst))
+            old_side, new_side = src[:-6], dst[:-6]
             if os.path.isdir(old_side):
+                if os.path.exists(new_side):
+                    st = _stale_name(new_side)
+                    os.rename(new_side, st)
+                    rollback["stale"].append((st, new_side))
                 _move_dir(old_side, new_side)
                 rollback["moves"].append((old_side, new_side))
-            rollback["usage"] = _usage_follow(s, d, old_side, new_side)
-            say("transcript moved: %s → %s" % (s, d))
+            rollback["usage"] = _usage_follow(src, dst, old_side, new_side)
+            say("transcript moved: %s → %s" % (src, dst))
         _trust(target, cwd)
         if mplan:
             old_model, new_model = mplan
@@ -272,7 +343,7 @@ def move(cfg: dict, name: str, launcher: str, dry: bool, say: Callable[[str], No
 
 
 def rollback_now(rollback: dict) -> None:
-    """Undo a `move` that could not be finished (best effort)."""
+    """Undo a `reconcile` that could not be finished (best effort)."""
     if not rollback:
         return
     for s, d in reversed(rollback.get("moves") or []):
@@ -281,6 +352,12 @@ def rollback_now(rollback: dict) -> None:
                 os.rename(d, s)
             elif os.path.isfile(d):
                 os.rename(d, s)
+        except OSError:
+            pass
+    for cur, orig in reversed(rollback.get("stale") or []):
+        try:
+            if os.path.exists(cur) and not os.path.exists(orig):
+                os.rename(cur, orig)
         except OSError:
             pass
     for table, old, new in reversed(rollback.get("usage") or []):

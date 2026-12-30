@@ -498,9 +498,28 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
         rrec = recipe.read(name)
         if not rrec:
             return _fail("%r has no recipe and none could be recorded from its process — not restarting it" % name)
+    if "cwd" in (rrec.get("user_set") or []) and rrec.get("cwd"):
+        cwd = rrec["cwd"]  # the person's word on the directory wins, as `recipe.apply` decides the launch with
+    from . import session_move
+
+    def reconcile(files: bool, warnings: bool = True) -> None:
+        session_move.reconcile(cfg, name, program, False, lambda m: _log("run %s: %s" % (name, m)), sid=sid, cwd=cwd,
+                               files=files, warn=warnings, reset_model=not model)
+
     try:
-        launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec, model=model), cwd)
+        program = return_program(cfg, pid, rrec, name)
         identity = return_identity(cfg, pid, rrec, name)
+        # desired vs actual before anything is stopped: a newer/equal target copy refuses here, the model of another
+        # family is reset before the return line is built (the files themselves follow once the old process is gone)
+        reconcile(files=False)
+    except Refused as e:
+        _log("run %s: refused: %s" % (name, e))
+        return _fail("%r: %s" % (name, e))
+    except session_move.MoveError as e:
+        _log("run %s: refused: %s" % (name, e))
+        return _fail("%r: %s" % (name, e))
+    try:
+        launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec, program=program, model=model), cwd)
     except Refused as e:
         _log("run %s: refused: %s" % (name, e))
         return _fail("%r: %s" % (name, e))
@@ -545,6 +564,11 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
     arch = transcript.trim(sid, known_dead=True)
     if arch:
         log("archived the prefix of the transcript before its last compaction: %s" % arch)
+    try:
+        reconcile(files=True, warnings=False)
+    except session_move.MoveError as e:
+        _log("run %s: refused: %s" % (name, e))
+        return _fail("%r: %s" % (name, e))
     typed = back
     if cfg[C].get("fresh_env", True):
         typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back, plain=launch[0] == "claude" and not identity)
@@ -824,10 +848,10 @@ def _run_with_provider_locked(name: str, force: bool, wait: float, then: str, pr
     row, err = _row(name)
     if not row:
         return _fail("%s — start it: aia up %s" % (err, name))
-    undo: list = []
+    before = None
     if prov is not None:
         before = _recipe_bytes(name)
-        rc = providers.apply(cfg, name, prov, dry, lambda m: print("aia restart: " + m), undo)
+        rc = providers.apply(cfg, name, prov, dry, lambda m: print("aia restart: " + m))
         if rc:
             return rc
     if dry:
@@ -840,12 +864,11 @@ def _run_with_provider_locked(name: str, force: bool, wait: float, then: str, pr
     pid = int(row.get("pid") or 0)
     born = procs.start(pid) if pid else ""
     rc = run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
-    if rc and undo and pid and procs.alive(pid) and procs.start(pid) == born:
-        # the restart refused and the old process still runs on the old provider: its files and recipe go back to it
-        from . import session_move
-        session_move.rollback_now(undo[0])
+    if rc and before is not None and pid and procs.alive(pid) and procs.start(pid) == born:
+        # the restart refused and the old process still runs on the old provider: its recipe goes back to it (the
+        # files have not moved — reconcile runs only once the old process is gone)
         _recipe_restore(name, before)
-        print("aia restart: %s was not restarted — the provider change is undone (transcript and recipe are back)" % name,
+        print("aia restart: %s was not restarted — the provider change is undone (the recipe is back)" % name,
               file=sys.stderr)
         _log("run %s: refused after --provider %s — the provider change is undone" % (name, prov))
     return rc or sessions.check_wrapper(name)
