@@ -217,4 +217,4 @@ PYTHONPATH=src python3 -m unittest discover -s tests -t tests
 cd panel && python3 -m unittest discover tests
 ```
 
-MIT, see `LICENSE`. Working notes for contributors: `CLAUDE.md`, `panel/CLAUDE.md`.
+MIT, see `LICENSE`. Working notes for contributors: `AGENTS.md`, `panel/CLAUDE.md`.

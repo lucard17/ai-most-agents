@@ -217,7 +217,7 @@ unsupported result), `tests/test_wakelist.py` (one parse, path rule, registry-wi
       them; otherwise say so in docs (Codex rollouts are recognised but not trimmed: codex 0.174 keeps paginated
       history in `thread_history_*.sqlite` with byte offsets into the rollout).
 - [ ] Docs: extend `docs/hooks-and-work-home.md`, `docs/idle-compaction.md`, `docs/usage-and-spend.md` (with `Test:`
-      lines), and keep `CLAUDE.md`'s map current.
+      lines), and keep `AGENTS.md`'s map current.
 
 ## 3. Skills and instructions
 

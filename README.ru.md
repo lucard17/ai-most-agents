@@ -130,4 +130,4 @@ PYTHONPATH=src python3 -m unittest discover -s tests -t tests
 cd panel && python3 -m unittest discover tests
 ```
 
-MIT, см. `LICENSE`. Рабочие заметки для разработчиков: `CLAUDE.md`, `panel/CLAUDE.md`.
+MIT, см. `LICENSE`. Рабочие заметки для разработчиков: `AGENTS.md`, `panel/CLAUDE.md`.
