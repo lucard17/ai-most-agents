@@ -189,8 +189,10 @@ class Static(unittest.TestCase):
         self.assertIn("z: p.z || ''", js)                                  # kept by every state write
         self.assertIn("const toggleZen = () =>", js)
         self.assertIn("if (zen) delete p.z; else p.z = '1';", js)
-        self.assertIn('id="zen-on"', js)
-        self.assertIn('id="zen-exit"', js)
+        self.assertIn('id="zen-exit"', js)                                 # the one zen button: always pinned in the bottom-right corner
+        self.assertIn("class=${zen ? 'on' : ''}", js)                      # highlighted while zen is on
+        self.assertIn("⛶ ${zen ? 'выйти из zen' : 'zen'}", js)
+        self.assertNotIn('id="zen-on"', js)                                # no second zen button in the sticky header
         self.assertIn("class=${zen ? 'zen-hide'", js)                      # the sidebar is hidden, not unmounted (zen wins over the collapsed class)
         self.assertIn("'gutter' + (zen ? ' zen-hide' : '')", js)
         self.assertIn("if (document.querySelector('.menu, .cmodal-bg, .slotcard')) return;", js)
@@ -199,7 +201,7 @@ class Static(unittest.TestCase):
         self.assertIn("const zen = route.path === '/sessions' && route.params.z === '1';", app)
         self.assertIn("zen && 'zen-hide'", app)                            # the left navigation is hidden too
         css = read("style.css")
-        for sel in (".zen-hide{", "#zen-exit{", "#stbar{"):
+        for sel in (".zen-hide{", "#zen-exit{", "#zen-exit.on{", "#stbar{"):
             self.assertIn(sel, css, sel)
 
     def test_disclosure_chevrons_and_the_header_bar_div(self):
@@ -290,7 +292,7 @@ class Static(unittest.TestCase):
         self.assertIn('id="top-on"', js)                                    # the expand button on the compact row
         self.assertIn('id="pins-btn"', js)                                  # the ⋯ pin menu in the module header
         self.assertIn("stPins.includes('side')", js)                        # pinned pieces render as compact chips in the collapsed row
-        self.assertIn("stPins.includes('zen')", js)
+        self.assertNotIn("stPins.includes('zen')", js)                      # zen is pinned in the bottom corner, not in the header
         self.assertIn("stPins.includes('schemes')", js)
         self.assertIn("stPins.includes('lim')", js)
         self.assertIn("stPins.includes('gm')", js)

@@ -132,5 +132,5 @@ export function Sessions({ route, onTitle }) {
         onDrop=${(n, near, after) => dropTab(idx, n, near, after)} onAdd=${n => addToSlot(idx, n)} />`)}
       ${bd.cols.map(b => html`<div key=${'c' + b.k + '_' + b.from} class="bgrip c" style=${`left:calc(${pos(cf, b.k)});top:calc(${off(rf, b.from)});height:calc(${span(rf, b.from, b.to)});width:${HW}px`} onPointerDown=${dragBorder('c', b.k)}></div>`)}
       ${bd.rows.map(b => html`<div key=${'r' + b.k + '_' + b.from} class="bgrip r" style=${`top:calc(${pos(rf, b.k)});left:calc(${off(cf, b.from)});width:calc(${span(cf, b.from, b.to)});height:${HW}px`} onPointerDown=${dragBorder('r', b.k)}></div>`)}</div>
-</div>${zen && html`<button id="zen-exit" title="выйти из zen-режима (Esc)" onClick=${toggleZen}>⛶ выйти из zen</button>`}`;
+</div><button id="zen-exit" class=${zen ? 'on' : ''} title=${zen ? 'выйти из zen-режима (Esc)' : 'zen-режим: только слоты, максимум места рабочим окнам (выход — Esc)'} onClick=${toggleZen}>⛶ ${zen ? 'выйти из zen' : 'zen'}</button>`;
 }

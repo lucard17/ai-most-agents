@@ -253,6 +253,7 @@ body.dragging .dropz{display:flex}
 .zen-hide{display:none !important}
 #zen-exit{position:fixed;right:var(--sp-4);bottom:var(--sp-4);z-index:900;padding:0 var(--sp-4);height:var(--ctl-h-sm);background:var(--hover);border:1px solid var(--line);color:var(--fg);border-radius:var(--r-0);font:var(--fs-md) var(--font-ui);cursor:pointer;display:inline-flex;align-items:center;opacity:.55}
 #zen-exit:hover{opacity:1;background:var(--hover-strong)}
+#zen-exit.on{opacity:1;background:var(--accent-strong);border-color:var(--accent);color:var(--bright)}
 /* сворачивание боковой панели «Сессий» (sb=1 в адресе): остаётся узкая полоса с кнопкой «развернуть» — слоты занимают освободившееся место */
 #side.side-collapsed{width:34px !important;overflow:hidden}
 #side.side-collapsed > #sidetop,#side.side-collapsed > #tree{display:none}
