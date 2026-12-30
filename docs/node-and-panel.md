@@ -467,7 +467,7 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   `panel/tests/test_card_window.py::Probe::test_touch_does_not_rewrite_an_unchanged_row`.
   `Test: tests/test_session_window.py::EachSource::test_process_settings_last_wins`.
 - Serving: user services `agents-web.service` (panel), `ttyd-agents.service` (terminals, `127.0.0.1:7682`),
-  `tmux-agents.service` (the tmux session `agents`, clean environment: the server's environment carries `WAYLAND_DISPLAY` and `DISPLAY` from the unit — it starts before the desktop, and a session without them copies only to the tmux buffer, not to the desktop clipboard; `Test: tests/test_tmux_unit.py`), `aia-dashboard.service`; nginx site
+  `tmux-agents.service` (the tmux session `agents`, clean environment: the server's and the `agents` session's environments carry `WAYLAND_DISPLAY` and `DISPLAY` from the unit, and `update-environment` is cleared so a headless attach cannot unset them — the unit starts before the desktop, and a session without them copies only to the tmux buffer, not to the desktop clipboard, and Codex's X11 clipboard fails with no `DISPLAY`; `Test: tests/test_tmux_unit.py`), `aia-dashboard.service`; nginx site
   `agents.localhost` proxies `/term/` to ttyd and everything else to the panel server (which itself proxies `/api/role` to
   the dashboard); the dashboard iframe is allowed
   only for its page via the nginx header override (`deploy/nginx/usage.conf`). ttyd is writable and has no password —

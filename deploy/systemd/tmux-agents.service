@@ -11,6 +11,11 @@ ExecStartPost=@TMUX@ set-option -g default-size 200x50
 # the desktop session starts after this unit: without these the sessions never learn there is a screen to copy to
 ExecStartPost=@TMUX@ set-environment -g WAYLAND_DISPLAY @WAYLAND_DISPLAY@
 ExecStartPost=@TMUX@ set-environment -g DISPLAY @DISPLAY@
+# the session itself carries them too: a client attaching without a screen (a browser view, a service) would
+# otherwise unset them in the session through update-environment, and windows opened afterwards lose X11
+ExecStartPost=@TMUX@ set-environment -t agents WAYLAND_DISPLAY @WAYLAND_DISPLAY@
+ExecStartPost=@TMUX@ set-environment -t agents DISPLAY @DISPLAY@
+ExecStartPost=@TMUX@ set-option -g update-environment AIA_UNSET_ENV
 ExecStop=@TMUX@ kill-server
 RemainAfterExit=no
 
