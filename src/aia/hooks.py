@@ -9,7 +9,8 @@ session-start — home spec: tell the session its pinned home.
 budget        — context spec: real context size; advice / require /self-compact at the session's thresholds; also the
                 self-check spec nudge (self_check.post_tool): after N tool calls or M minutes of one turn one
                 reminder line quoting the `Цель:` line of focus.md.
-bash-lint     — refuse a Bash command with `${` inside double quotes (it would stop for a permission prompt).
+bash-lint     — refuse a Bash command with `${` or a backtick inside double quotes (the first stops for a permission
+                prompt; the second runs the text as a command).
 ask-watch     — PreToolUse of AskUserQuestion: start the watcher that types an answer given in chat into
                 the dialog (ask_answer).
 rm-home       — home spec (hygiene): allow a plain `rm` inside the session's own folders, silent elsewhere.

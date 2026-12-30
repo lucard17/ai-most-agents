@@ -396,11 +396,12 @@ class Guard(unittest.TestCase):
 
     def test_the_brace_rule_matches_bash_lint_on_its_whole_table(self):
         import test_bash_lint as tb
-        cmds = tb.BLOCK + tb.PASS + ['echo "a ' + '$' + '{x}"', 'echo "x $(echo "' + '$' + '{y}")"', 'echo "unterminated ' + '$' + '{x']
+        cmds = tb.BLOCK + tb.BLOCK_BT + tb.PASS + ['echo "a ' + '$' + '{x}"', 'echo "x $(echo "' + '$' + '{y}")"', 'echo "unterminated ' + '$' + '{x']
         got = self.table(cmds)
         for c, g in zip(cmds, got):
             self.assertEqual(g["brace"], bash_lint.has_brace_in_double_quotes(c), c)
-            self.assertEqual(g["lint"] is not None, g["brace"] or g["rm"] or g["pkill"], c)
+            self.assertEqual(g["backtick"], bash_lint.has_backtick_in_double_quotes(c), c)
+            self.assertEqual(g["lint"] is not None, g["brace"] or g["backtick"] or g["rm"] or g["pkill"], c)
         self.assertTrue(any(g["brace"] for g in got) and not all(g["brace"] for g in got))
 
     def test_rm_and_pkill_rules(self):

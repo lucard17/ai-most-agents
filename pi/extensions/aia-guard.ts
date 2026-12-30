@@ -19,9 +19,59 @@ export const HINT =
 	"Rewrite: put the text in single quotes, in a quoted heredoc, or in a file (--body-file); or escape the dollar. " +
 	"Use absolute paths with rm.";
 
-/** Port of aia.bash_lint.has_brace_in_double_quotes: single quotes and backslash escapes are skipped, the body of
- *  `$( ... )` is left to the shell. */
+export const BACKTICK_HINT =
+	"`…` inside double quotes runs the text between the backticks as a command in the shell — a message with `yes` in " +
+	"it hangs a session with an endless command substitution. Rewrite: put the text in single quotes, in a quoted " +
+	"heredoc, or in a file (--body-file); or escape each backtick as \\` (or use $( … ) for a real command).";
+
+const HEREDOC = /<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\([A-Za-z_][A-Za-z0-9_]*))/g;
+
+/** Port of aia.bash_lint._without_quoted_heredocs: the bodies of QUOTED heredocs are removed (bash takes them
+ *  literally); an unquoted heredoc body is kept — bash expands it. */
+export function withoutQuotedHeredocs(cmd: string): string {
+	let out = "";
+	let i = 0;
+	const n = cmd.length;
+	while (i < n) {
+		HEREDOC.lastIndex = i;
+		const m = HEREDOC.exec(cmd);
+		if (!m) {
+			out += cmd.slice(i);
+			break;
+		}
+		const nl = cmd.indexOf("\n", m.index + m[0].length);
+		let end = -1;
+		if (nl >= 0) {
+			const stripTabs = m[1] === "-";
+			const delim = m[2] ?? m[3] ?? m[4];
+			let j = nl + 1;
+			while (j < n) {
+				let e = cmd.indexOf("\n", j);
+				if (e < 0) e = n;
+				const line = cmd.slice(j, e);
+				if ((stripTabs ? line.replace(/^\t+/, "") : line) === delim) {
+					end = e < n ? e + 1 : n;
+					break;
+				}
+				if (e >= n) break;
+				j = e + 1;
+			}
+		}
+		if (end < 0) {
+			out += cmd.slice(i, m.index + m[0].length);
+			i = m.index + m[0].length;
+			continue;
+		}
+		out += cmd.slice(i, nl + 1) + " ";
+		i = end;
+	}
+	return out;
+}
+
+/** Port of aia.bash_lint.has_brace_in_double_quotes: single quotes, backslash escapes and the bodies of quoted
+ *  heredocs are skipped, the body of `$( ... )` is left to the shell. */
 export function hasBraceInDoubleQuotes(cmd: string): boolean {
+	cmd = withoutQuotedHeredocs(cmd);
 	let q: string | null = null;
 	let i = 0;
 	const n = cmd.length;
@@ -36,6 +86,40 @@ export function hasBraceInDoubleQuotes(cmd: string): boolean {
 			if (c === "\\") i += 1;
 			else if (c === '"') q = null;
 			else if (c === "$" && cmd.slice(i + 1, i + 2) === "{") return true;
+			else if (c === "$" && cmd.slice(i + 1, i + 2) === "(") {
+				let depth = 0;
+				i += 1;
+				while (i < n) {
+					if (cmd[i] === "(") depth += 1;
+					if (cmd[i] === ")") depth -= 1;
+					if (depth === 0) break;
+					i += 1;
+				}
+			}
+		}
+		i += 1;
+	}
+	return false;
+}
+
+/** Port of aia.bash_lint.has_backtick_in_double_quotes: a backtick inside double quotes runs the text between
+ *  backticks as a command. Single quotes, backslash escapes, quoted heredoc bodies and `$( ... )` are not flagged. */
+export function hasBacktickInDoubleQuotes(cmd: string): boolean {
+	cmd = withoutQuotedHeredocs(cmd);
+	let q: string | null = null;
+	let i = 0;
+	const n = cmd.length;
+	while (i < n) {
+		const c = cmd[i];
+		if (q === null) {
+			if (c === "\\") i += 1;
+			else if (c === "'" || c === '"') q = c;
+		} else if (q === "'") {
+			if (c === "'") q = null;
+		} else {
+			if (c === "\\") i += 1;
+			else if (c === '"') q = null;
+			else if (c === "`") return true;
 			else if (c === "$" && cmd.slice(i + 1, i + 2) === "(") {
 				let depth = 0;
 				i += 1;
@@ -72,6 +156,7 @@ export function pkillFull(cmd: string): boolean {
 
 export function lint(cmd: string): string | null {
 	if (hasBraceInDoubleQuotes(cmd)) return HINT;
+	if (hasBacktickInDoubleQuotes(cmd)) return BACKTICK_HINT;
 	if (rmRelative(cmd)) return "rm with a relative path is refused: use an absolute path.";
 	if (pkillFull(cmd)) return "pkill -f is refused: it kills every process that mentions the pattern; use a pid.";
 	return null;

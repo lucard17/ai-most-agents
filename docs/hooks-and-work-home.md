@@ -212,13 +212,18 @@ Tells the session its real context size at its thresholds.
 
 - `rm-home` — see "Work home" above.
 - `bash-lint` — refuses a Bash command with `${` inside double quotes (Claude Code would stop for a permission prompt
-  on it), with a hint how to rewrite it; single quotes, backslash escapes and the body of `$( … )` are not flagged.
+  on it), with a hint how to rewrite it; single quotes, backslash escapes, the bodies of quoted heredocs (`<<'EOT'`,
+  `<<"EOT"`, `<<\EOT`, `<<-`) and the body of `$( … )` are not flagged. It also refuses a backtick inside double
+  quotes — bash runs the text between backticks as a command (a message with `` `yes` `` in it hung a session for 17
+  minutes with an endless command substitution, 30.12), with a hint to put the text in single quotes, a quoted
+  heredoc or a file (or to use `$( … )` for a real command).
   Codex normalises its shell tool to `tool_name: "Bash"` with `tool_input.command`, so the same hook and deny answer
   (`hookSpecificOutput.permissionDecision: "deny"`, `permissionDecisionReason`) work on its `PreToolUse` payload.
   It also refuses a command that calls the panel's answer endpoint (`/api/ask/answer` with curl, wget, python, node …):
   a session never answers a question for the owner (`docs/node-and-panel.md`, "Questions").
   `Test: tests/test_bash_lint.py::BashLint::test_a_session_cannot_call_the_panels_answer_endpoint`,
   `tests/test_bash_lint.py::BashLint::test_brace_in_double_quotes_is_denied_with_a_hint`,
+  `tests/test_bash_lint.py::BashLint::test_backtick_in_double_quotes_is_denied_with_a_hint`,
   `tests/test_bash_lint.py::BashLint::test_safe_shapes_pass_silently`,
   `tests/test_bash_lint.py::BashLint::test_codex_pre_tool_use_payload_uses_the_same_normalised_tool_name`.
 

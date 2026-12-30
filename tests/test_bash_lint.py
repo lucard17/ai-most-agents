@@ -1,4 +1,4 @@
-"""PreToolUse/Bash lint: `${` inside double quotes is refused with a hint; everything else passes silently."""
+"""PreToolUse/Bash lint: `${` or a backtick inside double quotes is refused with a hint; everything else passes silently."""
 
 import io
 import json
@@ -23,6 +23,20 @@ PASS = [
     'aimost put x "text <dir> {\\"W\\": \\"x\\"} [..]"',
     'echo ${HOME}',
     "aimost put x \"$(cat <<'EOT'\nSyntax ${NAME} and <x>\nEOT\n)\"",
+    "aimost put x '… ответить ни `yes`, ни `no` …'",
+    'echo "\\`yes\\`"',
+    'echo `date`',
+    'echo "today is $(date)"',
+    "cat <<'EOF'\nни `yes`, ни ${NAME}\nEOF\n",
+    "python3 - <<'EOF'\ns = \"text `yes` and ${NAME}\"\nEOF\n",
+    'cat <<\\EOF\nни `yes`\nEOF\n',
+]
+# a backtick inside double quotes runs the text between backticks as a command: prosе with `yes` hung a session for 17
+# minutes with an endless substitution (infra, 30.12)
+BLOCK_BT = [
+    'aimost inbox put infra-lead --from infra "… нельзя ответить ни `yes`, ни `no`. …"',
+    'echo "today is `date`"',
+    'aimost post "text `id` more"',
 ]
 
 
@@ -49,6 +63,13 @@ class BashLint(unittest.TestCase):
     def test_safe_shapes_pass_silently(self):
         for cmd in PASS:
             self.assertIsNone(run(cmd), cmd)
+
+    def test_backtick_in_double_quotes_is_denied_with_a_hint(self):
+        for cmd in BLOCK_BT:
+            got = run(cmd)
+            self.assertIsNotNone(got, cmd)
+            self.assertEqual(got["hookSpecificOutput"]["permissionDecision"], "deny", cmd)
+            self.assertIn("single quotes", got["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_codex_pre_tool_use_payload_uses_the_same_normalised_tool_name(self):
         old, out = sys.stdin, io.StringIO()
