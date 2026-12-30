@@ -108,7 +108,7 @@ class Plan(Base):
         p = self.plan()
         self.assertEqual(len(p["moves"]), 1)
         mv = p["moves"][0]
-        self.assertEqual((mv["name"], mv["from"], mv["to"], mv["burn"], mv["ctx"]), ("dev-1", "go-a", "go-b", 500.0, 1000))
+        self.assertEqual((mv["name"], mv["from"], mv["to"], mv["burn"], mv["ctx"]), ("dev-1", "go-a", "minimax", 500.0, 1000))
         st = p["pools"]["go"]
         self.assertEqual((st["go-a"]["hot"], st["go-b"]["cold"], st["go-c"]["hot"]), (True, True, False))
         self.assertEqual(st["go-a"]["projected"], 180.0)                    # 90 x 1.0 / 0.5
@@ -131,6 +131,18 @@ class Plan(Base):
         self.assertFalse(p["pools"]["go"]["go-c"]["cold"])
         self.assertEqual(p["moves"][0]["to"], "go-b")
 
+    def test_a_stale_month_projection_does_not_block_a_cold_target(self):
+        # go-b: month 53% at 30% of the period (projected 177%, hot) but its week is 1% — it is a cold target all the same
+        self.limits_rows = {"go-a": row("go-a", win("month", 90, 0.5)),
+                            "go-b": row("go-b", win("month", 53, 0.3), win("week", 1, 0.4), win("5h", 0, 0.5)),
+                            "go-c": row("go-c", win("month", 90, 0.5))}
+        self.usage = {"dev-1": {"go-a": 100.0}}
+        p = self.plan()
+        st = p["pools"]["go"]["go-b"]
+        self.assertTrue(st["cold"])
+        self.assertTrue(st["hot"])                                           # the old burn still shows in the projection
+        self.assertEqual(p["moves"][0]["to"], "go-b")
+
     def test_cold_needs_every_window_below_the_target(self):
         self.limits_rows = {"go-a": row("go-a", win("month", 93, 0.5)),
                             "go-b": row("go-b", win("week", 30, 0.5), win("month", 75, 0.5)),   # month 75 ≥ 70 → not cold
@@ -140,14 +152,14 @@ class Plan(Base):
         self.assertFalse(p["pools"]["go"]["go-b"]["cold"])
         self.assertEqual(p["moves"][0]["to"], "go-c")
 
-    def test_spill_is_the_last_target_after_every_pool_target(self):
+    def test_spill_stands_equal_with_the_pool_targets_by_coldness(self):
         self.limits_rows = {"go-a": row("go-a", win("month", 93, 0.5)),
                             "go-b": row("go-b", win("month", 40, 0.5)),
                             "go-c": row("go-c", win("month", 35, 0.5)),
-                            "minimax": row("minimax", win("week", 5, 0.5))}       # colder than go-c, but outside the pool
+                            "minimax": row("minimax", win("week", 5, 0.5))}       # colder than go-c, outside the pool: still first
         self.usage = {"dev-1": {"go-a": 100.0}}
         p = self.plan()
-        self.assertEqual(p["moves"][0]["to"], "go-c")
+        self.assertEqual(p["moves"][0]["to"], "minimax")
 
     def test_spill_takes_a_session_when_no_pool_target_fits(self):
         self.limits_rows = {"go-a": row("go-a", win("month", 93, 0.5)),
@@ -261,13 +273,13 @@ class Pass(Base):
         self.assertEqual(res, {"count": 1, "mode": "apply"})
         self.assertEqual(len(self.moves), 1)
         name, to, then = self.moves[0]
-        self.assertEqual((name, to), ("dev-1", "go-b"))
-        self.assertIn("/wake-up aia rebalance moved this session from provider go-a to go-b", then)
+        self.assertEqual((name, to), ("dev-1", "minimax"))
+        self.assertIn("/wake-up aia rebalance moved this session from provider go-a to minimax", then)
         rec = rebalance.read_move("dev-1")
-        self.assertEqual((rec["from"], rec["to"], rec["at"]), ("go-a", "go-b", int(NOW)))
+        self.assertEqual((rec["from"], rec["to"], rec["at"]), ("go-a", "minimax", int(NOW)))
         self.assertEqual(len(self.notes), 1)
-        self.assertIn("dev-1: move go-a -> go-b", self.notes[0])
-        self.assertIn("move go-a -> go-b", self.log("rebalance"))
+        self.assertIn("dev-1: move go-a -> minimax", self.notes[0])
+        self.assertIn("move go-a -> minimax", self.log("rebalance"))
 
     def test_a_busy_session_waits_for_the_next_pass(self):
         self.hot_cold()
@@ -317,7 +329,7 @@ class Surface(Base):
         text = o.getvalue()
         self.assertIn("pool go:", text)
         self.assertIn("HOT", text)
-        self.assertIn("would move dev-1: go-a -> go-b", text)
+        self.assertIn("would move dev-1: go-a -> minimax", text)
         self.assertEqual(self.moves, [])                                    # plan only reads
 
     def test_the_config_schema_knows_the_section(self):

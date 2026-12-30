@@ -10,9 +10,10 @@ rebalance move is a **permanent reassignment**: the recipe names the new launche
 
 `rebalance.pools` — groups of interchangeable providers: same model, compatible context window, e.g.
 `{"go": ["go-a", "go-b", "go-c", "go-tess"]}`. Empty `pools` (the default) — nothing moves.
-`rebalance.spill` — providers outside a pool taken as last targets when no pool target fits:
+`rebalance.spill` — providers outside a pool taken as targets on the same footing as the pool's:
 `{"go": ["minimax"]}` (its window is smaller, 400K, so only a session whose context fits `rebalance.fit_pct` of it may
-go there). Test: `tests/test_rebalance.py::Plan::test_spill_is_the_last_target_after_every_pool_target`,
+go there); a spill target competes with the pool targets by coldness alone. Test:
+`tests/test_rebalance.py::Plan::test_spill_stands_equal_with_the_pool_targets_by_coldness`,
 `tests/test_rebalance.py::Plan::test_spill_takes_a_session_when_no_pool_target_fits`.
 
 ## Hot and cold
@@ -23,12 +24,15 @@ elapsed share of the period is `period - (resets_at - now)`, so **the projection
 
 - **hot** — any window at `rebalance.used_max` (85) % or more, OR its projection at 100% x `rebalance.pace_max` (1.0) or
   more (it would run dry before the reset at the current pace);
-- **cold** (a target) — every window below `rebalance.target_used` (70) % and the projection below
-  100% x `rebalance.target_pace` (0.8);
+- **cold** (a target) — its fullest window below `rebalance.target_used` (70) %; the projection does not block a
+  target: an old burn inside the month window can leave a subscription idle now (week 1 %) yet projected hot, and
+  such a subscription is a target all the same (when it is hot too, it is both — a source for its own sessions and
+  a target for the cooler ones);
 - unknown (`no row`, `status: error`, no usable windows) — never a target and never a source.
 
 Test: `tests/test_rebalance.py::Plan::test_hot_window_moves_the_biggest_burner_to_the_coldest_provider`,
 `tests/test_rebalance.py::Plan::test_projection_marks_a_subscription_hot_below_the_used_threshold`,
+`tests/test_rebalance.py::Plan::test_a_stale_month_projection_does_not_block_a_cold_target`,
 `tests/test_rebalance.py::Plan::test_cold_needs_every_window_below_the_target`,
 `tests/test_rebalance.py::Plan::test_unknown_or_failed_limits_rows_are_never_targets`.
 
@@ -37,7 +41,7 @@ Test: `tests/test_rebalance.py::Plan::test_hot_window_moves_the_biggest_burner_t
 From the hottest provider (largest projection) of a pool: the live session that burnt most on it (weighted tokens
 `eq` of the usage database over `rebalance.window_days`, default 7) among those that are not in `rebalance.skip`,
 were not moved by rebalance within `rebalance.cooldown_h` (12 h), and are not in a fallback move (fallback returns
-them itself). The session goes to the coldest cold target of the pool (then the spill targets) whose context window
+them itself). The session goes to the coldest cold target (pool and spill together, by coldness) whose context window
 holds the session's context — `ctx_tokens <= fit_pct` (85) % of the target's window; the context tokens come from the
 last answer of the session's transcript. At most `rebalance.max_moves` (1) per pass; one session per target per pass.
 The move is the same code as `aia restart run <name> --provider <to> --then "/wake-up …"` — only when the session is
@@ -68,7 +72,7 @@ The timer unit is `contrib/systemd/aia-rebalance.timer` (every 30 min, `OnBootSe
 ## Config
 
 `rebalance.mode`, `rebalance.pools`, `rebalance.spill`, `rebalance.used_max`, `rebalance.pace_max`,
-`rebalance.target_used`, `rebalance.target_pace`, `rebalance.fit_pct`, `rebalance.max_moves`, `rebalance.cooldown_h`,
+`rebalance.target_used`, `rebalance.fit_pct`, `rebalance.max_moves`, `rebalance.cooldown_h`,
 `rebalance.window_days`, `rebalance.skip`, `rebalance.notify_role` — the defaults and the docs are in
 `src/aia/config.py`. Test: `tests/test_rebalance.py::Surface::test_the_config_schema_knows_the_section`.
 

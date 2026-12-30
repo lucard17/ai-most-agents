@@ -6,8 +6,9 @@
 Rules — docs/rebalance.md. A pool is a group of interchangeable providers (`rebalance.pools`, e.g.
 {"go": ["go-a", "go-b", "go-c", "go-tess"]}); `rebalance.spill` adds providers outside a pool as last targets
 ({"go": ["minimax"]}). A subscription is hot when any window is at `used_max` (85) % or its projection to the reset
-(used% x period / elapsed) reaches 100% x `pace_max` (1.0), and cold when every window is below `target_used` (70) %
-and its projection below 100% x `target_pace` (0.8). From the hottest provider the live session that burnt most on it
+(used% x period / elapsed) reaches 100% x `pace_max` (1.0), and cold when the fullest window is below `target_used`
+(70) %. Spill providers are targets on the same footing as the pool's, sorted with them by coldness. From the hottest
+provider the live session that burnt most on it
 (usage database over `window_days`) moves to the coldest provider whose context window fits the session (`fit_pct` %
 of the window) — when idle, not in `skip`, not moved within `cooldown_h` and not in a fallback move. Unlike fallback
 (a temporary move away, with a way back), a rebalance move is a permanent reassignment: the recipe names the new
@@ -203,7 +204,7 @@ def state_of(row, now: float, c: dict) -> Optional[dict]:
     projs = [w["projected"] for w in ws if w["projected"] is not None]
     projected = max(projs) if projs else None
     hot = fullest >= c["used_max"] or (projected is not None and projected >= 100.0 * c["pace_max"])
-    cold = fullest < c["target_used"] and (projected is None or projected < 100.0 * c["target_pace"])
+    cold = fullest < c["target_used"]
     return {"fullest": fullest, "projected": projected, "hot": bool(hot), "cold": bool(cold), "windows": ws}
 
 
@@ -288,8 +289,7 @@ def plan_pass(cfg: dict, now: Optional[float] = None, rows: Optional[dict] = Non
             pool_targets = [a for a in members if a != src and a not in taken_targets and stt(a) and states[a]["cold"]]
             extra_targets = [a for a in spill.get(pname, []) if a not in members and a not in taken_targets
                              and stt(a) and states[a]["cold"]]
-            targets = (sorted(pool_targets, key=lambda a: (_cold_key(states[a]), a))
-                       + sorted(extra_targets, key=lambda a: (_cold_key(states[a]), a)))    # spill only when no pool target fits
+            targets = sorted(pool_targets + extra_targets, key=lambda a: (_cold_key(states[a]), a))    # spill stands equal to pool targets
             chosen = None
             for burn, name, r in cands:
                 ctx = _ctx_tokens(r)
@@ -388,9 +388,9 @@ def ls(cfg: dict, as_json: bool, now: Optional[float] = None) -> int:
     if as_json:
         print(json.dumps(plan, ensure_ascii=False, indent=1))
         return 0
-    print("mode %s; hot at %s%% of a window or projection >= %sx; cold < %s%% and < %sx; fit %s%%; "
+    print("mode %s; hot at %s%% of a window or projection >= %sx; cold < %s%%; fit %s%%; "
           "max_moves %s; cooldown %sh; skip %s"
-          % (c["mode"], c["used_max"], c["pace_max"], c["target_used"], c["target_pace"], c["fit_pct"],
+          % (c["mode"], c["used_max"], c["pace_max"], c["target_used"], c["fit_pct"],
              c["max_moves"], c["cooldown_h"], ",".join(c["skip"] or []) or "-"))
     if not plan["pools"]:
         print("no pools configured: set rebalance.pools (e.g. {\"go\": [\"go-a\", \"go-b\", \"go-c\", \"go-tess\"]})")

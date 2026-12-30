@@ -86,11 +86,10 @@ DEFAULTS = {
     "rebalance": {
         "mode": "report",       # off | report | apply: report only says what it would move, apply moves the sessions
         "pools": {},            # interchangeable providers by pool name, e.g. {"go": ["go-a", "go-b", "go-c", "go-tess"]}; {} = nothing moves
-        "spill": {},            # providers outside a pool taken as last targets, e.g. {"go": ["minimax"]}
+        "spill": {},            # providers outside a pool taken as targets on the same footing, e.g. {"go": ["minimax"]}
         "used_max": 85,         # a subscription whose window is this full is hot
         "pace_max": 1.0,        # ... or whose projection to its reset (used x period / elapsed) is this many full windows
-        "target_used": 70,      # a cold target: every window below this percent ...
-        "target_pace": 0.8,     # ... and the projection below this many full windows
+        "target_used": 70,      # a cold target: its fullest window below this percent
         "fit_pct": 85,          # the session's context must fit in this share of the target's context window
         "max_moves": 1,         # at most this many moves per pass
         "cooldown_h": 12,       # a session is not moved again for this many hours after a rebalance move
@@ -368,8 +367,7 @@ SCHEMA = {
     "rebalance.spill": ("dict", "providers outside a pool taken as last targets, e.g. {\"go\": [\"minimax\"]}"),
     "rebalance.used_max": ("num", "a subscription whose window is this full is hot"),
     "rebalance.pace_max": ("num", "a subscription whose projection to the reset is this many full windows is hot"),
-    "rebalance.target_used": ("num", "a cold target: every window below this percent"),
-    "rebalance.target_pace": ("num", "a cold target: the projection below this many full windows"),
+    "rebalance.target_used": ("num", "a cold target: its fullest window below this percent"),
     "rebalance.fit_pct": ("num", "the session's context must fit in this share of the target's context window"),
     "rebalance.max_moves": ("int", "at most this many moves per pass"),
     "rebalance.cooldown_h": ("int", "hours after a move in which the session is not moved again"),
