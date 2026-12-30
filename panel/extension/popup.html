@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>ai-most questions</title>
+  <style>
+    body { min-width: 320px; max-width: 420px; margin: 0; padding: 10px 12px; font: 13px/1.4 system-ui, sans-serif; color: #222; }
+    h1 { font-size: 14px; margin: 0 0 8px; }
+    .ask { border: 1px solid #ddd; border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
+    .ask .t { font-weight: 600; word-break: break-word; }
+    .ask .w { color: #666; font-size: 12px; margin: 2px 0 4px; word-break: break-word; }
+    button { cursor: pointer; font: inherit; padding: 2px 8px; }
+    .empty { color: #666; }
+    #perm { margin: 0 0 8px; }
+    #perm button { font-size: 12px; }
+    #foot { margin-top: 6px; display: flex; justify-content: flex-end; }
+  </style>
+</head>
+<body>
+  <h1>Вопросы агентов</h1>
+  <div id="perm"></div>
+  <div id="list"></div>
+  <div id="foot"><button id="refresh">Обновить</button></div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

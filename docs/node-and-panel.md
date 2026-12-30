@@ -593,6 +593,21 @@ is `available: false`: nothing of the feature is drawn, no error shown.
 `panel/tests/test_asks.py::Routes`, `panel/tests/test_asks.py::Page`,
 `tests/test_bash_lint.py::BashLint::test_a_session_cannot_call_the_panels_answer_endpoint`.
 
+### Which browser tab holds a question — `panel/extension/`
+
+A person with many browser tabs does not see which tab holds an open question. `panel/extension/` is a small Chrome
+Manifest V3 extension (loaded unpacked, `chrome://extensions` → Load unpacked): its service worker polls the panel's
+`GET http://agents.localhost/api/asks` every 2.5 s and keeps the toolbar badge (number of open questions). The tab the
+panel reports for an ask — the tab on the ask's `link` (the chat's thread permalink, exact page), else a tab of the
+chat's origin — is the tab that "holds" it: the extension marks it with "❓" in the page title (a content script
+injected on demand; the chat origin is an optional permission the popup asks for — the panel origin is in the
+manifest), and the panel tab (which already shows `(N✋)` in its own title) gets the count too. A newly seen question
+raises a desktop notification naming the tab ("Вкладка: <title>"); its click (or the popup's «К вкладке») focuses that
+tab, or opens the ask's link when no tab has it. Only the question's title, role and link are used; nothing leaves the
+machine; no chat host is hardcoded. Files: `manifest.json`, `logic.js` (pure matching), `background.js`, `content.js`,
+`popup.html|js`, `icon.png`, `README.md`.
+`Test: panel/tests/test_extension.py::Manifest`, `panel/tests/test_extension.py::Logic`.
+
 ### The desktop app (Electron)
 
 `panel/electron/` is a thin Electron shell around the same page: a window with its own dock icon and the .desktop

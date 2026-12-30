@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "ai-most questions",
+  "version": "0.1.0",
+  "description": "Shows which browser tab holds an open question of an ai-most agent: the Workbench panel (agents.localhost) is polled for open questions; the matching tab is marked and a notification names it.",
+  "permissions": ["tabs", "notifications", "storage", "scripting"],
+  "host_permissions": ["http://agents.localhost/*", "http://127.0.0.1:8767/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_title": "ai-most questions", "default_popup": "popup.html"}
+}

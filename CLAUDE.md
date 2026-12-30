@@ -12,7 +12,8 @@ of git.
   Codex roles (`codex/skills/` plus the shared ones from `mcode/skills/`).
 - `panel/` — the panel at `http://agents.localhost` (port 8767): Sessions, Attention, Spend; server, collectors, `web/`,
   its own tests and `panel/CLAUDE.md`; `panel/electron/` — the desktop app shell (Electron window, tray, global
-  Ctrl+Alt+P; `deploy/install-panel-electron.sh`).
+  Ctrl+Alt+P; `deploy/install-panel-electron.sh`); `panel/extension/` — the "ai-most questions" Chrome extension
+  (unpacked, MV3): polls `/api/asks`, marks the tab that holds an open question (❓ in the title, badge, notification).
 - `deploy/` — panel systemd units, nginx, `install.sh`/`uninstall.sh`; `contrib/systemd/` — `aia-dispatch.timer`
   (`aia dispatch once`: limits + idle + sleep in one pass) plus the old `aia-idle.timer`, `aia-limits.timer`,
   `aia-sleep.timer` kept to roll back; `deploy/container/` — running a role in a container.
