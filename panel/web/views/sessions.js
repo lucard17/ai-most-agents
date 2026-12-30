@@ -1,7 +1,7 @@
 // Раздел «Сессии»: слева категории и агенты со статусами, справа слоты по схеме (и карточка агента, если открыта). Состояние (схема, слоты, свёрнутые, карточка,
 // поиск q, активный слот as, период карточек d) — в адресе. Части — в views/sessions/: state (адрес и геометрия), hooks, filters (шапка), list (категории),
 // card (меню строки), slot (слот и вкладки), term (терминал), meta (бейджи).
-import { html, usePoll, navigate, parseHash, dec, enc, startDrag, clamp, useLocal } from '/ui/kit.js';
+import { html, usePoll, navigate, parseHash, dec, enc, post, startDrag, clamp, useLocal } from '/ui/kit.js';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { SCHEMES, docTok, ovTok, readState, parseSlot, showSlot, cur, writeState, HW, layOf, pad, loadLast, LAST, DROP_DELAY_MS,
   readActive, readQuery, setQuery, setActiveSlot, replaceParams } from '/views/sessions/state.js';

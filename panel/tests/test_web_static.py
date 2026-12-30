@@ -99,6 +99,34 @@ class Static(unittest.TestCase):
         self.assertIn(".cmodal-host.scoped", read("style.css"))
         self.assertIn(".focus()", js)
 
+    def test_every_function_taken_from_the_kit_is_imported(self):
+        """A missing import is a ReferenceError only in the browser: saving layouts broke when `post` dropped out of
+        the sessions view's import line. Every kit export call must be imported or defined in the file."""
+        kit = read("ui/kit.js")
+        names = re.findall(r"^export (?:async )?(?:function|const|let|class) ([A-Za-z_$][\w$]*)", kit, re.M)
+        bad = []
+        for root, _, files in os.walk(WEB):
+            if "vendor" in root:
+                continue
+            for n in sorted(files):
+                if not n.endswith(".js"):
+                    continue
+                p = os.path.join(root, n)
+                if os.path.abspath(p) == os.path.abspath(os.path.join(WEB, "ui", "kit.js")):
+                    continue
+                with open(p, encoding="utf-8") as f:
+                    t = f.read()
+                imps = set()
+                for m in re.finditer(r"import\s*\{([^}]*)\}\s*from\s*'/ui/kit\.js'", t, re.S):
+                    imps |= {x.strip().split(" as ")[-1].strip() for x in m.group(1).split(",") if x.strip()}
+                for name in names:
+                    if name in imps or re.search(r"(?:function|const|let|var)\s+" + re.escape(name) + r"\b", t):
+                        continue
+                    m = re.search(r"(?<![\w.$])" + re.escape(name) + r"\s*\(", t)
+                    if m:
+                        bad.append("%s:%d %s" % (os.path.relpath(p, WEB), t.count("\n", 0, m.start()) + 1, name))
+        self.assertEqual(bad, [], "used from kit.js but not imported: " + ", ".join(bad))
+
     def test_the_info_mode_is_a_per_slot_switch_that_every_tab_follows(self):
         js = read("views/sessions.js")
         self.assertIn("class=${'k info' + (infoMode ? ' on' : '')}", js)     # the slot header's toggle = the slot's mode only
