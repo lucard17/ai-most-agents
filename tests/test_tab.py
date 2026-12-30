@@ -402,6 +402,17 @@ class Open(Base):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.tab_command("side"), "cd %s && claude -n side --resume %s; exec bash" % (side, SID_C))
 
+    def test_open_of_a_session_without_a_role_keeps_the_recipes_launcher(self):
+        from aia import recipe
+        self.config({"providers": {"tesla": "claude-tesla"}}, user=True)
+        self.launcher("claude-tesla")
+        self.provider("tesla")
+        recipe._write({"name": "dt-1", "session_id": SID_A, "cwd": self.project, "kind": "interactive",
+                       "args": [], "launcher": "claude-tesla", "provider": "tesla", "env_read": True})
+        rc, _, err = run(["open", "dt-1", "--cwd", self.project, "--resume", SID_A, "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("claude-tesla", self.tab_command("dt-1"))
+
     def test_usage_errors(self):
         self.assertEqual(run(["open", "nosuchrole", "--no-verify"])[0], 2)
         self.assertEqual(run(["open", "side", "--cwd", os.path.join(self.tmp, "nodir"), "--no-verify"])[0], 2)

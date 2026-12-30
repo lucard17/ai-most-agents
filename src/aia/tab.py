@@ -283,10 +283,12 @@ def cmd_open(argv: List[str]) -> int:
     rec = recipe.read(name)
     ephem = ephem or bool((rec or {}).get("ephemeral"))
     identity = None
-    if args and providers.is_identity(cfg, args[0]):  # the role's launch line starts with an account wrapper
-        identity, args[0] = args[0], "claude"
-    if rec and "launcher" in (rec.get("user_set") or []) and args:  # the person's word on the provider beats the role's
+    if rec and args and "launcher" in (rec.get("user_set") or []):  # the person's word on the provider beats the role's
         args[0] = rec.get("launcher") or "claude"
+    elif rec and args and not role and rec.get("launcher"):  # no role file: the recipe's provider is the only word
+        args[0] = rec["launcher"]
+    if args and providers.is_identity(cfg, args[0]):  # the launch line starts with an account wrapper
+        identity, args[0] = args[0], "claude"
     if rec and ("identity" in (rec.get("user_set") or []) or identity is None):  # the person's word on the account too
         identity = rec.get("identity") or None
     if ident_arg:  # the account wrapper of this start: a discovered identity, the call's word beats the recipe's and the role's
