@@ -280,25 +280,54 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
   override; `--dry` prints the plan or the busy refusal with the `--force` hint; `--provider` and `--then` are refused,
   exit 2). `Test: tests/test_mcode.py::Restart`.
 
-- `aia up <name> [--provider P] [--model M] [--dry] [-- <aia tab open args>]` — refuses a live interactive name; a
+- `aia up <name> [--provider P] [--model M] [--dry] [--ephemeral] [--cwd DIR] [--home DIR]
+  [--dangerously-skip-permissions] [--wake [--relaunch on|warn|off]] [--task TEXT | --task-file FILE]
+  [-- <aia tab open args>]` — the one-command start (the short guide: [`launch-quickstart.md`](launch-quickstart.md)).
+  Refuses a live interactive name; a
   live **background** session is moved into a tmux tab: `claude stop <id>`, wait until it is gone, then `aia tab open`
   with `--resume <the background session's conversation id>` (the live id, not a possibly stale recipe one); `--dry`
   shows that plan and stops nothing. `--provider`
-  records the launcher in the recipe first. `--model M` (same rule as `aia tab bg --model`; a bad name or a missing
-  value is a usage error, exit 2) rides to `aia tab open` as a claude argument after `--`
-  (`-- --model M`); for a session without a role the recipe's old `--model <old>` / `--model=<old>` pair is dropped so
-  the launch has exactly one `--model <M>` (the override), every other recipe arg stays. A role session is opened by
+  records the launcher in the recipe first; for a name without a recipe yet the alias is not recorded but rides to
+  `aia tab open --provider P` for this start (an identity wrapper is refused as a provider). `--model M` (same rule as
+  `aia tab bg --model`; a bad name or a missing value is a usage error, exit 2) rides to `aia tab open` as a claude
+  argument after `--` (`-- --model M`); for a session without a role the recipe's old `--model <old>` /
+  `--model=<old>` pair is dropped so the launch has exactly one `--model <M>` (the override), every other recipe arg
+  stays. `--cwd DIR` — the directory of a session without a role file (refused, exit 2, when `<name>` has a role file;
+  a missing directory is exit 2): the start is there, and the recipe's conversation is not resumed by force (tab open
+  resumes `<name>` in that directory when it has one); a name with neither a role file nor a recipe nor `--cwd` is
+  refused. `--home DIR` pins the session's work home (`aia tab open --home`). `--dangerously-skip-permissions` puts the
+  flag on the claude line unless the role line or the recipe's args already have it. `--wake` records the name in the
+  ai-most wake list (`aimost wake add <name> [--relaunch …]`, default relaunch `warn`; `--relaunch on|warn|off` implies
+  `--wake`); an entry already in the wake list is never overwritten — said and left alone. `--task TEXT` /
+  `--task-file FILE` (one or the other, exit 2; the file is read before anything starts, an empty task is exit 2) puts
+  the task into the session's ai-most inbox (`aimost inbox put <name> <text> --from <AIMOST_ROLE or aia> --kind
+  message`). The order is: tab → wrapper check (pid, `is up`) → wake → task; wake and task happen only when the
+  session came up; a wake/task failure (or no ai-most bridge, `AIA_AIMOST=-`) says so and exits 1 — the tab is already
+  open. `--dry` prints the whole plan (tab args, wake, task) and does nothing. A role session is opened by
   its role (and resumes the recipe's conversation, going to the transcript's directory if the role has no `workdir:`);
   a session without a role file is opened from its recipe: the recipe's directory, session id and arguments — old
   builder-generated `--settings` snapshots are dropped and rebuilt from the current recipe settings, a
-  user-supplied `--settings` is kept. No role and no recipe — refused. Default tmux session is `agents`; after start
+  user-supplied `--settings` is kept. Default tmux session is `agents`; after start
   the wrapper is checked (`aia check` for all): the session must not have `CLAUDE_CODE_CHILD_SESSION`, and must have
-  `AIA_LAUNCHER` (or `AIA_IDENTITY`) when its recipe names a launcher or an identity.
+  `AIA_LAUNCHER` (or `AIA_IDENTITY`) when its recipe names a launcher or an identity. A role of another harness
+  (`mcode`, `codex`, `opencode`, `pi`) refuses `--cwd`, `--home` and `--dangerously-skip-permissions` (exit 2);
+  `--task`/`--task-file` are delivered after its window is up, `--wake` finds it in the wake list already.
   `Test: tests/test_sessions.py::Up::test_no_role_up_rebuilds_settings_from_the_recipe`,
   `tests/test_sessions.py::Up::test_model_rides_to_tab_open_for_a_role_session`,
   `tests/test_sessions.py::Up::test_model_overrides_the_recipes_old_model`,
   `tests/test_sessions.py::Up::test_a_live_background_session_is_moved_into_a_tab`,
-  `tests/test_sessions.py::Up::test_dry_up_of_a_background_session_shows_the_move_and_stops_nothing`.
+  `tests/test_sessions.py::Up::test_dry_up_of_a_background_session_shows_the_move_and_stops_nothing`,
+  `tests/test_sessions.py::Up::test_one_command_starts_the_tab_wake_and_task_from_a_directory`,
+  `tests/test_sessions.py::Up::test_wake_leaves_an_existing_entry_alone`,
+  `tests/test_sessions.py::Up::test_a_task_file_is_read_and_delivered`,
+  `tests/test_sessions.py::Up::test_task_and_task_file_are_refused_together`,
+  `tests/test_sessions.py::Up::test_a_missing_or_empty_task_file_is_a_usage_error_and_starts_nothing`,
+  `tests/test_sessions.py::Up::test_wake_and_task_without_a_bridge_fail_loudly_after_the_start`,
+  `tests/test_sessions.py::Up::test_dry_prints_the_wizard_plan_and_changes_nothing`,
+  `tests/test_sessions.py::Up::test_cwd_is_refused_for_a_role_and_for_a_missing_directory`,
+  `tests/test_sessions.py::Up::test_no_role_args_with_a_directory_override_does_not_resume_the_recipes_conversation`,
+  `tests/test_sessions.py::Up::test_provider_for_a_name_without_a_recipe_rides_to_tab_open`,
+  `tests/test_sessions.py::Up::test_skip_permissions_is_not_duplicated`.
 - `aia close <name> [--yes] [--force]` — an idle session whose process is a real `claude` session of its own (not the
   background daemon, not an ancestor of the command itself). A busy session (interactive status, or a background one
   whose state is not `done` — e.g. `blocked`) refuses with `not idle (…)` unless `--force`, which closes it anyway
@@ -314,7 +343,7 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
 
 ## `aia tab` commands
 
-- `aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--provider <alias>] [--identity <wrapper>] [--session <s>] [--no-verify] [--ephemeral] [-- <claude args>]`
+- `aia tab open <role> [--new | --resume <uuid>] [--name <name>] [--home <dir>] [--provider <alias>] [--identity <wrapper>] [--session <s>] [--no-verify] [--ephemeral] [-- <claude args>]`
   — opens the session in a tmux tab of the `agents` session. Without `--new`/`--resume` it resumes the most recent
   transcript named `<name>` in the session's directory; a role whose recipe names a conversation (`session_id`) and
   has no such transcript there takes the recipe's session and opens it in the transcript's own directory.

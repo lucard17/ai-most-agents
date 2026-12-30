@@ -18,7 +18,7 @@ of git.
   `aia-sleep.timer` kept to roll back; `deploy/container/` — running a role in a container.
 - `deploy/mem0/` + `bin/aia-mem0` — the Mem0 block (Qdrant, bge-m3 on CPU, REST + MCP server, DeepSeek extraction; local
   ports only; `docs/mem0.md`).
-- `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `pre-compact`, `report`, `self-clear`, `self-compact`,
+- `skills/`, `hooks/` — the Claude Code plugin: skills `home`, `launch`, `pre-compact`, `report`, `self-clear`, `self-compact`,
   `self-restart`, `session-config`, `sleep`, `wake-up`; hooks `aia-hook session-start|stop|budget|prompt|rm-home|bash-lint|ask-watch` (`ask-watch`: an answer given in chat is typed into
   the open AskUserQuestion dialog, `ask_answer.*`; `aia ask once` — one such pass, in `aia dispatch once`
   with `ask_answer.dispatch`).
@@ -41,11 +41,14 @@ of git.
   reply_shape cwd args`; "restart" keys act at the next start, the rest immediately; `/session-config` — the same from
   inside a session; `tiers` = advice / require / autocompact in % of the window; the idle ping — `ping.tokens` (token
   threshold) and `ping.pct` (% of the window in the cache window).
-- **Launch and return** (`docs/launch-builder.md`, `docs/session-lifecycle.md`, `docs/recipes-and-restart.md`): one
+- **Launch and return** (`docs/launch-builder.md`, `docs/session-lifecycle.md`, `docs/recipes-and-restart.md`,
+  `docs/launch-quickstart.md`): one
   builder `launch.build` — layers provider profile → role tiers → session settings → explicit flags; one `--settings`;
   `aia launch show <name>`; `aia providers limits <provider>`; the return recipe `{data}/recipes/<name>.json`
   (`aia recipe show|set|off`); `aia restart ls|ask|answer|run <name> [--provider P] [--dry]`; `aia up <name>
-  [--provider P] [--dry] [--ephemeral]`, `aia close <name> [--yes]`, `aia tab open|bg|attach|ls [--ephemeral]`,
+  [--provider P] [--model M] [--dry] [--ephemeral] [--cwd DIR] [--home DIR] [--dangerously-skip-permissions]
+  [--wake [--relaunch on|warn|off]] [--task TEXT | --task-file FILE]` (one-command start: tab, home pin, wake list, task
+  in the inbox, wrapper check; skill `/launch`), `aia close <name> [--yes]`, `aia tab open|bg|attach|ls [--ephemeral]`,
   `aia forget <name>… | --match GLOB [--stopped]` (names out of the panel registry; one-shot `--ephemeral` sessions are
   forgotten by the panel once not live); `aia session copy <from> <to>`;
   `aia check` (a live session runs around its own wrapper); `aia identity ls|check|fix|undo` — the account wrapper

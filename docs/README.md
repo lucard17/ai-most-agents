@@ -11,6 +11,7 @@ change, change the rule and its test together.
 | [`multi-provider.md`](multi-provider.md) | Provider folders (`key`, `proxy`, `tz`, `claude/`): own `CLAUDE_CONFIG_DIR`, proxy/TZ through `--settings`, `aia providers init`, limits/usage/panel per provider |
 | [`session-lifecycle.md`](session-lifecycle.md) | The map: where every part of a launch line comes from (declared state, never the old command line), create / configure / stop / start, invariants |
 | [`recipes-and-restart.md`](recipes-and-restart.md) | The return recipe file; which program comes back; the return command; `aia restart`, `/self-restart`; `aia up`, `aia close`, `aia tab` |
+| [`launch-quickstart.md`](launch-quickstart.md) | Starting an agent in one command (`aia up`: tab, home pin, wake list, task in the inbox, wrapper check) — the short regulation |
 | [`idle-compaction.md`](idle-compaction.md) | Self-compaction requests (`aia compact`), idle compaction (`aia idle`): modes, triggers, delivery, exit codes, state |
 | [`dispatch.md`](dispatch.md) | The session dispatcher pass (`aia dispatch once`): limits sample + idle compaction + nightly sleep + tasks in one timer; summary log, dry-run, failure isolation |
 | [`tasks.md`](tasks.md) | Open obligations — `aia tasks show`, the dispatcher's `tasks` step: ai-plan stages of the agent, hanging rows, home control dates, the digest signature and its delivery |

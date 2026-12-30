@@ -386,6 +386,178 @@ class Up(Base):
         m.assert_not_called()
         self.assertIn("--model m-new", out)
 
+    # the wizard: --cwd / --home / --dangerously-skip-permissions / --wake / --relaunch / --task / --task-file -------
+
+    def _bridge(self, rc=0):
+        log = os.path.join(self.tmp, "aimost.log")
+        path = os.path.join(self.tmp, "aimost")
+        self.write(path, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\nexit %d\n" % rc)
+        os.chmod(path, 0o755)
+        os.environ["AIA_AIMOST"] = path
+        return log
+
+    @staticmethod
+    def _bridge_calls(log):
+        try:
+            with open(log) as f:
+                return [ln.rstrip("\n") for ln in f if ln.strip()]
+        except OSError:
+            return []
+
+    def _wake_list(self, body=""):
+        path = os.path.join(self.tmp, "wake.list")
+        self.write(path, body)
+        os.environ["AIA_WAKE_LIST"] = path
+        return path
+
+    def _opens_live(self, seen, name="plain", pid=200, env=None):
+        def opened(argv):
+            seen.append(argv)
+            self.live(name, pid=pid, env=env or {"AIA_LAUNCHER": "claude-go"})
+            return 0
+        return opened
+
+    def test_one_command_starts_the_tab_wake_and_task_from_a_directory(self):
+        self._wake_list()
+        log = self._bridge()
+        seen, home, wd = [], os.path.join(self.tmp, "home-plain"), os.path.dirname(self.project)
+        self.config({"terminal": {"adapter": "tmux"}}, user=True)
+        with mock.patch.object(tab, "cmd_open", side_effect=self._opens_live(seen)), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["plain", "--cwd", wd, "--home", home, "--dangerously-skip-permissions",
+                                           "--wake", "--relaunch", "on", "--task", "do the thing"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(seen, [["plain", "--session", "agents", "--cwd", wd, "--home", home, "--",
+                                 "--dangerously-skip-permissions"]])
+        self.assertEqual(self._bridge_calls(log),
+                         ["wake add plain --relaunch on", "inbox put plain do the thing --from aia --kind message"])
+        self.assertIn("wake list: plain added (relaunch on)", out)
+        self.assertIn("task delivered to plain's inbox (from aia)", out)
+
+    def test_a_task_file_is_read_and_delivered(self):
+        self._wake_list()
+        log = self._bridge()
+        tf = os.path.join(self.tmp, "task.md")
+        self.write(tf, "read the brief and report\n")
+        seen = []
+        with mock.patch.object(tab, "cmd_open", side_effect=self._opens_live(seen)), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["plain", "--cwd", self.project, "--task-file", tf])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self._bridge_calls(log),
+                         ["inbox put plain read the brief and report --from aia --kind message"])
+
+    def test_task_and_task_file_are_refused_together(self):
+        tf = os.path.join(self.tmp, "task.md")
+        self.write(tf, "x\n")
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["plain", "--cwd", self.project, "--task", "a", "--task-file", tf])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("one or the other", out)
+        m.assert_not_called()
+
+    def test_a_missing_or_empty_task_file_is_a_usage_error_and_starts_nothing(self):
+        for extra in (["--task-file", os.path.join(self.tmp, "nope.md")], ["--task", "  "],
+                      ["--task-file", os.path.join(self.tmp, "empty.md")]):
+            if extra[0] == "--task-file" and "empty" in extra[1]:
+                self.write(extra[1], "")
+            with mock.patch.object(tab, "cmd_open") as m:
+                rc, out = out_of(sessions.up, ["plain", "--cwd", self.project] + extra)
+            self.assertEqual(rc, 2, (extra, out))
+            m.assert_not_called()
+
+    def test_wake_leaves_an_existing_entry_alone(self):
+        wl = self._wake_list("version = 1\n[[entry]]\nname = \"plain\"\nrelaunch = \"off\"\n")
+        log = self._bridge()
+        seen = []
+        with mock.patch.object(tab, "cmd_open", side_effect=self._opens_live(seen)), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["plain", "--cwd", self.project, "--wake", "--relaunch", "on"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("already in the wake list", out)
+        self.assertEqual(self._bridge_calls(log), [])
+        self.assertEqual(self.read(wl), "version = 1\n[[entry]]\nname = \"plain\"\nrelaunch = \"off\"\n")
+
+    def test_wake_and_task_without_a_bridge_fail_loudly_after_the_start(self):
+        self._wake_list()
+        os.environ["AIA_AIMOST"] = "-"
+        for extra, want in ((["--wake"], "not added to the wake list"),
+                            (["--task", "x"], "not delivered to plain")):
+            self.world["agents"] = []
+            self.save_world()
+            seen = []
+            with mock.patch.object(tab, "cmd_open", side_effect=self._opens_live(seen)), \
+                    mock.patch.object(sessions, "check_wrapper", return_value=0):
+                rc, out = out_of(sessions.up, ["plain", "--cwd", self.project] + extra)
+            self.assertEqual(rc, 1, out)
+            self.assertEqual(len(seen), 1)
+            self.assertIn(want, out)
+
+    def test_dry_prints_the_wizard_plan_and_changes_nothing(self):
+        self._wake_list()
+        log = self._bridge()
+        self.recipe("plain")
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["plain", "--wake", "--task", "hello", "--dry"])
+        self.assertEqual(rc, 0, out)
+        m.assert_not_called()
+        self.assertIn("(dry) add plain to the ai-most wake list", out)
+        self.assertIn("(dry) deliver the task to plain's inbox (5 characters)", out)
+        self.assertEqual(self._bridge_calls(log), [])
+
+    def test_cwd_is_refused_for_a_role_and_for_a_missing_directory(self):
+        with mock.patch.object(tab, "role_file", return_value="/x/harness.md"), \
+                mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["harness", "--cwd", self.project])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("--cwd is for a session without a role file", out)
+        m.assert_not_called()
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["plain", "--cwd", os.path.join(self.tmp, "no-such-dir")])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("no directory", out)
+        m.assert_not_called()
+
+    def test_no_role_args_with_a_directory_override_does_not_resume_the_recipes_conversation(self):
+        self.recipe("plain")
+        other = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(other)
+        self.assertEqual(sessions.no_role_args("plain", [], cwd=other)[:2], ["--cwd", other])
+        self.assertNotIn("--resume", sessions.no_role_args("plain", [], cwd=other))
+        self.assertIn("--resume", sessions.no_role_args("plain", []))
+
+    def test_provider_for_a_name_without_a_recipe_rides_to_tab_open(self):
+        seen = []
+        with mock.patch.object(tab, "cmd_open", side_effect=self._opens_live(seen)), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["plain", "--cwd", self.project, "--provider", "go"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(recipe.read("plain"), None)
+        self.assertIn(["--provider", "go"], [seen[0][i:i + 2] for i in range(len(seen[0]) - 1)])
+        self.world["agents"] = []
+        self.save_world()
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["plain", "--cwd", self.project, "--provider", "go", "--dry"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--provider go", out)
+        m.assert_not_called()
+        self.config({"providers": {"bot": "claude-bot-x"}}, user=True)
+        with mock.patch.object(tab, "cmd_open") as m:
+            rc, out = out_of(sessions.up, ["plain", "--cwd", self.project, "--provider", "bot"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("identity wrapper", out)
+        m.assert_not_called()
+
+    def test_skip_permissions_is_not_duplicated(self):
+        self.recipe("plain", args=["--dangerously-skip-permissions", "--verbose"])
+        seen = []
+        with mock.patch.object(tab, "cmd_open", side_effect=lambda a: seen.append(a) or 0), \
+                mock.patch.object(sessions, "check_wrapper", return_value=0):
+            rc, out = out_of(sessions.up, ["plain", "--dangerously-skip-permissions"])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(seen[0].count("--dangerously-skip-permissions"), 1, seen[0])
+        self.assertIn("--verbose", seen[0])
+
 
 class Close(Base):
     def test_busy_is_refused(self):

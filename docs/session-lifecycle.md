@@ -108,6 +108,8 @@ looks only at the wake-list role when no Claude row is live. Test: `tests/test_m
 - From a role file: `aia tab open <role>` / `aia up <role>`. From the panel «Новый агент»: the same, with provider, model and
   identity. A copy of a session: `aia session copy <from> <to>` (role, identity, provider, settings; new name, new home,
   fresh conversation).
+- The one-command start — tab, home pin, provider, wake list, a task in the inbox, the pid/wrapper check — is
+  `aia up <name> --cwd … --home … --wake --task …`; the short rule is [`launch-quickstart.md`](launch-quickstart.md).
 - The first `SessionStart` of the new process records the recipe (what ran, what the person set stays in `user_set`).
 
 ### 2. Configure (while it runs or stopped)

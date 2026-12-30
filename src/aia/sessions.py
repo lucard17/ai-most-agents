@@ -1,14 +1,20 @@
 """aia up | close | provider | check — bring a named session up, stop it cleanly, see its provider, find wrong wrappers.
 
-  aia up <name> [--provider P] [--model M] [--dry] [--ephemeral] [-- <extra args for aia tab open>]
+  aia up <name> [--provider P] [--model M] [--dry] [--ephemeral] [--cwd DIR] [--home DIR]
+         [--dangerously-skip-permissions] [--wake [--relaunch on|warn|off]] [--task TEXT | --task-file FILE]
+         [-- <extra args for aia tab open>]
         a live background session is moved into a tmux tab: `claude stop`, then `tab open --resume <its conversation>`;
         a live interactive name is refused; records the provider in the recipe; a session without a role file is opened
-        from its recipe (cwd, conversation id, args); --model overrides a recipe's --model; --ephemeral makes it a
-        one-shot session (AIA_EPHEMERAL=1: the panel forgets it from the tree once it is not live); opens it in the tmux
-        session `agents`; then checks the wrapper. An `mcode` role (the ai-most wake list entry for the name with
-        `adapter = "mcode"`) opens a tmux window named after it running `mcode` in the entry's `--cwd`, resuming the
-        session mapped for the role (`--model` overrides the entry's; `--provider` is for Claude only; busy check: the
-        role's mcode window in the tmux session `agents`)
+        from its recipe (cwd, conversation id, args); --cwd DIR starts a session without a role file in DIR (refused for
+        a role) and --home DIR pins its work home; --model overrides a recipe's --model; --ephemeral makes it a one-shot
+        session (AIA_EPHEMERAL=1: the panel forgets it from the tree once it is not live); --dangerously-skip-permissions
+        adds the flag to the claude line unless it is already there; --wake records the name in the ai-most wake list
+        (`aimost wake add <name> [--relaunch …]`, an existing entry is left alone) and --task/--task-file puts a task
+        into its ai-most inbox, both after the session is up; opens it in the tmux session `agents`; then checks the
+        wrapper. An `mcode` role (the ai-most wake list entry for the name with `adapter = "mcode"`) opens a tmux window
+        named after it running `mcode` in the entry's `--cwd`, resuming the session mapped for the role (`--model`
+        overrides the entry's; `--provider` is for Claude only; busy check: the role's mcode window in the tmux session
+        `agents`)
   aia close <name> [--yes] [--force]   an idle session, or with --force a busy one (the turn is cut): TERM claude and its
                               wrappers (a background one: claude stop), wait, remove its tmux window (no --yes: show).
                               An `mcode` role: stop its `minimax-code` window (not idle by its journal — --force anyway)
@@ -25,7 +31,7 @@ import sys
 import time
 from typing import List, Optional
 
-from . import claude, config, harness, launch, locks, procs, providers, recipe, session_settings, tab, terminal
+from . import deliver, claude, config, harness, launch, locks, procs, providers, recipe, session_settings, tab, terminal, wakelist
 
 NAME_RE = re.compile(r"(?:^|\s)(?:-n|--name)[= ](\S+)")
 
@@ -85,29 +91,40 @@ def check_wrapper(name: str, timeout: float = 20) -> int:
 # up ------------------------------------------------------------------------------------------------------------------
 
 def _take(argv: List[str]):
-    """-> (positional, provider|None, dry, after `--`, model|None, ephemeral)."""
-    pos, prov, dry, rest, model, ephem, i = [], None, False, [], None, False, 0
+    """-> (positional, after `--`, options dict)."""
+    o = {"provider": None, "model": None, "dry": False, "ephemeral": False, "cwd": None, "home": None,
+         "skip_perms": False, "wake": False, "relaunch": None, "task": None, "task_file": None}
+    pos, rest, i = [], [], 0
+    values = {"--provider": "provider", "--model": "model", "--cwd": "cwd", "--home": "home",
+              "--relaunch": "relaunch", "--task": "task", "--task-file": "task_file"}
     while i < len(argv):
         a = argv[i]
         if a == "--":
             rest = argv[i + 1:]
             break
-        if a in ("--provider", "--model"):
+        if a in values:
             if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
                 raise ValueError("%s needs a value" % a)
-            if a == "--provider":
-                prov = argv[i + 1]
-            else:
-                model = argv[i + 1]
+            o[values[a]] = argv[i + 1]
             i += 1
         elif a == "--dry":
-            dry = True
+            o["dry"] = True
         elif a == "--ephemeral":
-            ephem = True
+            o["ephemeral"] = True
+        elif a == "--dangerously-skip-permissions":
+            o["skip_perms"] = True
+        elif a == "--wake":
+            o["wake"] = True
         else:
             pos.append(a)
         i += 1
-    return pos, prov, dry, rest, model, ephem
+    if o["task"] is not None and o["task_file"] is not None:
+        raise ValueError("--task and --task-file are one or the other")
+    if o["relaunch"] is not None:
+        if o["relaunch"] not in ("on", "warn", "off"):
+            raise ValueError("--relaunch on|warn|off (not %r)" % o["relaunch"])
+        o["wake"] = True
+    return pos, rest, o
 
 
 def _recipe_claude_args(rec: dict) -> List[str]:
@@ -119,28 +136,30 @@ def _recipe_claude_args(rec: dict) -> List[str]:
     return launch.without_derived(rec.get("args") or [], progs, cwd)
 
 
-def no_role_args(name: str, extra: List[str]) -> Optional[List[str]]:
-    """`aia tab open` arguments for a session without a role file: directory, conversation and claude args from its recipe."""
+def no_role_args(name: str, extra: List[str], cwd: Optional[str] = None) -> Optional[List[str]]:
+    """`aia tab open` arguments for a session without a role file: directory, conversation and claude args from its
+    recipe. `cwd` — the directory the call names instead of the recipe's (`aia up --cwd`): the start is there and the
+    recipe's conversation is not resumed by force (tab open resumes `<name>` in that directory if it has one)."""
     rec = recipe.read(name) or {}
-    cwd = rec.get("cwd")
-    if not cwd:
+    base = os.path.abspath(os.path.expanduser(cwd)) if cwd else rec.get("cwd")
+    if not base:
         return None
     flags, claude_args = extra, []
     if "--" in extra:
         k = extra.index("--")
         flags, claude_args = extra[:k], extra[k + 1:]
-    out = ["--cwd", cwd]
+    out = ["--cwd", base]
     if "--new" in flags:
         flags = [f for f in flags if f != "--new"]
-    elif rec.get("session_id") and "--resume" not in flags:
+    elif not cwd and rec.get("session_id") and "--resume" not in flags:
         out += ["--resume", rec["session_id"]]
         # claude finds a conversation by the directory it STARTS in; the recipe's cwd is where the session was last seen
         # (it may have changed directory since) — resume from the transcript's own directory, as for a role
         there = tab.transcript_cwd(rec["session_id"])
-        if there and os.path.isdir(there) and os.path.realpath(there) != os.path.realpath(cwd):
+        if there and os.path.isdir(there) and os.path.realpath(there) != os.path.realpath(base):
             out[1] = there
     out += flags
-    tail = _recipe_claude_args(rec)
+    tail = _recipe_claude_args(rec) if rec else []
     if any(a == "--model" or a.startswith("--model=") for a in claude_args):
         # the caller's --model overrides the recipe's own one: the recipe's pair is dropped so the launch has exactly one
         tail = _without_model(tail)
@@ -272,9 +291,70 @@ def up(argv: List[str]) -> int:
         return 3
 
 
+def _claude_tail(extra: List[str]) -> List[str]:
+    """The claude arguments of `aia tab open` extras (after `--`)."""
+    return extra[extra.index("--") + 1:] if "--" in extra else []
+
+
+def _with_flag(extra: List[str], flag: str, val: str) -> List[str]:
+    """`extra` with `flag val` among the tab open flags (before `--`)."""
+    k = extra.index("--") if "--" in extra else len(extra)
+    return extra[:k] + [flag, val] + extra[k:]
+
+
+def _with_claude(extra: List[str], args: List[str]) -> List[str]:
+    """`extra` with `args` appended to the claude arguments after `--`."""
+    if not args:
+        return extra
+    return extra + args if "--" in extra else extra + ["--"] + args
+
+
+def _record_wake(cfg: dict, name: str, relaunch: Optional[str]) -> int:
+    """`--wake`: put `name` into the ai-most wake list unless it is there already (an existing entry is never touched)."""
+    have = wakelist.by_name(cfg).get(name)
+    if have is not None:
+        _say("%s is already in the wake list (adapter %s, relaunch %s) — not changed"
+             % (name, have.adapter or "claude", have.relaunch or "warn"))
+        return 0
+    if not deliver.aimost():
+        _say("no ai-most bridge — %s is not added to the wake list" % name)
+        return 1
+    if deliver.wake_add(name, relaunch or ""):
+        _say("wake list: %s added (relaunch %s)" % (name, relaunch or "warn"))
+        return 0
+    _say("aimost wake add %s failed — the session is up, not in the wake list" % name)
+    return 1
+
+
+def _deliver_task(name: str, text: str) -> int:
+    """`--task`/`--task-file`: put the task into the session's ai-most inbox."""
+    sender = os.environ.get("AIMOST_ROLE") or "aia"
+    if not deliver.aimost():
+        _say("no ai-most bridge — the task is not delivered to %s" % name)
+        return 1
+    if deliver.inbox_put(name, text, sender=sender):
+        _say("task delivered to %s's inbox (from %s)" % (name, sender))
+        return 0
+    _say("could not deliver the task to %s's inbox — the session is up" % name)
+    return 1
+
+
+def _dry_post(cfg: dict, name: str, wake: bool, relaunch: Optional[str], task: Optional[str]) -> None:
+    """`--dry`: the wake/task part of the plan."""
+    if wake:
+        have = wakelist.by_name(cfg).get(name)
+        if have is not None:
+            _say("(dry) %s is already in the wake list (adapter %s, relaunch %s) — not changed"
+                 % (name, have.adapter or "claude", have.relaunch or "warn"))
+        else:
+            _say("(dry) add %s to the ai-most wake list%s" % (name, " (relaunch %s)" % relaunch if relaunch else ""))
+    if task is not None:
+        _say("(dry) deliver the task to %s's inbox (%d characters)" % (name, len(task)))
+
+
 def _up(argv: List[str]) -> int:
     try:
-        pos, prov, dry, extra, model, ephem = _take(argv)
+        pos, extra, o = _take(argv)
     except ValueError as e:
         print("aia up: %s" % e, file=sys.stderr)
         return 2
@@ -283,6 +363,9 @@ def _up(argv: List[str]) -> int:
         print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
         return 2
     name = pos[0]
+    prov, model, dry, ephem = o["provider"], o["model"], o["dry"], o["ephemeral"]
+    cwd, home_dir, skip_perms = o["cwd"], o["home"], o["skip_perms"]
+    wake, relaunch, task = o["wake"], o["relaunch"], o["task"]
     if prov is not None and providers.resolve(cfg, prov) is None:
         _say(providers.unknown(cfg, prov))
         return 2
@@ -293,41 +376,105 @@ def _up(argv: List[str]) -> int:
         _say("model %r: latin letters (any case), digits and . _ / ~ : @ + [ ] - , starting with a letter, digit or ~, "
              "at most 101 characters, no spaces" % model)
         return 2
+    if o["task_file"] is not None:
+        try:
+            with open(os.path.expanduser(o["task_file"]), encoding="utf-8") as f:
+                task = f.read().strip()
+        except OSError as e:
+            _say("--task-file %s: %s" % (o["task_file"], e.strerror or e))
+            return 2
+        if not task:
+            _say("--task-file %s is empty" % o["task_file"])
+            return 2
+    elif task is not None:
+        task = task.strip()
+        if not task:
+            _say("--task is empty")
+            return 2
+    if cwd is not None:
+        if tab.role_file(cfg, name):
+            _say("--cwd is for a session without a role file: %s is a role (%s)" % (name, tab.role_file(cfg, name)))
+            return 2
+        cwd = os.path.abspath(os.path.expanduser(cwd))
+        if not os.path.isdir(cwd):
+            _say("no directory %s" % cwd)
+            return 2
+    if home_dir is not None:
+        home_dir = os.path.abspath(os.path.expanduser(home_dir))
     row = _row(name)
     if not row:
         h = harness.get(harness.role(cfg, name) or "claude")   # nothing live as Claude: the wake-list role decides
         if h.name != "claude":
-            return h.up(cfg, name, h.role(cfg, name), prov, model, dry, extra)
+            bad = [f for f, v in (("--cwd", o["cwd"]), ("--home", o["home"]),
+                                  ("--dangerously-skip-permissions", skip_perms)) if v]
+            if bad:
+                _say("%s: for Claude sessions only (%s is a %s role)" % (", ".join(bad), name, h.name))
+                return 2
+            rc = h.up(cfg, name, h.role(cfg, name), prov, model, dry, extra)
+            if dry:
+                if not rc:
+                    _dry_post(cfg, name, wake, relaunch, task)
+                return rc
+            if rc:
+                return rc
+            if wake:
+                rc = _record_wake(cfg, name, relaunch) or rc
+            if task is not None:
+                rc = _deliver_task(name, task) or rc
+            return rc
     from_bg = None
     if row:
         if row.get("kind") != "background":                 # an interactive session is already in a tab
             _say("%s is already live (pid %s) — not started twice (restart: aia restart run %s)" % (name, row.get("pid") or "?", name))
             return 1
         from_bg = row                                      # live in the background: move it into a tmux tab below
+    rec = recipe.read(name)
     if prov is not None:
-        rc = providers.apply(cfg, name, prov, dry, _say)
-        if rc:
-            return rc
+        if rec:
+            rc = providers.apply(cfg, name, prov, dry, _say)
+            if rc:
+                return rc
+        else:  # no recipe yet: the provider is this start's own word — tab open puts it on the line
+            launcher = providers.resolve(cfg, prov)
+            if providers.is_identity(cfg, launcher):
+                _say("provider %r is the identity wrapper %s (it carries an account): choose it as the identity, not as a "
+                     "provider" % (prov, os.path.basename(launcher)))
+                return 1
+            extra = _with_flag(extra, "--provider", prov)
+    if home_dir:
+        extra = _with_flag(extra, "--home", home_dir)
     if model is not None:
-        extra = extra + (["--model", model] if "--" in extra else ["--", "--model", model])
+        extra = _with_claude(extra, ["--model", model])
+    if skip_perms and launch.BYPASS not in _claude_tail(extra):
+        have: List[str] = []
+        if tab.role_file(cfg, name):
+            try:
+                have = tab.role_launch(cfg, name, name) or []
+            except Exception:
+                have = []
+        elif rec:
+            have = _recipe_claude_args(rec)
+        if launch.BYPASS not in have:
+            extra = _with_claude(extra, [launch.BYPASS])
     if from_bg and "--new" not in extra and "--resume" not in extra and from_bg.get("sessionId"):
         k = extra.index("--") if "--" in extra else len(extra)   # resume the conversation that runs in the background now
         extra = extra[:k] + ["--resume", from_bg["sessionId"]] + extra[k:]
     args = [name] + extra
-    rec = recipe.read(name) or {}
-    if tab.role_file(cfg, name) and rec.get("session_id") and not {"--new", "--resume", "--cwd"} & set(extra) \
+    rec = rec or {}
+    is_role = bool(tab.role_file(cfg, name))
+    if is_role and rec.get("session_id") and not {"--new", "--resume", "--cwd"} & set(extra) \
             and tab.transcript_cwd(rec["session_id"]):
         # a role's directory comes from where aia runs (the panel runs it from its own): without this a role without
         # `workdir:` started a NEW conversation there; the recipe names the conversation, and tab open goes to its directory
         args = [name, "--resume", rec["session_id"]] + extra
-    if not tab.role_file(cfg, name) and "--cwd" not in extra:
-        more = no_role_args(name, extra)
+    if not is_role and "--cwd" not in extra:
+        more = no_role_args(name, extra, cwd=cwd)
         if more is None:
             _say("%r has no role file and no recipe — nothing to start it from. A role: <agent_dirs>/%s.md; or "
-                 "aia tab open %s --cwd <dir>" % (name, name, name))
+                 "aia up %s --cwd <dir>" % (name, name, name))
             return 1
         args = [name] + more
-        _say("no role %r — starting from its recipe: %s" % (name, " ".join(more)))
+        _say("no role %r — starting from %s: %s" % (name, "--cwd" if cwd else "its recipe", " ".join(more)))
     if ephem and "--ephemeral" not in args:               # a one-shot: rides to tab open before the `--` extras
         args = [args[0], "--ephemeral"] + args[1:]
     if dry:
@@ -336,6 +483,7 @@ def _up(argv: List[str]) -> int:
             _say("(dry) %s is live in the background (pid %s%s): stop it, then open a tmux tab resuming %s"
                  % (name, from_bg.get("pid") or "?", why, from_bg.get("sessionId") or "?"))
         _say("(dry) aia tab open %s [tmux, session agents]" % " ".join(args))
+        _dry_post(cfg, name, wake, relaunch, task)
         return 0
     if from_bg:                                            # background → tab: stop the daemon's session, the tab resumes it
         try:
@@ -357,7 +505,20 @@ def _up(argv: List[str]) -> int:
     except tab.Fail as e:
         print("aia tab: %s" % e, file=sys.stderr)
         return e.code
-    return rc or check_wrapper(name)
+    if rc:
+        return rc
+    up_rc = check_wrapper(name)
+    if wake or task is not None:
+        if not _row(name):
+            _say("the session did not come up — the wake/task is not recorded")
+            return up_rc or 1
+        post_rc = 0
+        if wake:
+            post_rc = _record_wake(cfg, name, relaunch) or post_rc
+        if task is not None:
+            post_rc = _deliver_task(name, task) or post_rc
+        return up_rc or post_rc
+    return up_rc
 
 
 # close ---------------------------------------------------------------------------------------------------------------

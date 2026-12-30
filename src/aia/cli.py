@@ -27,7 +27,9 @@
   aia providers init <provider> [--proxy URL] [--tz ZONE]   create a provider folder (key, proxy, tz, own claude/)
   aia providers limits <provider>      a provider's reported context limits against the profile's ceilings (read-only)
   aia steps pre-compact|wake-up|sleep the project's extra steps for a skill, if any
-  aia up <name> [--provider P] [--dry] [-- <tab args>]   start a named session in tmux (refuses a live one), check its wrapper
+  aia up <name> [--provider P] [--model M] [--dry] [--ephemeral] [--cwd DIR] [--home DIR]
+         [--dangerously-skip-permissions] [--wake [--relaunch on|warn|off]] [--task T | --task-file F] [-- <tab args>]
+                             start a named session in tmux (refuses a live one), check its wrapper
   aia close <name> [--yes]             stop an idle session and remove its tmux window (without --yes: show only)
                                        mcode/codex roles (wake-list entries with adapter = mcode|codex) are raised and closed
                                        as their own tmux windows (codex: with AIMOST_ROLE and the mapped session resumed)

@@ -37,6 +37,19 @@ def inbox_put(role: str, text: str, sender: str = "aia", kind: str = "message", 
         return False
 
 
+def wake_add(name: str, relaunch: str = "", timeout: float = 20) -> bool:
+    """Add `name` to the ai-most wake registry (`aimost wake add`); False when there is no bridge or the call failed."""
+    bridge = aimost()
+    if not bridge or not name:
+        return False
+    argv = [bridge, "wake", "add", name] + (["--relaunch", relaunch] if relaunch else [])
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def locate(cfg: dict, row: dict) -> Optional[dict]:
     h = harness.get(row.get("harness") or "")
     if h.locates_by_window:
