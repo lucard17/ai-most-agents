@@ -501,10 +501,10 @@ class Codex(_Adapter):
             return restart._fail("no live tmux window for the Codex role %r — nothing to restart" % role, 1)
         trusted = codex_hooks.trusted()
         if trusted is False:
-            return restart._fail("the engine's Codex hooks are not trusted — trust them in `/hooks` (Stop "
-                                 "self-compact/checks, PostToolUse context budget, PreToolUse bash-lint, "
-                                 "UserPromptSubmit reply-shape; `aia codex-hooks check`), or run `aia restart run %s` "
-                                 "from outside" % role, 1)
+            return restart._fail("the engine's Codex hooks are not trusted — trust them in `/hooks` (SessionStart "
+                                 "role file, Stop self-compact/checks, PostToolUse context budget, PreToolUse "
+                                 "bash-lint, UserPromptSubmit reply-shape; `aia codex-hooks check`), or run `aia "
+                                 "restart run %s` from outside" % role, 1)
         if trusted is None:
             print("aia restart: cannot read [hooks.state] of %s on this Python — the Stop hook may not fire"
                   % codex.config_path(), file=sys.stderr)

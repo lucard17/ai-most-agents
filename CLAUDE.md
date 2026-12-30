@@ -72,7 +72,7 @@ of git.
   launcher only keeps that `claude/` dir, and `auth login`/`setup-token` pass plain with `CLAUDE_CONFIG_DIR`/proxy/TZ;
   mcode and codex roles — wake.list entries with `adapter = mcode|codex` (their `aia up|close`
   raise and close them in their own windows; `codex.launch_argv` adds `--no-daemon`); `aia codex-hooks
-  install|remove|status|check` — the engine's Codex hooks (Stop self-compact/ask-guard/reply-shape/self-check, PostToolUse
+  install|remove|status|check` — the engine's Codex hooks (SessionStart role file as context, Stop self-compact/ask-guard/reply-shape/self-check, PostToolUse
   budget + self-check nudge, PreToolUse bash-lint, UserPromptSubmit reply-shape reminder) in `~/.codex/hooks.json` and whether Codex
   trusts them.
 - **pi roles** (`docs/pi.md`): wake-list entries with `adapter = "pi"` (`--cwd`, `--provider`, `--model`, `--home`, `--prompt-file`;

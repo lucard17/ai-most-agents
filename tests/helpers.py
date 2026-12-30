@@ -150,6 +150,7 @@ class Isolated(unittest.TestCase):
                 "AIA_FORCE_BG", "AIA_NOW", "AIA_CONTEXT_TIERS", "AIA_SPAWN_TRIES", "AIA_CONTEXT_WINDOW",
                 "AIA_TMUX_SOCKET", "XDG_RUNTIME_DIR", "AIA_AIMOST", "AIA_DATA_DIR", "XDG_STATE_HOME",
                 "AIA_SYSTEMCTL", "AIA_HOME_PIN", "AIA_EPHEMERAL", "AIA_MAIN_CLAUDE_DIR", "AIA_MAIN_CLAUDE_JSON",
+                "AIMOST_ROLE",
                 # the provider of the session running the tests must not decide what a return does
                 "AIA_LAUNCHER", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR",
                 # never the machine's own provider profiles

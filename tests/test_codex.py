@@ -246,7 +246,8 @@ class SelfRestart(Base):
                        '[hooks.state."%s:stop:0:0"]\ntrusted_hash = "h1"\n'
                        '[hooks.state."%s:post_tool_use:0:0"]\ntrusted_hash = "h2"\n'
                        '[hooks.state."%s:pre_tool_use:0:0"]\ntrusted_hash = "h3"\n'
-                       '[hooks.state."%s:user_prompt_submit:0:0"]\ntrusted_hash = "h4"\n' % (p, p, p, p))
+                       '[hooks.state."%s:user_prompt_submit:0:0"]\ntrusted_hash = "h4"\n'
+                       '[hooks.state."%s:session_start:0:0"]\ntrusted_hash = "h5"\n' % (p, p, p, p, p))
 
     def run_self(self, *args):
         from aia import restart

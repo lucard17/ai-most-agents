@@ -65,7 +65,7 @@ class CodexHooks(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("trust them in Codex", out)
         d = self.doc()
-        self.assertEqual(list(d["hooks"]), ["Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit"])
+        self.assertEqual(list(d["hooks"]), ["Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit", "SessionStart"])
         stop = d["hooks"]["Stop"][0]["hooks"][0]
         self.assertEqual(stop, {"type": "command", "command": "/opt/aia/bin/aia hook stop", "timeout": 30,
                                 "statusMessage": "aia: self-compact"})
@@ -80,6 +80,11 @@ class CodexHooks(unittest.TestCase):
         prompt = d["hooks"]["UserPromptSubmit"][0]["hooks"][0]
         self.assertEqual(prompt, {"type": "command", "command": "/opt/aia/bin/aia hook prompt",
                                   "timeout": 10, "statusMessage": "aia: reply-shape"})
+        start = d["hooks"]["SessionStart"][0]
+        self.assertEqual(start["matcher"], "^(startup|resume|clear|compact|fork)$")
+        self.assertEqual(start["hooks"][0], {"type": "command", "command": "/opt/aia/bin/aia hook role",
+                                             "timeout": 10, "statusMessage": "aia: role",
+                                             "additionalContextLimit": 0})
         self.assertEqual(self.backups(), [])
         before = self.read_text(self.hooks)
         rc, out = self.call(codex_hooks.install)
@@ -103,15 +108,17 @@ class CodexHooks(unittest.TestCase):
         for ev in ("Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit"):
             self.assertEqual(d["hooks"][ev][0], doc["hooks"][ev][0], ev)
             self.assertTrue(codex_hooks.is_ours(d["hooks"][ev][1]["hooks"][0], ev), ev)
+        self.assertTrue(codex_hooks.is_ours(d["hooks"]["SessionStart"][0]["hooks"][0], "SessionStart"))
         self.assertEqual(len(self.backups()), 1)
         self.assertEqual(json.loads(self.read_text(self.backups()[0])), doc)
-        # trust keys are the positions after the existing groups
-        self.write(self.cfg, ''.join('[hooks.state."%s:%s:1:0"]\ntrusted_hash = "h%d"\n'
-                                     % (self.hooks, ev, i) for i, ev in enumerate(
-                                         ("stop", "post_tool_use", "pre_tool_use", "user_prompt_submit"))))
+        # trust keys are the positions after the existing groups (SessionStart was new: its group is 0)
+        self.write(self.cfg, ''.join('[hooks.state."%s:%s:%d:0"]\ntrusted_hash = "h%d"\n'
+                                     % (self.hooks, ev, gi, i) for i, (ev, gi) in enumerate(
+                                         (("stop", 1), ("post_tool_use", 1), ("pre_tool_use", 1),
+                                          ("user_prompt_submit", 1), ("session_start", 0)))))
         rc, out = self.call(codex_hooks.check)
         self.assertEqual(rc, 0, out)
-        self.assertIn("trusted (4 of 4)", out)
+        self.assertIn("trusted (5 of 5)", out)
 
     def test_stale_engine_group_is_rewritten_in_place(self):
         stale = {"hooks": [{"type": "command", "command": "/opt/aia/bin/aia hook stop", "timeout": 99,
@@ -174,24 +181,25 @@ class CodexHooks(unittest.TestCase):
         self.assertEqual(self.call(codex_hooks.install)[0], 0)
         rc, out = self.call(codex_hooks.check)
         self.assertEqual(rc, 1)
-        self.assertIn("4 of 4 engine handlers are not trusted", out)
+        self.assertIn("5 of 5 engine handlers are not trusted", out)
         self.write(self.cfg, ''.join('[hooks.state."%s:%s:0:0"]\ntrusted_hash = "h%d"\n'
                                      % (self.hooks, ev, i) for i, ev in enumerate(
-                                         ("stop", "post_tool_use", "pre_tool_use", "user_prompt_submit"))))
+                                         ("stop", "post_tool_use", "pre_tool_use", "user_prompt_submit",
+                                          "session_start"))))
         rc, out = self.call(codex_hooks.check)
         self.assertEqual(rc, 0, out)
-        self.assertIn("trusted (4 of 4)", out)
+        self.assertIn("trusted (5 of 5)", out)
         rc, out = self.call(codex_hooks.status)
         self.assertEqual(rc, 0)
-        for ev in ("Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit"):
+        for ev in ("SessionStart", "Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit"):
             self.assertIn(ev, out)
             self.assertIn("current", out)
-        self.assertIn("4 of 4 trusted", out)
+        self.assertIn("5 of 5 trusted", out)
         # no hash — not trusted
         self.write(self.cfg, '[hooks.state."%s:stop:0:0"]\ntrusted_hash = "h1"\n' % self.hooks)
         rc, out = self.call(codex_hooks.check)
         self.assertEqual(rc, 1)
-        self.assertIn("3 of 4 engine handlers are not trusted", out)
+        self.assertIn("4 of 5 engine handlers are not trusted", out)
         # only trust state in config is not inline hooks
         self.assertFalse(codex_hooks.inline_hooks())
 

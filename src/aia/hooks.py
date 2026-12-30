@@ -6,6 +6,9 @@ stop          — compact spec: execute this session's self-compaction request, 
 stop-failure  — a turn failed with an API error (Claude Code StopFailure): a limit-class failure is reported to
                 `limits.notify_role`'s ai-most inbox (role, error class, subscription; per-role cooldown).
 session-start — home spec: tell the session its pinned home.
+role          — Codex SessionStart: the role's agent file (`tab.agent_dirs`, the Markdown body without the YAML
+                frontmatter) as developer context — the Codex counterpart of Claude Code's `--agent` role; the role
+                comes from `AIMOST_ROLE` and must be a Codex wake-list role; no role or no file — nothing.
 budget        — context spec: real context size; advice / require /self-compact at the session's thresholds; also the
                 self-check spec nudge (self_check.post_tool): after N tool calls or M minutes of one turn one
                 reminder line quoting the `Цель:` line of focus.md.
@@ -32,6 +35,54 @@ from . import ask_answer, bash_lint, claude, config, effective, home, home_guard
 
 def _emit(event: str, text: str) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+
+
+# the hook's own ceiling for the role text (Codex's `additionalContextLimit` is 0 — no cut by Codex); a longer file is
+# cut here with a note naming the file, never silently
+ROLE_MAX_CHARS = 60000
+
+
+def role_body(text: str) -> str:
+    """A role file's Markdown body: the YAML frontmatter block (`---` … `---` at the top) is dropped."""
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        for i, ln in enumerate(lines[1:], 1):
+            if ln.strip() == "---":
+                lines = lines[i + 1:]
+                break
+    return "\n".join(lines).strip()
+
+
+def role(data: dict) -> None:
+    """Codex SessionStart: the role's agent file as developer context (see the module docstring, `role`)."""
+    from . import codex, launch_plan
+    cfg = config.load(data.get("cwd") or None)
+    name = codex.calling_role(cfg)            # AIMOST_ROLE, a wake-list role of the codex adapter; "" otherwise
+    if not name:
+        return
+    path = launch_plan.role_file(cfg, name)
+    if not path:
+        sys.stderr.write("aia hook role: no role file for %r in tab.agent_dirs\n" % name)
+        state.log("hooks", "role: no role file for %s" % name)
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            body = role_body(f.read())
+    except (OSError, ValueError) as e:
+        sys.stderr.write("aia hook role: cannot read %s (%s)\n" % (path, e))
+        state.log("hooks", "role: cannot read %s: %r" % (path, e))
+        return
+    if not body:
+        sys.stderr.write("aia hook role: role file %s has no body\n" % path)
+        state.log("hooks", "role: %s has no body" % path)
+        return
+    total = len(body)
+    if total > ROLE_MAX_CHARS:
+        body = body[:ROLE_MAX_CHARS].rstrip() + (
+            "\n\n… (файл роли обрезан: %d из %d знаков — прочитай файл %s целиком)" % (ROLE_MAX_CHARS, total, path))
+    state.log("hooks", "role %s source=%s chars=%d%s" % (name, data.get("source") or "", len(body),
+                                                         " (cut from %d)" % total if total > ROLE_MAX_CHARS else ""))
+    _emit("SessionStart", body)
 
 
 def stop(data: dict) -> None:
@@ -336,7 +387,7 @@ def main(argv: list) -> int:
         data = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         data = {}
-    fn = {"stop": stop, "stop-failure": stop_failure, "session-start": session_start, "budget": budget,
+    fn = {"stop": stop, "stop-failure": stop_failure, "session-start": session_start, "role": role, "budget": budget,
           "prompt": prompt, "rm-home": rm_home.handle, "bash-lint": bash_lint.handle, "ask-watch": ask_answer.hook,
           "home-guard": home_guard.handle_pre}.get(argv[0] if argv else "")
     if fn:

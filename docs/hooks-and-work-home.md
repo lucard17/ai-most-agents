@@ -346,7 +346,9 @@ an optional focus in 0.174+) and auto-compaction. A running Codex process reads 
 installed skill shows up after the role is restarted (`aia restart run <role>`).
 
 `aia codex-hooks install|remove|status|check` manages the engine's groups in `$CODEX_HOME/hooks.json` (default
-`~/.codex/hooks.json`): `Stop` — `<aia> hook stop` (timeout 30, statusMessage `aia: self-compact`): the quality checks
+`~/.codex/hooks.json`): `SessionStart` matcher `^(startup|resume|clear|compact|fork)$` — `<aia> hook role` (timeout
+10, `aia: role`, `additionalContextLimit` 0): the role's agent file as developer context (below); `Stop` — `<aia>
+hook stop` (timeout 30, statusMessage `aia: self-compact`): the quality checks
 (ask-guard, reply-shape) first, then a pending self-compaction / self-restart; `PostToolUse` matcher `.*` — `<aia>
 hook budget` (timeout 10, `aia: context budget`); `PreToolUse` matcher `^Bash$` — `<aia> hook bash-lint` (timeout 10,
 `aia: bash-lint`); `UserPromptSubmit` — `<aia> hook prompt` (timeout 10, `aia: reply-shape`): the reply-shape
@@ -359,6 +361,19 @@ Settings → Hooks (desktop app); `check` exits 1 while a group is missing, stal
 process reads `hooks.json` at start, so new groups appear only after a restart; that start shows `Hooks need review` —
 pick `Trust all and continue` (or review in `/hooks`), then `aia codex-hooks check` exits 0.
 `Test: tests/test_codex_hooks.py`.
+
+`SessionStart` gives a Codex role its agent file — the Codex counterpart of Claude Code's `--agent` role (a Codex
+prompt has no role switch: the role text typed once into the thread is compacted with it and absent in a new thread).
+The handler `<aia> hook role` takes the role from `AIMOST_ROLE` and only when it is a Codex wake-list role, finds the
+file through `tab.agent_dirs` (`launch_plan.role_file`, symlinks followed), drops the YAML frontmatter and passes the
+Markdown body as `SessionStart` `hookSpecificOutput.additionalContext` — so the first request of a start, resume,
+clear, compact or fork sees the current role, and an ordinary next turn does not add it again. No role, a role of
+another adapter or no file — nothing (a missing file is named on stderr and logged); a body longer than
+`hooks.ROLE_MAX_CHARS` (60000) is cut with a line naming the file. The handler carries `additionalContextLimit` 0 —
+Codex's default ~2500-token cut would drop the middle of a long role — and the hook's own ceiling is that boundary.
+A role file changed on disk reaches the session at its next start, resume or compaction; a thread created before this
+hook already carries the role prompt in its history and gets the file once more on its next SessionStart.
+`Test: tests/test_codex_role.py`, `tests/test_codex_hooks.py`.
 
 `self-compact` on a Codex role works like on Claude Code: `aia compact request "<focus>"` in the role's shell resolves
 the session by `AIMOST_ROLE` and the session map, checks the home, and writes the request; a Codex `Stop` hook running

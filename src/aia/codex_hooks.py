@@ -1,6 +1,10 @@
 """The engine's own hooks in Codex's user hooks file (`$CODEX_HOME/hooks.json`, default `~/.codex/hooks.json`).
 
-The bridge (`ai-most`) owns the inbox and guard groups in the same file; this module installs the engine's four:
+The bridge (`ai-most`) owns the inbox and guard groups in the same file; this module installs the engine's five:
+  SessionStart   — matcher `^(startup|resume|clear|compact|fork)$`, `<aia> hook role` (`statusMessage` "aia: role",
+                   timeout 10, `additionalContextLimit` 0 — the hook caps the text itself): the role's agent file (the
+                   Markdown body, frontmatter dropped) as developer context — the Codex counterpart of Claude Code's
+                   `--agent` role, so a Codex role gets its current role text at the start and after every compaction;
   Stop           — `<aia> hook stop` (`statusMessage` "aia: self-compact", timeout 30): the answer-shape and question
                    checks (Codex's `turn_id` payload), then a pending self-compaction / self-restart request;
   PostToolUse    — matcher `.*`, `<aia> hook budget` (`statusMessage` "aia: context budget", timeout 10): the context
@@ -30,8 +34,9 @@ from typing import Dict, List, Optional, Tuple
 
 from . import codex
 
-EVENTS = ("Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit")
-KIND = {"Stop": "stop", "PostToolUse": "budget", "PreToolUse": "bash-lint", "UserPromptSubmit": "prompt"}
+EVENTS = ("Stop", "PostToolUse", "PreToolUse", "UserPromptSubmit", "SessionStart")
+KIND = {"Stop": "stop", "PostToolUse": "budget", "PreToolUse": "bash-lint", "UserPromptSubmit": "prompt",
+        "SessionStart": "role"}
 TRUST_STEP = ("trust them in Codex: `/hooks` in the CLI (or Settings → Hooks → Trust all in the desktop app) — an "
               "untrusted hook is skipped without a word, and any edit of a handler needs trusting again")
 
@@ -101,6 +106,10 @@ def aia_bin() -> str:
 
 
 def _handler(ev: str) -> dict:
+    if ev == "SessionStart":
+        # the hook caps the text itself (hooks.ROLE_MAX_CHARS): Codex's default ~2500-token cut would drop the middle
+        return {"type": "command", "command": "%s hook role" % shlex.quote(aia_bin()), "timeout": 10,
+                "statusMessage": "aia: role", "additionalContextLimit": 0}
     if ev == "Stop":
         return {"type": "command", "command": "%s hook stop" % shlex.quote(aia_bin()), "timeout": 30,
                 "statusMessage": "aia: self-compact"}
@@ -121,6 +130,7 @@ def block() -> Dict[str, List[dict]]:
         "PostToolUse": [{"matcher": ".*", "hooks": [_handler("PostToolUse")]}],
         "PreToolUse": [{"matcher": "^Bash$", "hooks": [_handler("PreToolUse")]}],
         "UserPromptSubmit": [{"hooks": [_handler("UserPromptSubmit")]}],
+        "SessionStart": [{"matcher": "^(startup|resume|clear|compact|fork)$", "hooks": [_handler("SessionStart")]}],
     }
 
 
@@ -346,8 +356,8 @@ def install(out=print) -> int:
         out("✓ %s: the engine's hooks are current — nothing written" % hooks_file())
     else:
         bak = _write(new)
-        out("+ %s: the engine's hooks (Stop self-compact and checks, PostToolUse context budget, PreToolUse bash-lint, "
-            "UserPromptSubmit reply-shape)%s"
+        out("+ %s: the engine's hooks (SessionStart role file, Stop self-compact and checks, PostToolUse context "
+            "budget, PreToolUse bash-lint, UserPromptSubmit reply-shape)%s"
             % (hooks_file(), (" (the old file kept as %s)" % os.path.basename(bak)) if bak else ""))
         notes = _shift_warning(doc, new)
         if notes:
@@ -442,7 +452,8 @@ def check(out=print) -> int:
     if st == "current":
         out("✓ %s: the engine's hooks are current" % f)
     elif st == "missing":
-        out("✗ %s: no engine hooks (Stop, PostToolUse, PreToolUse, UserPromptSubmit) — `aia codex-hooks install`" % f)
+        out("✗ %s: no engine hooks (SessionStart, Stop, PostToolUse, PreToolUse, UserPromptSubmit) — "
+            "`aia codex-hooks install`" % f)
         bad = 1
     else:
         what = "partly there (missing or changed: %s)" % ", ".join(evs) if st == "partly" else \
