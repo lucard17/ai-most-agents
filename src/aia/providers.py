@@ -120,6 +120,19 @@ def provider_folder(provider: str) -> str:
     return os.path.join(providers_root(), provider)
 
 
+def proxy_base(cfg: dict, provider: str) -> str:
+    """The local failover proxy URL of `provider` (`http://<listen>/<provider>`) when config `proxy_failover` is
+    enabled and lists it; '' otherwise (docs/proxy-failover.md)."""
+    pf = cfg.get("proxy_failover") if isinstance(cfg.get("proxy_failover"), dict) else {}
+    if not pf.get("enabled"):
+        return ""
+    names = pf.get("providers") if isinstance(pf.get("providers"), list) else []
+    if provider not in names:
+        return ""
+    listen = str(pf.get("listen") or "127.0.0.1:8788")
+    return "http://%s/%s" % (listen, provider)
+
+
 def provider_value(provider: str, name: str) -> str:
     """One trimmed value of the provider folder's files (`key`, `proxy`, `tz`); "" when absent or empty."""
     try:

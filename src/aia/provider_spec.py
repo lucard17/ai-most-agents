@@ -111,8 +111,10 @@ def key_of(cfg: dict, provider: str, role: str = "", env: Optional[dict] = None)
     return "", ""
 
 
-def spec(cfg: dict, provider: str, role: str = "", env: Optional[dict] = None) -> Dict[str, object]:
-    """Everything `claude-<provider>` computes, without the key value (`key_of` has it)."""
+def spec(cfg: dict, provider: str, role: str = "", env: Optional[dict] = None,
+         direct: bool = False) -> Dict[str, object]:
+    """Everything `claude-<provider>` computes, without the key value (`key_of` has it). `direct` — the provider's own
+    base_url, never the local failover proxy (`proxy_failover`; the proxy itself resolves its upstreams that way)."""
     env = os.environ if env is None else env
     preset, d = _merged(cfg, provider, role)
     pfx = env_prefix(provider)
@@ -121,6 +123,10 @@ def spec(cfg: dict, provider: str, role: str = "", env: Optional[dict] = None) -
     model = env.get(pfx + "_MODEL") or _s(d.get("model")) or dmodel
     sub = env.get(pfx + "_SUBAGENT_MODEL") or _s(d.get("subagent_model")) or dsub or model
     base = env.get(pfx + "_BASE_URL") or _s(d.get("base_url")) or dbase
+    if not direct and not env.get(pfx + "_BASE_URL"):
+        pbase = providers.proxy_base(cfg, provider)
+        if pbase:
+            base = pbase
     window = env.get(pfx + "_WINDOW") or _s(d.get("window"))
     proxy = env.get(pfx + "_PROXY") or _first_line(os.path.join(folder, "proxy")) or _s(d.get("proxy"))
     tz = env.get(pfx + "_TZ") or _first_line(os.path.join(folder, "tz")) or _s(d.get("tz"))

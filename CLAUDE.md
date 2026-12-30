@@ -112,6 +112,12 @@ of git.
   for `aimost remind add`; skill `/offpeak`: autonomous, non-interactive and heavy work is queued for off-peak
   (`aimost remind add "…" …`), interactive and short work goes as it comes, night work is not stopped at dawn; the
   reports split answers and weighted tokens into peak / off-peak (`off%`, `offpeak_share_pct`).
+- **Failover proxy** (`docs/proxy-failover.md`): `aia proxy serve|status` — a local Anthropic-compatible proxy in front of
+  the go-* providers (`proxy_failover` config: `enabled`, `providers`, `listen`, `fallback`, `errors`/`window`/`cool`,
+  `daily_usd`, `map`; `provider_spec` points a listed provider's `base_url` at `http://<listen>/<provider>`); after
+  repeated failures (429/5xx/connection) requests go to the fallback (deepseek) on the fly without a restart, with the
+  model mapped and the key from the provider folder; back after a cool-down and a probe; fallback usage ledger
+  `{data}/proxy-failover.jsonl` with USD and a daily cap; `deploy/systemd/aia-proxy.service`.
 - **Limits and spend** (`docs/usage-and-spend.md`): `aia limits [--json] [--refresh]` and `aia limits correlate` —
   subscriptions `limits.providers` (source adapters claude, minimax, go, deepseek, kodik, tesla, codex, local, jev;
   options url, launcher, provider, anchor, cost_usd_month…), history `limits-history.jsonl` — a transient poll

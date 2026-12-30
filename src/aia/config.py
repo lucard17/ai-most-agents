@@ -98,6 +98,18 @@ DEFAULTS = {
         "skip": [],             # session names never moved
         "notify_role": "",      # role whose inbox gets the moves; empty = limits.notify_role
     },
+    "proxy_failover": {
+        "enabled": False,        # base_url of the listed providers points at the local proxy (aia proxy serve)
+        "providers": [],         # provider names whose launcher goes through the proxy, e.g. ["go-a", "go-b", "go-c", "go-tess"]
+        "listen": "127.0.0.1:8788",
+        "fallback": "deepseek",  # provider alias the requests go to while the primary fails
+        "errors": 3,             # primary failures within `window` seconds that open the circuit
+        "window": 180,           # seconds
+        "cool": 300,             # seconds the circuit stays open before one probe of the primary
+        "daily_usd": 5,          # most USD the fallback may spend per UTC day before the failover pauses
+        "map": {"deepseek-v4.1-flash": "deepseek-flash", "deepseek-v4-flash": "deepseek-flash"},
+        "timeout": 600,          # seconds one upstream socket read or write may wait
+    },
     "idle": {
         "pct": 70,
         "lead": 600,
@@ -364,6 +376,16 @@ SCHEMA = {
     "rebalance.window_days": ("int", "days of the usage database used for the burn of a session on its provider"),
     "rebalance.skip": ("list", "session names never moved by rebalance"),
     "rebalance.notify_role": ("str", "role whose inbox gets the moves; empty = limits.notify_role"),
+    "proxy_failover.enabled": ("bool", "base_url of the listed providers goes through the local failover proxy (docs/proxy-failover.md)"),
+    "proxy_failover.providers": ("list", "provider names whose launcher uses the failover proxy"),
+    "proxy_failover.listen": ("str", "address the failover proxy listens on (127.0.0.1:8788)"),
+    "proxy_failover.fallback": ("str", "provider alias requests go to while the primary fails"),
+    "proxy_failover.errors": ("int", "primary failures within `window` seconds that open the circuit"),
+    "proxy_failover.window": ("int", "seconds the primary failures are counted in"),
+    "proxy_failover.cool": ("int", "seconds the circuit stays open before one probe of the primary"),
+    "proxy_failover.daily_usd": ("num", "most USD the fallback may spend per UTC day before the failover pauses"),
+    "proxy_failover.map": ("dict", "fallback model name by the primary's model name"),
+    "proxy_failover.timeout": ("int", "seconds one upstream socket read or write may wait"),
     "transcript.archive_over_mb": ("num", "archive a transcript prefix at this size (0 = off)"),
     "reply_shape.mode": ("str", "off | remind | block"),
     "reply_shape.short": ("int", "characters of a short reply"),
