@@ -52,9 +52,9 @@ if args[:1] == ["send-keys"] and "-l" not in args and args[-1] == "Enter":
         path = shlex.split(pending)[2]
         body = open(path).read()
         world.setdefault("scripts", []).append({"path": path, "body": body})
-        if " --resume " in body and not r.get("no_comeback"):
+        if (" --resume " in body or " --session-id " in body) and not r.get("no_comeback"):
             world["agents"].append(r["comeback"])
-    elif pending.startswith("cd ") and " --resume " in pending and not r.get("no_comeback"):
+    elif pending.startswith("cd ") and (" --resume " in pending or " --session-id " in pending) and not r.get("no_comeback"):
         world["agents"].append(r["comeback"])
     save(); sys.exit(0)
 '''
@@ -351,6 +351,30 @@ class Restart(RestartWorld):
         self.assertIn("id %s → %s" % (OLD, NEW), out)
         # /exit into Claude's input — submit (Ctrl+X Enter); the return command into the shell — a plain Enter
         self.assertEqual(self.load_world()["tmux"]["zs1"]["panes"][0]["keys"], ["submit", "enter"])
+
+    def test_new_conversation_keeps_the_role_and_wakes_up(self):
+        """`--new`: a fresh conversation (a new --session-id, no --resume) under the same role and settings; the pin
+        follows the new id and /wake-up is typed after it by default."""
+        import re
+        rc, out, err = run("run", "probe", "--new")
+        self.assertEqual(rc, 0, err)
+        lines = self.lines()
+        self.assertEqual(lines[0], "/exit")
+        back = lines[1]
+        self.assertRegex(back, r"^cd .* && claude --dangerously-skip-permissions --agent probe-role -n probe "
+                               r"--settings .+ --session-id [0-9a-f-]{36}$")
+        self.assertNotIn("--resume", back)
+        self.assertEqual(lines[2:], ["/wake-up"])
+        # the pin moved to the id the row reports back (the world's comeback NEW stands for the fresh conversation)
+        self.assertEqual(self.pin(NEW), "work/probe-home")
+        self.assertIsNone(self.pin(OLD))
+        self.assertIn("id %s → %s, pin: " % (OLD, NEW), self.log("restart"))
+
+    def test_new_conversation_refused_for_a_background_session(self):
+        rc, _, err = run("run", "worker-1", "--new")
+        self.assertEqual(rc, 2)
+        self.assertIn("--new is for an interactive session", err)
+        self.assertEqual(self.load_world()["agents"][1]["sessionId"], BG)
 
     def test_the_return_line_keeps_the_block_of_background_in_the_tab(self):
         self.config({"tab": {"block_bg": True}}, user=True)   # the helper turns it off for the exact-line tests
@@ -689,6 +713,12 @@ class ReturnCommand(Isolated):
         cur = json.dumps({"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50", "AIA_CONTEXT_TIERS": "20 35 50"}},
                          separators=(",", ":"))
         self.assertEqual(got, ["claude", "--model", "x", "-n", "probe", "--settings", cur, "--resume", "S-ID"])
+
+    def test_new_conversation_asks_for_a_session_id_not_resume(self):
+        self.record(["claude", "-n", "probe", "--resume", "S-ID"])
+        got = restart.return_command(config.load(), 100, "S-ID", "probe", new_sid="NEW-UUID")
+        self.assertEqual(got[got.index("--session-id") + 1], "NEW-UUID")
+        self.assertNotIn("--resume", got)
 
     def test_drops_resume_continue_session_id(self):
         got = self.cmd(["claude", "-c", "--continue", "-r", "R1", "--resume=R2", "--session-id", "X",

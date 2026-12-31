@@ -14,7 +14,7 @@
   aia proxy serve|status [--json] [--listen H]  local failover proxy in front of go-* providers: on repeated failures requests go to deepseek API on the fly (docs/proxy-failover.md)
   aia pi serve|ls|show|compact|models …  roles on the pi coding agent: the supervisor of a role, its state, compaction (docs/pi.md)
   aia offpeak [--json] [--at EPOCH]    is it peak or off-peak now (`usage.peak_utc`) and when the next window starts
-  aia restart ls|ask|answer|run <name> [--provider P] [--dry] …   restart sessions one by one, idle and asked first
+  aia restart ls|ask|answer|run <name> [--provider P] [--model M] [--new] [--dry] …   restart sessions one by one, idle and asked first
   aia key set|rm|ls|path             one DeepSeek token per agent in the key file (hidden prompt, never printed)
   aia pack <agent> [--out D] [--tar] [--check] [--strict]   a clean move kit of one agent for another machine
   aia stats [--since D] [--all] [--json]   context size and compactions per session (read-only)

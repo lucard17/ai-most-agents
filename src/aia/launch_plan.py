@@ -302,7 +302,7 @@ def recipe_extras(cfg: dict, rec: Optional[dict], program: str, name: str, drop_
 
 
 def return_line(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optional[dict] = None,
-                program: str = "", model: str = "") -> list:
+                program: str = "", model: str = "", new_sid: str = "") -> list:
     """The launch of the session again, built from what is DECLARED and never from the live command line (docs/session-
     lifecycle.md): the program of `return_program` (`program` — already decided by the caller), `--agent` of the recipe,
     `-n` the name, the role's `launch:` flags, the person's own extras of the recipe (`args`; a hand-written `--settings`
@@ -310,7 +310,9 @@ def return_line(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optiona
     read for the program's environment only. A recipe is required: `run` records it first from the live process (the one
     place that reads it, `recipe.record`); a flag without a value is kept once, and not at all if `restart.wrapper_adds`
     says the shell's `claude` wrapper adds it. `model` — relaunch on this model (replaces any `--model` of the recipe's
-    args); without it the session's own `model` setting does the same. Raises Refused."""
+    args); without it the session's own `model` setting does the same. `new_sid` — a NEW conversation under that id
+    (`--session-id <new_sid>` instead of `--resume <sid>`; a role change takes effect only in a new conversation).
+    Raises Refused."""
     if not rec:
         raise Refused("this session has no recipe yet, so there is nothing declared to return from — it is recorded from the "
                       "live process at the next SessionStart (or `aia restart run` records it first)")
@@ -353,7 +355,8 @@ def return_line(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optiona
     want = [f for f in (cfg.get("tab", {}).get("bg_args") or []) if f == lb.BYPASS]
     if want and providers.profile_for(program, cfg) and lb.BYPASS not in out and lb.BYPASS not in fresh:
         out = out + want
-    return out + fresh + (["--model", model] if model else []) + ["--resume", sid]
+    return out + fresh + (["--model", model] if model else []) + \
+        (["--session-id", new_sid] if new_sid else ["--resume", sid])
 
 
 def declared_program(cfg: dict, rec: Optional[dict]) -> str:

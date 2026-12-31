@@ -9,10 +9,13 @@ idle, and only after it was asked.
   aia restart answer yes|no "<why>"  the asked session answers (its name from CLAUDE_CODE_SESSION_ID); "yes" to a
                                      question asked by this version files a self-restart request (as `restart self`
                                      with the stored options), "no" files nothing
-  aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--dry]
+  aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--new] [--dry]
                                      --provider: record the provider (config `providers`) in the recipe first, then
                                      restart and check the wrapper; --model: relaunch on this model instead of the
-                                     role's / recipe's / live command's one; --dry: only say what would be done
+                                     role's / recipe's / live command's one; --dry: only say what would be done;
+                                     --new: a NEW conversation (fresh session id, `--session-id`) under the session's
+                                     role and settings, home pin follows — the way a role change takes effect; the
+                                     old transcript stays in /resume; default --then for it is "/wake-up"
                                      restart: idle checked again (--wait: up to <s> seconds for idle); a stored "no"
                                      refuses unless --force; a busy session (interactive, or background not done)
                                      refuses unless --force (the turn is cut); --then: typed into the session once back;
@@ -43,6 +46,7 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 from typing import Optional, Tuple
 
 from . import claude, compact, config, deliver, freshenv, harness, home, launch_plan, locks, procs, providers, recipe, session_settings, state, terminal, tiers
@@ -311,11 +315,11 @@ _without_model = launch_plan._without_model
 
 
 def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optional[dict] = None,
-                   program: str = "", model: str = "") -> list:
+                   program: str = "", model: str = "", new_sid: str = "") -> list:
     """The launch of the session again — `launch_plan.return_line` of the recipe (read here when `rec` is None).
-    Raises Refused."""
+    `new_sid` builds a NEW conversation under that id (`--session-id`) instead of `--resume <sid>`. Raises Refused."""
     rec = rec if rec is not None else recipe.read(name or "")
-    return launch_plan.return_line(cfg, pid, sid, name, rec, program=program, model=model)
+    return launch_plan.return_line(cfg, pid, sid, name, rec, program=program, model=model, new_sid=new_sid)
 
 
 def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] = None,
@@ -418,17 +422,18 @@ def _until_idle(name: str, seconds: float, poll: float):
         time.sleep(poll or 1)
 
 
-def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
+def run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "", new: bool = False) -> int:
     """One restart of a session at a time (`locks.session`); a held lock — exit 3 naming the holder."""
     try:
         with locks.session(name, LOCK_WAIT, "restart of " + name):
-            return _run(name, force, wait, then, model)
+            return _run(name, force, wait, then, model, new=new)
     except locks.Busy as e:
         return _fail("session %s is busy: %s" % (name, e), 3)
 
 
-def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "") -> int:
+def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "", new: bool = False) -> int:
     cfg = config.load()
+    then = then or ("/wake-up" if new else "")
     h = harness.of(cfg, name)
     if h.name != "claude":
         return _restart_role(cfg, h, name, force, wait, then, None, False, model)
@@ -449,6 +454,9 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
     sid = row.get("sessionId") or ""
     if not sid:
         return _fail("%r has no sessionId — nothing to resume" % name)
+    if new and kind == "background":
+        return _fail("--new is for an interactive session — %r is background" % name, 2)
+    new_sid = str(uuid.uuid4()) if new else ""
     log = lambda m: _log("run %s: %s" % (name, m))
     if kind == "background":
         try:
@@ -519,7 +527,8 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
         _log("run %s: refused: %s" % (name, e))
         return _fail("%r: %s" % (name, e))
     try:
-        launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec, program=program, model=model), cwd)
+        launch, cwd = recipe.apply(rrec, return_command(cfg, pid, sid, name, rrec, program=program, model=model,
+                                                        new_sid=new_sid), cwd)
     except Refused as e:
         _log("run %s: refused: %s" % (name, e))
         return _fail("%r: %s" % (name, e))
@@ -561,7 +570,7 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
             return _fail("%r did not exit in %d s after /exit — the return command is not typed" % (name, timeout))
         time.sleep(cc["poll"])
     from . import transcript
-    arch = transcript.trim(sid, known_dead=True)
+    arch = "" if new else transcript.trim(sid, known_dead=True)
     if arch:
         log("archived the prefix of the transcript before its last compaction: %s" % arch)
     try:
@@ -574,12 +583,12 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
         typed = _fresh_launch(cfg, pid_env, parent_argv, parent_env, sid, back, plain=launch[0] == "claude" and not identity)
     if not terminal.type_line(adapter, addr, typed, shell=True):
         return _fail("%s did not type the return command: %s" % (addr["adapter"], back))
-    new = launch_plan.wait_sid(name, seconds=float(cfg[C].get("up_timeout") or 90), poll=cc["poll"], idle=True)
-    if not new:
+    nid = launch_plan.wait_sid(name, seconds=float(cfg[C].get("up_timeout") or 90), poll=cc["poll"], idle=True)
+    if not nid:
         return _fail("after the return command %r is not idle — check pane %s in %s" % (name, addr["pane"],
                                                                                        addr["session"]))
-    moved = home.rebind(cfg, sid, new)
-    log("interactive, /exit → %s; id %s → %s%s" % (back, sid, new, ", pin: " + moved if moved else ""))
+    moved = home.rebind(cfg, sid, nid)
+    log("interactive, /exit → %s; id %s → %s%s" % (back, sid, nid, ", pin: " + moved if moved else ""))
     if then:
         nrow, _ = _row(name)
         if nrow and deliver.type_into(cfg, nrow, [then], log):
@@ -590,7 +599,7 @@ def _run(name: str, force: bool, wait: float = 0, then: str = "", model: str = "
         nrow, _ = _row(name)
         if not nrow or not deliver.deliver(cfg, nrow, ALARMS % (name, stopped), log, sender="aia-restart"):
             log("the reminder about stopped tasks did not reach the session")
-    print("aia restart: %r restarted in pane %s (%s): id %s → %s%s" % (name, addr["pane"], addr["session"], sid, new,
+    print("aia restart: %r restarted in pane %s (%s): id %s → %s%s" % (name, addr["pane"], addr["session"], sid, nid,
                                                                          ", pin: " + moved if moved else ""))
     return 0
 
@@ -749,15 +758,16 @@ def tell_asker(cfg: dict, asker: str, text: str) -> None:
         _log("tell %s: %r" % (asker, e))
 
 
-def _run_and_tell(asker: str, name: str, force: bool, wait: float, then: str, prov: Optional[str], model: str) -> int:
+def _run_and_tell(asker: str, name: str, force: bool, wait: float, then: str, prov: Optional[str], model: str,
+                  new: bool = False) -> int:
     """`_run_with_provider`, then one line to the asker (if any): `restarted <name> on <provider>/<model>: ok`, or why not."""
     import io
     from contextlib import redirect_stderr
     err = io.StringIO()
     try:
         with redirect_stderr(err):
-            rc = _run_with_provider(name, force, wait, then, prov, False, model) if model else \
-                _run_with_provider(name, force, wait, then, prov, False)
+            rc = _run_with_provider(name, force, wait, then, prov, False, model, new) if model else \
+                _run_with_provider(name, force, wait, then, prov, False, new=new)
     finally:
         sys.stderr.write(err.getvalue())
     to = "/".join(x for x in (prov, model) if x)
@@ -825,24 +835,28 @@ def _restart_role(cfg: dict, h, name: str, force: bool, wait: float, then: str, 
 
 
 def _run_with_provider(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
-                       model: str = "") -> int:
+                       model: str = "", new: bool = False) -> int:
     """One lock across the provider change, the restart and the rollback (the nested `run` takes it again — reentrant)."""
     try:
         with locks.session(name, LOCK_WAIT, "restart of " + name):
-            return _run_with_provider_locked(name, force, wait, then, prov, dry, model)
+            return _run_with_provider_locked(name, force, wait, then, prov, dry, model, new)
     except locks.Busy as e:
         return _fail("session %s is busy: %s" % (name, e), 3)
 
 
 def _run_with_provider_locked(name: str, force: bool, wait: float, then: str, prov: Optional[str], dry: bool,
-                              model: str = "") -> int:
+                              model: str = "", new: bool = False) -> int:
     from . import sessions
     cfg = config.load()
     h = harness.of(cfg, name)
     if h.name != "claude":
+        if new:
+            return _fail("--new is for Claude sessions — %r is a %s role" % (name, h.name), 2)
         return _restart_role(cfg, h, name, force, wait, then, prov, dry, model)
     if prov is None and not dry:
-        return run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
+        if model:
+            return run(name, force, wait, then, model=model, new=new)
+        return run(name, force, wait, then, new=new)
     if prov is not None and providers.resolve(cfg, prov) is None:
         return _fail(providers.unknown(cfg, prov), 2)
     row, err = _row(name)
@@ -859,11 +873,12 @@ def _run_with_provider_locked(name: str, force: bool, wait: float, then: str, pr
             print("aia restart: %s is not idle (%s) — a restart would cut its turn; --force restarts anyway"
                   % (name, claude.busy_why(row)), file=sys.stderr)
             return 1
-        print("aia restart: (dry) would restart %s%s" % (name, (" --model " + model) if model else ""))
+        print("aia restart: (dry) would restart %s%s%s" % (name, (" --model " + model) if model else "",
+                                                           " --new" if new else ""))
         return 0
     pid = int(row.get("pid") or 0)
     born = procs.start(pid) if pid else ""
-    rc = run(name, force, wait, then, model=model) if model else run(name, force, wait, then)
+    rc = run(name, force, wait, then, model=model, new=new) if model else run(name, force, wait, then, new=new)
     if rc and before is not None and pid and procs.alive(pid) and procs.start(pid) == born:
         # the restart refused and the old process still runs on the old provider: its recipe goes back to it (the
         # files have not moved — reconcile runs only once the old process is gone)
@@ -906,13 +921,15 @@ def main(argv: list) -> int:
     if cmd == "answer":
         return answer(rest)
     if cmd == "run" and rest:
-        force, wait, then, names, i, prov, dry, model, notify = False, 0.0, "", [], 0, None, False, "", ""
+        force, wait, then, names, i, prov, dry, model, notify, new = False, 0.0, "", [], 0, None, False, "", "", False
         while i < len(rest):
             a = rest[i]
             if a == "--force":
                 force = True
             elif a == "--dry":
                 dry = True
+            elif a == "--new":
+                new = True
             elif a in ("--provider", "--model", "--wait", "--then", "--notify"):
                 if i + 1 >= len(rest) or rest[i + 1].startswith("--") or (a == "--model" and not rest[i + 1]):
                     return _fail("%s needs a value" % a, 2)
@@ -941,8 +958,8 @@ def main(argv: list) -> int:
                         return _fail("model %r: latin letters (any case), digits and . _ / ~ : @ + [ ] - , starting with "
                                      "a letter, digit or ~, at most 101 characters, no spaces" % model, 2)
                 if notify and not dry:
-                    return _run_and_tell(notify, names[0], force, wait, then, prov, model)
-                return _run_with_provider(names[0], force, wait, then, prov, dry, model)
+                    return _run_and_tell(notify, names[0], force, wait, then, prov, model, new)
+                return _run_with_provider(names[0], force, wait, then, prov, dry, model, new=new)
     if cmd == "self":
         return self_request([a for a in rest])
     print(__doc__)

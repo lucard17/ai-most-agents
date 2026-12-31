@@ -64,7 +64,8 @@ names the tests that keep them.
 Commands: `aia recipe show [<name>]`, `aia recipe set [<name>] cwd <dir> | agent <role>|- | launcher <program>|claude | identity <program>|-`,
 `aia recipe off`. Without a name the calling session is meant (`CLAUDE_CODE_SESSION_ID`). A `launcher` and an `identity` must be
 executables on `PATH` (or absolute executable paths); a `launcher` that names an identity wrapper is recorded as the identity. A role change takes effect only for a new conversation of that
-name (Claude Code stores the agent in the transcript, and `--resume` brings it back).
+name (Claude Code stores the agent in the transcript, and `--resume` brings it back) — switch it with
+`aia restart run <name> --new`.
 
 ## Which program comes back
 
@@ -165,7 +166,7 @@ the whole file.
   `Test: tests/test_restart_self_provider.py::AskAnswer::test_answer_yes_files_a_self_request_with_the_options`,
   `tests/test_restart_self_provider.py::AskAnswer::test_answer_no_files_nothing`,
   `tests/test_restart_self_provider.py::AskAnswer::test_fire_after_answer_tells_the_asker_ok_and_failure`.
-- `aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--dry]`:
+- `aia restart run <name> [--force] [--wait <s>] [--then <text>] [--provider P] [--model M] [--new] [--dry]`:
   - waits up to `--wait` seconds for idle (default: must be idle now); refuses busy sessions and `waiting` ones
     except on the exit dialog of an earlier `/exit`; the refusal names the state (`not idle (status busy)`,
     `not idle (background, state blocked)`);
@@ -187,6 +188,13 @@ the whole file.
     no spaces, not starting with `-`), a bad or missing value is a usage error (exit 2); the background resume passes
     it to `compact.relaunch_bg`, the interactive one to `return_command` (see above);
     `Test: tests/test_restart.py::ModelRestart::test_background_run_passes_model_to_relaunch_bg`.
+  - `--new` — a NEW conversation of the same session: the return command carries `--session-id <new uuid>` instead of
+    `--resume <sid>`, the role (recipe `agent`), cwd, provider and settings stay, the home pin follows the new id, the
+    old transcript stays in `/resume`, and `/wake-up` is typed after it by default (or `--then <text>`). The way a role
+    change takes effect (a resumed conversation keeps the role it was started with). Refused for a background session
+    and for a role of another harness (exit 2).
+    `Test: tests/test_restart.py::ReturnCommand::test_new_conversation_asks_for_a_session_id_not_resume`,
+    `tests/test_restart.py::Restart::test_new_conversation_keeps_the_role_and_wakes_up`.
   - `--dry` prints what would be done, changes nothing;
   - background session: stopped and resumed (`compact.relaunch_bg`) with `/wake-up` unless `--then <text>`;
   - interactive: the pane is located, it must hold a shell that stays after `/exit`, the input line must be empty (or be
