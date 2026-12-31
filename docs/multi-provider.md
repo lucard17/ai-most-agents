@@ -17,10 +17,16 @@ uses it. `bin/claude-compat` has no copy of these rules: it asks `aia providers 
 name as the role) is built from the same spec, so a role's own model and the `<PROVIDER>_*` overrides reach it too.
 `providers.family_of` stays the one family rule (`spec()["family"]`); `preset` is the object's `preset` or the provider
 name (it picks the built-in defaults).
+`aia providers ls [--json]` lists the config `providers` table as rows — alias, launcher program and what the spec
+resolves for it (preset, model, base_url, window, oauth); read-only, never a key. The list of providers on a machine is
+asked here, not copied into role files or docs.
 
 `Test: tests/test_provider_spec.py::Matrix` (the launcher's `--aia-show` equals `spec()` field by field),
 `tests/test_provider_spec.py::ProfileFromSpec::test_role_own_model_reaches_the_python_profile_and_the_builder`,
-`tests/test_provider_spec.py::ProfileFromSpec::test_env_override_and_family_default_reach_the_profile`.
+`tests/test_provider_spec.py::ProfileFromSpec::test_env_override_and_family_default_reach_the_profile`,
+`tests/test_providers_dirs.py::ProvidersList::test_ls_prints_every_alias_with_its_program_and_model`,
+`tests/test_providers_dirs.py::ProvidersList::test_ls_json_is_the_rows`,
+`tests/test_providers_dirs.py::ProvidersList::test_ls_refuses_an_extra_argument`.
 
 ## The provider folder
 

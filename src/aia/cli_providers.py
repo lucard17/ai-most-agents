@@ -1,5 +1,7 @@
 """aia providers — the provider folder and its reported limits.
 
+  aia providers ls [--json]   every alias of the config `providers` table: its launcher program and what
+      `provider_spec` resolves for it (preset, model, base_url, window, oauth). Read-only; no key is printed
   aia providers init <provider> [--proxy URL] [--tz ZONE]   create the provider folder
       (`~/.config/providers/<provider>/`, 700) with its own `claude/` (CLAUDE_CONFIG_DIR, 700) and optional `proxy`
       and `tz` files; an existing folder is kept, the key file is never written or read here (put the key in `key`)
@@ -95,6 +97,32 @@ def fetch(url: str, key: str) -> Tuple[Optional[dict], Optional[str]]:
         return None, str(e)
 
 
+def ls(argv: list, cfg: Optional[dict] = None) -> int:
+    """`aia providers ls [--json]` — every alias of the config `providers` table, one row: the launcher program and
+    what `provider_spec.spec` resolves for it (preset, model, base_url, window, oauth). Read-only; never the key."""
+    try:
+        opts, pos = cliargs.scan(argv, flags=("--json",), max_pos=0)
+    except cliargs.Bad:
+        return cliargs.fail(__doc__)
+    cfg = cfg if cfg is not None else config.load()
+    rows = []
+    for alias in sorted(providers.table(cfg)):
+        sp = provider_spec.spec(cfg, alias)
+        rows.append({"alias": alias, "program": providers.resolve(cfg, alias) or "",
+                     "preset": sp.get("preset", ""), "model": sp.get("model", ""),
+                     "base_url": sp.get("base_url", ""), "window": sp.get("window", ""),
+                     "oauth": bool(sp.get("oauth"))})
+    if opts["--json"]:
+        print(json.dumps(rows, indent=2, ensure_ascii=False))
+        return 0
+    print("%-10s %-16s %-8s %-22s %-8s %-5s %s" % ("alias", "program", "preset", "model", "window", "oauth", "base_url"))
+    for r in rows:
+        print("%-10s %-16s %-8s %-22s %-8s %-5s %s" % (
+            r["alias"], r["program"] or "-", r["preset"] or "-", r["model"] or "-", r["window"] or "-",
+            "yes" if r["oauth"] else "no", r["base_url"] or "-"))
+    return 0
+
+
 def resolve(argv: list, cfg: Optional[dict] = None) -> int:
     try:
         opts, pos = cliargs.scan(argv, flags=("--shell", "--with-key", "--json"), values=("--agent",), max_pos=1,
@@ -119,6 +147,8 @@ def resolve(argv: list, cfg: Optional[dict] = None) -> int:
 
 
 def main(argv: list, cfg: Optional[dict] = None, fetch: Callable = fetch) -> int:
+    if argv[:1] == ["ls"]:
+        return ls(argv[1:], cfg)
     if argv[:1] == ["resolve"]:
         return resolve(argv[1:], cfg)
     if argv[:1] == ["init"]:

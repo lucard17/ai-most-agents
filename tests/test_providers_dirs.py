@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import stat
 import unittest
+from contextlib import redirect_stdout
 
 from helpers import Isolated
 
@@ -210,6 +212,46 @@ class ProvidersAuth(Isolated):
         self.assertEqual(lines, ["claude-sub setup-token", "claude-sub auth login", "claude-sub auth status"])
         self.assertEqual(cli_providers.main(["setup-token", "--provider", "nope"], cfg=cfg), 2)
         self.assertEqual(cli_providers.main(["setup-token"], cfg=cfg), 2)
+
+
+class ProvidersList(Isolated):
+    """`aia providers ls` — the config `providers` table as rows: alias, program and what the spec resolves."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = {"providers": {"claude": "claude", "aa": "claude-aa", "sub": "claude-sub"},
+                    "aa": {"base_url": "https://aa.example/anthropic", "model": "m-aa", "window": 500000}}
+
+    def test_ls_prints_every_alias_with_its_program_and_model(self):
+        from aia import cli_providers
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = cli_providers.main(["ls"], cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0].split()[:3], ["alias", "program", "preset"])
+        rows = {l.split()[0]: l for l in lines[1:]}
+        self.assertEqual(sorted(rows), ["aa", "claude", "sub"])
+        self.assertIn("claude-aa", rows["aa"])
+        self.assertIn("m-aa", rows["aa"])
+        self.assertIn("https://aa.example/anthropic", rows["aa"])
+        self.assertIn("500000", rows["aa"])
+        self.assertIn("claude", rows["claude"])
+
+    def test_ls_json_is_the_rows(self):
+        from aia import cli_providers
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(cli_providers.main(["ls", "--json"], cfg=self.cfg), 0)
+        rows = {r["alias"]: r for r in json.loads(out.getvalue())}
+        self.assertEqual(rows["aa"]["program"], "claude-aa")
+        self.assertEqual(rows["aa"]["model"], "m-aa")
+        self.assertEqual(rows["aa"]["window"], "500000")
+        self.assertIn("sub", rows)
+
+    def test_ls_refuses_an_extra_argument(self):
+        from aia import cli_providers
+        self.assertEqual(cli_providers.main(["ls", "extra"], cfg=self.cfg), 2)
 
 
 if __name__ == "__main__":
