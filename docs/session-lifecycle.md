@@ -94,6 +94,7 @@ looks only at the wake-list role when no Claude row is live. Test: `tests/test_m
 | program | recipe `launcher` (provider), else plain `claude` | `return_program` decides before anything is stopped |
 | account wrapper | recipe `identity` | runs the program named by `AIA_INNER`; sets `AIA_IDENTITY` |
 | `--agent`, `-n` | recipe `agent`, name | the role is fixed by the transcript on resume |
+| role's claude-harness flags | agent manifest `harnesses.claude.args` (else an older role `launch:` line) | right after the program, before `--agent`/`-n`; `{role}`/`{name}` replaced |
 | `--model` | call → `settings.model` → role `model:` → provider default | one `--model`, aliases resolved through the profile |
 | `--settings` | the builder: provider profile + role tiers + `settings` (window, tiers) + the person's explicit one | exactly one, merged |
 | `CLAUDE_CONFIG_DIR` | provider folder's `claude/` (or the config object's `claude_dir`) | set by `claude-compat`; that dir has its own sessions, transcripts and `claude agents` rows, and the recipe keeps the observed `claude_dir` |

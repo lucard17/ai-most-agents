@@ -150,11 +150,14 @@ A session keeps its provider by the alias of the config `providers` table, not b
   next read and return. An alias gone from the config leaves the recorded launcher and every launch refuses by the
   alias (`return_program`, `declared_program`, the recipe's `command` line, the readiness check) with the fix
   `aia session move <name> <provider>` / `aia provider disable <alias> --move-to <provider>`;
-- a role file never names a provider: its `launch:` line is flags only (`launch: --agent {role} -n {name}
-  --dangerously-skip-permissions`), and a `provider:` line or a leading program word of an older file is ignored
-  (`role_launch`). The program of a start is the session's own config — the recipe's `launcher` (resolved from its
-  `provider`); a session without a recipe takes `--provider <alias>` of the call (`aia up <name> --provider P`,
-  `aia tab open --provider P`), else the default `tab.launch` (plain `claude`);
+- a role file names no provider and no program: the role's own claude-harness flags (`--dangerously-skip-permissions`,
+  a wrapper flag like `--wait`) come from the agent's config — `harnesses.claude.args` of its manifest
+  (`<agent.dirs>/<role>/agent.json`, [`agent.md`](agent.md)); the default line `tab.launch` supplies the program and
+  `--agent {role} -n {name}`. An older role file's `launch:` line is still read as the same flags (a leading program
+  word and `--agent`/`-n` pairs are dropped, a `provider:` line is ignored — `launch_plan.role_launch`). The program of
+  a start is the session's own config — the recipe's `launcher` (resolved from its `provider`); a session without a
+  recipe takes `--provider <alias>` of the call (`aia up <name> --provider P`, `aia tab open --provider P`), else the
+  default `tab.launch` (plain `claude`);
 - `aia provider disable <alias> --move-to <target> [--dry] [--keep-config]` retires a provider by name: every
   session whose recipe names the alias is moved to the target (`providers.apply`: recipe = target; the files follow at
   each session's next start), a live session is listed and left alone while it runs, role files still naming the alias

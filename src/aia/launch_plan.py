@@ -98,21 +98,54 @@ def role_workdir(cfg: dict, role: str) -> str:
     return config.expand(wd, cfg["_root"]) if wd else cfg["_root"]
 
 
+def _harness_args(cfg: dict, role: str, harness: str) -> Optional[List[str]]:
+    """`harnesses.<harness>.args` of the agent's manifest (`<agent.dirs>/<role>/agent.json`); None when there is no
+    manifest, no such harness section or no `args` there."""
+    from . import agent
+    data, _ = agent.load_manifest(cfg, role)
+    if not isinstance(data, dict):
+        return None
+    hs = data.get("harnesses")
+    h = hs.get(harness) if isinstance(hs, dict) else None
+    args = h.get("args") if isinstance(h, dict) else None
+    if not isinstance(args, list):
+        return None
+    return [str(a) for a in args]
+
+
+def _strip_agent_name(argv: List[str]) -> List[str]:
+    """The flags without the `--agent`/`-n`/`--name` pairs the default line (`tab.launch`) supplies itself."""
+    out, i = [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--agent", "-n", "--name") and i + 1 < len(argv):
+            i += 2
+            continue
+        if a.startswith(("--agent=", "--name=")):
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
 def role_launch(cfg: dict, role: str, name: str) -> List[str]:
-    """`launch:` of the role's frontmatter — the role's own launch FLAGS; the program is not the role's word: the
-    session's own config decides it (the recipe's provider; `--provider` at the start; else plain claude). The line is
-    written as flags, e.g. `launch: --agent {role} -n {name} --dangerously-skip-permissions`. A leading non-flag word
-    of an older file (the program the file used to name) is dropped, as is the frontmatter `provider:` line: a role
-    file no longer names a provider. [] — none."""
-    line = role_field(cfg, role, "launch") if role else ""
-    try:
-        argv = shlex.split(line)
-    except ValueError:
-        return []
-    argv = [a.replace("{role}", role).replace("{name}", name) for a in argv]
-    if argv and not argv[0].startswith("-"):
-        argv = argv[1:]
-    return argv
+    """The role's OWN claude-harness flags — the default `tab.launch` line supplies the program and `--agent`/`-n`.
+    The source is the agent's config: `harnesses.claude.args` of its manifest (`<agent.dirs>/<role>/agent.json`); a
+    manifest with that section wins (an empty `args` means none). An older role file's `launch:` line is still read:
+    flags only — a leading program word is dropped and `--agent`/`-n` pairs are stripped. `{role}` and `{name}` are
+    replaced. [] — none."""
+    args = _harness_args(cfg, role, "claude")
+    if args is None:
+        line = role_field(cfg, role, "launch") if role else ""
+        try:
+            args = shlex.split(line)
+        except ValueError:
+            return []
+        if args and not args[0].startswith("-"):
+            args = args[1:]  # an older file named the program first — the program is not the role's word
+        args = _strip_agent_name(args)
+    return [a.replace("{role}", role).replace("{name}", name) for a in args]
 
 
 # program choice ------------------------------------------------------------------------------------------------------
@@ -313,9 +346,9 @@ def return_line(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optiona
     args = lb.carried(args_of(rec.get("args")), progs, cwd, drop, wrapper, cfg=cfg)
     launch = role_launch(cfg, agent, name) if agent else []
     rest = person_args(cfg, program, agent, name, args)
-    if launch:  # the role's own launch flags first, then the person's extras
-        out = [program] + launch + rest
-    else:  # the same order as the recipe's own `command`: the person's extras, then the role and the name
+    if agent and launch:  # the role's own harness flags first, then the role and the name, then the person's extras
+        out = [program] + launch + ["--agent", agent] + (["-n", name] if name else []) + rest
+    else:  # no role flags: the person's extras, then the role and the name
         out = [program] + rest + (["--agent", agent] if agent else []) + (["-n", name] if name else [])
     if model:
         out = [out[0]] + _without_model(out[1:])

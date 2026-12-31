@@ -282,12 +282,11 @@ def cmd_open(argv: List[str]) -> int:
         raise Fail(launch_plan.provider_gone_text(rec, gone))
     ephem = ephem or bool((rec or {}).get("ephemeral"))
     default = launch_args(cfg, role, name) if role else []
+    if role and not default:  # no template at all: the built-in default line
+        default = ["claude", "--agent", role, "-n", name]
     if role:
-        flags = role_launch(cfg, role, name)
-        if not flags:  # no launch line: the default line (tab.launch) whole
-            program, flags = (default[0] if default else "claude"), default[1:]
-        else:
-            program = default[0] if default else "claude"
+        program = default[0] if default else "claude"
+        flags = role_launch(cfg, role, name) + default[1:]  # the role's own flags first, then the default ones
     else:
         program, flags = "claude", ["-n", name]
     if rec and rec.get("launcher"):  # the session's own config — its recipe — names the program

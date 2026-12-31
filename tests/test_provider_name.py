@@ -128,25 +128,53 @@ class RecipeProvider(Base):
 
 
 class RoleLaunch(Base):
-    """A role file names no provider: its `launch:` line is flags only, the program is the session's own config —
-    its recipe's `launcher`, `--provider` at the start, else plain claude."""
+    """The role's own claude-harness flags come from the agent's config — the manifest `harnesses.claude.args`
+    (`<agent.dirs>/<role>/agent.json`); a role file names no provider and carries no `--agent`/`-n` (the default line
+    `tab.launch` supplies them). An older role file's `launch:` line is still read, normalised to the same extras."""
 
     def test_the_role_launch_line_is_flags_only(self):
         self.role_file("probe", launch="--agent {role} -n {name} --dangerously-skip-permissions")
-        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"),
-                         ["--agent", "probe", "-n", "p1", "--dangerously-skip-permissions"])
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["--dangerously-skip-permissions"])
 
     def test_a_leading_program_word_of_an_older_line_is_dropped(self):
-        self.role_file("probe", launch="claude-pa --agent {role} -n {name}")
-        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["--agent", "probe", "-n", "p1"])
+        self.role_file("probe", launch="claude-pa --wait --agent {role} -n {name}")
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["--wait"])
 
     def test_a_provider_line_of_an_older_file_gives_no_program(self):
-        self.role_file("probe", provider="gone", launch="claude-x --agent {role} -n {name}")
-        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["--agent", "probe", "-n", "p1"])
+        self.role_file("probe", provider="gone", launch="claude-x --wait --agent {role} -n {name}")
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["--wait"])
 
     def test_no_launch_line_is_nothing(self):
         self.role_file("probe", provider="pa")
         self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), [])
+
+    def test_the_manifest_harness_args_are_the_roles_flags(self):
+        self.role_file("probe")
+        d = os.path.join(self.tmp, "agents", "probe")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "agent.json"), "w") as f:
+            json.dump({"version": 1, "name": "probe", "harnesses": {"claude": {"args": ["--wait", "--dangerously-skip-permissions"]}}}, f)
+        self.write_config({"agent": {"dirs": [os.path.join(self.tmp, "agents")]}})
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"),
+                         ["--wait", "--dangerously-skip-permissions"])
+
+    def test_the_manifest_harness_args_replace_an_old_launch_line(self):
+        self.role_file("probe", launch="--agent {role} -n {name} --dangerously-skip-permissions")
+        d = os.path.join(self.tmp, "agents", "probe")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "agent.json"), "w") as f:
+            json.dump({"version": 1, "harnesses": {"claude": {"args": []}}}, f)
+        self.write_config({"agent": {"dirs": [os.path.join(self.tmp, "agents")]}})
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), [])
+
+    def test_manifest_harness_args_keep_placeholders(self):
+        self.role_file("probe")
+        d = os.path.join(self.tmp, "agents", "probe")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "agent.json"), "w") as f:
+            json.dump({"version": 1, "harnesses": {"claude": {"args": ["--tag", "{name}"]}}}, f)
+        self.write_config({"agent": {"dirs": [os.path.join(self.tmp, "agents")]}})
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["--tag", "p1"])
 
     def test_the_recipe_command_takes_the_roles_flags_after_the_recipes_launcher(self):
         self.role_file("probe", launch="--agent {role} -n {name}")

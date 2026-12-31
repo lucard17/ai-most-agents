@@ -20,7 +20,9 @@ from . import config, home, launch_plan, providers, recipe, session_settings, wa
 VERSION = 1
 STATES = ("running", "asleep", "off")
 KEYS = {"version": int, "name": str, "description": str, "role": str, "place": str, "state": str, "sleep": bool,
-        "harness": str, "provider": str, "model": str, "session": dict, "plugins": dict, "secrets": list, "fallback": list, "report": str}
+        "harness": str, "provider": str, "model": str, "session": dict, "plugins": dict, "secrets": list, "fallback": list,
+        "report": str, "harnesses": dict}
+HARNESS_KEYS = {"args": list}
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -113,6 +115,17 @@ def manifest_problems(data: dict) -> List[str]:
         problems.append("error: manifest `plugins` must map a name to true/false")
     if isinstance(data.get("fallback"), list) and not all(isinstance(x, str) and x for x in data["fallback"]):
         problems.append("error: manifest `fallback` must list provider names (strings)")
+    hs = data.get("harnesses")
+    if isinstance(hs, dict):
+        for hname, h in hs.items():
+            if not isinstance(h, dict):
+                problems.append("error: manifest `harnesses.%s` must be an object" % hname)
+                continue
+            for k, v in h.items():
+                if k not in HARNESS_KEYS:
+                    problems.append("warning: unknown manifest key `harnesses.%s.%s`" % (hname, k))
+                elif not isinstance(v, HARNESS_KEYS[k]) or not all(isinstance(x, str) for x in v):
+                    problems.append("error: manifest `harnesses.%s.%s` must be a list of strings" % (hname, k))
     from . import agent_report
     bad = agent_report.rel_problem(data.get("report"))
     if bad:

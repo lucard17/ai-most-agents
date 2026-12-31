@@ -34,9 +34,13 @@ Schema v1 — all keys optional except `version`:
 | `secrets` | list of NAMES only |
 | `report` | relative path of the agent's report file inside its folder; default `report.md` (see "Report") |
 | `fallback` | list of provider aliases: the chain the agent's session moves along on repeated API errors or a full subscription (`docs/fallback.md`); over `fallback.chain` of the config |
+| `harnesses` | per-harness options of the agent, `{harness name: object}`; today `claude`: `{"args": [...]}` — the agent's own Claude-harness flags (`--dangerously-skip-permissions`, a wrapper flag like `--wait`), put right after the program and before the default line's `--agent {role} -n {name}`; `{role}` and `{name}` are replaced. An empty `args` means none. This is where the flags that used to sit in the role file's `launch:` line live (`launch_plan.role_launch`) |
 
 An unknown key is a warning, not an error. A manifest value that looks like a secret (the same rules as `aia pack`)
 is an error line in `check` naming the key and the rule, never the text.
+`Test: tests/test_agent.py::Manifest::test_harness_args_must_be_a_list_of_strings_and_unknown_keys_warn`,
+`tests/test_provider_name.py::RoleLaunch::test_the_manifest_harness_args_are_the_roles_flags`,
+`tests/test_provider_name.py::RoleLaunch::test_the_manifest_harness_args_replace_an_old_launch_line`.
 
 ## Commands (read-only: show, ls, check)
 

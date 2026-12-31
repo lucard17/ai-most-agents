@@ -25,7 +25,7 @@ overrides, explicit flags — and the builder merges them into one `--settings` 
 
 ## Model and ceilings
 
-- Model: `--model` in the caller's flags (or the flags already assembled by the caller, `have` — the role's `launch:` flags included) → otherwise the session's own `model` setting
+- Model: `--model` in the caller's flags (or the flags already assembled by the caller, `have` — the agent's claude-harness flags (`harnesses.claude.args`, an older role `launch:` line) included) → otherwise the session's own `model` setting
   (layer `session`; the builder adds `--model <it>` once) → otherwise the profile's `model` / `ANTHROPIC_MODEL`.
   `Test: tests/test_launch.py::SessionModel`.
 - Model aliases `sonnet`, `opus`, `haiku` resolve through the profile's `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` to the real
@@ -79,7 +79,7 @@ the argv is the old one. A `--settings` that holds only these switches is a gene
 
 ## One `--settings`
 
-- Every `--settings` found in the inputs (`extra_args`: the call's, the role's launch line's, the person's from the recipe) is split out and deep-merged (later wins,
+- Every `--settings` found in the inputs (`extra_args`: the call's, the agent's claude-harness flags' (manifest `harnesses.claude.args`, an older role `launch:` line), the person's from the recipe) is split out and deep-merged (later wins,
   keys merged, scalars and lists replaced) into ONE `--settings <inline json>` emitted before the caller's other flags.
   `Test: tests/test_launch.py::test_an_explicit_inline_settings_is_merged_and_wins`.
 - A profile launcher (`claude-go`, …) passes its profile file itself. When nothing beyond the profile has to be added,

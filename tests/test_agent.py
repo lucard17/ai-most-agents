@@ -102,6 +102,15 @@ class Manifest(Base):
         self.assertEqual(rc, 1)
         self.assertIn("not readable", out)
 
+    def test_harness_args_must_be_a_list_of_strings_and_unknown_keys_warn(self):
+        self.manifest("alpha", {"version": 1, "harnesses": {"claude": {"args": ["--dangerously-skip-permissions"]}}})
+        _m, problems = agent.load_manifest(self.cfg(), "alpha")
+        self.assertEqual(problems, [])
+        self.manifest("alpha", {"version": 1, "harnesses": {"claude": {"args": "--x", "env": {}}}})
+        _m, problems = agent.load_manifest(self.cfg(), "alpha")
+        self.assertTrue(any(p.startswith("error: ") and "harnesses.claude.args" in p for p in problems), problems)
+        self.assertTrue(any(p.startswith("warning: ") and "harnesses.claude.env" in p for p in problems), problems)
+
     def test_check_without_manifest_is_clean(self):
         self.role("alpha")
         rc, out, _ = cli("check", "alpha")

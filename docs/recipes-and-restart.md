@@ -90,8 +90,9 @@ recorded launcher, or plain `claude`. A `launcher_unknown` recipe with `provider
 no recipe at all is refused. The program must exist before anything is stopped.
 `Test: tests/test_restart_provider.py::ReturnProgram`.
 
-The role's `launch:` line is flags only (no program: a role file names no provider — see
-[`multi-provider.md`](multi-provider.md)): a return puts its flags first and never takes a program from it — the
+The role's claude-harness flags come from the agent's manifest (`harnesses.claude.args` — see
+[`agent.md`](agent.md); an older role `launch:` line is read as the same flags, a role file names no provider — see
+[`multi-provider.md`](multi-provider.md)): a return puts them first and never takes a program from them — the
 program is the live process's own (the recipe's `provider` / `launcher`).
 
 ## The return command
@@ -104,14 +105,15 @@ The rules of this section live in `src/aia/launch_plan.py` (`return_program`, `r
 (the rule: [`session-lifecycle.md`](session-lifecycle.md)). A session without a recipe is recorded first by `aia restart run`
 (the recorder reads the live process's line into `args` once); `return_command` itself refuses without one.
 
-- program from `return_program` (the process's environment, or the recipe's `launcher`) + the role's `launch:` flags
-  first (flags only — the role file names no program) + the recipe's `args` (the person's own extras); a session without
-  a role launch line — the extras, then `--agent` (recipe) + `-n <name>`. Flags
+- program from `return_program` (the process's environment, or the recipe's `launcher`) + the agent's claude-harness
+  flags (manifest `harnesses.claude.args`, or an older role `launch:` line — flags only) + `--agent` (recipe) +
+  `-n <name>`, then the recipe's `args` (the person's own extras); a role with no flags — the extras first, then
+  `--agent` + `-n <name>`. Flags
   the shell's `claude` wrapper adds itself (`restart.wrapper_adds`, plain `claude` typed in a shell only) are not repeated; a
   conversation flag or a builder snapshot found in an old recipe's `args` is not carried (`launch.carried`).
 - `--settings`: fresh from the launch builder (profile, role tiers, session settings — `launch.py`); a `--settings` of the
-  role's launch line and a hand-written one of the recipe's `args` are merged into it as the explicit layer; a provider
-  return carries the profile once.
+  agent's claude-harness flags (or an older role `launch:` line) and a hand-written one of the recipe's `args` are
+  merged into it as the explicit layer; a provider return carries the profile once.
 - `--model <m>` (when given): any old `--model <v>` / `--model=<v>` pair of the recipe's `args` is dropped and one
   `--model <m>` is put before `--resume <session id>`; the builder gets the new model in its flags (old model pairs
   stripped first), so the ceiling and thresholds are computed for it.
@@ -359,9 +361,10 @@ a hard `exec claude-capped …` makes a provider change do nothing. `aia identit
   transcript named `<name>` in the session's directory; a role whose recipe names a conversation (`session_id`) and
   has no such transcript there takes the recipe's session and opens it in the transcript's own directory.
   `aia tab open <name> --cwd <dir>` is a session without a role.
-  The launch goes through `launch.build`; the role's launch flags (flags only — no program), the session's provider
-  from its recipe (`launcher`, else `--provider <alias>` of this call for a session without a recipe, else plain
-  `claude`) and the person's provider choice in the recipe apply.
+  The launch goes through `launch.build`; the agent's claude-harness flags (manifest `harnesses.claude.args`, else an
+  older role `launch:` line — flags only; the default `tab.launch` line supplies the program and `--agent`/`-n`), the
+  session's provider from its recipe (`launcher`, else `--provider <alias>` of this call for a session without a
+  recipe, else plain `claude`) and the person's provider choice in the recipe apply.
   The account wrapper (identity): the recipe's when it is the person's word (`user_set`, also a cleared one), else the
   recipe's recorded one (its `launcher` or `identity` being an identity wrapper — then the provider program is plain
   `claude`); `--identity <wrapper>` (a discovered one, else exit 2) beats all — the

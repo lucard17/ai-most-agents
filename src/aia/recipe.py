@@ -173,13 +173,8 @@ def command(rec: dict, cfg: Optional[dict] = None) -> str:
                % (prov, rec.get("name"), prov)
     args = list(rec.get("args") or [])
     role = launch_plan.role_launch(cfg, rec["agent"], rec["name"]) if rec.get("agent") else []
-    if role:  # the role's own launch flags first, as a return builds them
-        argv = launch.compose(rec.get("identity"), rec.get("launcher"), role + args)
-    else:
-        argv = launch.compose(rec.get("identity"), rec.get("launcher"), args)
-        if rec.get("agent"):
-            argv += ["--agent", rec["agent"]]
-        argv += ["-n", rec["name"]]
+    argv = launch.compose(rec.get("identity"), rec.get("launcher"),
+                          role + args + (["--agent", rec["agent"]] if rec.get("agent") else []) + ["-n", rec["name"]])
     if rec.get("session_id"):  # a copy of a session (`aia session copy`) has no conversation yet
         argv += ["--resume", rec["session_id"]]
     return "cd %s && %s" % (shlex.quote(rec["cwd"]), launch.shell_join(argv))
