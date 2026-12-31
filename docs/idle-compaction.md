@@ -21,6 +21,21 @@ about to expire (`aia idle`). This file is the source of rules; `Test:` names th
      the compaction summary. `Test: tests/test_compact.py::TmuxCompact::test_the_last_focus_is_kept`.
    - The request is written to `{state}/compact/<sid>.json`; for a background session
      `{sid, bg: true, cwd, title, focus, wake}` and the return program is checked in the same turn first (refused: exit 1).
+   - The same write opens the session's quiet window: `{state}/quiet/<sid>.json` (`sid`, `title`, `at`, `action`).
+     The bridge ai-most reads this directory: while a fresh marker of the role (its `title`) is there, the session's
+     inbox hook passes without delivering or acking and the dispatcher does not wake the role (`wake-skipped`,
+     reason `quiet`). The window closes when the typing is done (`compact._type_run.done`), when the request is stale,
+     expires, is superseded or its typing fails; an interactive `/compact` keeps it open past the typed `/wake-up` (it
+     waits in the input while the compaction runs) until `SessionStart` with source `compact` or the session's next
+     prompt other than `/compact` and `/clear` closes it; after `/clear` the marker follows the new session id
+     (`quiet.carry`, `session.on_start`); a retry of a busy request reopens it. A marker older than `quiet.TTL`
+     (3600 s) is ignored by the bridge and pruned by the engine.
+     `Test: tests/test_compact.py::QuietWindow::test_a_request_opens_the_window_named_after_the_session`,
+     `tests/test_compact.py::QuietWindow::test_interactive_compact_keeps_the_window_until_the_compaction_ends`,
+     `tests/test_compact.py::QuietWindow::test_the_session_start_after_the_compaction_closes_the_window`,
+     `tests/test_compact.py::QuietWindow::test_a_stale_request_closes_the_window`,
+     `tests/test_compact.py::QuietWindow::test_a_busy_input_closes_the_window`,
+     `tests/test_compact.py::BusyRetry::test_the_quiet_window_opens_on_retry_and_closes_on_a_person_prompt`.
 2. The `Stop` hook calls `aia compact fire <sid>` after the turn ends. It never blocks and never fails: a request older
    than `compact.ttl` (900 s) is moved aside as `.stale` and not executed; a live request is renamed `.fired` (one
    request — one run) and a detached child runs `aia compact type <sid> --delay <compact.delay>` (3 s).

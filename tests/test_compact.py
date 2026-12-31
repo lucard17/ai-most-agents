@@ -13,7 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 from helpers import SCREEN_BUSY, SCREEN_EMPTY, SCREEN_NOFRAME, SID, Isolated
 
-from aia import compact, config, hooks, terminal
+from aia import compact, config, hooks, quiet, terminal
 
 FAKE_AIMOST = '''#!/usr/bin/env python3
 import json, os, sys
@@ -1131,3 +1131,160 @@ class BusyRetry(Isolated):
         os.replace(self.busy_path()[:-len(".busy")], fired)
         self.assertEqual(compact.retry_busy(self.cfg, [self.row]), 0)
         self.assertTrue(os.path.exists(fired))
+
+    def quiet_path(self):
+        return os.path.join(self.tmp, "state", "quiet", SID + ".json")
+
+    def test_the_quiet_window_opens_on_retry_and_closes_on_a_person_prompt(self):
+        self.file_busy()
+        self.assertFalse(os.path.exists(self.quiet_path()), "the busy input closed the window")
+        self.free()
+        self.assertEqual(compact.retry_busy(self.cfg, [self.row]), 1)
+        self.assertTrue(os.path.exists(self.quiet_path()), "the typed /wake-up waits in the input while compaction runs")
+        self.prompt_hook("let us talk")
+        self.assertFalse(os.path.exists(self.quiet_path()))
+
+    def test_an_expired_request_closes_the_window(self):
+        self.file_busy()
+        old = time.time() - 1000
+        os.utime(self.busy_path(), (old, old))
+        quiet.open_window(SID, "hash")
+        cfg = config.load()
+        cfg["limits"]["notify_role"] = ""
+        self.assertEqual(compact.retry_busy(cfg, [self.row]), 1)
+        self.assertFalse(os.path.exists(self.quiet_path()))
+
+    def test_a_superseded_request_closes_the_window(self):
+        self.file_busy()
+        quiet.open_window(SID, "hash")
+        os.makedirs(os.path.join(self.tmp, "state", "prompt"), exist_ok=True)
+        with open(os.path.join(self.tmp, "state", "prompt", SID), "w") as f:
+            f.write("%f\n" % (time.time() + 10))
+        self.assertEqual(compact.retry_busy(self.cfg, [self.row]), 1)
+        self.assertFalse(os.path.exists(self.quiet_path()))
+
+
+class QuietWindow(Isolated):
+    """compact spec, quiet: while a session compacts itself the bridge (ai-most) hands it no messages; the marker
+    opens in `compact.request` and closes when the typing is done — on an interactive /compact the typed /wake-up
+    waits in the input while the compaction runs, so the window lives until the session's own start after the
+    compaction (or its next prompt but /compact and /clear)."""
+
+    def setUp(self):
+        super().setUp()
+        self.named(SID, "hash")
+        self.world["tmux"] = {
+            "dev": {"panes": [{"id": "%11", "window": "hash", "title": "hash", "screen": SCREEN_EMPTY}]},
+        }
+        self.save_world()
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": SID, "TMUX": "/tmp/tmux-1/default,1,0", "TMUX_PANE": "%11"})
+
+    def marker(self):
+        return os.path.join(self.tmp, "state", "quiet", SID + ".json")
+
+    def typed(self):
+        return self.load_world()["tmux"]["dev"]["panes"][0].get("typed", [])
+
+    def prompt_hook(self, text):
+        import sys
+        old = sys.stdin
+        sys.stdin = io.StringIO(json.dumps({"session_id": SID, "prompt": text, "cwd": self.project}))
+        try:
+            return run(hooks.main, ["prompt"])
+        finally:
+            sys.stdin = old
+
+    def session_start(self, source):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            hooks.session_start({"session_id": SID, "source": source, "cwd": self.project})
+
+    def test_a_request_opens_the_window_named_after_the_session(self):
+        run(compact.request, ["focus here"])
+        self.assertTrue(os.path.exists(self.marker()))
+        m = json.loads(self.read(self.marker()))
+        self.assertEqual((m["sid"], m["title"], m["action"]), (SID, "hash", "compact"))
+
+    def test_interactive_compact_keeps_the_window_until_the_compaction_ends(self):
+        run(compact.request, ["focus here"])
+        stop_hook(SID)
+        self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>", "/wake-up focus here", "<ENTER>"])
+        self.assertTrue(os.path.exists(self.marker()), "the typed /wake-up waits while compaction runs")
+        self.prompt_hook("/compact focus here")
+        self.assertTrue(os.path.exists(self.marker()), "the typed commands keep the window")
+        self.prompt_hook("/clear")
+        self.assertTrue(os.path.exists(self.marker()))
+        self.prompt_hook("/wake-up focus here")
+        self.assertFalse(os.path.exists(self.marker()))
+
+    def test_the_session_start_after_the_compaction_closes_the_window(self):
+        run(compact.request, ["focus here"])
+        stop_hook(SID)
+        self.session_start("compact")
+        self.assertFalse(os.path.exists(self.marker()))
+
+    def test_a_plain_resume_start_keeps_the_window(self):
+        run(compact.request, ["focus here"])
+        stop_hook(SID)
+        self.session_start("resume")
+        self.assertTrue(os.path.exists(self.marker()))
+
+    def test_no_wake_closes_the_window_when_typed(self):
+        run(compact.request, ["--no-wake", "focus here"])
+        stop_hook(SID)
+        self.assertEqual(self.typed(), ["/compact focus here", "<ENTER>"])
+        self.assertFalse(os.path.exists(self.marker()), "nothing waits in the input")
+
+    def test_a_stale_request_closes_the_window(self):
+        run(compact.request, ["f"])
+        req = os.path.join(self.tmp, "state", "compact", SID + ".json")
+        old = time.time() - 2000
+        os.utime(req, (old, old))
+        stop_hook(SID)
+        self.assertTrue(os.path.exists(req + ".stale"))
+        self.assertFalse(os.path.exists(self.marker()))
+
+    def test_a_busy_input_closes_the_window(self):
+        self.world["tmux"]["dev"]["panes"][0]["screen"] = SCREEN_BUSY
+        self.save_world()
+        run(compact.request, ["f"])
+        self.assertTrue(os.path.exists(self.marker()))
+        stop_hook(SID)
+        self.assertFalse(os.path.exists(self.marker()))
+
+    def test_the_window_follows_clear_and_closes_by_title(self):
+        quiet.open_window(SID, "hash", "clear")
+        quiet.carry(SID, "NEW-SID")
+        self.assertFalse(os.path.exists(self.marker()))
+        new = os.path.join(self.tmp, "state", "quiet", "NEW-SID.json")
+        self.assertTrue(os.path.exists(new))
+        quiet.close(title="hash")
+        self.assertFalse(os.path.exists(new))
+        quiet.open_window("A", "hash")
+        rapid = os.path.join(self.tmp, "state", "quiet", "B.json")
+        with open(rapid, "w") as f:
+            json.dump({"sid": "B", "title": "other", "at": time.time()}, f)
+        quiet.close(title="hash")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "quiet", "A.json")))
+        self.assertTrue(os.path.exists(rapid), "another session's window stays")
+
+    def test_a_marker_older_than_the_term_is_pruned(self):
+        t0 = time.time()
+        os.environ["AIA_NOW"] = str(t0)
+        quiet.open_window("OLD", "hash")
+        old = os.path.join(self.tmp, "state", "quiet", "OLD.json")
+        self.assertTrue(os.path.exists(old))
+        os.environ["AIA_NOW"] = str(t0 + quiet.TTL + 60)
+        quiet.open_window("NEW", "hash")
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "state", "quiet", "NEW.json")))
+        os.environ.pop("AIA_NOW", None)
+
+    def test_the_marker_never_breaks_the_engine(self):
+        blocker = os.path.join(self.tmp, "blocker")
+        self.write(blocker, "a file where the directory would be")
+        os.environ["AIA_STATE_DIR"] = os.path.join(blocker, "sub")
+        quiet.open_window(SID, "hash")  # must not raise
+        self.assertFalse(quiet.is_open(SID))
+        quiet.close(sid=SID, title="hash")
+        quiet.carry("a", "b")

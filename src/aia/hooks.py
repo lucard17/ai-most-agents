@@ -107,6 +107,12 @@ def session_start(data: dict) -> None:
     if not sid:
         return
     cfg = config.load(data.get("cwd") or None)
+    if (data.get("source") or "") == "compact":
+        try:  # the compaction is done: the session may receive messages again
+            from . import quiet
+            quiet.close(sid=sid)
+        except Exception as e:  # a hook never breaks the session
+            state.log("quiet", "session start: %r" % e)
     # /clear gives the same process a NEW session id: the home pin of the previous conversation follows it, or the
     # wake-up that comes right after would find no home (the recipe itself is re-recorded below); a launcher's
     # `--home` pins a home when none exists
@@ -158,6 +164,12 @@ def prompt(data: dict) -> None:
     (`turn_id`) only carries the reply-shape reminder (its config is a skill and a CLI, not a slash command).
     The time of a person's prompt is kept in `{state}/prompt/<sid>` (`compact.retry_busy` reads it)."""
     _note_prompt(data)
+    try:  # the session's own next prompt closes the quiet window of its compaction (/compact and /clear keep it open)
+        if str(data.get("prompt") or "").lstrip().split(" ", 1)[0] not in ("/compact", "/clear"):
+            from . import quiet
+            quiet.close(sid=str(data.get("session_id") or ""))
+    except Exception as e:  # a hook never breaks the prompt
+        state.log("quiet", "prompt: %r" % e)
     from . import self_check
     self_check.reset(str(data.get("session_id") or ""))
     if "turn_id" in data:

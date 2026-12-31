@@ -184,6 +184,11 @@ def on_start(cfg: dict, sid: str, source: str = "", env: Optional[dict] = None) 
             old = _old_sid_for_clear(sid)
             if old:
                 moved = home.rebind(cfg, old, sid)
+                try:  # the quiet window of a self-clear follows the new session id
+                    from . import quiet
+                    quiet.carry(old, sid)
+                except Exception as e:
+                    state.log("quiet", "carry %s: %r" % (sid[:8], e))
                 state.log("home", "clear %s -> %s: pin %s" % (old[:8], sid[:8], moved or "not moved"))
         except Exception as e:  # a hook must never break the session
             state.log("home", "clear rebind %s: %r" % (sid, e))

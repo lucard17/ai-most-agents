@@ -122,8 +122,11 @@ place the classes are decided) is appended to `{state}/fallback/<session>.jsonl`
 3. Records the session's return recipe (see [`recipes-and-restart.md`](recipes-and-restart.md)).
 4. On `source = "clear"` (`/clear` gives the same process a new session id): the home pin of the previous conversation
    moves to the new id (`home.rebind`, before step 2 so the emitted line already names the home); the recipe is
-   re-recorded with the new id by step 3.
+   re-recorded with the new id by step 3; the quiet window of a self-clear follows the new id (`quiet.carry`).
    `Test: tests/test_compact.py::ClearSessionStart::test_session_start_on_clear_moves_the_home_pin_and_rerecords_the_recipe`.
+5. On `source = "compact"` the session's quiet window closes (`{state}/quiet/<sid>.json`, [`idle-compaction.md`](idle-compaction.md)):
+   the compaction is done and the session may receive messages again.
+   `Test: tests/test_compact.py::QuietWindow::test_the_session_start_after_the_compaction_closes_the_window`.
 
 ### `UserPromptSubmit` — `prompt`
 
@@ -137,6 +140,9 @@ place the classes are decided) is appended to `{state}/fallback/<session>.jsonl`
    A Codex payload (`turn_id`) skips steps 1–2 (a Codex role has no slash-command hook and its config is the
    `aia session-config` skill/CLI) and only emits the reply-shape reminder.
    `Test: tests/test_reply_shape.py::CodexGuard::test_remind_mode_and_the_next_codex_prompt_carries_the_line`.
+4. Closes the session's quiet window of a self-compaction (`{state}/quiet/<sid>.json`) on any prompt except
+   `/compact` and `/clear`: the typed `/compact` keeps it open, the queued `/wake-up` or a person's own prompt ends it.
+   `Test: tests/test_compact.py::QuietWindow::test_interactive_compact_keeps_the_window_until_the_compaction_ends`.
 
 ### `Stop` — `stop`
 

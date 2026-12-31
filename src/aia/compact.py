@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 
-from . import claude, codex, config, home, locks, opencode, procs, session_settings, state, terminal
+from . import claude, codex, config, home, locks, opencode, procs, quiet, session_settings, state, terminal
 
 C = "compact"
 
@@ -74,6 +74,7 @@ def _write(sid: str, req: dict) -> None:
         os.unlink(os.path.join(_dir(), sid + BUSY))  # a new request supersedes a request left busy
     except OSError:
         pass
+    quiet.open_window(sid, str(req.get("title") or ""), str(req.get("action") or "compact"))
 
 
 def _home_focus(cfg: dict, sid: str) -> str:
@@ -233,6 +234,7 @@ def fire(sid: str) -> int:
         return 0
     if age > ttl:
         os.replace(req, req + ".stale")
+        quiet.close(sid=sid)
         _log("fire %s: request older than %d s — not executed" % (sid, ttl))
         return 0
     try:
@@ -335,6 +337,7 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
             continue
         try:
             os.replace(os.path.join(d, name), os.path.join(d, name[:-len(".fired")] + ".busy"))
+            quiet.close(sid=name[:-len(".json.fired")])
             _log("retry %s: typing run left no result for over %d s — request back to .busy" % (name, int(ttl)))
         except OSError:
             pass
@@ -372,6 +375,7 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
                 os.replace(path, path[:-len(".busy")] + ".expired")
             except OSError:
                 continue
+            quiet.close(sid=sid)
             _log("retry %s: input busy for %d s — request expired, /compact not typed" % (sid, int(age)))
             _notify(cfg, "Сжатие не запустилось: %s — /compact не напечатан (строка ввода в панели занята %d мин, "
                          "заявка истекла). Освободи ввод в панели или попроси /self-compact заново."
@@ -391,6 +395,7 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
                 os.replace(path, path[:-len(".busy")] + ".superseded")
             except OSError:
                 continue
+            quiet.close(sid=sid)
             _log("retry %s: a person wrote to the session after the request — superseded, /compact not typed" % sid)
             from . import deliver
             deliver.inbox_put(title, "Сжатие отложено: после заявки на /self-compact был разговор. Сожмись сама "
@@ -404,6 +409,7 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
                     os.replace(path, path[:-len(BUSY)] + ".superseded")
                 except OSError:
                     pass
+                quiet.close(sid=sid, title=str(req.get("title") or ""))
                 _log("retry %s: continued in %s — old session superseded, request dropped"
                      % (sid, row["superseded_in"]))
             continue
@@ -419,11 +425,13 @@ def retry_busy(cfg=None, rows=None, dry: bool = False) -> int:
         except OSError:
             continue
         _log("retry %s: trying again (input was busy %d s ago)" % (sid, int(age)))
+        quiet.open_window(sid, str(req.get("title") or ""), str(req.get("action") or "compact"))
         if not _spawn_type(sid, 0):
             try:
                 os.replace(fired, path)
             except OSError:
                 pass
+            quiet.close(sid=sid)
             continue
         acted += 1
     return acted
@@ -623,6 +631,7 @@ def type_(sid: str, delay: float = 0) -> int:
             os.replace(fired, fired[:-len(".fired")] + ".busy")
         except OSError:
             pass
+        quiet.close(sid=sid)
         return 1
 
 
@@ -639,7 +648,9 @@ def _type_run(sid: str, delay: float = 0) -> int:
     cfg = config.load(req.get("cwd") or None) if req.get("bg") else config.load()
     cc = cfg["compact"]
 
-    def done(suffix: str = "") -> int:
+    def done(suffix: str = "", keep: bool = False) -> int:
+        if not keep:
+            quiet.close(sid=sid, title=str(req.get("title") or ""))
         if suffix:
             os.replace(path, path.replace(".fired", "." + suffix))
         else:
@@ -685,7 +696,9 @@ def _type_run(sid: str, delay: float = 0) -> int:
                     _log("type %s: /wake-up queued" % sid)
                 else:
                     _log("type %s: /wake-up not typed" % sid)
-            return done()
+            # the typed /wake-up waits in the input while the compaction runs: the quiet window stays open until the
+            # session's own start after the compaction (or its next prompt) closes it
+            return done(keep=bool(req.get("wake")))
     except locks.Busy as e:
         _log("type %s: session %s is busy (%s) — request to .busy" % (sid, name, e))
         return done("busy")
