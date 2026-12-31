@@ -276,22 +276,28 @@ def cmd_open(argv: List[str]) -> int:
         arch = transcript.trim(sid, known_dead=True)
         if arch:
             print("aia tab: archived the prefix of %s before the last compaction: %s" % (sid, arch), file=sys.stderr)
-    try:
-        args = (role_launch(cfg, role, name) or launch_args(cfg, role, name)) if role else ["claude", "-n", name]
-    except launch_plan.Refused as e:
-        raise Fail(str(e), 2)
     rec = recipe.read(name)
+    gone = launch_plan.provider_gone(cfg, rec)
+    if gone:
+        raise Fail(launch_plan.provider_gone_text(rec, gone))
     ephem = ephem or bool((rec or {}).get("ephemeral"))
+    default = launch_args(cfg, role, name) if role else []
+    if role:
+        flags = role_launch(cfg, role, name)
+        if not flags:  # no launch line: the default line (tab.launch) whole
+            program, flags = (default[0] if default else "claude"), default[1:]
+        else:
+            program = default[0] if default else "claude"
+    else:
+        program, flags = "claude", ["-n", name]
+    if rec and rec.get("launcher"):  # the session's own config — its recipe — names the program
+        program = rec["launcher"]
     identity = None
-    if rec and args and "launcher" in (rec.get("user_set") or []):  # the person's word on the provider beats the role's
-        args[0] = rec.get("launcher") or "claude"
-    elif rec and args and not role and rec.get("launcher"):  # no role file: the recipe's provider is the only word
-        args[0] = rec["launcher"]
-    if args and providers.is_identity(cfg, args[0]):  # the launch line starts with an account wrapper
-        identity, args[0] = args[0], "claude"
+    if providers.is_identity(cfg, program):  # the session's provider is an account wrapper
+        identity, program = program, "claude"
     if rec and ("identity" in (rec.get("user_set") or []) or identity is None):  # the person's word on the account too
         identity = rec.get("identity") or None
-    if ident_arg:  # the account wrapper of this start: a discovered identity, the call's word beats the recipe's and the role's
+    if ident_arg:  # the account wrapper of this start: a discovered identity, the call's word beats the recipe's
         if ident_arg not in providers.identities(cfg):
             raise Fail("identity %r is not a discovered identity; known: %s" % (ident_arg, " ".join(providers.identities(cfg))
                                                                                 or "none"), 2)
@@ -300,7 +306,9 @@ def cmd_open(argv: List[str]) -> int:
         launcher = providers.resolve(cfg, provider)
         if launcher is None:
             raise Fail(providers.unknown(cfg, provider), 2)
-        args[0] = launcher
+        program = launcher
+    args = [program] + flags
+
     from . import session_move
     try:  # desired provider vs where the session's files actually are — reconciled here, at the start
         session_move.reconcile(cfg, name, args[0] if args else "claude", False,

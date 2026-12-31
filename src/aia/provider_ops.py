@@ -4,8 +4,9 @@ Every session whose recipe names the provider (its `provider` alias, or a launch
 to the target with `providers.apply` — the recipe now names the target; the transcript, its sidecar and a model of
 another family follow at the session's next start (`session_move.reconcile`). A live session is not touched while it
 runs: it is listed and keeps running on the old provider until it stops. Role files (`tab.agent_dirs`) that still name
-the old provider (`provider:` frontmatter, or the launcher in `launch:`) are listed — their `provider:` line is the
-person's to change. Then the alias is removed from the user config's `providers` table (a backup file is written
+the old provider in their frontmatter (`provider:`, or the launcher word in `launch:` — an older habit: a role file no
+longer names a provider) are listed — removing it is the person's to do. Then the alias is removed from the user config's
+`providers` table (a backup file is written
 first); the provider object itself stays as plain data. `--keep-config` leaves the config alone, `--dry` only reports.
 
 Exit: 0 everything moved (or nothing matched), 1 something was left (a live session, a failed write, a role file
@@ -82,7 +83,8 @@ def _frontmatter_line(path: str, key: str) -> str:
 
 
 def _role_files(cfg: dict, alias: str, launcher: str) -> List[str]:
-    """Role files whose frontmatter still names the provider: `provider: alias`, or the launcher in `launch:`."""
+    """Role files that still carry the provider in their frontmatter (an older habit — a role file no longer names a
+    provider: the session's provider lives in its recipe): `provider: alias`, or the launcher word in `launch:`."""
     out = []
     base = os.path.basename(launcher or "")
     for d in (cfg.get("tab") or {}).get("agent_dirs") or []:
@@ -176,7 +178,8 @@ def disable(argv: List[str], cfg: Optional[dict] = None, say=print) -> int:
 
     roles = _role_files(cfg, alias, old_launcher)
     for f in roles:
-        say("role file still names provider %s: %s — set `provider: %s` in its frontmatter" % (alias, f, target))
+        say("role file still names provider %s: %s — remove it: the session's provider lives in its recipe, not in the "
+            "role file" % (alias, f))
 
     note = ""
     if not keep_config:

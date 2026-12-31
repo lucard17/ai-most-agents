@@ -1,5 +1,5 @@
-"""restart spec (change restart-keeps-provider) — a return repeats the provider of the live process; one warning when the
-role file and the process disagree. Red before the change: the role's `launch:` was used for every return."""
+"""restart spec (change restart-keeps-provider) — a return repeats the provider of the live process (its recipe), not
+the role's `launch:` line (which is flags only). Red before the change: the role's `launch:` was used for every return."""
 
 from __future__ import annotations
 
@@ -119,7 +119,8 @@ class ReturnProgram(Provider):
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
         back = self.back()
-        self.assertTrue(back.startswith("cd %s && claude --model sonnet --agent probe-role -n probe " %
+        # the program is the live one (plain claude); the role's launch flags are flags only and come first
+        self.assertTrue(back.startswith("cd %s && claude --wait --agent probe-role -n probe --model sonnet " %
                                         shlex.quote(self.wd)), back)
         self.assertTrue(back.endswith("--resume " + OLD), back)
         self.assertNotIn("wrapper-x", back)
@@ -128,10 +129,9 @@ class ReturnProgram(Provider):
         self.live({"AIA_LAUNCHER": "wrapper-go"})
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
-        # the role file names another launcher: the flags of the process are kept as they are (no `--wait` of wrapper-x)
-        self.assertTrue(self.back().startswith("cd %s && wrapper-go --model sonnet --agent probe-role -n probe " %
+        # the return repeats the live process's launcher; the role's flags are the role's own, whatever the program
+        self.assertTrue(self.back().startswith("cd %s && wrapper-go --wait --agent probe-role -n probe --model sonnet " %
                                                shlex.quote(self.wd)), self.back())
-        self.assertNotIn("--wait", self.back())
 
     def test_the_launcher_of_the_role_strips_only_what_it_adds_itself(self):
         # same program as the role's launcher (by name, the process may say it with a path): `--agent` and `-n` are
@@ -163,7 +163,7 @@ class ReturnProgram(Provider):
         recipe.set_field("probe", "launcher", self.exe)
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.back().startswith("cd %s && %s --model sonnet --agent probe-role" % (shlex.quote(self.wd), self.exe)),
+        self.assertTrue(self.back().startswith("cd %s && %s --wait --agent probe-role -n probe --model sonnet" % (shlex.quote(self.wd), self.exe)),
                         self.back())
 
     def test_the_persons_plain_claude_unblocks_an_unnamed_provider(self):
@@ -172,7 +172,7 @@ class ReturnProgram(Provider):
         recipe.set_field("probe", "launcher", "claude")
         rc, _, err = run("run", "probe")
         self.assertEqual(rc, 0, err)
-        self.assertTrue(self.back().startswith("cd %s && claude --model sonnet --agent probe-role" % shlex.quote(self.wd)),
+        self.assertTrue(self.back().startswith("cd %s && claude --wait --agent probe-role -n probe --model sonnet" % shlex.quote(self.wd)),
                         self.back())
 
     def test_self_restart_refuses_in_the_turn(self):
@@ -754,72 +754,17 @@ class RecipeLauncher(Isolated):
         self.assertTrue(rec["command"].startswith("cd "), rec["command"])
 
 
-class Warning(Isolated):
-    def setUp(self):
-        super().setUp()
-        self.write(os.path.join(self.project, ".claude", "agents", "role-a.md"),
-                   "---\nname: role-a\nlaunch: wrapper-x --agent {role} -n {name}\n---\nx\n")
-        self.bin = on_path(self, "wrapper-x", "wrapper-go")
-
-    def start(self, env=None, argv=None, sid=SID):
-        self.proc(os.getpid(), 900, ["python3", "-m", "aia", "hook", "session-start"])
-        self.proc(900, 1, ["/usr/bin/claude"] + (argv or ["--agent", "role-a", "-n", "probe"]))
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, env or {}), redirect_stdout(out):
-            hooks.session_start({"session_id": sid, "cwd": self.project, "source": "startup"})
-        return json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
-
-    def test_one_line_once_per_session(self):
-        first = self.start()
-        self.assertIn("role-a runs on claude, its role file says wrapper-x", first)
-        self.assertIn("aia recipe set probe launcher", first)
-        self.assertNotIn("wrapper-x", self.start())  # the second SessionStart of the session: silent
-
-    def test_a_new_session_id_warns_again(self):
-        self.start()
-        self.assertIn("wrapper-x", self.start(sid="22222222-0000-0000-0000-000000000000"))
-
-    def test_an_unnamed_provider_is_not_called_claude(self):
-        text = self.start({"ANTHROPIC_BASE_URL": SECRET_URL})
-        self.assertIn("runs on an unnamed provider (ANTHROPIC_BASE_URL)", text)
-        self.assertNotIn("runs on claude", text)
-        self.assertNotIn(SECRET_URL, text)
+class StartTitle(Isolated):
+    """The SessionStart hook reads the session title once (the recipe's record uses it). The old warning for a role
+    file naming another program is gone with the role's provider: a role file names no provider."""
 
     def test_the_session_title_is_read_once_by_the_hook(self):
         from aia import claude
+        self.proc(os.getpid(), 900, ["python3", "-m", "aia", "hook", "session-start"])
+        self.proc(900, 1, ["/usr/bin/claude", "--agent", "role-a", "-n", "probe"])
         with mock.patch("aia.claude.session_title", wraps=claude.session_title) as m:
-            self.start()
+            hooks.session_start({"session_id": SID, "cwd": self.project, "source": "startup"})
         self.assertEqual(m.call_count, 1)
-
-    def test_a_renamed_session_finds_its_recipe(self):
-        # the process was started with -n old-name; /rename made the transcript title `probe`, whose recipe has the choice
-        self.named(SID, "probe")
-        self.start()
-        os.remove(os.path.join(self.tmp, "state", "restart", "provider-note-%s" % SID))
-        os.environ["CLAUDE_CODE_SESSION_ID"] = SID
-        self.assertEqual(cli("set", "launcher", "claude")[0], 0)
-        self.assertNotIn("role file says", self.start(argv=["--agent", "role-a", "-n", "old-name"]))
-
-    def test_silent_when_the_process_runs_the_roles_launcher(self):
-        self.assertNotIn("role file says", self.start({"AIA_LAUNCHER": os.path.join(self.bin, "wrapper-x")}))
-
-    def test_silent_when_the_person_has_chosen(self):
-        self.start()
-        os.remove(os.path.join(self.tmp, "state", "restart", "provider-note-%s" % SID))
-        os.environ["CLAUDE_CODE_SESSION_ID"] = SID
-        self.named(SID, "probe")
-        self.assertEqual(cli("set", "launcher", "claude")[0], 0)
-        self.assertNotIn("role file says", self.start())
-
-    def test_silent_without_a_role_launch_line(self):
-        self.write(os.path.join(self.project, ".claude", "agents", "role-b.md"), "---\nname: role-b\n---\nx\n")
-        self.assertNotIn("role file says", self.start(argv=["--agent", "role-b", "-n", "probe"]))
-
-    def test_a_failing_note_never_fails_the_hook(self):
-        with mock.patch.object(restart.state, "state_dir", side_effect=OSError("disk")):
-            text = self.start()
-        self.assertIn("work home", text.lower())
-        self.assertNotIn("role file says", text)
 
 
 class ProviderChangeRefused(Provider):

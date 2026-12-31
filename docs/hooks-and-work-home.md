@@ -114,8 +114,7 @@ place the classes are decided) is appended to `{state}/fallback/<session>.jsonl`
 
 1. With no pinned home and `AIA_HOME_PIN` set, pins that home (see above).
 2. Emits one context line: the pinned home and `context.md` age (`missing` / `updated N min ago`), or — no home — the
-   hint to pin one (`aia home set`); plus the provider note when the role's `launch:` program differs from the program
-   the session actually runs through and the person has not set a launcher.
+   hint to pin one (`aia home set`).
    `Test: tests/test_tiers_budget.py::SessionStart::test_pinned_home`,
    `tests/test_tiers_budget.py::SessionStart::test_pinned_home_without_context`,
    `tests/test_tiers_budget.py::SessionStart::test_no_pin_hint`,

@@ -12,7 +12,8 @@ aia up <name> [--provider P] [--model M] [--cwd DIR] [--home DIR] [--dangerously
 ```
 
 A session **with a role file** (an agent, a role in `agent_dirs`): `aia up <role> …` — the role file gives the directory
-and the launch line; `--cwd` is refused.
+and the launch flags (flags only: the provider is the session's own — its recipe's, or `--provider P` at the start, else
+plain `claude`); `--cwd` is refused.
 
 A session **without a role file**: give `--cwd DIR` (first start) or let it take the directory and the conversation from
 its recipe (`aia up <name>` after a previous start).

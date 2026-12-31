@@ -2,9 +2,11 @@
 
 - a recipe stores its provider alias (`provider`) and its `launcher` is resolved from the config on every read: an
   alias re-pointed in the config moves the session, an alias gone from it refuses by name;
-- a role's frontmatter `provider:` names the provider; the program of its `launch:` line is computed from the config;
-- `aia provider disable <alias> --move-to <target>` moves every session of the alias, lists role files naming it and
-  removes the alias from the user config (with a backup).
+- a role file names no provider: its `launch:` line is flags only (`role_launch`); the program is the session's own
+  config (its recipe) or `--provider` at the start, else plain claude — a `provider:` line or a leading program word of
+  an older file is ignored;
+- `aia provider disable <alias> --move-to <target>` moves every session of the alias, lists role files still naming it
+  and removes the alias from the user config (with a backup).
 """
 from __future__ import annotations
 
@@ -125,37 +127,33 @@ class RecipeProvider(Base):
         self.assertEqual((rec["provider"], rec["launcher"]), ("pb", "claude-pb"))
 
 
-class RoleProvider(Base):
-    def test_the_role_names_the_provider_and_the_program_is_computed(self):
-        self.role_file("probe", provider="pa", launch="claude-old --agent {role} -n {name} --dangerously-skip-permissions")
-        cfg = self.cfg()
-        self.assertEqual(launch_plan.role_launch(cfg, "probe", "p1"),
-                         ["claude-pa", "--agent", "probe", "-n", "p1", "--dangerously-skip-permissions"])
-        self.cfg_data["providers"]["pa"] = "claude-pc"
-        self.write_config(self.cfg_data)
-        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1")[0], "claude-pc")
+class RoleLaunch(Base):
+    """A role file names no provider: its `launch:` line is flags only, the program is the session's own config —
+    its recipe's `launcher`, `--provider` at the start, else plain claude."""
 
-    def test_flags_only_launch_line_gets_the_program_before_it(self):
-        self.role_file("probe", provider="pa", launch="--agent {role} -n {name}")
-        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["claude-pa", "--agent", "probe", "-n", "p1"])
-
-    def test_no_launch_line_takes_the_default_line_with_the_providers_program(self):
-        self.role_file("probe", provider="pa")
+    def test_the_role_launch_line_is_flags_only(self):
+        self.role_file("probe", launch="--agent {role} -n {name} --dangerously-skip-permissions")
         self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"),
-                         ["claude-pa", "--agent", "probe", "-n", "p1"])
+                         ["--agent", "probe", "-n", "p1", "--dangerously-skip-permissions"])
 
-    def test_a_role_naming_a_provider_gone_from_the_config_is_refused(self):
-        self.role_file("probe", provider="gone", launch="claude-x --agent {role} -n {name}")
-        with self.assertRaises(launch_plan.Refused) as e:
-            launch_plan.role_launch(self.cfg(), "probe", "p1")
-        self.assertIn("role probe names provider gone", str(e.exception))
-        self.assertIn("not in config providers", str(e.exception))
+    def test_a_leading_program_word_of_an_older_line_is_dropped(self):
+        self.role_file("probe", launch="claude-pa --agent {role} -n {name}")
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["--agent", "probe", "-n", "p1"])
 
-    def test_the_recipe_command_names_a_role_provider_gone_instead_of_a_dead_program(self):
+    def test_a_provider_line_of_an_older_file_gives_no_program(self):
         self.role_file("probe", provider="gone", launch="claude-x --agent {role} -n {name}")
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), ["--agent", "probe", "-n", "p1"])
+
+    def test_no_launch_line_is_nothing(self):
+        self.role_file("probe", provider="pa")
+        self.assertEqual(launch_plan.role_launch(self.cfg(), "probe", "p1"), [])
+
+    def test_the_recipe_command_takes_the_roles_flags_after_the_recipes_launcher(self):
+        self.role_file("probe", launch="--agent {role} -n {name}")
         self.recipe_file("s1", agent="probe", launcher="claude-pa", user_set=["launcher"])
         cmd = recipe.command(recipe.read("s1"), self.cfg())
-        self.assertTrue(cmd.startswith("# role probe names provider gone"), cmd)
+        self.assertTrue(cmd.startswith("cd %s && claude-pa --agent probe -n s1" % self.project), cmd)
+        self.assertIn("--resume %s" % SID, cmd)
 
 
 class Disable(Base):

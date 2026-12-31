@@ -172,12 +172,9 @@ def command(rec: dict, cfg: Optional[dict] = None) -> str:
                "aia session move %s <provider> (or aia provider disable %s --move-to <provider>)" \
                % (prov, rec.get("name"), prov)
     args = list(rec.get("args") or [])
-    try:
-        role = launch_plan.role_launch(cfg, rec["agent"], rec["name"]) if rec.get("agent") else []
-    except launch_plan.Refused as e:
-        return "# %s" % e
-    if role and os.path.basename(role[0]) == os.path.basename(rec.get("launcher") or "claude"):
-        argv = launch.compose(rec.get("identity"), rec.get("launcher"), role[1:] + args)  # the role's own launch flags, as a return builds them
+    role = launch_plan.role_launch(cfg, rec["agent"], rec["name"]) if rec.get("agent") else []
+    if role:  # the role's own launch flags first, as a return builds them
+        argv = launch.compose(rec.get("identity"), rec.get("launcher"), role + args)
     else:
         argv = launch.compose(rec.get("identity"), rec.get("launcher"), args)
         if rec.get("agent"):

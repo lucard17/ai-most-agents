@@ -117,15 +117,12 @@ def session_start(data: dict) -> None:
         pinned = False
     h = home.home_of(cfg, sid)
     by = " (pinned by the launcher's --home)" if pinned else ""
-    from . import restart
-    title = claude.session_title(sid) or ""  # read once for the note and the recipe
-    note = restart.provider_note(cfg, sid, procs.claude_ancestor(), dict(os.environ), title)
-    note = " " + note if note else ""
+    title = claude.session_title(sid) or ""  # read once for the recipe
     if h:
-        msg = "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary." + note
+        msg = "Work home: " + home.describe(h) + by + ". Read its context.md before acting on a summary."
     else:
         msg = ("No work home pinned for this session. For a task longer than one sitting pin one: "
-               "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current." + note)
+               "`aia home set` (→ <repo>/.work/<session name>/, or give a dir); keep its context.md current.")
     try:  # the project's named homes (config home.guard_dir): living list and the session's pin
         extra = home_guard.start_text(cfg, sid, data)
         if extra:

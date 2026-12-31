@@ -318,14 +318,16 @@ class Starts(TabBase):
             self.assertIn("not a discovered identity", err)
         self.assertEqual(self.new_tab_calls(), [])
 
-    def test_a_role_whose_launch_line_is_the_wrapper_is_an_identity(self):
+    def test_the_sessions_identity_comes_from_its_recipe_whatever_the_role_line(self):
+        # an older role line named a wrapper program first: the word is dropped, the account is the recipe's only
         self.role("devops", "launch: claude-bot-x --agent {role} -n {name}\n")
+        self.rec("devops", identity="claude-bot-x", user_set=["identity"])
         rc, _, err = tab_run(["open", "devops", "--new", "--no-verify", "--provider", "go"])
         self.assertEqual(rc, 0, err)
         self.assertTrue(self.tab_command("devops").startswith("cd %s && AIA_INNER=claude-go AIA_IDENTITY=claude-bot-x claude-bot-x " % self.project),
                         self.tab_command("devops"))
 
-    def test_the_persons_cleared_identity_beats_the_roles_launch_line(self):
+    def test_the_persons_cleared_identity_stays_cleared(self):
         self.role("devops", "launch: claude-bot-x --agent {role} -n {name}\n")
         self.rec("devops", identity=None, user_set=["identity"])
         rc, _, err = tab_run(["open", "devops", "--new", "--no-verify"])

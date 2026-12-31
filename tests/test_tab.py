@@ -221,11 +221,27 @@ class Open(Base):
         self.assertTrue(self.tab_command("reviewer").startswith("cd %s && " % other), self.tab_command("reviewer"))
         self.assertIn(other, err)
 
-    def test_role_launch_line_replaces_the_default(self):
-        self.role("local", "launch: claude-local --wait --agent {role} -n {name}\n")
+    def test_role_launch_line_gives_the_roles_flags_after_the_recipes_launcher(self):
+        from aia import recipe
+        self.config({"providers": {"loc": "claude-local"}})
+        self.role("local", "launch: --wait --agent {role} -n {name}\n")
+        recipe._write({"name": "local-2", "cwd": self.project, "provider": "loc", "launcher": "claude-local", "args": []})
         rc, _, err = run(["open", "local", "--name", "local-2", "--no-verify"])
         self.assertEqual(rc, 0, err)
         self.assertIn("&& claude-local --wait --agent local -n local-2; exec bash", self.tab_command("local-2"))
+
+    def test_role_launch_line_without_a_recipe_runs_plain_claude_with_the_roles_flags(self):
+        self.role("local", "launch: claude-local --wait --agent {role} -n {name}\n")
+        rc, _, err = run(["open", "local", "--name", "local-2", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("&& claude --wait --agent local -n local-2; exec bash", self.tab_command("local-2"))
+
+    def test_a_provider_of_the_call_starts_a_role_without_a_recipe(self):
+        self.config({"providers": {"pa": "claude-pa"}})
+        self.role("local")
+        rc, _, err = run(["open", "local", "--provider", "pa", "--new", "--no-verify"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("&& claude-pa --agent local -n local; exec bash", self.tab_command("local"))
 
     def test_no_previous_session_is_new(self):
         rc, out, _ = run(["open", "reviewer", "--no-verify"])

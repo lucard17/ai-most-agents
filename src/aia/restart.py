@@ -322,48 +322,6 @@ def return_command(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Opti
     return launch_plan.return_line(cfg, pid, sid, name, rec, program=program, model=model, new_sid=new_sid)
 
 
-def provider_note(cfg: dict, sid: str, pid: Optional[int], env: Optional[dict] = None,
-                  title: Optional[str] = None) -> str:
-    """SessionStart: one context line, once per session id, when the role's `launch:` program differs from the program
-    the session runs through (AIA_LAUNCHER, an unnamed provider, else plain claude) and the person has not set a
-    `launcher`. `env` — the session's own environment (the hook's). Never raises."""
-    try:
-        argv = procs.cmdline(pid) if pid else []
-        agent = _value(argv, "--agent")
-        if not agent or not sid:
-            return ""
-        if title is None:
-            title = claude.session_title(sid)
-        title = title or _value(argv, "-n") or _value(argv, "--name")
-        want = (launch_plan.role_launch(cfg, agent, title) or [""])[0]
-        if not want:
-            return ""
-        if env is None:
-            env = known_env(pid)
-        if env is None:
-            return ""  # unknown environment: nothing to compare
-        if env.get("AIA_LAUNCHER"):
-            have = os.path.basename(env["AIA_LAUNCHER"])
-        elif env.get("ANTHROPIC_BASE_URL"):
-            have = "an unnamed provider (ANTHROPIC_BASE_URL)"
-        else:
-            have = "claude"
-        rec = recipe.read(title) or {}
-        if {"launcher", "identity"} & set(rec.get("user_set") or []) or os.path.basename(want) == have:
-            return ""
-        mark = os.path.join(state.state_dir(C), "provider-note-%s" % sid)
-        if os.path.exists(mark):
-            return ""
-        with open(mark, "w", encoding="utf-8") as f:
-            f.write(want + "\n")
-        return ("Role %s runs on %s, its role file says %s. Ask the person which is right; the answer goes to "
-                "`aia recipe set %s launcher <program>|claude` (a restart repeats the recipe, never the role file)."
-                % (agent, have, os.path.basename(want), title or "<name>"))
-    except Exception as e:  # a hint never fails the hook
-        _log("provider note %s: %r" % (sid, e))
-        return ""
-
-
 def _value(argv: list, flag: str) -> str:
     return argv[argv.index(flag) + 1] if flag in argv[:-1] else ""
 

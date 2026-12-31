@@ -98,38 +98,21 @@ def role_workdir(cfg: dict, role: str) -> str:
     return config.expand(wd, cfg["_root"]) if wd else cfg["_root"]
 
 
-def role_provider(cfg: dict, role: str) -> str:
-    """`provider:` of the role's frontmatter — the provider alias the role is bound to by name; the program is resolved
-    from the config `providers` table at every start (its `launch:` line's first word is then replaced by it)."""
-    return role_field(cfg, role, "provider") if role else ""
-
-
 def role_launch(cfg: dict, role: str, name: str) -> List[str]:
-    """`launch:` of the role's frontmatter — the role's own launch line instead of `tab.launch`, e.g. a wrapper that
-    runs claude against another model: `launch: claude-local --wait --agent {role} -n {name}`. [] — none.
-    A frontmatter `provider: <alias>` makes the config the source of the program: the alias is resolved here, the
-    first word of the launch line (the old program) is replaced (a line starting with flags gets the program before
-    them; no launch line — the default `tab.launch` with the provider's program). An alias not in the config raises
-    Refused with the role's name."""
+    """`launch:` of the role's frontmatter — the role's own launch FLAGS; the program is not the role's word: the
+    session's own config decides it (the recipe's provider; `--provider` at the start; else plain claude). The line is
+    written as flags, e.g. `launch: --agent {role} -n {name} --dangerously-skip-permissions`. A leading non-flag word
+    of an older file (the program the file used to name) is dropped, as is the frontmatter `provider:` line: a role
+    file no longer names a provider. [] — none."""
     line = role_field(cfg, role, "launch") if role else ""
     try:
         argv = shlex.split(line)
     except ValueError:
         return []
     argv = [a.replace("{role}", role).replace("{name}", name) for a in argv]
-    prov = role_provider(cfg, role)
-    if not prov:
-        return argv
-    prog = providers.resolve(cfg, prov)
-    if prog is None:
-        raise Refused("role %s names provider %s, which is not in config providers — the role cannot start. Fix: "
-                      "`aia session move <name> <provider>` for the session, `provider:` in the role file, or "
-                      "`aia provider disable %s --move-to <provider>` for every session of it"
-                      % (role, prov, prov))
-    if not argv:
-        tmpl = [str(a).replace("{role}", role).replace("{name}", name) for a in (cfg.get("tab") or {}).get("launch") or []]
-        argv = tmpl or ["claude", "--agent", role, "-n", name]
-    return [prog] + argv[1:] if not argv[0].startswith("-") else [prog] + argv
+    if argv and not argv[0].startswith("-"):
+        argv = argv[1:]
+    return argv
 
 
 # program choice ------------------------------------------------------------------------------------------------------
@@ -272,12 +255,9 @@ def _provider_programs(cfg: dict, declared: bool = False) -> list:
 
 def person_args(cfg: dict, program: str, agent: str, name: str, args: list) -> list:
     """The person's own extras of `args` without what the role file and the recipe already say: `--agent`/`-n`/`--name`
-    pairs and, when the role's `launch:` line starts with the same program, the flags that line carries itself."""
-    try:
-        launch = role_launch(cfg, agent, name or "") if agent else []
-    except Refused:
-        launch = []  # the launch decision reports an unknown role provider; the recorder itself stays quiet
-    own = set(launch) if launch and os.path.basename(launch[0]) == os.path.basename(program) else set()
+    pairs and the flags the role's `launch:` line carries itself."""
+    launch = role_launch(cfg, agent, name or "") if agent else []
+    own = set(launch)
     rest, i = [], 0
     while i < len(args):
         a = args[i]
@@ -333,8 +313,8 @@ def return_line(cfg: dict, pid: Optional[int], sid: str, name: str, rec: Optiona
     args = lb.carried(args_of(rec.get("args")), progs, cwd, drop, wrapper, cfg=cfg)
     launch = role_launch(cfg, agent, name) if agent else []
     rest = person_args(cfg, program, agent, name, args)
-    if launch and os.path.basename(launch[0]) == os.path.basename(program):
-        out = [program] + launch[1:] + rest  # the role's own launch line first, as the role file writes it
+    if launch:  # the role's own launch flags first, then the person's extras
+        out = [program] + launch + rest
     else:  # the same order as the recipe's own `command`: the person's extras, then the role and the name
         out = [program] + rest + (["--agent", agent] if agent else []) + (["-n", name] if name else [])
     if model:

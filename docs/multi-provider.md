@@ -144,26 +144,27 @@ A session keeps its provider by the alias of the config `providers` table, not b
   next read and return. An alias gone from the config leaves the recorded launcher and every launch refuses by the
   alias (`return_program`, `declared_program`, the recipe's `command` line, the readiness check) with the fix
   `aia session move <name> <provider>` / `aia provider disable <alias> --move-to <provider>`;
-- a role's frontmatter may name `provider: <alias>` instead of the program: the program of its `launch:` line is
-  resolved from the config at every start (the first word of the line is replaced; a line starting with flags or no
-  line at all — the default `tab.launch` — gets the program first). An alias not in the config refuses the start
-  naming the role (`launch_plan.Refused`);
+- a role file never names a provider: its `launch:` line is flags only (`launch: --agent {role} -n {name}
+  --dangerously-skip-permissions`), and a `provider:` line or a leading program word of an older file is ignored
+  (`role_launch`). The program of a start is the session's own config — the recipe's `launcher` (resolved from its
+  `provider`); a session without a recipe takes `--provider <alias>` of the call (`aia up <name> --provider P`,
+  `aia tab open --provider P`), else the default `tab.launch` (plain `claude`);
 - `aia provider disable <alias> --move-to <target> [--dry] [--keep-config]` retires a provider by name: every
   session whose recipe names the alias is moved to the target (`providers.apply`: recipe = target; the files follow at
   each session's next start), a live session is listed and left alone while it runs, role files still naming the alias
-  (`provider:` or the old launcher in `launch:`) are listed for their `provider:` line, and the alias is removed from
-  the user config `providers` table — a backup `config.json.bak-<time>-disable-<alias>` is written first
-  (`--keep-config` leaves the config). `--dry` writes nothing. Exit 1 when anything was left (live, failed, role
-  file, config note), 2 usage or an unknown provider.
+  in their frontmatter (`provider:` or a launcher word in `launch:` — an older habit) are listed to be cleaned, and the
+  alias is removed from the user config `providers` table — a backup `config.json.bak-<time>-disable-<alias>` is
+  written first (`--keep-config` leaves the config). `--dry` writes nothing. Exit 1 when anything was left (live,
+  failed, role file, config note), 2 usage or an unknown provider.
 `Test: tests/test_provider_name.py::RecipeProvider::test_a_new_recipe_stores_the_provider_name_and_read_resolves_its_launcher`,
 `tests/test_provider_name.py::RecipeProvider::test_repointing_the_alias_in_the_config_moves_the_session`,
 `tests/test_provider_name.py::RecipeProvider::test_a_provider_gone_from_the_config_is_refused_by_name`,
 `tests/test_provider_name.py::RecipeProvider::test_moving_to_another_provider_records_its_name`,
-`tests/test_provider_name.py::RoleProvider::test_the_role_names_the_provider_and_the_program_is_computed`,
-`tests/test_provider_name.py::RoleProvider::test_flags_only_launch_line_gets_the_program_before_it`,
-`tests/test_provider_name.py::RoleProvider::test_no_launch_line_takes_the_default_line_with_the_providers_program`,
-`tests/test_provider_name.py::RoleProvider::test_a_role_naming_a_provider_gone_from_the_config_is_refused`,
-`tests/test_provider_name.py::RoleProvider::test_the_recipe_command_names_a_role_provider_gone_instead_of_a_dead_program`,
+`tests/test_provider_name.py::RoleLaunch::test_the_role_launch_line_is_flags_only`,
+`tests/test_provider_name.py::RoleLaunch::test_a_leading_program_word_of_an_older_line_is_dropped`,
+`tests/test_provider_name.py::RoleLaunch::test_a_provider_line_of_an_older_file_gives_no_program`,
+`tests/test_provider_name.py::RoleLaunch::test_no_launch_line_is_nothing`,
+`tests/test_provider_name.py::RoleLaunch::test_the_recipe_command_takes_the_roles_flags_after_the_recipes_launcher`,
 `tests/test_provider_name.py::Disable::test_disable_moves_sessions_lists_roles_and_drops_the_alias`,
 `tests/test_provider_name.py::Disable::test_dry_changes_nothing`,
 `tests/test_provider_name.py::Disable::test_a_live_session_is_left_on_the_old_provider`,

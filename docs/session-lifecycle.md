@@ -260,8 +260,8 @@ One allow-list in `launch.py` — `launch.carried` / `launch.without_derived`, t
 - **The editor's `args` key**: the configuration tab's field «Доп. флаги (args)» and `aia session set <name> args='…'`
   show and edit the recipe's `args` as one shell-quoted line (an empty line or `default` clears); the engine is
   `session_edit` (`tests/test_session_edit.py::Show`, `Pending`, `Apply`).
-- Two reads of the process stay outside the line itself: `restart.provider_note` (a SessionStart context note) reads `--agent`
-  of the process it was started with, and `restart.run` reads the pane shell's parent line to type the fresh environment. `compact.relaunch_bg` and `tab.cmd_bg` carry the recipe's
+- Two reads of the process stay outside the line itself: `restart.run` reads the pane shell's parent line to type the
+  fresh environment, and `restart.return_command` reads the live process's environment (through `return_program`). `compact.relaunch_bg` and `tab.cmd_bg` carry the recipe's
   `args` (a background session keeps its extras).
   Neither builds a launch line. `Test: tests/test_tab.py::Background::test_bg_carries_the_persons_extras_of_the_recipe`.
 - `Test: tests/test_launch.py::Carried`,
