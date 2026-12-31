@@ -717,7 +717,7 @@ class RestartProvider(Base):
         with mock.patch.object(restart, "run", return_value=0) as r:
             rc, out = out_of(restart.main, ["run", "probe", "--provider", "go"])
         self.assertEqual(rc, 0, out)
-        r.assert_called_once_with("probe", False, 0.0, "")
+        r.assert_called_once_with("probe", False, 0.0, "", new=False)
         self.assertEqual(recipe.read("probe")["launcher"], "claude-go")
 
     def test_a_provider_restart_keeps_the_identity_in_the_recipe(self):
@@ -726,6 +726,6 @@ class RestartProvider(Base):
         with mock.patch.object(restart, "run", return_value=0) as r:
             rc, out = out_of(restart.main, ["run", "bot", "--provider", "go"])
         self.assertEqual(rc, 0, out)
-        r.assert_called_once_with("bot", False, 0.0, "")
+        r.assert_called_once_with("bot", False, 0.0, "", new=False)
         rec = recipe.read("bot")
         self.assertEqual((rec["launcher"], rec["identity"]), ("claude-go", "claude-bot-x"))
