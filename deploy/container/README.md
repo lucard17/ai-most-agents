@@ -158,7 +158,7 @@ its own channels) and treat it as readable by the model.
 | bot token | secret file `bot-token` -> `~/.config/aimost/bots/<connection>/<role>` (400) | you, once | `link`, `dispatch`, the session's `aimost post` |
 | `EDGE_SECRET` | secret file `edge-secret` -> a line of `~/.config/aimost/connections/<connection>.env` (600) | you, once | the same |
 | the connection | `conf/connection.env` (template, **no secrets**; start fails when a key has `SECRET`, `TOKEN` or `PASSWORD`) | you | `install-bridge.sh` at every start |
-| guard and prefix files | `conf/aimost/*`: `props-prefix`, `private-patterns`, `confirm-patterns`, `confirm-deny`, `peer-writable` -> `~/.config/aimost/` | you | the bridge and its hooks |
+| guard and prefix files | `conf/aimost/*`: `props-prefix`, `private-patterns`, `confirm-patterns`, `confirm-deny`, `peer-writable`, `peer-bots` -> `~/.config/aimost/` | you | the bridge and its hooks |
 | the wake registry | `~/.config/aimost/wake.list`: the role, adapter `claude`, `relaunch = "off"` (`AIA_BOT_WAKE_RELAUNCH`) | the start | `dispatch` |
 | inbox, marks, cursors, questions | `/var/lib/aimost` = `/var/lib/aia-bot/<role>/state` on the host | the bridge | the bridge, the session's hooks |
 
@@ -169,11 +169,17 @@ silent where they are missing). The connection name (`AIA_BOT_CONNECTION`, defau
 trailing comment off a value). The template must name this role in `SESSIONS` (the start fails otherwise); `SESSIONS_CWD`, `RELAY`,
 `BOT_SHARED`, `THREAD_ROUTE` and `HOOK_URL` do not belong in it.
 
+`peer-bots` (ai-most 0.2.42): a container's connection carries only this role's bot token, so another role's bot posting in the chat
+is an ordinary "peer" post — and a peer post makes the turn it starts read-only (`aimost peer-guard`). The file names our other
+bots (one login per line, lower case, no `@`; `#` comments) whose posts are still delivered but no longer make a turn read-only:
+put the whole set of our mp role bots into every role's `conf/aimost/peer-bots`. Without the file every own bot's post trips the
+guard in a container; on a workstation (one connection for all bots) they are trusted without it.
+
 Setup for a role `<role>` on the host:
 
 ```bash
 sudo install -m 644 connection.env /etc/aia-bot/<role>/conf/connection.env     # from deploy/container/connection.env.example, filled in
-sudo install -d /etc/aia-bot/<role>/conf/aimost                               # optional plain files: props-prefix, private-patterns, ...
+sudo install -d /etc/aia-bot/<role>/conf/aimost                               # optional plain files: props-prefix, private-patterns, peer-bots, ...
 sudo deploy/container/bin/aia-bot key <role> bot-token                        # typed hidden, written 600
 sudo deploy/container/bin/aia-bot key <role> edge-secret
 # secrets.conf: the lines of secrets.example.conf (bot-token, edge-secret agent optional); services.conf: the default has link and dispatch
