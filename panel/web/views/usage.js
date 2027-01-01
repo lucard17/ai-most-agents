@@ -3,7 +3,8 @@
 // сессии); клик разворачивает подробности (модели, дни, peak / off-peak) и не сворачивает другие строки — открытые
 // перечислены в адресе `p=<алиас>,<алиас>`; сортировка (`so=` в адресе: spend по расходу, alias по имени, week по
 // недельному окну, requests по ответам, manual — вручную перетаскиванием, порядок в localStorage `ui.provOrder`).
-// Затем блок DeepSeek (баланс и расход за 24 ч), расход по моделям, дашборд aia в рамке и в самом низу — роли
+// Затем блок DeepSeek (баланс и расход за 24 ч), блок прокси-failover (/api/proxy: состояния go-аккаунтов, ключ
+// запасного, расход fallback за сегодня и потолок), расход по моделям, дашборд aia в рамке и в самом низу — роли
 // (агенты) за период.
 import { html, usePoll, navigate, useLocal, Chev } from '/ui/kit.js';
 import { useState } from 'preact/hooks';
@@ -29,6 +30,24 @@ export function DeepSeek() {
       <div class="dim" title="Баланс DeepSeek отдаёт с задержкой, а пополнение в расход не входит: цифры сходятся не сразу.">баланс приходит с задержкой; пополнения не считаются</div></div>
     ${s.length > 1 ? html`<div class="card"><b>Баланс за 24 ч</b><${Lines} xs=${s.map(p => p[0])} lines=${[{ label: 'баланс', color: '#6a8ad0', ys: s.map(p => p[1]) }]} yfmt=${v => '$' + v.toFixed(2)} height=${70} /></div>` : null}
   </div>`;
+}
+
+// Прокси-failover: то же, что `aia proxy status --json`. Аккаунты go-* — состояние (основной / запасной (открыт) /
+// проба), сбои в окне и сколько открыт; запасной — ключ found/missing, расход за сегодня (UTC) против потолка, пауза.
+const PX_STATE = { closed: 'основной', open: 'запасной (открыт)', half: 'проба' };
+export function Proxy() {
+  const d = usePoll('/api/proxy', 30000, null);
+  if (!d) return null;
+  if (!d.running) return d.enabled ? html`<div class="dim" style="margin:10px 14px 0">прокси-failover не запущен (${d.listen || '—'})</div>` : null;
+  const ps = Object.entries(d.providers || {});
+  return html`<h3 style="margin:14px 14px 0">Прокси-failover <small class="dim">${d.listen} · запасной ${d.fallback || '—'}: ${d.key === 'found' ? 'ключ есть' : 'ключа нет'}</small></h3>
+    <div class="cards" style="margin:6px 14px 0">
+      <div class="card"><b>Запасной расход за сегодня (UTC)</b><div class="num">${usd(d.today_usd)}</div>
+        <div class="dim">${d.daily_usd ? 'потолок ' + usd(d.daily_usd) + (d.paused ? ' — пауза' : '') : 'потолок не задан'}</div></div>
+      ${ps.map(([name, v]) => html`<div class="card"><b>${name}</b>
+        <div>${PX_STATE[v.state] || v.state}${v.fails_in_window ? ' · сбоев в окне: ' + v.fails_in_window : ''}</div>
+        ${v.open_for ? html`<div class="dim">открыт ${v.open_for} с</div>` : null}</div>`)}
+    </div>`;
 }
 
 // Подписки и провайдеры одной строкой на алиас: лимиты из /api/limits, расход из /api/usage-providers (за период).
@@ -191,6 +210,7 @@ export function Usage({ route }) {
     <div class="seg" style="margin:10px 14px 0">${DAYS.map(n => html`<span class=${'chip' + (n === days ? ' on' : '')} onClick=${() => go({ d: n })}>${n} д</span>`)}</div>
     <${Providers} days=${days} expanded=${expanded} onToggle=${toggle} sort=${sort} onSort=${k => go({ so: k })} order=${order} onOrder=${onOrder} />
     <${DeepSeek} />
+    <${Proxy} />
     <div style="margin:10px 14px 0"><${Models} days=${days} /></div>
     <iframe class="term" style="min-height:70vh" src="http://usage.localhost/" title="Расход агентов (aia dashboard)"></iframe>
     <${Roles} days=${days} /></div>`;

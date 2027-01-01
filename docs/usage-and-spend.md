@@ -578,3 +578,14 @@ windows and their resets, balances, slots, anchor), the recent part keeps every 
   sample and no error, the key never appears in answers, logs or errors), and keeps samples for 14 days in `panel.db`
   (`ds_balance`). "Spent by balance" is the sum of drops between adjacent samples over 24 h (a top-up rise is not
   counted); "by our count" is `usage.cost_between` over the same 24 h, to compare the two — the balance API lags.
+- **Proxy failover** (`panel/collectors/proxy.py`, `/api/proxy`, cache 15 s): what `aia proxy status --json` sees — the
+  proxy's `GET /__status` on `proxy_failover.listen` from the aia config (`aia.proxy_failover.fetch_status`); never a
+  key (accounts closed/open/half, fallback key found/missing, today's USD against `daily_usd`, paused). Not running —
+  `{running: false, enabled, listen}`. The «Расходы» page has a «Прокси-failover» block (`Proxy` in
+  `web/views/usage.js`: per-account state and failures in window, fallback spend today of the cap, pause); the
+  «Внимание» window polls the same route and shows a «Прокси-failover» section only for troubles (open probe, paused,
+  key missing, proxy not running while enabled). Details of the proxy itself — `docs/proxy-failover.md`.
+  `Test: panel/tests/test_proxy.py::Collector::test_a_running_proxy_status_passes_through_with_running_true`,
+  `panel/tests/test_proxy.py::Collector::test_not_running_keeps_enabled_and_listen_of_the_config`,
+  `panel/tests/test_proxy.py::Route::test_proxy_route_answers_the_status`,
+  `panel/tests/test_web_static.py::Static::test_the_proxy_block_is_in_spend_and_its_troubles_in_attention`.

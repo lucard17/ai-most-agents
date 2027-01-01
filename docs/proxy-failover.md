@@ -83,6 +83,17 @@ ever talks to the proxy. Rule and tests: this file, `tests/test_proxy_failover.p
   `Test: tests/test_proxy_failover.py::Routing::test_daily_cap_stops_the_failover`,
   `tests/test_proxy_failover.py::Routing::test_errors_open_the_circuit_and_the_same_request_is_served_by_the_fallback`.
 
+## Panel
+
+- The Workbench panel reads the same status: `/api/proxy` (`panel/collectors/proxy.py` — `fetch_status` on the configured
+  `listen`, 15 s cache; not running gives `running: false` with `enabled`/`listen`; no key ever). The «Расходы» page
+  shows a «Прокси-failover» block (per-account state, failures, fallback spend today of the cap, pause); the «Внимание»
+  window shows a section only for troubles (circuit open or probe due, paused, key missing, not running while enabled).
+  `Test: panel/tests/test_proxy.py::Collector::test_a_running_proxy_status_passes_through_with_running_true`,
+  `panel/tests/test_proxy.py::Collector::test_not_running_keeps_enabled_and_listen_of_the_config`,
+  `panel/tests/test_proxy.py::Route::test_proxy_route_answers_the_status`,
+  `panel/tests/test_web_static.py::Static::test_the_proxy_block_is_in_spend_and_its_troubles_in_attention`.
+
 ## Limits
 
 - Context window: Claude Code holds the primary's window (e.g. 1 000 000 for go); the fallback model may have a

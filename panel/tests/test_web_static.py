@@ -538,6 +538,21 @@ class Static(unittest.TestCase):
         self.assertIn("d.limits.map", att)
         self.assertIn("last_ok", att)
 
+    def test_the_proxy_block_is_in_spend_and_its_troubles_in_attention(self):
+        js = read("views/usage.js")
+        self.assertIn("usePoll('/api/proxy', 30000, null)", js)
+        self.assertIn("export function Proxy", js)
+        self.assertIn("Прокси-failover", js)
+        self.assertIn("daily_usd", js)
+        self.assertIn("paused", js)
+        self.assertIn("key === 'found'", js)
+        self.assertIn("<${Proxy} />", js)
+        self.assertGreater(js.index("<${Proxy} />"), js.index("<${DeepSeek} />"))
+        att = read("views/attention.js")
+        self.assertIn("usePoll('/api/proxy', 15000, null)", att)
+        self.assertIn("pxBad", att)
+        self.assertIn("px.providers", att)
+
     def test_the_inbox_mode_badge_sits_on_every_session_row_and_card(self):
         js = read("views/sessions.js")
         self.assertIn("const InboxMode", js)

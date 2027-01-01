@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, asks as casks, inbox_mode as cinboxmode, events as cevents, doc as cdoc, adapters, status as sts
+from collectors import agent as agent_card, attention, actions, groups, registry, deepseek as cdeepseek, proxy as cproxy, models as cmodels, nodes as cnodes, limits as climits, usage_providers as cusageprov, usage_roles as cusageroles, session_mode as csessionmode, asks as casks, inbox_mode as cinboxmode, events as cevents, doc as cdoc, adapters, status as sts
 from collectors import tree as ctree, jobs as cjobs, manifest as cmanifest, openlink
 from collectors.cache import _cache, _lock, cached
 from collectors.tree import sess_index, tmux_items, ctx_pct, log_model, unread, _mark_name   # the readers live in collectors/tree.py
@@ -190,6 +190,10 @@ def get_deepseek(h, q):                                # баланс DeepSeek �
     return h._send(200, cached("ds", 30, ds))
 
 
+def get_proxy(h, q):                                   # прокси-failover: как `aia proxy status --json` (GET /__status), кэш 15 с
+    return h._send(200, json.dumps(cached("proxy", 15, cproxy.data), ensure_ascii=False))
+
+
 def get_limits(h, q):                                  # лимиты подписок: слой aia limits и его кэш (limits.max_age); ошибка слоя — поле error, не 500
     # one cache entry "limits" holds the dict (Attention reads it too): serialise here, never cache the JSON under it
     return h._send(200, json.dumps(cached("limits", 30, climits.data), ensure_ascii=False))
@@ -358,6 +362,7 @@ GET_ROUTES = {
     "/api/role": get_role,
     "/api/deepseek": get_deepseek,
     "/api/limits": get_limits,
+    "/api/proxy": get_proxy,
     "/api/session-mode": get_session_mode,
     "/api/usage-providers": get_usage_providers,
     "/api/usage-provider": get_usage_provider,
