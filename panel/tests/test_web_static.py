@@ -606,6 +606,11 @@ class Static(unittest.TestCase):
         self.assertIn("const COLS = ['', 'подписка', 'семья', 'доля', '5h', 'week', 'month', 'другие окна', 'ответы · $', 'сессии'];", js)   # column headers
         self.assertIn("<${ProviderCols} />", js)
         self.assertIn("устарело", js)                                                      # last known numbers on a failed source
+        css = read("style.css")
+        tmpl = "grid-template-columns:1.5em 9em 4.5em 4.5em 11em 11em 11em auto 1fr 4.5em;"
+        self.assertIn(".pv-head{display:grid;" + tmpl, css)                                # the header and the rows share one grid
+        self.assertIn(".pv-cols{display:grid;" + tmpl, css)
+        self.assertIn("font-size:var(--fs-base);color:var(--dim)}.pv-cols span{white-space:nowrap;font-size:var(--fs-sm)}", css)   # em widths on the base font, labels small
         self.assertIn("/ui/limits.js", js)                                                # the same limit row as in Sessions
         self.assertIn("p.models", js)                                                     # models inside the provider
         self.assertIn("'cost_usd' in p", js)
