@@ -408,7 +408,13 @@ A row: `alias`, `family`, `launcher`, `source`, `status` (`ok` | `error` | `unkn
 observed, unix), `fetched_at`, `windows` (`key` — `5h` | `week` | `month` — `used_percent`, `resets_at`), `balances`
 (`currency`, `amount`), `notes`; optional `spend`, `capacity`, `stale`, `last_ok` (the last successful poll of that
 subscription, unix), and on a failed row `error_count` (consecutive failed polls) and `error_since` (when the streak
-began). A transient network failure of an HTTP poll (`URLError`, `OSError`/`TimeoutError`, HTTP 429 or 5xx) is retried
+began). A failed poll keeps the previous known state of the subscription — `windows` with their reset times,
+`balances`, `capacity` — from the previous cache row, else from the newest history line that had it, and marks the row
+`stale` (the history line of the failure stays bare, without the carried `w`/`b`): a transient error never blanks the
+numbers in the panel or in `aia limits --json`. The scheduled poll is `aia dispatch once` (timer, every 5 minutes;
+`docs/dispatch.md`) — its limits step runs `limits.collect(refresh=True)`, so the state and the history are collected
+whether or not the panel is open; the panel only reads the cache. A transient network failure of an HTTP poll
+(`URLError`, `OSError`/`TimeoutError`, HTTP 429 or 5xx) is retried
 up to 3 attempts (`RETRY_ATTEMPTS`) with a doubling pause (0.4 s, 0.8 s — `RETRY_PAUSE`); a client HTTP error or a
 broken JSON answer is returned at once. A key goes only into a request header — never
 into a row, an error text or a log; an adapter's failure is its row's error and never hides the other rows.
@@ -450,6 +456,9 @@ step calls `limits.collect(..., refresh=True)` so the history is dense.
 `tests/test_limits.py::RetryAndErrors::test_failed_polls_keep_last_ok_count_the_streak_and_are_logged`,
 `tests/test_limits.py::RetryAndErrors::test_the_history_recovers_the_streak_when_the_cache_is_gone`,
 `tests/test_limits.py::RetryAndErrors::test_the_alert_threshold_is_configurable`,
+`tests/test_limits.py::RetryAndErrors::test_a_failed_poll_keeps_the_last_known_windows_from_the_cache`,
+`tests/test_limits.py::RetryAndErrors::test_without_the_cache_a_failed_poll_restores_the_last_known_windows_from_the_history`,
+`tests/test_limits.py::RetryAndErrors::test_a_failed_balance_poll_keeps_the_last_balance`,
 `tests/test_limits.py::Cli::test_json_holds_the_rows_and_no_key`,
 `tests/test_limits.py::Cli::test_a_bad_argument_exits_2`,
 `tests/test_limits.py::Correlate::test_history_line_carries_reset_times_only_when_known`.

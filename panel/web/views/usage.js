@@ -94,7 +94,10 @@ function sortRows(rows, sort, order) {
 // (лимиты, токены, модели, живые сессии, модели и дни peak / off-peak). Строки раскрываются независимо друг от друга.
 // Грип ⋮⋮ тянет строку на другое место — порядок становится ручным.
 // Окна лимитов в свёрнутой строке — колонками таблицы: процент и время сброса рядом, без наведения.
+// Над списком — подписи колонок (.pv-cols): та же сетка, что у строки (.pv-head).
 const WIN_COLS = ['5h', 'week', 'month'];
+const COLS = ['', 'подписка', 'семья', 'доля', '5h', 'week', 'month', 'другие окна', 'ответы · $', 'сессии'];
+const ProviderCols = () => html`<div class="pv-cols" aria-hidden="true">${COLS.map((c, i) => html`<span class=${i === 8 ? 'pv-sum' : ''}>${c}</span>`)}</div>`;
 const fmtReset = ts => {
   const d = new Date(ts * 1000), now = new Date();
   const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -121,7 +124,7 @@ function ProviderRow({ x, days, open, onToggle, sessions, dragName, onDragStart,
       <span class="pv-c">${fam && fam !== alias ? html`<span class="tag badge">${fam}</span>` : null}</span>
       <span class="pv-c">${p ? html`<span class="lp badge" title="доля взвешенных токенов всех провайдеров за период">${p.share_pct.toFixed(1)}%</span>` : null}</span>
       ${WIN_COLS.map(k => html`<span class="pv-c pv-win">${winCell(ws.find(w => w.key === k))}</span>`)}
-      <span class="pv-c">${ws.filter(w => !WIN_COLS.includes(w.key)).map(winCell)}${l && l.status === 'error' ? html`<span class="lp badge c" title=${l.error || 'ошибка'}>ошибка</span>` : null}</span>
+      <span class="pv-c">${ws.filter(w => !WIN_COLS.includes(w.key)).map(winCell)}${l && l.status === 'error' ? html`<span class="lp badge c" title=${l.error || 'ошибка'}>ошибка</span>` : null}${l && l.status === 'error' && l.stale ? html`<span class="lp badge w" title="последнее известное значение — источник сейчас не отвечает">устарело</span>` : null}</span>
       ${p ? html`<span class="pv-sum">${p.requests} отв.${p.subagent_requests ? ' (+' + p.subagent_requests + ' суб)' : ''}${'cost_usd' in p ? ' · ' + usd(p.cost_usd) : ''}${'output_cost_usd' in p ? ' · выход ' + usd(p.output_cost_usd) : ''}</span>` : html`<span class="pv-sum dim">за ${days} д ответов нет</span>`}
       <span class="dim pv-sessn" title="живых сессий на провайдере сейчас">${on ? on.length + ' сесс.' : ''}</span>
     </div>
@@ -157,6 +160,7 @@ export function Providers({ days, expanded, onToggle, sort, onSort, order, onOrd
   return html`<h3 style="margin:14px 14px 0">Провайдеры и подписки <small class="dim">лимиты подписок (aia limits) и расход за ${days} д по базе aia usage</small></h3>
     ${fams.length ? html`<div class="pv-fams" style="margin:6px 14px 0">${fams.map(f => html`<span class="lp badge" title=${'провайдеры: ' + f.providers.join(', ')}>${f.family} ${f.share_pct.toFixed(1)}%${'cost_usd' in f ? ' · ' + usd(f.cost_usd) : ''}</span>`)}${tot && tot.requests ? html`<span class="dim">всего ${tot.requests} отв.${tot.subagent_requests ? ' (+' + tot.subagent_requests + ' суб-агентов)' : ''}${tot.cost_usd != null ? ' · ' + usd(tot.cost_usd) : ''}</span>` : null}</div>` : null}
     <div class="pv-sort"><span class="dim">сортировка:</span>${SORTS.map(([k, l]) => html`<span class=${'chip' + (sort === k ? ' on' : '')} onClick=${() => onSort(k)}>${l}</span>`)}</div>
+    ${rows.length ? html`<${ProviderCols} />` : null}
     <div class="pv-list">${rows.map(x => html`<${ProviderRow} key=${x.alias} x=${x} days=${days} open=${expanded.includes(x.alias)} onToggle=${() => onToggle(x.alias)} sessions=${sess || {}}
       dragName=${drag} onDragStart=${setDrag} onDragEnd=${() => setDrag(null)} onDragOver=${setDrag} onDrop=${a => { const from = drag; setDrag(null); if (from) move(from, a); }} />`)}</div>
     ${!rows.length ? html`<div class="dim" style="margin:8px 14px 0">данных нет: подписок в конфиге нет, база расхода не читается</div>` : null}

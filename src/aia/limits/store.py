@@ -216,8 +216,9 @@ def _append_history(rows: list, now: float, days: int) -> None:
 
 
 def _history_status() -> dict:
-    """{alias: {"last_ok", "errors", "error_since"}} from the history, scanned newest first: the trailing run of
-    `error` lines and the last `ok` time of each subscription."""
+    """{alias: {"last_ok", "errors", "error_since"[, "w", "wr", "w_at", "b", "b_at", "c"]}} from the history, scanned
+    newest first: the trailing run of `error` lines, the last `ok` time of each subscription and — when an ok line
+    carried them — its last known windows (`w`, `wr`, `w_at`), balances (`b`, `b_at`) and capacity (`c`)."""
     out = {}
     try:
         with open(history_path(), encoding="utf-8", errors="replace") as f:
@@ -239,6 +240,15 @@ def _history_status() -> dict:
             if cur["last_ok"] is None:
                 cur["last_ok"] = int(at)
             cur["open"] = False
+            if isinstance(h.get("w"), dict) and h["w"] and "w" not in cur:
+                cur["w"] = h["w"]
+                cur["wr"] = h["wr"] if isinstance(h.get("wr"), dict) else {}
+                cur["w_at"] = int(at)
+            if isinstance(h.get("b"), dict) and h["b"] and "b" not in cur:
+                cur["b"] = h["b"]
+                cur["b_at"] = int(at)
+            if "c" in h and "c" not in cur:
+                cur["c"] = h["c"]
         elif st == "error":
             if cur["open"]:
                 cur["errors"] += 1

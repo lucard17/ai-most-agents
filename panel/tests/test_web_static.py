@@ -603,6 +603,9 @@ class Static(unittest.TestCase):
         self.assertIn("usePoll('/api/provider-sessions', 60000, null)", js)
         self.assertIn("export function Providers", js)
         self.assertIn("ProviderRow", js)
+        self.assertIn("const COLS = ['', 'подписка', 'семья', 'доля', '5h', 'week', 'month', 'другие окна', 'ответы · $', 'сессии'];", js)   # column headers
+        self.assertIn("<${ProviderCols} />", js)
+        self.assertIn("устарело", js)                                                      # last known numbers on a failed source
         self.assertIn("/ui/limits.js", js)                                                # the same limit row as in Sessions
         self.assertIn("p.models", js)                                                     # models inside the provider
         self.assertIn("'cost_usd' in p", js)
@@ -615,7 +618,7 @@ class Static(unittest.TestCase):
         self.assertNotIn("seg", models)                                                   # Models has no period chips of its own
         self.assertNotIn("setDays", models)
         css = read("style.css")
-        for sel in (".pv-list{", ".pv-row{", ".pv-sort{", ".pv-grip{", ".pv-row-b{", ".pv-head{", ".pv-use{", ".pv-models{", ".pv-sess{", ".pv-sess-n{"):
+        for sel in (".pv-list{", ".pv-row{", ".pv-sort{", ".pv-grip{", ".pv-row-b{", ".pv-head{", ".pv-cols{", ".pv-use{", ".pv-models{", ".pv-sess{", ".pv-sess-n{"):
             self.assertIn(sel, css, sel)
 
     def test_role_spend_shows_money_and_the_percent_of_the_subscription_limit(self):

@@ -287,7 +287,10 @@ Security: use `ssh -o BatchMode=yes` with a key that can run only that command (
   tokens line with the output-money part (`output_cost_usd`) and the live sessions standing on the provider now
   (`GET /api/provider-sessions`: `{alias: [name, …]}`, names link to the agent card in «Сессии»; `usePoll` follows the
   `tree` topic, 60 s), one row per provider, collapsed by default (alias, family, share, limit windows %, answers, $, output $,
-  live sessions count); a click expands its detail (`GET /api/usage-provider?alias=…&days=N`: models, UTC days,
+  live sessions count); column headers above the rows (`.pv-cols`: подписка, семья, доля, 5h, week, month, другие
+  окна, ответы · $, сессии — the same grid as the row's `.pv-head`); a failed limits source keeps its last known
+  windows and balances from the limits cache on the row and shows the «ошибка» and «устарело» badges; a click
+  expands its detail (`GET /api/usage-provider?alias=…&days=N`: models, UTC days,
   peak / off-peak money) without collapsing the others — the expanded ones are listed in the address
   (`#/usage?p=<alias>,<alias>`); sorting by spend (default) / alias / week window / requests / manual (`so=` in the
   address), manual order by dragging the ⋮⋮ grip (kept in the browser `localStorage ui.provOrder`); then the DeepSeek

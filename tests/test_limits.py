@@ -729,6 +729,65 @@ class RetryAndErrors(Case):
             r = limits.collect(cfg, refresh=True, now=NOW + 180)[0]
         self.assertEqual((r["error_count"], r["error_since"], r["last_ok"]), (3, int(NOW + 60), int(NOW)))
 
+    def go_cfg(self):
+        self.helper_profile("go")
+        return {"providers": {"go": "claude-go"},
+                "limits": {"max_age": 120, "go": {"url": self.base + "/inference/go/v1/usage"}}}
+
+    def test_a_failed_poll_keeps_the_last_known_windows_from_the_cache(self):
+        from unittest import mock
+        cfg = self.go_cfg()
+        Fake.routes["/inference/go/v1/usage"] = (200, {"usage": {
+            "rolling": {"status": "ok", "percent": 7, "resetsAt": "2026-12-19T14:56:46Z"},
+            "weekly": {"status": "ok", "percent": 30, "resetsAt": "2026-12-21T00:00:00Z"}}})
+        ok = self.row(limits.collect(cfg, refresh=True, now=NOW), "go")
+        self.assertEqual([(w["key"], w["used_percent"]) for w in ok["windows"]], [("5h", 7.0), ("week", 30.0)])
+        self.assertNotIn("stale", ok)
+        Fake.routes["/inference/go/v1/usage"] = (503, {})
+        with mock.patch.object(limits.http, "RETRY_PAUSE", 0):
+            r = self.row(limits.collect(cfg, refresh=True, now=NOW + 60), "go")
+            r2 = self.row(limits.collect(cfg, refresh=True, now=NOW + 120), "go")
+        self.assertEqual((r["status"], r["error"]), ("error", "HTTP 503"))
+        self.assertEqual([(w["key"], w["used_percent"], w.get("resets_at")) for w in r["windows"]],
+                         [(w["key"], w["used_percent"], w.get("resets_at")) for w in ok["windows"]])
+        self.assertTrue(r["stale"])
+        self.assertEqual([w["key"] for w in r2["windows"]], ["5h", "week"])     # carried over a second failure too
+        with open(limits.history_path()) as f:
+            h = [json.loads(x) for x in f if x.strip()][-1]
+        self.assertEqual((h["status"], "w" in h), ("error", False))             # the history line stays bare
+        Fake.routes["/inference/go/v1/usage"] = (200, {"usage": {
+            "rolling": {"status": "ok", "percent": 9, "resetsAt": "2026-12-19T15:56:46Z"}}})
+        r3 = self.row(limits.collect(cfg, refresh=True, now=NOW + 180), "go")
+        self.assertEqual((r3["status"], "stale" in r3, r3["windows"][0]["used_percent"]), ("ok", False, 9.0))
+
+    def test_without_the_cache_a_failed_poll_restores_the_last_known_windows_from_the_history(self):
+        from unittest import mock
+        cfg = self.go_cfg()
+        Fake.routes["/inference/go/v1/usage"] = (200, {"usage": {
+            "rolling": {"status": "ok", "percent": 7, "resetsAt": "2026-12-19T14:56:46Z"}}})
+        limits.collect(cfg, refresh=True, now=NOW)
+        try:
+            os.remove(limits.cache_path())
+        except OSError:
+            pass
+        Fake.routes["/inference/go/v1/usage"] = (503, {})
+        with mock.patch.object(limits.http, "RETRY_PAUSE", 0):
+            r = self.row(limits.collect(cfg, refresh=True, now=NOW + 60), "go")
+        self.assertEqual(r["status"], "error")
+        self.assertEqual([(w["key"], w["used_percent"], w.get("resets_at")) for w in r["windows"]],
+                         [("5h", 7.0, 1797692206)])
+        self.assertTrue(r["stale"])
+
+    def test_a_failed_balance_poll_keeps_the_last_balance(self):
+        from unittest import mock
+        cfg = self.cfg()
+        Fake.routes["/user/balance"] = (200, {"balance_infos": [{"currency": "USD", "total_balance": "1.50"}]})
+        limits.collect(cfg, refresh=True, now=NOW)
+        Fake.routes["/user/balance"] = (503, {})
+        with mock.patch.object(limits.http, "RETRY_PAUSE", 0):
+            r = limits.collect(cfg, refresh=True, now=NOW + 60)[0]
+        self.assertEqual((r["status"], r["balances"], r["stale"]), ("error", [{"currency": "USD", "amount": 1.5}], True))
+
     def test_the_alert_threshold_is_configurable(self):
         self.assertEqual(limits.alert_after({"limits": {}}), 3)
         self.assertEqual(limits.alert_after({"limits": {"alert_after": 5}}), 5)

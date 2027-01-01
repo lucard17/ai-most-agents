@@ -70,6 +70,44 @@ def collect(cfg: dict, refresh: bool = False, now: Optional[float] = None) -> li
         return cur["subscriptions"] if cur is not None else []
 
 
+def _carry_last_known(row: dict, prev, hist) -> None:
+    """A failed poll keeps the previous known state of the subscription — windows with their reset times, balances,
+    capacity — from the previous cache row, else from the newest history line that had it, and marks the row `stale`:
+    a transient error never blanks the numbers in the panel or in `aia limits --json`."""
+    if row.get("status") != "error":
+        return
+    prev = prev if isinstance(prev, dict) else {}
+    hist = hist if isinstance(hist, dict) else {}
+    carried = False
+    if not row.get("windows"):
+        ws = prev.get("windows") or []
+        if not ws and isinstance(hist.get("w"), dict) and hist["w"]:
+            wr = hist.get("wr") if isinstance(hist.get("wr"), dict) else {}
+            ws = []
+            for k, v in hist["w"].items():
+                w = {"key": k, "used_percent": v}
+                if k in wr:
+                    w["resets_at"] = wr[k]
+                ws.append(w)
+        if ws:
+            row["windows"] = [dict(w) for w in ws if isinstance(w, dict)]
+            carried = True
+    if not row.get("balances"):
+        bs = prev.get("balances") or []
+        if not bs and isinstance(hist.get("b"), dict) and hist["b"]:
+            bs = [{"currency": c, "amount": a} for c, a in hist["b"].items()]
+        if bs:
+            row["balances"] = [dict(b) for b in bs if isinstance(b, dict)]
+            carried = True
+    if not row.get("capacity"):
+        cap = prev.get("capacity") if prev.get("capacity") is not None else hist.get("c")
+        if cap is not None:
+            row["capacity"] = dict(cap) if isinstance(cap, dict) else cap
+            carried = True
+    if carried:
+        row["stale"] = True
+
+
 def _poll(cfg: dict, subs: list, now: float, prev_cache) -> list:
     rows = []
     for sub in subs:
@@ -87,8 +125,10 @@ def _poll(cfg: dict, subs: list, now: float, prev_cache) -> list:
     after = alert_after(cfg)
     for row in rows:
         _track_state(row, prior, hist, now, after)
+    _append_history(rows, now, history_days(cfg))    # the history keeps bare observations: no carried values
+    for row in rows:
+        _carry_last_known(row, prior.get(row["alias"]), hist.get(row["alias"]))
     _write_cache(rows, now)
-    _append_history(rows, now, history_days(cfg))
     try:
         _notify_alerts(cfg, rows, now)
     except Exception as e:      # an alert must never break the poll
