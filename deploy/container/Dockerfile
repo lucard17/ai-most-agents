@@ -8,8 +8,8 @@ ARG AIA_BOT_PERMISSIONS=bypass
 # the ai-most chat bridge (public repository): a full commit of main (or a release tag with AIMOST_COMMIT naming its commit);
 # a tag can be moved, a commit cannot: the build stops when the ref points elsewhere
 ARG AIMOST_REPO=https://github.com/lucard17/ai-most.git
-ARG AIMOST_REF=b2a255eb5b9c5677603372236f3a97b8276a6bd8
-ARG AIMOST_COMMIT=b2a255eb5b9c5677603372236f3a97b8276a6bd8
+ARG AIMOST_REF=692f7d6901ec14eaf8871fcd741378b095bfa586
+ARG AIMOST_COMMIT=692f7d6901ec14eaf8871fcd741378b095bfa586
 # the role's tools: node (for ai-plan, the engine behind ai-tools/bin/plan), glab (same version as on the workstation), ai-plan itself
 ARG NODE_VERSION=24.15.0
 ARG GLAB_VERSION=1.53.0
