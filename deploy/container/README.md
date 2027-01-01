@@ -173,7 +173,9 @@ trailing comment off a value). The template must name this role in `SESSIONS` (t
 is an ordinary "peer" post — and a peer post makes the turn it starts read-only (`aimost peer-guard`). The file names our other
 bots (one login per line, lower case, no `@`; `#` comments) whose posts are still delivered but no longer make a turn read-only:
 put the whole set of our mp role bots into every role's `conf/aimost/peer-bots`. Without the file every own bot's post trips the
-guard in a container; on a workstation (one connection for all bots) they are trusted without it.
+guard in a container; on a workstation (one connection for all bots) they are trusted without it. A bot may have more than one
+login: the pings of ai-playbooks are posted by the separate bot account `ai-playbooks`, not by `l17-ai-playbooks` — list both
+(28 role bots + `ai-playbooks` = 29).
 
 Setup for a role `<role>` on the host:
 
