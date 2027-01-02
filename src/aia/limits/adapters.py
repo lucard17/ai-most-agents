@@ -79,7 +79,8 @@ def _minimax(cfg: dict, sub: dict, now: float) -> dict:
             where += " in " + str(obj["key_file"])
         return _fail("quota", "no key: " + where)
     url = _so(cfg, sub, "minimax").get("url") or obj.get("limits_url") or MINIMAX_URL
-    data, err = http._get_json(str(url), key)
+    proxy = _so(cfg, sub, "minimax").get("proxy") or providers.provider_value(sub["provider"], "proxy")
+    data, err = http._get_json(str(url), key, proxy=str(proxy or "").strip())
     if err:
         return _fail("quota", err)
     models = data.get("model_remains") if isinstance(data, dict) else None

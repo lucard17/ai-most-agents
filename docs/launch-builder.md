@@ -195,3 +195,9 @@ A provider profile with an `apiKeyHelper` is launched with `CLAUDE_CODE_OAUTH_TO
 builder's `--settings` env: the account token of the user settings would only make Claude Code warn about two credentials,
 and the provider's key is the one that must be used. The key is builder-managed, so the recorder never takes the blank for
 a personal flag. Test: `tests/test_launch.py` (`test_a_provider_key_helper_blanks_the_account_token`).
+
+The launcher's side of the same rule: `bin/claude-compat` does not export `ANTHROPIC_AUTH_TOKEN` when the effective
+(last) `--settings` argument — inline JSON or a file — carries `apiKeyHelper`; the helper (`<launcher> --aia-key`) is
+then the only credential, and Claude Code does not warn about two auth sources set. Without such a settings argument
+(plain launcher use, direct or through the builder without a merge) the token env stays.
+`Test: tests/test_claude_compat.py::ProxyAndSettings::test_a_settings_api_key_helper_is_the_only_auth_source`.

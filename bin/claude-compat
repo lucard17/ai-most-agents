@@ -168,8 +168,28 @@ if [ -n "$oauth" ]; then
   if [ -n "$WIN" ]; then export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$WIN"; fi
 else
   export ANTHROPIC_BASE_URL="$BASE"
-  # a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
-  export ANTHROPIC_AUTH_TOKEN="$key"
+  # One auth source: a --settings JSON that carries apiKeyHelper already authenticates this launch (the builder's
+  # merged profile does) — exporting ANTHROPIC_AUTH_TOKEN beside it only makes Claude Code warn about two credentials.
+  helper_auth=0; last_settings=""
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[i]}" in
+      --settings) last_settings="${args[i+1]:-}" ;;
+      --settings=*) last_settings="${args[i]#--settings=}" ;;
+    esac
+  done
+  if [ -n "$last_settings" ]; then
+    if [ -f "$last_settings" ]; then
+      if grep -q '"apiKeyHelper"' "$last_settings" 2>/dev/null; then helper_auth=1; fi
+    else
+      case "$last_settings" in *'"apiKeyHelper"'*) helper_auth=1 ;; esac
+    fi
+  fi
+  if [ "$helper_auth" = 1 ]; then
+    unset ANTHROPIC_AUTH_TOKEN
+  else
+    # a token, not ANTHROPIC_API_KEY: an interactive Claude Code asks to confirm a custom API key (and prints its tail)
+    export ANTHROPIC_AUTH_TOKEN="$key"
+  fi
   unset ANTHROPIC_API_KEY
   export ANTHROPIC_MODEL="$MODEL"
   export ANTHROPIC_DEFAULT_SONNET_MODEL="$ANTHROPIC_MODEL" ANTHROPIC_DEFAULT_OPUS_MODEL="$ANTHROPIC_MODEL"

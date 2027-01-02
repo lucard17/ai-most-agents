@@ -152,6 +152,29 @@ class Minimax(Case):
         self.assertIn(("/v1/token_plan/remains", "Bearer " + KEY), Fake.seen)
         self.assertNotIn(KEY, json.dumps(rows))
 
+    def test_a_providers_own_proxy_goes_with_the_request(self):
+        from unittest import mock
+        keys = self.write("keys.env", "MINIMAX_SUB_KEY=%s\n" % KEY)
+        folder = os.path.join(self.tmp, "providers")
+        os.environ["AIA_PROVIDERS_DIR"] = folder
+        self.write("providers/minimax/proxy", "http://127.0.0.1:1108\n")
+        Fake.routes["/v1/token_plan/remains"] = (200, {"model_remains": [
+            {"model_name": "general", "current_interval_remaining_percent": 97}]})
+        cfg = {"providers": {"minimax": "claude-minimax"},
+               "minimax": {"key_file": keys, "key_var": "MINIMAX_SUB_KEY"},
+               "limits": {"minimax": {"url": self.base + "/v1/token_plan/remains"}}}
+        seen = []
+        orig = limits.http._get_json
+
+        def fake(url, key="", timeout=limits.TIMEOUT, direct=False, proxy=""):
+            seen.append(proxy)
+            return orig(url, key, timeout=timeout, direct=True)
+
+        with mock.patch.object(limits.http, "_get_json", side_effect=fake):
+            rows = limits.collect(cfg, refresh=True, now=NOW)
+        self.assertEqual(self.row(rows, "minimax")["status"], "ok")
+        self.assertEqual(seen, ["http://127.0.0.1:1108"])
+
     def test_a_second_subscription_uses_its_own_key_and_preset(self):
         keys = self.write("keys.env", "MINIMAX_SUB_KEY=%s\nMINIMAX_SUB_KEY_B=%s\n" % (KEY, KEY_B))
         Fake.routes["/v1/token_plan/remains"] = lambda auth: (200, {"model_remains": [

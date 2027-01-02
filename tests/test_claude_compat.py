@@ -159,6 +159,26 @@ class ProxyAndSettings(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(out.splitlines()[0], "ARGS: --dangerously-skip-permissions -n alice")
         self.assertFalse(os.path.exists(os.path.join(self.pdir, "claude-settings.json")))
+        self.assertIn("AUTHORITY=yes", out)
+
+    def test_a_settings_api_key_helper_is_the_only_auth_source(self):
+        self.put("key", "sk-go-b-secret\n")
+        inline = json.dumps({"apiKeyHelper": "/x/claude-go-b --aia-key", "env": {"ANTHROPIC_BASE_URL": "https://x"}})
+        _, out, _ = self.run_launcher("--settings", inline)
+        self.assertIn("AUTHORITY= L=", out)
+        self.assertIn("BASE=https://opencode.ai/inference/go/anthropic", out)
+        self.assertNotIn("sk-go-b-secret", out)
+        sf = os.path.join(self.tmp, "merged.json")
+        with open(sf, "w") as f:
+            f.write(inline)
+        _, out, _ = self.run_launcher("--settings=" + sf)
+        self.assertIn("AUTHORITY= L=", out)
+        # the effective (last) --settings wins: an earlier helper setting is replaced by one without it
+        _, out, _ = self.run_launcher("--settings", inline, "--settings", json.dumps({"model": "m"}))
+        self.assertIn("AUTHORITY=yes", out)
+        # and without any helper the token env stays
+        _, out, _ = self.run_launcher("--settings", json.dumps({"model": "m"}))
+        self.assertIn("AUTHORITY=yes", out)
 
     def test_no_proxy_keeps_a_given_no_proxy(self):
         self.put("key", "sk-go-b-secret\n")
