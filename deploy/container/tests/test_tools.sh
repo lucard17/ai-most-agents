@@ -46,6 +46,16 @@ check "the secret ssh-key is ~/.ssh/id_ed25519, mode 600" sh -c '[ "$(stat -c %a
 check "the secret plan-env is ~/.config/aiplan/env, mode 600" sh -c '[ "$(stat -c %a "$1/.config/aiplan/env")" = 600 ] && grep -q "^PLAN_AGENT=alice$" "$1/.config/aiplan/env"' _ "$t/home"
 check "the git identity comes from conf/gitconfig" sh -c 'grep -q "email = alice@example.com" "$1/.gitconfig"' _ "$t/home"
 
+# --- 2a. without conf/gitconfig: the role gets its own default identity l17-<role>; a hand-made file keeps it ---------------
+dt="$d/def"; mkdir -p "$dt/home"; owner "$dt/home"
+no-gitconf() { docker run --rm -e AIA_BOT_ROLE=alice -v "$dt/home:/home/agent" --entrypoint "" "$IMAGE" \
+  /opt/aia-bot/run-as.sh agent -- /opt/aia-bot/install-tools.sh >/dev/null 2>&1; }
+no-gitconf || fail "install-tools failed without conf/gitconfig"
+check "without conf/gitconfig ~/.gitconfig gets the role identity l17-<role>, mode 644" sh -c '[ "$(stat -c %a "$1/.gitconfig")" = 644 ] && grep -q "name = l17-alice" "$1/.gitconfig" && grep -q "email = l17-alice@btlz-api.ru" "$1/.gitconfig"' _ "$dt/home"
+printf '[url "https://gitlab.example/"]\n\tinsteadOf = ssh://git@gitlab.example:2222/\n[user]\n\tname = Manual\n' > "$dt/home/.gitconfig"
+owner "$dt/home"; no-gitconf || fail "install-tools failed on a hand-made ~/.gitconfig"
+check "a hand-made ~/.gitconfig keeps its name and sections; only the missing email is filled" sh -c 'grep -q "name = Manual" "$1/.gitconfig" && grep -q "email = l17-alice@btlz-api.ru" "$1/.gitconfig" && grep -q "insteadOf" "$1/.gitconfig"' _ "$dt/home"
+
 # --- 2. a removed secret leaves no copy behind (install-tools is run again) ------------------------------------------------
 run-tools() { docker run --rm -v "$t/conf:/etc/aia-bot:ro" -v "$t/secrets:/run/secrets:ro" -v "$t/home:/home/agent" --entrypoint "" "$IMAGE" \
   bash -c '/opt/aia-bot/install-secrets.sh && /opt/aia-bot/run-as.sh agent -- /opt/aia-bot/install-tools.sh' >/dev/null 2>&1; }

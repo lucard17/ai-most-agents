@@ -7,9 +7,10 @@
 #   ~/.config/mp-workspace/hosts.conf (600)   the workspace tools' ssh map, from /etc/aia-bot/mp-workspace/hosts.conf; when
 #                                the same folder has `drop-proxyjump`, the ProxyJump lines are removed (a container reaches hosts directly)
 #   ~/p/mp -> ~/work/mp          a symlink, only when ~/p/mp does not exist (scripts that expect the workspace at ~/p/mp)
-#   ~/.gitconfig                 from /etc/aia-bot/gitconfig, when mounted (name and email for the role's commits)
-# A removed secret leaves no copy behind (the file is deleted). Nothing here is required: a role without ssh, plan or git
-# identity starts without those files. agent-session.sh also passes the secret
+#   ~/.gitconfig                 from /etc/aia-bot/gitconfig, when mounted (name and email for the role's commits); without it
+#                                the role gets its own bot identity l17-<role>, only the keys the file does not have yet
+# A removed secret leaves no copy behind (the file is deleted). Nothing here is required: a role without ssh or plan
+# starts without those files. agent-session.sh also passes the secret
 # file glab-token to the session as GITLAB_TOKEN; GITLAB_HOST comes from the container environment (compose / env file).
 set -euo pipefail
 sdir=${AIA_BOT_SECRETS_DST:-/run/aia-secrets}
@@ -82,6 +83,17 @@ if [ ! -e "$HOME/p/mp" ] && [ ! -L "$HOME/p/mp" ]; then
   mkdir -p "$HOME/p"; ln -s "$HOME/work/mp" "$HOME/p/mp"
 fi
 
-# git identity, when the operator gives one
-if [ -f "$confd/gitconfig" ]; then cp "$confd/gitconfig" "$HOME/.gitconfig"; chmod 644 "$HOME/.gitconfig"; fi
+# git identity: conf/gitconfig when the operator gives one; otherwise the role's own bot account (l17-<role>), and only the
+# keys ~/.gitconfig does not have yet — a hand-made config of the role keeps its sections and its own name
+if [ -f "$confd/gitconfig" ]; then
+  cp "$confd/gitconfig" "$HOME/.gitconfig"; chmod 644 "$HOME/.gitconfig"
+else
+  role=${AIA_BOT_ROLE:-}
+  case "$role" in ''|*[!A-Za-z0-9._-]*) role= ;; esac
+  if [ -n "$role" ]; then
+    git config --global --get user.name >/dev/null 2>&1 || git config --global user.name "l17-$role"
+    git config --global --get user.email >/dev/null 2>&1 || git config --global user.email "l17-$role@btlz-api.ru"
+    [ ! -f "$HOME/.gitconfig" ] || chmod 644 "$HOME/.gitconfig"
+  fi
+fi
 echo "install-tools: done" >&2
