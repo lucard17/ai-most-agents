@@ -8,7 +8,8 @@
 #                                the same folder has `drop-proxyjump`, the ProxyJump lines are removed (a container reaches hosts directly)
 #   ~/p/mp -> ~/work/mp          a symlink, only when ~/p/mp does not exist (scripts that expect the workspace at ~/p/mp)
 #   ~/.gitconfig                 from /etc/aia-bot/gitconfig, when mounted (name and email for the role's commits); without it
-#                                the role gets its own bot identity l17-<role>, only the keys the file does not have yet
+#                                the role gets its own bot identity l17-<role> (mail at the GITLAB_HOST domain), only the keys
+#                                the file does not have yet
 # A removed secret leaves no copy behind (the file is deleted). Nothing here is required: a role without ssh or plan
 # starts without those files. agent-session.sh also passes the secret
 # file glab-token to the session as GITLAB_TOKEN; GITLAB_HOST comes from the container environment (compose / env file).
@@ -91,8 +92,13 @@ else
   role=${AIA_BOT_ROLE:-}
   case "$role" in ''|*[!A-Za-z0-9._-]*) role= ;; esac
   if [ -n "$role" ]; then
+    # the mail domain comes from the git host (GITLAB_HOST=https://gitlab.example.com -> example.com; a leading `gitlab.` is
+    # dropped), so the layer itself names no host; without GITLAB_HOST the mail is l17-<role>@agents.local
+    dom=${GITLAB_HOST:-}; dom=${dom#*://}; dom=${dom%%/*}; dom=${dom%%:*}
+    case "$dom" in gitlab.*.*) dom=${dom#gitlab.} ;; esac
+    case "$dom" in *[!A-Za-z0-9.-]*|.*|'') dom=agents.local ;; esac
     git config --global --get user.name >/dev/null 2>&1 || git config --global user.name "l17-$role"
-    git config --global --get user.email >/dev/null 2>&1 || git config --global user.email "l17-$role@btlz-api.ru"
+    git config --global --get user.email >/dev/null 2>&1 || git config --global user.email "l17-$role@$dom"
     [ ! -f "$HOME/.gitconfig" ] || chmod 644 "$HOME/.gitconfig"
   fi
 fi

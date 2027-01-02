@@ -412,8 +412,10 @@ commits and `git push` over ssh, as in the workstation workspace.
   - `plan-env` -> `~/.config/aiplan/env` (600): `PLAN_URL`, `PLAN_TOKEN`, `PLAN_AGENT` for `ai-tools/bin/plan`;
   - `ssh-key` -> `~/.ssh/id_ed25519` (above);
   - `conf/gitconfig` -> `~/.gitconfig` (name and email of the role's commits). Without it the role gets the default bot
-    identity `l17-<role>` / `l17-<role>@btlz-api.ru`, written only into the keys `~/.gitconfig` does not have yet, so a
-    hand-made config keeps its own name and sections (url rewrites and the like) and only gets the missing email.
+    identity `l17-<role>` / `l17-<role>@<mail domain>`: the domain is the `GITLAB_HOST` host name with a leading `gitlab.`
+    dropped (`https://gitlab.example.com` -> `example.com`; `agents.local` when `GITLAB_HOST` is unset). It is written only
+    into the keys `~/.gitconfig` does not have yet, so a hand-made config keeps its own name and sections (url rewrites
+    and the like) and only gets the missing email.
 
 ## Moving a role in and out
 
